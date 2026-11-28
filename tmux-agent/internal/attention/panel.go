@@ -3,6 +3,7 @@ package attention
 import (
 	"cmp"
 	"context"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,11 +36,12 @@ var DefaultMark = AgentMark{Glyph: "◆", Colour: "#cba6f7"}
 
 // Panel is what the panel's rows depend on besides the panes.
 type Panel struct {
-	View  View
-	Words []string // the search query's words
-	Width int      // the columns of a row
-	Col   Colours
-	Marks map[string]AgentMark // by agent name or command
+	View    View
+	Words   []string // the search query's words
+	Current string   // the client's session: its line marked ▾, the others ▸
+	Width   int      // the columns of a row
+	Col     Colours
+	Marks   map[string]AgentMark // by agent name or command
 }
 
 // SubagentGlyph marks a row's count of running subagents.
@@ -373,8 +375,12 @@ func renderTree(rows []Row, sessions []string, p Panel) []PickRow {
 		if len(body) == 0 {
 			continue
 		}
+		mark := "▸ "
+		if s == p.Current {
+			mark = "▾ "
+		}
 		out = append(out, PickRow{Label: s, Session: s, Target: "=" + s + ":",
-			Text: "\x1b[1m" + highlight(s, p.Words) + "\x1b[0m"})
+			Text: "\x1b[1m" + mark + highlight(s, p.Words) + "\x1b[0m"})
 		out = append(out, body...)
 	}
 	return out
@@ -428,10 +434,10 @@ func boolInt(b bool) int {
 // The cursor steps over it.
 func ruleRow(session, repo string, p Panel) PickRow {
 	dim := ansiFg(p.Col.Dim)
-	name := truncEllipsis(repo, max(p.Width-6, 1))
-	rest := max(p.Width-4-utf8.RuneCountInString(name), 1)
+	name := truncEllipsis(repo, max(p.Width-8, 1))
+	rest := max(p.Width-6-utf8.RuneCountInString(name), 1)
 	return PickRow{Label: repo, Session: session, Target: "=" + session + ":",
-		Text: dim + "─ \x1b[0m" + ansiFg(p.Col.Repo) + name + "\x1b[0m" + dim + " " + strings.Repeat("─", rest) + "\x1b[0m"}
+		Text: "  " + dim + "─ \x1b[0m" + ansiFg(p.Col.Repo) + name + "\x1b[0m" + dim + " " + strings.Repeat("─", rest) + "\x1b[0m"}
 }
 
 // windowRowsOf are the rows of the windows' panes, best first.
@@ -944,6 +950,33 @@ func (c *Core) PickRowsNext(ctx context.Context, p Panel) ([]PickRow, int64, err
 		return nil, 0, err
 	}
 	sessions := lines(out)
+	p.Current = c.clientSession(ctx)
 	p.Col, p.Marks = c.colours(ctx), c.Marks
 	return RenderPickRows(rows, sessions, p), next, nil
+}
+
+// clientSession is the session of the client that $TMUX_PANE's panel
+// (sidebar.OptClient) follows, else the pane's own session. A pane's
+// session_name is the one used last of the sessions that hold its window,
+// so a grouped or linked window gives another client's. Outside tmux it is
+// the session tmux picks for a command with no client.
+func (c *Core) clientSession(ctx context.Context) string {
+	out, err := c.Tmux.Output(ctx, "display-message", "-p", "#{"+sidebar.OptClient+"}"+sep+"#{session_name}")
+	if err != nil {
+		return ""
+	}
+	f := split(out, 2)
+	if f[0] == "" {
+		return f[1]
+	}
+	clients, err := c.Tmux.Output(ctx, "list-clients", "-F", "#{client_name}"+sep+"#{client_session}")
+	if err != nil {
+		return f[1]
+	}
+	for _, l := range lines(clients) {
+		if cl := split(l, 2); cl[0] == f[0] {
+			return cl[1]
+		}
+	}
+	return f[1]
 }

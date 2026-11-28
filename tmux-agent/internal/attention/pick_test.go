@@ -46,24 +46,25 @@ func check(t *testing.T, got, want []string) {
 	}
 }
 
-// The tree: sessions with a flag first by their best rank. Under each,
+// The tree: sessions with a flag first by their best rank, the client's
+// marked ▾, the others ▸. Under each,
 // the agent windows in index order (no index shown) with their flag, their
 // agent's mark and the age (an idle agent's since its last flag), no
 // reason; a split window's panes under it. Then the other windows, one
 // row each, dim, in index order, the program on the right when it is not
 // the window's name.
 func TestRenderTree(t *testing.T) {
-	check(t, render(Panel{View: TreeView}), []string{
-		"=proj-b:|proj-b",
+	check(t, render(Panel{View: TreeView, Current: "proj-b"}), []string{
+		"=proj-b:|▾ proj-b",
 		"=proj-b:2| ? ✳  gamma",
 		"=proj-b:2.0|   ● .0 ✳  agent-a                 5m",
 		"=proj-b:2.1|   ? .1 ✳  agent-a                 4m",
 		"=proj-b:3|   ◆  omega                        3h",
 		"=proj-b:1|      zsh",
 		"=proj-b:10|      notes                        nvim",
-		"=host-c:|host-c",
+		"=host-c:|▸ host-c",
 		"=host-c:1| ✗    delta                        1m",
-		"=proj-a:|proj-a",
+		"=proj-a:|▸ proj-a",
 		"=proj-a:0|      alpha                         zsh",
 	})
 }
@@ -72,11 +73,11 @@ func TestRenderTree(t *testing.T) {
 // word, case aside, under their session's name.
 func TestRenderTreeSearch(t *testing.T) {
 	check(t, render(Panel{View: TreeView, Words: QueryWords("PROJ-B no")}), []string{
-		"=proj-b:|proj-b",
+		"=proj-b:|▸ proj-b",
 		"=proj-b:10|      notes                        nvim",
 	})
 	check(t, render(Panel{View: TreeView, Words: QueryWords("alpha")}), []string{
-		"=proj-a:|proj-a",
+		"=proj-a:|▸ proj-a",
 		"=proj-a:0|      alpha                         zsh",
 	})
 	if got := render(Panel{View: TreeView, Words: QueryWords("nothing")}); got != nil {
@@ -150,7 +151,7 @@ func TestDisplayHighlights(t *testing.T) {
 		t.Errorf("Text = %q, want %q", r.Text, want)
 	}
 	rows := RenderPickRows(panelPanes(), testSessions, Panel{View: TreeView, Width: 39, Words: []string{"j-a"}})
-	if got := rows[0].Text; got != "\x1b[1mpro\x1b[4mj-a\x1b[24m\x1b[0m" {
+	if got := rows[0].Text; got != "\x1b[1m▸ pro\x1b[4mj-a\x1b[24m\x1b[0m" {
 		t.Errorf("session Text = %q", got)
 	}
 }
@@ -196,7 +197,7 @@ func TestOneAgentPaneIsOneRow(t *testing.T) {
 		got = append(got, r.Target+"|"+escape.ReplaceAllString(r.Display(), ""))
 	}
 	check(t, got, []string{
-		"=proj-a:|proj-a",
+		"=proj-a:|▸ proj-a",
 		"=proj-a:1.1| ● ✳  work                         9s\n      ⎇ main",
 	})
 }
@@ -216,7 +217,7 @@ func TestRenderSubagentCount(t *testing.T) {
 		got = append(got, escape.ReplaceAllString(r.Display(), ""))
 	}
 	check(t, got, []string{
-		"proj-a",
+		"▸ proj-a",
 		" ● ✳  build-fix ⑂2                 3m",
 		" ✓ ✳  a-very-long-window-name-here ⑂12\n                                   1m",
 		"   ✳  docs                         2h",
@@ -238,7 +239,7 @@ func TestRenderSubagentCount(t *testing.T) {
 		withRuns = append(withRuns, escape.ReplaceAllString(r.Display(), ""))
 	}
 	check(t, withRuns, []string{
-		"proj-a",
+		"▸ proj-a",
 		" ● ✳  python ⑂1 ✳2 ◆1              4m",
 	})
 	row := line(" ●", 2, "build-fix", "", "3m", "⑂2", Row{}, p)
@@ -306,12 +307,12 @@ func shown(rows []PickRow) []string {
 func TestRenderItems(t *testing.T) {
 	rows := renderItems(t, itemPanes(), TreeView)
 	check(t, shown(rows), []string{
-		"=proj-a:|proj-a",
+		"=proj-a:|▸ proj-a",
 		"=proj-a:1| ✓ ✳  notes                        9m",
-		"=proj-a:|─ repo-x ─────────────────────────────",
+		"=proj-a:|  ─ repo-x ───────────────────────────",
 		"=proj-a:4.0| ? ✳  item one    role-d           1m\n      ⎇ item-1",
 		"=proj-a:0|   ✳  fix         role-w           2h\n      ⎇ fix",
-		"=proj-a:|─ repo-y ─────────────────────────────",
+		"=proj-a:|  ─ repo-y ───────────────────────────",
 		"=proj-a:2| ● ✳  docs                         3m\n      ⎇ main",
 	})
 	item := rows[3]
@@ -334,7 +335,7 @@ func TestRenderItemBackgroundRole(t *testing.T) {
 	panes := itemPanes()
 	panes[0].State, panes[0].Rank = "", 3
 	check(t, shown(renderItems(t, panes[:2], TreeView)), []string{
-		"=proj-a:|proj-a",
+		"=proj-a:|▸ proj-a",
 		"=proj-a:3.0| ● ✳  item one    role-r        –  2m\n      ⎇ item-1 · step 2",
 	})
 	panes[1].Runs = nil
@@ -390,7 +391,7 @@ func TestOpenRow(t *testing.T) {
 			Labels: []Label{{Source: "git", Text: "⎇ main"}}},
 	}
 	long := []string{
-		"proj-a",
+		"▸ proj-a",
 		" ● ✳  a-popup-closed-by-its-hotkey-\n" +
 			"      leaves-the-client\n" +
 			strings.Repeat(" ", 35) + "3m\n" +
@@ -400,7 +401,7 @@ func TestOpenRow(t *testing.T) {
 	}
 	check(t, openRows(rows, "%1"), long)
 	closed := []string{
-		"proj-a",
+		"▸ proj-a",
 		" ● ✳  a-popup-closed-by-its-hotkey-lea…\n" +
 			strings.Repeat(" ", 35) + "3m\n" +
 			"      ⎇ f-a-popup-closed-by-its-hotkey…",
