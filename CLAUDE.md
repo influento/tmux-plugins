@@ -509,6 +509,10 @@ Rules:
   sends no reload.
   The view is fzf's header label, which shows
   nowhere. Labels (session names, group titles) the cursor steps over.
+  A session's name is marked ▾ for the client's session (read through
+  `list-clients`: the panel pane's `session_name` is the session that used
+  a grouped or linked window last), ▸ for the others; its repository rule
+  lines are indented under it.
   The client and the panel follow the cursor (`sidebar go`); Enter stays
   and closes the panel, Esc goes back to where it opened, `/` shows the
   search, hidden at the start (letters type nothing); `/` or Esc hides it
