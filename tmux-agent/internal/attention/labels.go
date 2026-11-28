@@ -27,6 +27,11 @@ const OptSubagents = "@agent_subagents"
 // panel shows it before the age.
 const OptContext = "@agent_context"
 
+// OptModel is the pane option that holds the model of the pane's agent's
+// last model call and its effort, as the agent's adapter names them. The
+// agent layer keeps it; the panel shows it after the labels.
+const OptModel = "@agent_model"
+
 // OptNested is the pane option that lists, by name and space-separated,
 // the agent processes that run below the pane's agent without being its
 // subagents: a script of claude -p runs it started, say. The agent layer

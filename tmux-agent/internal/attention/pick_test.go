@@ -505,3 +505,22 @@ func underlined(s string) string {
 	}
 	return b.String()
 }
+
+// An agent's model and effort go after its labels on line two, also on a
+// row with no labels; a row that has no model shows none.
+func TestRenderModel(t *testing.T) {
+	rows := panelPanes()
+	rows[2].Labels = []Label{{Source: "tool-a", Text: "t"}, {Source: "git", Text: "⎇ main", Tokens: map[string]string{"branch": "main"}}}
+	rows[2].Model = "opus 5.5 high"
+	rows[0].Model = "sonnet 5.5"
+	var got []string
+	for _, r := range RenderPickRows(rows, testSessions, Panel{View: TreeView, Width: 39, Marks: testMarks})[1:5] {
+		got = append(got, escape.ReplaceAllString(r.Display(), ""))
+	}
+	check(t, got, []string{
+		" ? ✳  gamma",
+		"   ● .0 ✳  agent-a                 5m\n           ⎇ main · t · opus 5.5 high",
+		"   ? .1 ✳  agent-a                 4m\n           sonnet 5.5",
+		"   ◆  omega                        3h",
+	})
+}

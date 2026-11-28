@@ -164,3 +164,55 @@ func TestStatusWindow(t *testing.T) {
 		t.Errorf("a status for a pane that is gone: %v", err)
 	}
 }
+
+// modelAgent tells the model its field holds.
+type modelAgent struct {
+	Generic
+	model *string
+}
+
+func (m modelAgent) Model(string) string { return *m.model }
+
+// The model is read where the share is: it follows the main agent's turn
+// ends, writes and reloads the panels only when it changes, and goes with
+// the session.
+func TestModelFollowsTurns(t *testing.T) {
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a", Command: "exec bash -c 'exec -a fakeagent sleep 600'"})
+	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	tmuxtest.WaitFor(t, 5*time.Second, "the pane to run fakeagent", func() bool {
+		return s.Display(t, pane, "#{pane_current_command}") == "fakeagent"
+	})
+	model, reloads := "", 0
+	a := modelAgent{Generic: "fakeagent", model: &model}
+	e := &Env{
+		Tmux: s.Client, Registry: NewRegistry(), Pane: pane,
+		Core:   &attention.Core{Tmux: s.Client, Changed: func(context.Context) { reloads++ }},
+		Nested: func([]string, int) bool { return false },
+		Git:    func(context.Context, string) (git.Head, error) { return git.Head{}, git.ErrNotARepo },
+	}
+	ctx := context.Background()
+	for _, step := range []struct {
+		name, model string
+		ev          Event
+		want        string
+		reload      bool
+	}{
+		{"start", "opus 5.5 high", Event{Kind: SessionStart, SessionID: "s-1"}, "opus 5.5 high", true},
+		{"a tool", "opus 5.5 low", Event{Kind: Working, SessionID: "s-1"}, "opus 5.5 high", false},
+		{"turn end", "opus 5.5 low", Event{Kind: TurnEnd, SessionID: "s-1"}, "opus 5.5 low", true},
+		{"same model", "opus 5.5 low", Event{Kind: TurnEnd, SessionID: "s-1"}, "opus 5.5 low", false},
+		{"a subagent's turn end", "haiku 5.5", Event{Kind: TurnEnd, SessionID: "s-1", By: "sub-a"}, "opus 5.5 low", false},
+		{"end", "opus 5.5 low", Event{Kind: SessionEnd, SessionID: "s-1", End: EndExited}, "", true},
+	} {
+		model, reloads = step.model, 0
+		if err := e.Apply(ctx, a, step.ev); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		if got := s.Display(t, pane, "#{"+attention.OptModel+"}"); got != step.want {
+			t.Errorf("%s: model %q, want %q", step.name, got, step.want)
+		}
+		if step.ev.Kind != SessionStart && step.ev.Kind != Working && (reloads > 0) != step.reload {
+			t.Errorf("%s: %d panel reloads, want reload %v", step.name, reloads, step.reload)
+		}
+	}
+}

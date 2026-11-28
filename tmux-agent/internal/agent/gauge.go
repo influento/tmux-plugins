@@ -85,26 +85,36 @@ func (l live) toldWindow() int64 {
 	return window
 }
 
-// setShare sets the pane's context share (attention.OptContext) from its
-// agent's transcript; l holds the share the pane shows and the window its
-// agent told. A transcript with no model call yet clears it. Only a change
-// writes, and tells the panels. The caller holds the lock.
+// setShare sets the pane's context share (attention.OptContext) and its
+// model (attention.OptModel) from its agent's transcript; l holds what the
+// pane shows and the window its agent told. A transcript with no model
+// call yet clears them. Only a change writes, and tells the panels. The
+// caller holds the lock.
 func (e *Env) setShare(ctx context.Context, a Agent, transcript, cwd, start string, l live) error {
-	g, ok := a.(ContextGauge)
-	if !ok {
+	opts := map[string]string{}
+	if g, ok := a.(ContextGauge); ok {
+		share := ""
+		if used, limit, ok := g.Context(transcript, cwd, start, l.toldWindow(), e.getenv); ok && limit > 0 {
+			share = strconv.FormatInt(max((used*100+limit/2)/limit, 1), 10)
+		}
+		if share != l.context {
+			opts[attention.OptContext] = share
+		}
+	}
+	if m, ok := a.(ModelTeller); ok {
+		if model := m.Model(transcript); model != l.model {
+			opts[attention.OptModel] = model
+		}
+	}
+	if len(opts) == 0 {
 		return nil
 	}
-	was, share := l.context, ""
-	if used, limit, ok := g.Context(transcript, cwd, start, l.toldWindow(), e.getenv); ok && limit > 0 {
-		share = strconv.FormatInt(max((used*100+limit/2)/limit, 1), 10)
-	}
-	if share == was {
-		return nil
-	}
-	if err := e.paneOpts(ctx, map[string]string{attention.OptContext: share}); err != nil {
+	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
 	}
-	e.debugf("share %s: %s -> %s, %s", e.Pane, or(was, "none"), or(share, "none"), transcript)
+	if share, ok := opts[attention.OptContext]; ok {
+		e.debugf("share %s: %s -> %s, %s", e.Pane, or(l.context, "none"), or(share, "none"), transcript)
+	}
 	e.changed(ctx)
 	return nil
 }
