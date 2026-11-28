@@ -95,7 +95,9 @@ func CursorColors(style string) string {
 
 // PickLines are the rows as fzf reads them, tab separated: a label's text
 // ("" on the other rows), the switch-client target, what the row shows,
-// what ctrl-x kills, the session id a fold row opens, then the action of
+// what ctrl-x kills, an empty field (a fold's session id, before folds
+// went: a panel and a launcher's reload of another release read the
+// same fields), then the action of
 // up and the key of the row it lands on, and the same of down: past the
 // labels next to the row in one step, so fzf never draws the cursor on
 // one, and no move at the list's ends. Then the row's key, and last the
@@ -106,7 +108,7 @@ func PickLines(rows []attention.PickRow, query string) []string {
 	for i, r := range rows {
 		up, upTo := stepFrom(rows, i, -1, "up")
 		down, downTo := stepFrom(rows, i, 1, "down")
-		out[i] = strings.Join([]string{r.Label, r.Target, r.Display(), r.Kill, r.Fold, up, upTo, down, downTo, r.Key, query}, "\t")
+		out[i] = strings.Join([]string{r.Label, r.Target, r.Display(), r.Kill, "", up, upTo, down, downTo, r.Key, query}, "\t")
 	}
 	return out
 }
@@ -151,9 +153,8 @@ func openRow(self, open string) string {
 // along. Labels (a session's name, a group's title) the cursor
 // skips. Search runs in tmux-agent pick-rows, which matches session and
 // window names. ctrl-x kills the row and reloads the list; Tab switches
-// the view and Enter on a fold opens it, through tmux-agent pick-key. The
-// view and the open folds are the header's label, which the panel does
-// not show: fzf hands it to every command it runs.
+// the view, through tmux-agent pick-key. The view is the header's label,
+// which the panel does not show: fzf hands it to every command it runs.
 func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (string, error) {
 	if _, err := exec.LookPath("fzf"); err != nil {
 		return "", errors.New("fzf is not installed")
@@ -197,10 +198,9 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		// Rows show the name and the detail. fzf only displays: pick-rows
 		// filters on each change of the query.
 		"--read0", "--delimiter=\t", "--with-nth=3", "--disabled", "--no-hscroll",
-		// A row is its target and its fold (a session's line and its fold
-		// share a target): after a reload the cursor on the same row is no
-		// new focus.
-		"--id-nth=2,5",
+		// A row is its target: after a reload the cursor on the same row
+		// is no new focus.
+		"--id-nth=2",
 		"--header=" + Header(opts.State.View, opts.Width), "--header-first", "--header-label=" + opts.State.String(),
 		// The views in the text's colour, not the theme's header colour. The
 		// text and the background are the pane's, not a theme's from
@@ -230,7 +230,7 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		`--bind=result:transform:if [ -n {q} ] && [ -n "$FZF_INPUT_LABEL" ]; then case "$FZF_ACTION" in ` + moveActions +
 			`) echo 'change-input-label()' ;; *) [ {s11} != {q} ] || echo 'change-input-label()+pos(2)' ;; esac; ` +
 			`elif [ -n {1} ]; then echo down; else ` + place + `; fi`,
-		"--bind=enter:transform:[ -n {1} ] || " + opts.Self + " pick-key enter {5}",
+		"--bind=enter:transform:[ -n {1} ] || echo accept",
 		// Only the user's moves take the client along: the other moves (a
 		// click, a page) through focus. A move of a reload (rows gone or in
 		// another order) or of place fires focus with $FZF_ACTION rebind or
@@ -249,11 +249,17 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		// so focus leaves the panel for the pane on its right.
 		`--bind=ctrl-l:execute-silent(tmux select-pane -R -t "$TMUX_PANE")`,
 	}
+	if opts.Listen != "" {
+		// In the panel the search is hidden until / shows it; / or Esc
+		// hides it again and clears the query, and Esc with it hidden
+		// leaves.
+		args = append(args, "--no-input",
+			"--bind=/:transform:"+toggleSearch("show-input", list),
+			"--bind=esc:transform:"+toggleSearch("abort", list),
+			"--listen="+opts.Listen)
+	}
 	if c := CursorColors(opts.Cursor); c != "" {
 		args = append(args, "--color="+c)
-	}
-	if opts.Listen != "" {
-		args = append(args, "--listen="+opts.Listen)
 	}
 	cmd := exec.CommandContext(ctx, "fzf", args...)
 	cmd.Stdin = strings.NewReader(in.String())
@@ -271,6 +277,16 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		return "", nil
 	}
 	return f[1], nil
+}
+
+// toggleSearch is the shell command, in a transform, of a key that runs
+// the actions hidden while the search is hidden, and else hides the
+// search, clears its query and reads the rows again with list: a cleared
+// query fires no change event, and fzf 0.75 gives a reload in the same
+// chain the old $FZF_QUERY.
+func toggleSearch(hidden, list string) string {
+	return `if [ "$FZF_INPUT_STATE" = hidden ]; then echo ` + shell.Quote(hidden) + `; else echo ` +
+		shell.Quote("hide-input+clear-query+reload-sync(FZF_QUERY= "+list+")") + `; fi`
 }
 
 // noteAndGo is the shell command that notes the row's key (an fzf
@@ -371,11 +387,10 @@ func RaiseTerminal(ctx context.Context, getenv func(string) string, title string
 	return exec.CommandContext(ctx, "swaymsg", "["+criteria+"] focus").Run()
 }
 
-// PanelState is what the panel shows: its view and the sessions whose
-// fold the user opened, by id. Its text is the header's label.
+// PanelState is what the panel shows: its view. Its text is the header's
+// label.
 type PanelState struct {
 	View attention.View
-	Open []string
 }
 
 // ParsePanelState reads a state from its text; the tree for none.
@@ -388,17 +403,13 @@ func ParsePanelState(s string) PanelState {
 	if v := attention.View(f[0]); slices.Contains(attention.Views, v) {
 		st.View = v
 	}
-	st.Open = f[1:]
 	return st
 }
 
-// String is the state's text: the view, then the open sessions' ids.
-// Ids are $ and a number: no space, no bracket.
-func (s PanelState) String() string {
-	return strings.Join(append([]string{string(s.View)}, s.Open...), " ")
-}
+// String is the state's text: the view.
+func (s PanelState) String() string { return string(s.View) }
 
-// Next is the state with the next view, the folds as they are.
+// Next is the state with the next view.
 func (s PanelState) Next() PanelState {
 	i := slices.Index(attention.Views, s.View)
 	s.View = attention.Views[(i+1)%len(attention.Views)]

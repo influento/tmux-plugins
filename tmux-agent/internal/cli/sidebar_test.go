@@ -84,8 +84,7 @@ func TestSidebarEndToEnd(t *testing.T) {
 	s.MustTmux(t, "select-window", "-t", w1)
 	tmuxtest.WaitFor(t, 5*time.Second, "the panel to follow to "+w1, func() bool { return panelIn() == w1 })
 
-	// A renamed window reloads the panel, through its fzf's socket. A
-	// flag gives the window a row of its own: a fold shows no names.
+	// A renamed window reloads the panel, through its fzf's socket.
 	tmuxAgent("flag", "working", "--pane", p1)
 	s.WaitForContent(t, panel, "w-two")
 	s.MustTmux(t, "rename-window", "-t", w1, "w-renamed")
@@ -110,7 +109,7 @@ func openPanel(t *testing.T, before ...[]string) (s *tmuxtest.Server, origin, pa
 			s.MustTmux(t, args...)
 		}
 	})
-	s.WaitForContent(t, panel, "1 window") // the fold that holds w-one
+	s.WaitForContent(t, panel, "w-one") // its dim row
 	return s, origin, panel
 }
 
@@ -160,11 +159,20 @@ func TestPanelShowsFlagChanges(t *testing.T) {
 			t.Fatalf("tmux-agent %v: %v: %s", args, err, out)
 		}
 	}
+	row := func() string {
+		for _, l := range strings.Split(s.MustTmux(t, "capture-pane", "-p", "-t", panel), "\n") {
+			if strings.Contains(l, "w-one") {
+				return l
+			}
+		}
+		return ""
+	}
 	flag("needs-you", "--reason", "Bash(make)")
-	s.WaitForContent(t, panel, "w-one") // a row of its own
+	tmuxtest.WaitFor(t, 5*time.Second, "the flag on w-one's row", func() bool { return strings.Contains(row(), "?") })
 	flag("clear")
-	tmuxtest.WaitFor(t, 5*time.Second, "the cleared flag to leave the panel", func() bool {
-		return !strings.Contains(s.MustTmux(t, "capture-pane", "-p", "-t", panel), "w-one")
+	tmuxtest.WaitFor(t, 5*time.Second, "the cleared flag to leave w-one's row", func() bool {
+		r := row()
+		return r != "" && !strings.Contains(r, "?")
 	})
 }
 
@@ -334,7 +342,7 @@ func TestPanelMoveWhileReloading(t *testing.T) {
 		}
 	}
 	note(panelCursor(t, socket), client())
-	key := "Up" // the cursor starts on the fold below the windows
+	key := "Up" // the cursor starts on w-one, below the agent windows
 	for i := range 15 {
 		from := panelCursor(t, socket)
 		switch from {
@@ -450,7 +458,7 @@ func TestPanelHeldKey(t *testing.T) {
 	}
 	var keys sync.WaitGroup
 	keys.Go(func() {
-		key("Up") // from the fold to w-six
+		key("Up") // from w-one to w-six
 		for range 30 {
 			key("Up")
 			key("Down")
@@ -526,37 +534,43 @@ func movesSince(t *testing.T, s *tmuxtest.Server, since time.Time) int {
 	return n
 }
 
-// A fold's row keeps the cursor when the panel reloads, though its go
-// leaves the client on a window that has a row of its own: the
-// session's current one.
-func TestPanelFoldKeepsCursor(t *testing.T) {
-	s, origin, panel := openPanel(t)
-	p := s.MustTmux(t, "new-window", "-d", "-n", "w-two", "-P", "-F", "#{pane_id}")
-	if out, err := s.Command(t, origin, "tmux-agent", "flag", "working", "--pane", p).CombinedOutput(); err != nil {
-		t.Fatalf("flag: %v: %s", err, out)
+// The panel opens with its search hidden: letters type nothing. / shows
+// it; / or Esc hides it and clears the query; Esc with it hidden closes
+// the panel.
+func TestPanelSearchToggles(t *testing.T) {
+	s, _, panel := openPanel(t)
+	screen := func() string { return s.MustTmux(t, "capture-pane", "-p", "-t", panel) }
+	searchShown := func() bool {
+		for l := range strings.SplitSeq(screen(), "\n") {
+			if strings.TrimSpace(l) == "search" || strings.HasPrefix(strings.TrimSpace(l), "zz") {
+				return true
+			}
+		}
+		return false
 	}
-	s.WaitForContent(t, panel, "w-two")
-	socket := s.Display(t, panel, "#{"+sidebar.OptListen+"}")
-	client := func() string {
-		return s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}")
+	time.Sleep(500 * time.Millisecond) // the panel's start
+	if searchShown() {
+		t.Fatalf("the search shows at the start:\n%s", screen())
 	}
-	s.MustTmux(t, "send-keys", "-t", panel, "Up") // from the fold to w-two
-	tmuxtest.WaitFor(t, 5*time.Second, "the client on w-two", func() bool { return client() == "=proj-a:1" })
-	s.MustTmux(t, "send-keys", "-t", panel, "Down") // back to the fold
-	tmuxtest.WaitFor(t, 5*time.Second, "the cursor on the fold", func() bool {
-		_, target := panelRow(t, socket)
-		return target == "=proj-a:"
+	s.MustTmux(t, "send-keys", "-t", panel, "-l", "zz")
+	time.Sleep(500 * time.Millisecond)
+	if !strings.Contains(screen(), "w-one") || searchShown() {
+		t.Fatalf("letters typed into the hidden search:\n%s", screen())
+	}
+	for _, hide := range []string{"/", "Escape"} {
+		s.MustTmux(t, "send-keys", "-t", panel, "/")
+		tmuxtest.WaitFor(t, 5*time.Second, "the search shown", searchShown)
+		s.MustTmux(t, "send-keys", "-t", panel, "-l", "zz")
+		tmuxtest.WaitFor(t, 5*time.Second, "w-one filtered out", func() bool { return !strings.Contains(screen(), "w-one") })
+		s.MustTmux(t, "send-keys", "-t", panel, hide)
+		tmuxtest.WaitFor(t, 5*time.Second, hide+": the search hidden and cleared", func() bool {
+			return !searchShown() && strings.Contains(screen(), "w-one")
+		})
+	}
+	s.MustTmux(t, "send-keys", "-t", panel, "Escape")
+	tmuxtest.WaitFor(t, 5*time.Second, "the panel to close", func() bool {
+		return s.MustTmux(t, "show-options", "-gqv", sidebar.OptOpen) == ""
 	})
-	if out, err := s.Command(t, origin, "tmux-agent", "sidebar", "reload").CombinedOutput(); err != nil {
-		t.Fatalf("reload: %v: %s", err, out)
-	}
-	time.Sleep(500 * time.Millisecond) // the reload and its place
-	if _, target := panelRow(t, socket); target != "=proj-a:" {
-		t.Errorf("cursor on %s after a reload, want the fold", target)
-	}
-	if got := client(); got != "=proj-a:1" {
-		t.Errorf("client on %s, want w-two, the session's current window", got)
-	}
 }
 
 // After a row chosen in the panel, a switch some other way (a key of
@@ -576,7 +590,7 @@ func TestPanelFollowsSwitchAfterGo(t *testing.T) {
 	client := func() string {
 		return s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}")
 	}
-	s.MustTmux(t, "send-keys", "-t", panel, "Up") // from the fold to w-three
+	s.MustTmux(t, "send-keys", "-t", panel, "Up") // from w-one to w-three
 	tmuxtest.WaitFor(t, 5*time.Second, "the client on w-three", func() bool { return client() == "=proj-a:2" })
 	s.MustTmux(t, "select-pane", "-t", "=proj-a:2.0") // the focus in the main area, as after C-l
 	for _, w := range []string{"=proj-a:1", "=proj-a:2", "=proj-a:1"} {
@@ -635,8 +649,9 @@ func openPanelSearch(t *testing.T) (s *tmuxtest.Server, panel, three string, set
 	client := func() string {
 		return s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}")
 	}
-	s.MustTmux(t, "send-keys", "-t", panel, "Up") // from the fold to w-ten
+	s.MustTmux(t, "send-keys", "-t", panel, "Up") // from w-one to w-ten
 	tmuxtest.WaitFor(t, 5*time.Second, "the client on w-ten", func() bool { return client() == "=proj-a:3" })
+	s.MustTmux(t, "send-keys", "-t", panel, "/")
 	s.MustTmux(t, "send-keys", "-t", panel, "-l", "w-t")
 	tmuxtest.WaitFor(t, 5*time.Second, "the cursor and the client on the first match", func() bool {
 		return panelCursor(t, socket) == "=proj-a:1" && client() == "=proj-a:1"
@@ -700,7 +715,7 @@ func TestPanelTracesMoves(t *testing.T) {
 		data, _ := os.ReadFile(logPath) // none yet: nothing logged
 		return string(data)
 	}
-	s.MustTmux(t, "send-keys", "-t", panel, "Up") // from the fold to w-two
+	s.MustTmux(t, "send-keys", "-t", panel, "Up") // from w-one to w-two
 	tmuxtest.WaitFor(t, 5*time.Second, "the go in the log", func() bool {
 		return strings.Contains(log(), "go to the row in .want =proj-a:1: client ") &&
 			strings.Contains(log(), " → "+two+", panel "+panel)
@@ -727,8 +742,8 @@ func TestPanelTracesMoves(t *testing.T) {
 // openPanelRows opens the panel over three agent windows: proj-a:1 and
 // proj-a:2 with names the panel cuts, proj-a:2 split with a shell (so its
 // row's target names the agent's pane, which the panel's join renumbers),
-// and proj-a:3 with a name that fits. The cursor is on the fold of w-one,
-// where the client is.
+// and proj-a:3 with a name that fits. The cursor is on w-one's row, where the
+// client is.
 func openPanelRows(t *testing.T) (s *tmuxtest.Server, origin, panel, socket string, panes []string) {
 	t.Helper()
 	s, origin, panel = openPanel(t)
@@ -816,6 +831,7 @@ func TestPanelSearchWithoutMatch(t *testing.T) {
 	})
 	screen := func() string { return s.MustTmux(t, "capture-pane", "-p", "-t", panel) }
 	s.WaitForContent(t, panel, popupWhole)
+	s.MustTmux(t, "send-keys", "-t", panel, "/")
 	s.MustTmux(t, "send-keys", "-t", panel, "-l", "zzzq")
 	tmuxtest.WaitFor(t, 5*time.Second, "no rows for the search", func() bool { return !strings.Contains(screen(), "hotkey") })
 	s.MustTmux(t, "send-keys", "-t", panel, "C-u")
@@ -891,7 +907,7 @@ func TestPanelReloadDuringMoveOpensCursorRow(t *testing.T) {
 	// fzf takes a post when it has done the one before, the focus event's
 	// reload included.
 	panelPost(t, socket, "up")
-	panelPost(t, socket, "put(a-split)")
+	panelPost(t, socket, "show-input+put(a-split)")
 	resume()
 	tmuxtest.WaitFor(t, 5*time.Second, "the search's rows, the window's row open", func() bool {
 		return strings.Contains(screen(), "a-split\n") && open("in-the-panel")()
@@ -1019,7 +1035,7 @@ func TestPanelTaskRowGoesToWaitingPane(t *testing.T) {
 		}
 	})
 	s.WaitForContent(t, panel, "t1-title")
-	s.MustTmux(t, "send-keys", "-t", panel, "Up") // from the fold to the task's row
+	s.MustTmux(t, "send-keys", "-t", panel, "Up") // from w-one to the task's row
 	tmuxtest.WaitFor(t, 5*time.Second, "the client in task-one-b", func() bool {
 		return s.MustTmux(t, "list-clients", "-F", "#{window_name}") == "task-one-b"
 	})
@@ -1065,14 +1081,13 @@ func TestPanelGoesToRowPane(t *testing.T) {
 			t.Fatalf("flag: %v: %s", err, out)
 		}
 	})
-	s.MustTmux(t, "send-keys", "-t", panel, "Up") // from the fold to w-split's row
+	s.MustTmux(t, "send-keys", "-t", panel, "Up") // from w-one to w-split's row
 	tmuxtest.WaitFor(t, 5*time.Second, "the client on "+agent, func() bool {
 		return s.MustTmux(t, "show-options", "-wqv", "-t", "=proj-a:w-split", sidebar.OptLast) == agent
 	})
 }
 
-// The panel's cursor on the row of a window with no agent, in an opened
-// fold, keeps the pane that window had focused: the README's split keys
+// The panel's cursor on the row of a window with no agent keeps the pane that window had focused: the README's split keys
 // then split that pane.
 func TestPanelKeepsFocusedPaneOfPlainWindow(t *testing.T) {
 	var focused string
@@ -1085,13 +1100,8 @@ func TestPanelKeepsFocusedPaneOfPlainWindow(t *testing.T) {
 		focused = s.MustTmux(t, "split-window", "-d", "-h", "-t", left, "-P", "-F", "#{pane_id}")
 		s.MustTmux(t, "select-pane", "-t", focused)
 	})
-	s.MustTmux(t, "send-keys", "-t", panel, "Down") // onto the fold
-	tmuxtest.WaitFor(t, 5*time.Second, "the cursor on the fold", func() bool {
-		return strings.Contains(s.MustTmux(t, "capture-pane", "-p", "-t", panel), "▌   2 more windows")
-	})
-	s.MustTmux(t, "send-keys", "-t", panel, "Enter")
 	s.WaitForContent(t, panel, "w-two")
-	s.MustTmux(t, "send-keys", "-t", panel, "Down", "Down") // onto w-two's row
+	s.MustTmux(t, "send-keys", "-t", panel, "Down", "Down") // over w-one onto w-two's row
 	tmuxtest.WaitFor(t, 5*time.Second, "the client on w-two's "+focused, func() bool {
 		return s.MustTmux(t, "list-clients", "-F", "#{window_name}") == "w-two" &&
 			s.MustTmux(t, "show-options", "-wqv", "-t", "=proj-a:w-two", sidebar.OptLast) == focused

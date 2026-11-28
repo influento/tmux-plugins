@@ -34,15 +34,15 @@ func TestPickLinesSteps(t *testing.T) {
 		{Label: "repo-x", Target: "=proj-a:"},
 		{Label: "proj-b", Target: "=proj-b:"},
 		{Target: "=proj-b:2", Key: "%2"},
-		{Target: "=proj-b:", Fold: "$2", Key: "$2"},
+		{Target: "=proj-b:3", Key: "%3"},
 	}
 	want := [][4]string{
 		{"up", "", "down", ""},
 		{"ignore", "%1", "down+down+down", "%2"},
 		{"up", "", "down", ""},
 		{"up", "", "down", ""},
-		{"up+up+up", "%1", "down", "$2"},
-		{"up", "%2", "ignore", "$2"},
+		{"up+up+up", "%1", "down", "%3"},
+		{"up", "%2", "ignore", "%3"},
 	}
 	for i, l := range ui.PickLines(rows, "") {
 		f := strings.Split(l, "\t")

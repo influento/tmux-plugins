@@ -102,7 +102,7 @@ const usage = `usage:
                                        session or window name holds every word of QUERY;
                                        --fzf takes the query, view and width from fzf,
                                        and --open=KEY shows that row's whole name and labels
-  tmux-agent pick-key KEY [ARG]        what tab, resize, enter or place CLIENT (the cursor to its
+  tmux-agent pick-key KEY [ARG]        what tab, resize or place CLIENT (the cursor to its
                                        window) does in the panel, as fzf actions
   tmux-agent kill TARGET               kill a picker row's session, window or pane,
                                        unless it ends the last session
@@ -876,11 +876,11 @@ func (a *app) rows(ctx context.Context) error {
 	return nil
 }
 
-// panelOf reads the panel's state from the variables fzf sets: the view
-// and the open folds, the query, and the width.
+// panelOf reads the panel's state from the variables fzf sets: the view,
+// the query, and the width.
 func (a *app) panelOf() attention.Panel {
 	st := ui.ParsePanelState(a.getenv("FZF_HEADER_LABEL"))
-	p := attention.Panel{View: st.View, Open: st.Open, Width: ui.PanelWidth - 1}
+	p := attention.Panel{View: st.View, Width: ui.PanelWidth - 1}
 	p.Words = attention.QueryWords(a.getenv("FZF_QUERY"))
 	if cols, err := strconv.Atoi(a.getenv("FZF_COLUMNS")); err == nil && cols > 1 {
 		p.Width = cols - 1
@@ -890,7 +890,7 @@ func (a *app) panelOf() attention.Panel {
 
 // pickRows prints the panel's rows that match the query, for its search,
 // its reloads and a look from the shell. With --fzf they are for fzf: the
-// query, the view and the open folds, and the width come from the
+// query, the view and the width come from the
 // variables fzf sets, and each row ends in a NUL, as a row can have two
 // lines or more. The row with key KEY of --open=KEY opens, else the row
 // open in the rows fzf shows.
@@ -1011,9 +1011,9 @@ func (a *app) noted() []placeRow {
 
 // placeRow is what pick-key place needs of a row fzf shows.
 type placeRow struct {
-	Target, Fold, Session, Label, Key string
-	Also, Keys                        []string `json:",omitempty"`
-	Open                              bool     `json:",omitempty"`
+	Target, Session, Label, Key string
+	Also, Keys                  []string `json:",omitempty"`
+	Open                        bool     `json:",omitempty"`
 }
 
 // notePlace keeps the rows fzf is about to show, for pick-key place: rows
@@ -1027,7 +1027,7 @@ func (a *app) notePlace(rows []attention.PickRow) {
 	}
 	noted := make([]placeRow, len(rows))
 	for i, r := range rows {
-		noted[i] = placeRow{Target: r.Target, Fold: r.Fold, Session: r.Session, Label: r.Label, Key: r.Key, Also: r.Also, Keys: r.Keys, Open: r.Open}
+		noted[i] = placeRow{Target: r.Target, Session: r.Session, Label: r.Label, Key: r.Key, Also: r.Also, Keys: r.Keys, Open: r.Open}
 	}
 	data, err := json.Marshal(noted)
 	if err == nil {
@@ -1113,9 +1113,8 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 // placeRow is the row, from 1, place puts the panel's cursor on: the row
 // the keys noted last while a go to it is on its way (.gone is not that
 // row) or the client shows its window; else the row of
-// the client's window, here, which the client went to some other way. A
-// fold's row stays: its go shows a window of another row. The keys then
-// note that row.
+// the client's window, here, which the client went to some other way.
+// The keys then note that row.
 func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, here string) (int, error) {
 	pane := a.getenv("TMUX_PANE")
 	path, gonePath := a.panelSocket(pane, ".want"), a.panelSocket(pane, ".gone")
@@ -1154,7 +1153,7 @@ func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, here strin
 	if pos <= len(rows) {
 		why := "the client's window, noted in .want"
 		if r := rows[pos-1]; r.Target != here && !strings.HasPrefix(r.Target, here+".") && !slices.Contains(r.Also, here) {
-			why = "no row of the client's window: its session's fold or the first row, noted in .want"
+			why = "no row of the client's window: the first row, noted in .want"
 		}
 		trace(pos, why)
 	}
@@ -1203,8 +1202,7 @@ func (a *app) tellTick(next int64) {
 }
 
 // pickKey prints the fzf actions of a key in the panel. tab switches the
-// view; enter on a fold (its session id in FOLD) opens it, and on any
-// other row accepts it; place puts the cursor on the row pick-rows
+// view; place puts the cursor on the row pick-rows
 // --place noted, after a reload. The state is the header's label (see
 // ui.Pick).
 func (a *app) pickKey(ctx context.Context, args []string) error {
@@ -1229,6 +1227,9 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 		// a panel alone in its window (a closed window leaves it there for
 		// a moment) or zoomed is as wide as the window.
 		fmt.Fprintln(a.stdout, "change-header("+ui.Header(st.View, width)+")+"+list)
+	case "enter":
+		// A panel of the release before folds went binds Enter here.
+		fmt.Fprintln(a.stdout, "accept")
 	case "place":
 		// The row of CLIENT's window in the rows pick-rows noted last,
 		// which fzf shows. Without them the cursor stays. The window is
@@ -1248,7 +1249,7 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 		}
 		rows := make([]attention.PickRow, len(noted))
 		for i, r := range noted {
-			rows[i] = attention.PickRow{Target: r.Target, Fold: r.Fold, Session: r.Session, Label: r.Label, Key: r.Key, Also: r.Also, Keys: r.Keys}
+			rows[i] = attention.PickRow{Target: r.Target, Session: r.Session, Label: r.Label, Key: r.Key, Also: r.Also, Keys: r.Keys}
 		}
 		pos, err := a.placeRow(ctx, rows, here)
 		if err != nil {
@@ -1262,17 +1263,6 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 			actions += "+reload-sync(" + shell.Quote(a.self) + " pick-rows --fzf --open=" + shell.Quote(rows[pos-1].Key) + ")"
 		}
 		fmt.Fprintln(a.stdout, actions)
-	case "enter":
-		fold := ""
-		if len(args) > 1 {
-			fold = args[1]
-		}
-		if fold == "" {
-			fmt.Fprintln(a.stdout, "accept")
-			return nil
-		}
-		st.Open = append(st.Open, fold)
-		fmt.Fprintln(a.stdout, "change-header-label("+st.String()+")+"+list)
 	default:
 		return errUsage
 	}
@@ -1551,23 +1541,19 @@ func (a *app) leavePanel(ctx context.Context, client, self, origin, target strin
 
 // startRow is the row, from 1, the panel's cursor starts on for the
 // window ("=session:index"): the window's row (which may go to its agent's
-// pane, or be its task's item), else its session's fold, else the first
-// row past the labels.
+// pane, or be its task's item), else the first row past the labels (a
+// search that leaves the window out).
 func startRow(rows []attention.PickRow, window string) int {
 	start := 2
 	if i := slices.IndexFunc(rows, func(r attention.PickRow) bool { return !r.IsLabel() }); i >= 0 {
 		start = i + 1 // the first row past the labels (a session's name, a rule line)
 	}
-	session, _, _ := strings.Cut(strings.TrimPrefix(window, "="), ":")
 	for i, r := range rows {
 		if r.IsLabel() {
 			continue
 		}
 		if r.Target == window || strings.HasPrefix(r.Target, window+".") || slices.Contains(r.Also, window) {
 			return i + 1
-		}
-		if r.Fold != "" && r.Session == session { // the window is in the fold
-			start = i + 1
 		}
 	}
 	return start

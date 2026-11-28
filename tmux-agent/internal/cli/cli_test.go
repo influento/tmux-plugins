@@ -180,12 +180,13 @@ func TestReport(t *testing.T) {
 	}
 }
 
-// the window's agent pane; else on its session's fold.
+// The cursor starts on the window's row, or the row of the window's
+// agent pane; else, for a window no row lists, on the first row.
 func TestStartRow(t *testing.T) {
 	rows := []attention.PickRow{
 		{Label: "proj-a", Session: "proj-a", Target: "=proj-a:"},
 		{Session: "proj-a", Target: "=proj-a:1.1"},
-		{Session: "proj-a", Target: "=proj-a:", Fold: "$1"},
+		{Session: "proj-a", Target: "=proj-a:3"},
 		{Label: "proj-b", Session: "proj-b", Target: "=proj-b:"},
 		{Session: "proj-b", Target: "=proj-b:10"},
 	}
