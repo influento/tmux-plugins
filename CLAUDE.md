@@ -428,9 +428,9 @@ Rules:
   `select-pane`, or a switch just after the one it read is undone.
   `display-message -c CLIENT` does not read that client's pane (it takes
   the newest session's): read it through `list-clients`. Two views, Tab
-  switches: the tree (opens first) lists each session's agent windows
-  and folds the other windows into one row; Enter on a fold opens it, a
-  search opens all. By state lists only agents under Needs you, Working,
+  switches: the tree (opens first) lists each session's agent windows,
+  then its other windows one dim row each, which the cursor and the
+  client go to as to any row. By state lists only agents under Needs you, Working,
   Done (✗ included) and Idle. Both are one table: flag, the agent's mark
   (its adapter's `Mark`), name, role, context share, age; no reasons
   (notifications keep them), no index, no session column. A row with no
@@ -449,7 +449,7 @@ Rules:
   broken after a `-` or a space, its columns on the line below. fzf
   shows a row only as it read it, so each move of the user's reads the
   rows again: the focus event's reload opens the row by its key (fzf's
-  field 10: a pane's, window's or session's id, which the panel's join
+  field 10: a pane's or window's id, which the panel's join
   does not renumber as it does a target's pane index; in a window that
   is in two sessions, grouped or linked, after the session's id, as each
   session has a row for it). With no row under
@@ -495,8 +495,7 @@ Rules:
   `.going`, which a go removes a moment before it takes the next row),
   or its window is the client's; else it goes to the client's window
   and writes that row to `.want` and `.gone`. Outside a panel each key
-  goes itself, then writes its row to `.want` and `.gone`. A fold's go shows the
-  session's current window, which can have a row of its own. No `--track` or `track-current`: fzf
+  goes itself, then writes its row to `.want` and `.gone`. No `--track` or `track-current`: fzf
   undoes a key pressed during a reload that tracks. The focus event
   starts the go for the user's other moves (a click, a page): a
   reload's or a place's move fires focus with `$FZF_ACTION` `rebind`,
@@ -508,10 +507,12 @@ Rules:
   label's end) `pick-rows` tells the panel's `pick` on its `.tick` socket,
   which reloads at that second. What fzf waits on (pick-rows, pick-key)
   sends no reload.
-  The view and the open folds are fzf's header label, which shows
+  The view is fzf's header label, which shows
   nowhere. Labels (session names, group titles) the cursor steps over.
   The client and the panel follow the cursor (`sidebar go`); Enter stays
-  and closes the panel, Esc goes back to where it opened, ctrl-x kills the
+  and closes the panel, Esc goes back to where it opened, `/` shows the
+  search, hidden at the start (letters type nothing); `/` or Esc hides it
+  and clears the query, ctrl-x kills the
   window or pane and reloads, C-l gives focus to the pane on the right
   (vim-tmux-navigator sends C-l to fzf).
 - Labels (C1): what a source says about a pane, in the pane option

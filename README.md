@@ -20,7 +20,7 @@ rainbow labels (Catppuccin Mocha).
 
 Shows what each agent pane needs: flags on windows and borders, counts in the
 status bar, a side panel (`prefix f`) with two views on Tab (each session's
-agent windows with the other windows folded, or the agents by state, each
+agent windows, then its other windows dimmed, or the agents by state, each
 with its labels: the branch, and what tools report through `tmux-agent
 report`) and a jump key, desktop notifications. Agents start
 through one launcher; Claude Code is the first integration.

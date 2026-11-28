@@ -98,7 +98,7 @@ func TestPickSwitchesAfterASlowChoice(t *testing.T) {
 
 // Picking a window line switches the client to that window, and marks a
 // done flag there as seen. The picker lists each session's flagged and
-// agent windows, and folds the others into one row that opens the session.
+// agent windows, then the others.
 func TestPickSwitchesToAWindow(t *testing.T) {
 	tmuxtest.Require(t, "tmux")
 	sb := tmuxtest.NewSandbox(t)
@@ -175,8 +175,8 @@ func TestPickEscGoesBack(t *testing.T) {
 }
 
 // In the panel's real fzf, the arrows step over the session lines, and
-// the client follows the cursor: a fold row shows its session. Enter on a
-// fold opens it; Tab switches to the agents by state and back. A search
+// the client follows the cursor, to windows without an agent too; Tab
+// switches to the agents by state and back. A search
 // for a session's name lists all its windows; Enter stays on the chosen
 // one.
 func TestPanelSkipsSessionLines(t *testing.T) {
@@ -186,7 +186,7 @@ func TestPanelSkipsSessionLines(t *testing.T) {
 }
 
 // On a busy machine a move's rows come one at a time: the cursor still
-// steps over the session lines, and Enter on a fold opens it.
+// steps over the session lines.
 func TestPanelSkipsSessionLinesWithSlowRows(t *testing.T) {
 	tmuxtest.Require(t, "tmux", "fzf")
 	sb := tmuxtest.NewSandbox(t)
@@ -209,7 +209,8 @@ func panelSkipsSessionLines(t *testing.T, sb *tmuxtest.Sandbox) {
 		tmuxtest.WaitFor(t, 5*time.Second, step+": client on "+want, func() bool { return where() == want })
 	}
 	// The panel runs in a session @skip_sessions leaves out of its rows,
-	// as in its own terminal. Rows: proj-a, its fold, proj-b, its fold.
+	// as in its own terminal. Rows: proj-a, its window, proj-b, its two
+	// windows.
 	s.MustTmux(t, "new-session", "-d", "-s", "ov-panel", "-x", "40", "-y", "20", "tmux-agent pick "+shell.Quote(client))
 	s.WaitForContent(t, "=ov-panel:", "proj-b")
 	keys := func(k ...string) { s.MustTmux(t, append([]string{"send-keys", "-t", "=ov-panel:"}, k...)...) }
@@ -221,14 +222,13 @@ func panelSkipsSessionLines(t *testing.T, sb *tmuxtest.Sandbox) {
 		})
 	}
 
+	shows("a window without an agent", "      w-two") // a row of its own, under the marks' column
 	keys("Down")
-	wantAt("down over proj-b's line, onto its fold", "proj-b:0")
-	keys("Enter")                             // opens the fold: proj-b's windows, the cursor on the first
-	shows("enter on the fold", "      w-two") // a row of its own, under the marks' column
+	wantAt("down over proj-b's line, onto its first window", "proj-b:0")
 	keys("Down")
 	wantAt("down", "proj-b:1")
-	keys("Up", "Up", "Up")
-	wantAt("up over proj-b's line, onto proj-a's fold", "proj-a:0")
+	keys("Up", "Up")
+	wantAt("up over proj-b's line, onto proj-a's window", "proj-a:0")
 	keys("Tab")
 	shows("tab", "no agents")
 	keys("BTab")
@@ -270,14 +270,16 @@ func TestPickCursorStyle(t *testing.T) {
 	}
 }
 
-// The picker run in a window with no agent starts on its session's fold;
-// up then moves the cursor, with the client, from row to row.
-func TestPickMovesFromFold(t *testing.T) {
+// The picker run in a window with no agent starts on that window's row;
+// up then moves the cursor, with the client, from row to row, over the
+// windows without an agent too.
+func TestPickMovesFromPlainWindow(t *testing.T) {
 	tmuxtest.Require(t, "tmux", "fzf")
 	sb := tmuxtest.NewSandbox(t)
 	selftest.Install(t, sb)
 	s := tmuxtest.StartIn(t, sb, tmuxtest.Options{Session: "proj-a"})
 	origin := s.Display(t, "=proj-a:0", "#{pane_id}")
+	s.MustTmux(t, "rename-window", "-t", "=proj-a:0", "w-zero")
 	s.Attach(t, "proj-a", 120, 31)
 	for _, name := range []string{"agent-one", "agent-two"} {
 		p := s.MustTmux(t, "new-window", "-d", "-t", "=proj-a:", "-n", name, "-P", "-F", "#{pane_id}")
@@ -289,10 +291,18 @@ func TestPickMovesFromFold(t *testing.T) {
 	s.WaitForContent(t, picker, "agent-two")
 	time.Sleep(time.Second) // a user's first key, after the picker's start placed its cursor
 	window := func() string { return s.MustTmux(t, "list-clients", "-F", "#{window_name}") }
-	for _, want := range []string{"agent-two", "agent-one"} {
+	for _, want := range []string{"w-zero", "agent-two", "agent-one"} {
 		s.MustTmux(t, "send-keys", "-t", picker, "Up")
 		on := func() bool {
-			return window() == want && strings.Contains(s.MustTmux(t, "capture-pane", "-p", "-t", picker), "▌ ●    "+want)
+			if window() != want {
+				return false
+			}
+			for l := range strings.SplitSeq(s.MustTmux(t, "capture-pane", "-p", "-t", picker), "\n") {
+				if strings.HasPrefix(l, "▌") && strings.Contains(l, want) {
+					return true
+				}
+			}
+			return false
 		}
 		tmuxtest.WaitFor(t, 5*time.Second, "the client and the cursor on "+want, on)
 		time.Sleep(time.Second) // the place after the move: the cursor stays
@@ -340,8 +350,9 @@ func moveTo(t *testing.T, s *tmuxtest.Server, picker, key, row string) {
 	}
 }
 
-// Outside the panel the cursor stays on a session's fold, and Enter opens it.
-func TestPickStaysOnFold(t *testing.T) {
+// Outside the panel the cursor stays on a window without an agent, and
+// Enter takes the client there.
+func TestPickStaysOnPlainWindow(t *testing.T) {
 	s, picker := pickIn(t, func(s *tmuxtest.Server, origin string) {
 		for _, name := range []string{"agent-one", "agent-two"} {
 			p := s.MustTmux(t, "new-window", "-d", "-t", "=proj-a:", "-n", name, "-P", "-F", "#{pane_id}")
@@ -351,10 +362,11 @@ func TestPickStaysOnFold(t *testing.T) {
 		}
 		s.MustTmux(t, "new-window", "-d", "-t", "=proj-a:", "-n", "plain-two")
 	})
-	moveTo(t, s, picker, "Up", "agent-two")
-	moveTo(t, s, picker, "Down", "more windows")
+	moveTo(t, s, picker, "Up", "plain-two")
 	s.MustTmux(t, "send-keys", "-t", picker, "Enter")
-	s.WaitForContent(t, picker, "plain-two")
+	tmuxtest.WaitFor(t, 5*time.Second, "the client on plain-two", func() bool {
+		return s.MustTmux(t, "list-clients", "-F", "#{window_name}") == "plain-two"
+	})
 }
 
 // Outside the panel the cursor reaches a split window's pane rows, and
@@ -362,6 +374,7 @@ func TestPickStaysOnFold(t *testing.T) {
 func TestPickReachesPaneRow(t *testing.T) {
 	var first string
 	s, picker := pickIn(t, func(s *tmuxtest.Server, origin string) {
+		s.MustTmux(t, "rename-window", "-t", "=proj-a:0", "w-zero")
 		first = s.MustTmux(t, "new-window", "-d", "-t", "=proj-a:", "-n", "w-split", "-P", "-F", "#{pane_id}")
 		second := s.MustTmux(t, "split-window", "-d", "-t", first, "-P", "-F", "#{pane_id}")
 		for _, args := range [][]string{{"working", "--pane", first}, {"needs-you", "--pane", second}} {
@@ -370,6 +383,7 @@ func TestPickReachesPaneRow(t *testing.T) {
 			}
 		}
 	})
+	moveTo(t, s, picker, "Up", "w-zero")
 	moveTo(t, s, picker, "Up", "? .1")
 	moveTo(t, s, picker, "Up", "● .0")
 	s.MustTmux(t, "send-keys", "-t", picker, "Enter")

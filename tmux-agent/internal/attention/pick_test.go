@@ -25,7 +25,7 @@ func panelPanes() []Row {
 	}
 }
 
-var testSessions = []Session{{ID: "$1", Name: "proj-a"}, {ID: "$2", Name: "proj-b"}, {ID: "$3", Name: "host-c"}}
+var testSessions = []string{"proj-a", "proj-b", "host-c"}
 
 func render(p Panel) []string {
 	if p.Width == 0 {
@@ -49,8 +49,9 @@ func check(t *testing.T, got, want []string) {
 // The tree: sessions with a flag first by their best rank. Under each,
 // the agent windows in index order (no index shown) with their flag, their
 // agent's mark and the age (an idle agent's since its last flag), no
-// reason; a split window's panes under it. The other windows fold into one
-// row that counts them.
+// reason; a split window's panes under it. Then the other windows, one
+// row each, dim, in index order, the program on the right when it is not
+// the window's name.
 func TestRenderTree(t *testing.T) {
 	check(t, render(Panel{View: TreeView}), []string{
 		"=proj-b:|proj-b",
@@ -58,23 +59,18 @@ func TestRenderTree(t *testing.T) {
 		"=proj-b:2.0|   ● .0 ✳  agent-a                 5m",
 		"=proj-b:2.1|   ? .1 ✳  agent-a                 4m",
 		"=proj-b:3|   ◆  omega                        3h",
-		"=proj-b:|   2 more windows",
+		"=proj-b:1|      zsh",
+		"=proj-b:10|      notes                        nvim",
 		"=host-c:|host-c",
 		"=host-c:1| ✗    delta                        1m",
 		"=proj-a:|proj-a",
-		"=proj-a:|   1 window",
+		"=proj-a:0|      alpha                         zsh",
 	})
 }
 
-// A fold the user opened, and any search, list the session's other
-// windows one row each, dim, after its agent windows. A search keeps the
-// windows whose session or window name holds every word, case aside,
-// under their session's name.
-func TestRenderTreeUnfolds(t *testing.T) {
-	check(t, render(Panel{View: TreeView, Open: []string{"$1"}})[8:], []string{
-		"=proj-a:|proj-a",
-		"=proj-a:0|      alpha                         zsh",
-	})
+// A search keeps the windows whose session or window name holds every
+// word, case aside, under their session's name.
+func TestRenderTreeSearch(t *testing.T) {
 	check(t, render(Panel{View: TreeView, Words: QueryWords("PROJ-B no")}), []string{
 		"=proj-b:|proj-b",
 		"=proj-b:10|      notes                        nvim",
@@ -196,7 +192,7 @@ func TestOneAgentPaneIsOneRow(t *testing.T) {
 		{Target: "proj-a:1.2", Session: "proj-a", Window: "work", Rank: 4, Detail: "zsh", Age: "-", Command: "zsh"},
 	}
 	var got []string
-	for _, r := range RenderPickRows(rows, []Session{{ID: "$1", Name: "proj-a"}}, Panel{View: TreeView, Width: 39, Marks: testMarks}) {
+	for _, r := range RenderPickRows(rows, []string{"proj-a"}, Panel{View: TreeView, Width: 39, Marks: testMarks}) {
 		got = append(got, r.Target+"|"+escape.ReplaceAllString(r.Display(), ""))
 	}
 	check(t, got, []string{
@@ -216,7 +212,7 @@ func TestRenderSubagentCount(t *testing.T) {
 	}
 	p := Panel{Width: 39, Marks: testMarks, Col: Colours{Working: "#89b4fa"}}
 	var got []string
-	for _, r := range RenderPickRows(rows, []Session{{ID: "$1", Name: "proj-a"}}, p) {
+	for _, r := range RenderPickRows(rows, []string{"proj-a"}, p) {
 		got = append(got, escape.ReplaceAllString(r.Display(), ""))
 	}
 	check(t, got, []string{
@@ -238,7 +234,7 @@ func TestRenderSubagentCount(t *testing.T) {
 		Command: "agent-a", IsAgent: true, Subagents: 1, Nested: []string{"agent-a", "agent-a", "other"}}
 	p.View = TreeView
 	var withRuns []string
-	for _, r := range RenderPickRows([]Row{nested}, []Session{{ID: "$1", Name: "proj-a"}}, p) {
+	for _, r := range RenderPickRows([]Row{nested}, []string{"proj-a"}, p) {
 		withRuns = append(withRuns, escape.ReplaceAllString(r.Display(), ""))
 	}
 	check(t, withRuns, []string{
@@ -291,7 +287,7 @@ func itemPanes() []Row {
 
 func renderItems(t *testing.T, rows []Row, view View) []PickRow {
 	t.Helper()
-	return RenderPickRows(rows, []Session{{ID: "$1", Name: "proj-a"}}, Panel{View: view, Width: 39, Marks: testMarks})
+	return RenderPickRows(rows, []string{"proj-a"}, Panel{View: view, Width: 39, Marks: testMarks})
 }
 
 func shown(rows []PickRow) []string {
@@ -373,7 +369,7 @@ func TestParseRuns(t *testing.T) {
 // openRows renders rows with the row whose key is key open.
 func openRows(rows []Row, key string) []string {
 	var out []string
-	for _, r := range RenderPickRows(rows, []Session{{ID: "$1", Name: "proj-a"}}, Panel{View: TreeView, Width: 39, Marks: testMarks}) {
+	for _, r := range RenderPickRows(rows, []string{"proj-a"}, Panel{View: TreeView, Width: 39, Marks: testMarks}) {
 		r.Open = r.Key == key
 		out = append(out, escape.ReplaceAllString(r.Display(), ""))
 	}
@@ -419,8 +415,8 @@ func TestOpenRow(t *testing.T) {
 func TestOpenRowWithoutAgent(t *testing.T) {
 	rows := []Row{{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "a-very-long-window-name-for-a-shell-here",
 		Rank: 4, Age: "-", Command: "zsh"}}
-	p := Panel{View: TreeView, Width: 39, Marks: testMarks, Open: []string{"$1"}}
-	got := RenderPickRows(rows, []Session{{ID: "$1", Name: "proj-a"}}, p)[1]
+	p := Panel{View: TreeView, Width: 39, Marks: testMarks}
+	got := RenderPickRows(rows, []string{"proj-a"}, p)[1]
 	if want := "      a-very-long-window-name-for-… zsh"; escape.ReplaceAllString(got.Display(), "") != want {
 		t.Errorf("closed: %q, want %q", escape.ReplaceAllString(got.Display(), ""), want)
 	}
@@ -440,7 +436,7 @@ func TestRowKeys(t *testing.T) {
 		{Target: "proj-a:2.0", Pane: "%7", WindowID: "@4", Session: "proj-a", Window: "solo", State: "done", Rank: 1, Age: "1m", Command: "agent-a", IsAgent: true},
 	}
 	var got []string
-	for _, r := range RenderPickRows(rows, []Session{{ID: "$1", Name: "proj-a"}}, Panel{View: TreeView, Width: 39}) {
+	for _, r := range RenderPickRows(rows, []string{"proj-a"}, Panel{View: TreeView, Width: 39}) {
 		got = append(got, r.Target+"|"+r.Key)
 	}
 	check(t, got, []string{"=proj-a:|", "=proj-a:1|@3", "=proj-a:1.1|%5", "=proj-a:1.2|%6", "=proj-a:2|%7"})
@@ -454,7 +450,7 @@ func TestTaskRowKeys(t *testing.T) {
 		{Target: "proj-a:2.0", Pane: "%2", WindowID: "@2", Session: "proj-a", Window: "task-b", State: "needs-you", Rank: 0, Age: "1m", Command: "agent-a", IsAgent: true, Task: "wb/t1"},
 	}
 	SortRows(rows)
-	row := RenderPickRows(rows, []Session{{ID: "$1", Name: "proj-a"}}, Panel{View: TreeView, Width: 39})[1]
+	row := RenderPickRows(rows, []string{"proj-a"}, Panel{View: TreeView, Width: 39})[1]
 	if row.Key != "%2" || !row.Named("%1") || !row.Named("%2") || row.Named("") {
 		t.Errorf("task row Key %q, Keys %q; want %%2 and %%1", row.Key, row.Keys)
 	}
@@ -472,8 +468,8 @@ func TestOpenRowUnderlinesAcrossBreak(t *testing.T) {
 		{Row{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "a-very-long-window-name-for-a-shell-here",
 			Rank: 4, Age: "-", Command: "zsh"}, "window-name-for-a-shell"},
 	} {
-		p := Panel{View: TreeView, Width: 39, Marks: testMarks, Open: []string{"$1"}, Words: []string{c.word}}
-		got := RenderPickRows([]Row{c.row}, []Session{{ID: "$1", Name: "proj-a"}}, p)[1]
+		p := Panel{View: TreeView, Width: 39, Marks: testMarks, Words: []string{c.word}}
+		got := RenderPickRows([]Row{c.row}, []string{"proj-a"}, p)[1]
 		got.Open = true
 		d := got.Display()
 		if strings.Contains(escape.ReplaceAllString(d, ""), c.word) {

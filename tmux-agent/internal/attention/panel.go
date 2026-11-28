@@ -13,8 +13,8 @@ import (
 type View string
 
 const (
-	// TreeView lists each session's windows: agent windows first, the
-	// others folded into one row. The panel opens in it.
+	// TreeView lists each session's windows: agent windows first, then
+	// the others, dim. The panel opens in it.
 	TreeView View = "tree"
 	// StateView lists only agents, grouped by their flag.
 	StateView View = "state"
@@ -33,17 +33,10 @@ type AgentMark struct {
 // DefaultMark is the mark of an agent that has none of its own.
 var DefaultMark = AgentMark{Glyph: "◆", Colour: "#cba6f7"}
 
-// Session is a session as the panel needs it: tmux's id, which a fold
-// row carries, and the name.
-type Session struct {
-	ID, Name string
-}
-
 // Panel is what the panel's rows depend on besides the panes.
 type Panel struct {
 	View  View
-	Words []string // the search query's words; a search unfolds every session
-	Open  []string // ids of the sessions whose fold the user opened
+	Words []string // the search query's words
 	Width int      // the columns of a row
 	Col   Colours
 	Marks map[string]AgentMark // by agent name or command
@@ -102,22 +95,20 @@ func gaugeOf(r Row, col Colours) (text, colour string) {
 }
 
 // PickRow is one item of the panel: a label (a session's name, a group's
-// title) the cursor steps over, a window, a pane of a split window, or a
-// session's fold.
+// title) the cursor steps over, a window, or a pane of a split window.
 type PickRow struct {
 	Label   string   // a label's text; "" on the other rows
 	Session string   // the session the row is in
 	Window  string   // the window's name
 	Target  string   // what switch-client takes: "=name:", "=name:index" or "=name:index.pane"
 	Kill    string   // what ctrl-x kills; "" for nothing
-	Fold    string   // on a fold row, the id of the session it opens
 	Also    []string // on an item's row, its other windows ("=name:index")
 	Text    string   // line one, with colour escapes
 	Labels  []string // line two: the pane's labels; none, no line
 	// Key names the row across reloads, as its target does not: the
 	// panel's join renumbers its window's panes. tmux's id of the pane
-	// the row stands for, of the window for a split window's row, of the
-	// session for a fold; "" for a label. A window in two sessions or
+	// the row stands for, of the window for a split window's row; "" for
+	// a label. A window in two sessions or
 	// more has a row in each: its keys then start with the session's id
 	// ("$1:@2", "$1:@2.%3"). tmux takes it as a target.
 	Key string
@@ -235,7 +226,7 @@ type window struct {
 func (w *window) best() Row { return w.panes[0].row }
 
 // hasAgent reports whether a pane of the window runs an agent, has a flag,
-// or had one a sweep dropped: the window shows in full, not in the fold.
+// or had one a sweep dropped: the window shows in full, not dim.
 func (w *window) hasAgent() bool {
 	return slices.ContainsFunc(w.panes, func(p paneOf) bool { return p.row.Rank < 4 })
 }
@@ -276,7 +267,7 @@ func (w *window) target() string { return "=" + w.session + ":" + strconv.Itoa(w
 
 // RenderPickRows lays out the panel from List's rows (best first) and the
 // sessions in tmux's order.
-func RenderPickRows(rows []Row, sessions []Session, p Panel) []PickRow {
+func RenderPickRows(rows []Row, sessions []string, p Panel) []PickRow {
 	if p.View == StateView {
 		return renderState(rows, p)
 	}
@@ -298,8 +289,8 @@ func (e entry) isItem() bool { return e.title != "" }
 // line when the session has two or more: a task's windows as one item
 // row, first in their repository, then the others in index order. A
 // split window lists its busy panes. Then the session's other windows,
-// folded into one row unless a search runs or the user opened the fold.
-func renderTree(rows []Row, sessions []Session, p Panel) []PickRow {
+// dim.
+func renderTree(rows []Row, sessions []string, p Panel) []PickRow {
 	wins := map[string][]*window{}
 	byKey := map[string]*window{}
 	rank := map[string]int{}
@@ -327,21 +318,21 @@ func renderTree(rows []Row, sessions []Session, p Panel) []PickRow {
 		return 9
 	}
 	ordered := slices.Clone(sessions)
-	slices.SortStableFunc(ordered, func(a, b Session) int { return cmp.Compare(rankOf(a.Name), rankOf(b.Name)) })
+	slices.SortStableFunc(ordered, func(a, b string) int { return cmp.Compare(rankOf(a), rankOf(b)) })
 
 	var out []PickRow
 	for _, s := range ordered {
-		ws := wins[s.Name]
+		ws := wins[s]
 		if len(ws) == 0 {
 			continue
 		}
 		slices.SortFunc(ws, func(a, b *window) int { return cmp.Compare(a.index, b.index) })
 		var entries []*entry
 		items := map[string]*entry{}
-		var folded []*window
+		var plain []*window
 		for _, w := range ws {
 			key, title := w.task()
-			if !matchesAll(s.Name+" "+w.best().Window+" "+title, p.Words) {
+			if !matchesAll(s+" "+w.best().Window+" "+title, p.Words) {
 				continue
 			}
 			switch {
@@ -355,7 +346,7 @@ func renderTree(rows []Row, sessions []Session, p Panel) []PickRow {
 			case w.hasAgent():
 				entries = append(entries, &entry{wins: []*window{w}})
 			default:
-				folded = append(folded, w)
+				plain = append(plain, w)
 			}
 		}
 		var body []PickRow
@@ -366,7 +357,7 @@ func renderTree(rows []Row, sessions []Session, p Panel) []PickRow {
 			return e.wins[0].repo()
 		}) {
 			if g.rule {
-				body = append(body, ruleRow(s.Name, g.repo, p))
+				body = append(body, ruleRow(s, g.repo, p))
 			}
 			for _, e := range g.members {
 				if e.isItem() {
@@ -376,20 +367,14 @@ func renderTree(rows []Row, sessions []Session, p Panel) []PickRow {
 				}
 			}
 		}
-		if len(folded) > 0 {
-			if len(p.Words) > 0 || slices.Contains(p.Open, s.ID) {
-				for _, w := range folded {
-					body = append(body, windowRows(w, false, p)...)
-				}
-			} else {
-				body = append(body, foldRow(s, folded, len(entries) > 0, p))
-			}
+		for _, w := range plain {
+			body = append(body, windowRows(w, false, p)...)
 		}
 		if len(body) == 0 {
 			continue
 		}
-		out = append(out, PickRow{Label: s.Name, Session: s.Name, Target: "=" + s.Name + ":",
-			Text: "\x1b[1m" + highlight(s.Name, p.Words) + "\x1b[0m"})
+		out = append(out, PickRow{Label: s, Session: s, Target: "=" + s + ":",
+			Text: "\x1b[1m" + highlight(s, p.Words) + "\x1b[0m"})
 		out = append(out, body...)
 	}
 	return out
@@ -599,22 +584,6 @@ func windowRows(w *window, agent bool, p Panel) []PickRow {
 		out = append(out, row)
 	}
 	return out
-}
-
-// foldRow is one dim row for a session's windows without an agent: how
-// many ("2 more windows" below agent rows). It goes to the session;
-// Enter opens it.
-func foldRow(s Session, ws []*window, more bool, p Panel) PickRow {
-	text := strconv.Itoa(len(ws))
-	if more {
-		text += " more"
-	}
-	text += " window"
-	if len(ws) != 1 {
-		text += "s"
-	}
-	return PickRow{Session: s.Name, Target: "=" + s.Name + ":", Fold: s.ID, Key: s.ID,
-		Text: ansiFg(p.Col.Dim) + "   " + text + "\x1b[0m"}
 }
 
 // stateGroups are the by-state view's groups in order: a title, its
@@ -970,15 +939,11 @@ func (c *Core) PickRowsNext(ctx context.Context, p Panel) ([]PickRow, int64, err
 		return nil, 0, err
 	}
 	next, _ := NextChange(rows, now)
-	out, err := c.Tmux.Output(ctx, "list-sessions", "-F", "#{session_id}"+sep+"#{session_name}")
+	out, err := c.Tmux.Output(ctx, "list-sessions", "-F", "#{session_name}")
 	if err != nil {
 		return nil, 0, err
 	}
-	var sessions []Session
-	for _, l := range lines(out) {
-		f := split(l, 2)
-		sessions = append(sessions, Session{ID: f[0], Name: f[1]})
-	}
+	sessions := lines(out)
 	p.Col, p.Marks = c.colours(ctx), c.Marks
 	return RenderPickRows(rows, sessions, p), next, nil
 }
