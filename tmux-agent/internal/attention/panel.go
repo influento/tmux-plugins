@@ -197,7 +197,8 @@ func wrap(s string, first, rest int) []string {
 }
 
 // shownLabels are a row's labels as line two shows them: the branch (a
-// label with the token "branch") first, then the others.
+// label with the token "branch") first, then the others, then the agent's
+// model and effort.
 func shownLabels(r Row) []string {
 	var out []string
 	labels := slices.Clone(r.Labels)
@@ -208,6 +209,9 @@ func shownLabels(r Row) []string {
 		if s := l.Shown(); s != "" {
 			out = append(out, s)
 		}
+	}
+	if r.Model != "" {
+		out = append(out, r.Model)
 	}
 	return out
 }

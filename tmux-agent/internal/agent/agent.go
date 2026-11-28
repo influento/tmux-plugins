@@ -141,6 +141,12 @@ type ContextGauge interface {
 	Context(transcript, cwd, start string, window int64, getenv func(string) string) (used, limit int64, ok bool)
 }
 
+// ModelTeller reads the model the agent's last model call ran on, and its
+// effort, as the panel shows them; "" before the first call.
+type ModelTeller interface {
+	Model(transcript string) string
+}
+
 // Status is what an agent tells its status line command.
 type Status struct {
 	Session string // the session it is of

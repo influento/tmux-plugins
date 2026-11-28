@@ -77,6 +77,8 @@ type Row struct {
 	Context int `json:"context,omitempty"`
 	// Role is the role the pane's agent runs as (OptRole).
 	Role string `json:"role,omitempty"`
+	// Model is the pane's agent's model and effort (OptModel).
+	Model string `json:"model,omitempty"`
 	// Runs are the nested runs that run as a role (OptNestedRoles).
 	Runs []RoleRun `json:"runs,omitempty"`
 	// Task is the task the pane is bound to (OptTask), and TaskTitle its
@@ -226,7 +228,7 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		"#{" + OptLabels + "}", "#{" + sidebar.OptClient + "}", "#{" + OptSubagents + "}",
 		"#{" + OptNested + "}", "#{" + OptContext + "}",
 		"#{" + OptRole + "}", "#{" + OptNestedRoles + "}", "#{" + OptTask + "}", "#{" + OptTaskTitle + "}",
-		"#{window_id}", "#{session_id}", "#{window_linked}",
+		"#{window_id}", "#{session_id}", "#{window_linked}", "#{" + OptModel + "}",
 	}, sep)
 	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
 	if err != nil {
@@ -235,7 +237,7 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 	now := c.now().Unix()
 	var rows []Row
 	for _, l := range lines(out) {
-		f := split(l, 25)
+		f := split(l, 26)
 		if skip(f[0]) || f[14] != "" { // the panel is no row of its own
 			continue
 		}
@@ -247,6 +249,7 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 			Nested: strings.Fields(f[16]),
 			Role:   f[18], Runs: parseRuns(f[19], now), Task: f[20], TaskTitle: f[21],
 			WindowID: f[22], SessionID: f[23], Linked: f[24] == "1",
+			Model: f[25],
 		}
 		r.At, _ = strconv.ParseInt(f[6], 10, 64) // unset or garbled: no age
 		r.Context, _ = strconv.Atoi(f[17])       // unset or garbled: unknown

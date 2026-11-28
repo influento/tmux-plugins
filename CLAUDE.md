@@ -444,8 +444,8 @@ Rules:
   from `@attention_idle_at`, the time its last flag was set. A split
   window lists its panes only when two or more run an agent or have a
   flag; with one, the window's row goes to that pane. A row's second line
-  is its pane's labels (see below), the branch first, dim, cut to the
-  width. The row under the cursor is open: its whole name and labels,
+  is its pane's labels (see below), the branch first, then its agent's
+  model and effort, dim, cut to the width. The row under the cursor is open: its whole name and labels,
   broken after a `-` or a space, its columns on the line below. fzf
   shows a row only as it read it, so each move of the user's reads the
   rows again: the focus event's reload opens the row by its key (fzf's
@@ -560,6 +560,12 @@ Rules:
   200k, which only the status line tells. The share goes with the session;
   the window when the session ends for good (one told after that stays,
   and counts for no session).
+- The model: the pane option `@agent_model`, the model of the
+  transcript's last main-agent model call and that call's effort, as the
+  adapter names them (`ModelTeller`; Claude Code's `claude-opus-5-5` at
+  `perTurnEffort`, else `effort`, high is `opus 5.5 high`). Read and
+  written where the share is, and gone with it; a `/model` or `/effort`
+  shows after the next call.
 - Token analytics (step 4b): `tokens` reads every transcript in the
   agent's files (not only the sessions tmux-agent ran) from where the
   session's tally stopped, then reports. Each model call counts once, by
