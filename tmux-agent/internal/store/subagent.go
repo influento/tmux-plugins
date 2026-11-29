@@ -154,3 +154,27 @@ func (s *Store) AllSubagents(agent string) ([]Subagent, error) {
 	}
 	return out, nil
 }
+
+// SubagentSession finds the session whose records hold subagent id. ok is
+// false when none does; of several, it is the one that started it first.
+func (s *Store) SubagentSession(agent, id string) (session string, ok bool, err error) {
+	if !ValidName(agent) || !ValidName(id) {
+		return "", false, errors.New("store: invalid name " + agent + " " + id)
+	}
+	names, err := filepath.Glob(filepath.Join(s.Dir, "sessions", agent, "*", "subagents", id+".json"))
+	if err != nil {
+		return "", false, err
+	}
+	var first int64
+	for _, n := range names {
+		var sub Subagent
+		found, err := load(n, &sub)
+		if err != nil || !found {
+			continue // a damaged or vanished record names no session
+		}
+		if !ok || (sub.Started != 0 && (first == 0 || sub.Started < first)) {
+			session, first, ok = filepath.Base(filepath.Dir(filepath.Dir(n))), sub.Started, true
+		}
+	}
+	return session, ok, nil
+}

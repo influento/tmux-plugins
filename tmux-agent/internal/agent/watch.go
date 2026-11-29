@@ -298,10 +298,7 @@ func (e *Env) endedSubagents(ctx context.Context, a Agent, l live) error {
 	if len(ended) == 0 {
 		return nil
 	}
-	for _, id := range ended {
-		e.rememberSubagent(a, l.session, Subagent{ID: id, Ended: e.now()})
-	}
-	e.fill(a, l.session, l.transcript, ended)
+	e.subagentsEnded(a, l.session, l.transcript, ended)
 	return e.setRunning(ctx, running)
 }
 

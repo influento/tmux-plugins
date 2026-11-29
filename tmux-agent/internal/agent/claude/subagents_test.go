@@ -59,7 +59,7 @@ func sampleHistory(t *testing.T) string {
 }
 
 func TestReadHistory(t *testing.T) {
-	h, err := readHistory(strings.NewReader(sampleHistory(t)))
+	h, err := readHistory(strings.NewReader(sampleHistory(t)), map[string]bool{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestReadHistoryResultIsLastText(t *testing.T) {
 		assistantLine("2026-11-12T03:15:38Z", "m1", usage(1, 1, 1, 1), map[string]any{"type": "text", "text": "First."}),
 		assistantLine("2026-11-12T03:15:39Z", "m2", usage(1, 1, 1, 1), map[string]any{"type": "text", "text": "Found it."},
 			map[string]any{"type": "text", "text": "  "}),
-	)))
+	)), map[string]bool{})
 	if err != nil || h.result != "Found it." {
 		t.Errorf("result = %q (%v), want the last text", h.result, err)
 	}
@@ -170,6 +170,50 @@ func TestReadSubagentOutcomes(t *testing.T) {
 				t.Errorf("history read = %v, want %v", read, c.read)
 			}
 		})
+	}
+}
+
+// A subagent that ran across a /clear: its history up to the /clear in
+// the old session, under a meta that never says it ended; the rest in the
+// new session. Read from the old session it is one subagent; read from
+// the new one it is elsewhere. A third session with only a copy of its
+// meta reads no history.
+func TestReadSubagentAcrossClear(t *testing.T) {
+	project := filepath.Join(t.TempDir(), "projects", "-src-proj-a")
+	const oldID, newID, copyID = "11111111-2222-4333-8444-555555555555", "22222222-2222-4333-8444-555555555555", "33333333-2222-4333-8444-555555555555"
+	oldT, newT, copyT := filepath.Join(project, oldID+".jsonl"), filepath.Join(project, newID+".jsonl"), filepath.Join(project, copyID+".jsonl")
+	m := map[string]any{"agentType": "Explore", "description": "probe", "spawnDepth": 1}
+	first := subagentFiles(t, oldT, "a1", m, jsonLines(t,
+		userLine("2026-11-12T03:15:37Z", "Check the build in proj-a."),
+		assistantLine("2026-11-12T03:15:38Z", "m1", usage(1, 10, 100, 5), map[string]any{"type": "text", "text": "Waiting on make."}),
+	))
+	before := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(first, before, before); err != nil {
+		t.Fatal(err)
+	}
+	done := map[string]any{"agentType": "Explore", "description": "probe", "spawnDepth": 1, "finished": true}
+	subagentFiles(t, newT, "a1", done, jsonLines(t,
+		userLine("2026-11-12T03:20:00Z", "make ended"),
+		assistantLine("2026-11-12T03:20:01Z", "m2", usage(2, 20, 200, 7),
+			map[string]any{"type": "tool_use", "name": "SubagentHandback", "input": map[string]any{"message": "The build passes."}}),
+	))
+	subagentFiles(t, copyT, "a1", done, "")
+
+	sub, err := Claude{}.ReadSubagent(oldT, "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTokens := agent.Tokens{Input: 3, CacheWrite: 30, CacheRead: 300, Output: 12}
+	if sub.Outcome != agent.OutcomeDone || sub.Prompt != "Check the build in proj-a." || sub.Result != "The build passes." ||
+		sub.Tokens == nil || *sub.Tokens != wantTokens || sub.Elsewhere != "" ||
+		!sub.Started.Equal(time.Date(2026, 11, 12, 3, 15, 37, 0, time.UTC)) || !sub.Ended.Equal(time.Date(2026, 11, 12, 3, 20, 1, 0, time.UTC)) {
+		t.Errorf("from the old session: %+v tokens %+v", sub, sub.Tokens)
+	}
+	if sub, err := (Claude{}).ReadSubagent(newT, "a1"); err != nil || sub.Elsewhere != oldID || sub.Outcome != "" || sub.Tokens != nil {
+		t.Errorf("from the new session: %+v (%v), want elsewhere %s", sub, err, oldID)
+	}
+	if sub, err := (Claude{}).ReadSubagent(copyT, "a1"); err != nil || sub.Outcome != agent.OutcomeDone || sub.Tokens != nil || sub.Elsewhere != "" {
+		t.Errorf("from the meta's copy: %+v (%v), want done with no history", sub, err)
 	}
 }
 

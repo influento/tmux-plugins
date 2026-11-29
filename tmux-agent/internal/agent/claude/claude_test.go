@@ -45,6 +45,8 @@ func TestReadHook(t *testing.T) {
 			true, agent.Event{Kind: agent.SessionEnd, End: agent.EndUnknown}},
 		{"end exit", map[string]any{"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"},
 			true, agent.Event{Kind: agent.SessionEnd, End: agent.EndExited}},
+		{"end clear", map[string]any{"hook_event_name": "SessionEnd", "reason": "clear"},
+			true, agent.Event{Kind: agent.SessionEnd, End: agent.EndExited, Clear: true}},
 		{"prompt", map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": "go"}, true, agent.Event{Kind: agent.Working, Submitted: true, Prompt: "go"}},
 		{"notification dropped", map[string]any{"hook_event_name": "Notification", "notification_type": "idle_prompt"}, false, agent.Event{}},
 		{"notification long", map[string]any{"hook_event_name": "Notification", "notification_type": "agent_needs_input", "message": strings.Repeat("y", 80)},

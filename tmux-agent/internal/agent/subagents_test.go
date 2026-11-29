@@ -157,6 +157,42 @@ func TestSubagentsGoWithTheSession(t *testing.T) {
 	}
 }
 
+// A subagent runs on across a /clear, and its later hooks name the new
+// session: the pane still lists it, and its record stays in the session
+// that started it, whose files the fill reads.
+func TestSubagentsAcrossClear(t *testing.T) {
+	e, a, fills, s := subEnv(t)
+	ctx := context.Background()
+	const sessionB = "22222222-2222-4333-8444-555555555555"
+	for _, ev := range []Event{
+		{Kind: SubagentStart, SessionID: sessionA, By: "a1", Subagent: &Subagent{ID: "a1", Type: "Explore"}},
+		{Kind: SessionEnd, SessionID: sessionA, End: EndExited, Clear: true},
+		{Kind: SessionStart, SessionID: sessionB, Transcript: "/proj-a/" + sessionB + ".jsonl", Clear: true},
+	} {
+		if err := e.Apply(ctx, a, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := running(t, s, e.Pane); got != "a1" {
+		t.Errorf("running after the /clear = %q, want a1", got)
+	}
+	if err := e.Apply(ctx, a, Event{Kind: SubagentEnd, SessionID: sessionB, By: "a1", Subagent: &Subagent{ID: "a1", Type: "Explore"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := running(t, s, e.Pane); got != "" {
+		t.Errorf("running after its end = %q, want none", got)
+	}
+	if r, ok, err := e.Store.LoadSubagent("fakeagent", sessionA, "a1"); err != nil || !ok || r.Started == 0 || r.Ended == 0 {
+		t.Errorf("record in the session that started it = %+v (%v %v), want started and ended", r, ok, err)
+	}
+	if _, ok, err := e.Store.LoadSubagent("fakeagent", sessionB, "a1"); ok || err != nil {
+		t.Errorf("record in the new session: %v %v, want none", ok, err)
+	}
+	if len(*fills) != 1 || (*fills)[0].session != sessionA {
+		t.Errorf("fills = %+v, want one of %s", *fills, sessionA)
+	}
+}
+
 // A scan fills a record from the files once they say how the subagent
 // ended; the files' values win over the hooks', and a complete record is
 // not read again.

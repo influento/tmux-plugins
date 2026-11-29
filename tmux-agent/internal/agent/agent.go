@@ -202,6 +202,10 @@ type Subagent struct {
 	Started, Ended                                                   time.Time
 	Outcome                                                          Outcome
 	Tokens                                                           *Tokens
+	// Elsewhere is the session whose files hold the subagent's start,
+	// when that is not the session read: the files of a subagent that ran
+	// across a /clear are split.
+	Elsewhere string
 }
 
 // Tokens are the tokens a subagent's model calls used, by kind.
@@ -388,7 +392,8 @@ type Event struct {
 	Transcript string
 	Cwd        string
 	// Resume marks a SessionStart that continues an earlier session, and
-	// Clear one that replaced the last session in the same process.
+	// Clear a SessionEnd or SessionStart where a new session replaces the
+	// last one in the same process: its subagents run on.
 	Resume, Clear bool
 	// Reason is what a NeedsInput event waits on, as the flag shows it.
 	Reason string

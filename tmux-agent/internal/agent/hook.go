@@ -491,6 +491,9 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live) error {
 		optState: string(state), optReason: reason, optWait: "", optWaitBy: "", optResume: "",
 		attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "",
 	}
+	if ev.Clear {
+		delete(opts, attention.OptSubagents)
+	}
 	opts[OptRevive] = e.revive(a, ev.SessionID)
 	opts[attention.OptRole] = e.roleOf(a)
 	task := l.task
@@ -698,6 +701,9 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 		for _, o := range sessionOpts {
 			opts[o] = ""
 		}
+	}
+	if ev.Clear {
+		delete(opts, attention.OptSubagents)
 	}
 	if err := e.paneOpts(ctx, opts); err != nil {
 		return err

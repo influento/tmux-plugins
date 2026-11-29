@@ -287,7 +287,12 @@ Rules:
   tokens. The hook never reads Claude Code's subagent files (one ran to
   2 GB): it spawns `subagents fill`, which waits for the meta file to say
   finished or stopped, then reads the history; `tmux-init` spawns
-  `subagents scan`, the pass over every session's files. A complete record
+  `subagents scan`, the pass over every session's files. A subagent runs
+  on across a `/clear` (SessionEnd and SessionStart `clear` keep the
+  list), its later hooks under the new session: its record stays in the
+  session that started it, and its files, split at the `/clear` between
+  the two sessions' folders, are read as one from the first (oldest
+  write); the later part's session keeps no record of it. A complete record
   is read again only by a newer reader (see token analytics), and only
   once. A subagent's own events never move the git label.
 - Nested runs: agents an agent starts outside its subagents (a script of
