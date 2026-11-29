@@ -174,6 +174,33 @@ const OptAtMs = "@attention_at_ms"
 // next change to anything but working signals it, once.
 const OptWait = "@attention_wait"
 
+// OptAfterTurn holds, on a busy pane (working, or waiting on the user),
+// the reason of a needs-you flag that waits for the turn's end: the flag
+// set to done, or cleared. OptAfterTurnOwner holds its owner. It is set
+// after that end's own flag, which signals a waiting program first.
+const (
+	OptAfterTurn      = "@attention_after_turn"
+	OptAfterTurnOwner = "@attention_after_turn_owner"
+)
+
+// afterTurn sets the needs-you flag that waited for the pane's turn to
+// end, if one did.
+func (c *Core) afterTurn(ctx context.Context, pane string) error {
+	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+OptAfterTurn+"}"+sep+"#{"+OptAfterTurnOwner+"}")
+	if err != nil {
+		return err
+	}
+	f := split(out, 2)
+	if f[0] == "" {
+		return nil
+	}
+	if _, err := c.Tmux.Run(ctx, "set-option", "-pu", "-t", pane, OptAfterTurn, ";", "set-option", "-pu", "-t", pane, OptAfterTurnOwner); err != nil {
+		return err
+	}
+	_, _, err = c.Set(ctx, pane, Flag{State: NeedsYou, Reason: f[0], Owner: f[1]})
+	return err
+}
+
 // FlagOf returns the pane's state and reason.
 func (c *Core) FlagOf(ctx context.Context, pane string) (State, string, error) {
 	st, reason, _, _, err := c.read(ctx, pane)
@@ -322,6 +349,9 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 	if !f.Quiet && (f.State == NeedsYou || f.State == Done) && c.Notify != nil {
 		c.Notify(pane, f.State)
 	}
+	if f.State == Done {
+		return cur, true, c.afterTurn(ctx, pane)
+	}
 	return cur, true, nil
 }
 
@@ -350,7 +380,10 @@ func (c *Core) Clear(ctx context.Context, pane string) error {
 		return err
 	}
 	c.changed(ctx)
-	return c.Status(ctx)
+	if err := c.Status(ctx); err != nil {
+		return err
+	}
+	return c.afterTurn(ctx, pane)
 }
 
 // Seen marks a done pane as looked at; other states stay. Run on focus,

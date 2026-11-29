@@ -55,6 +55,15 @@ const (
 	OptTaskTitle = "@agent_task_title"
 )
 
+// OptOwner holds the pane whose agent started (or adopted) the pane's
+// agent, and OptOwnerName that pane's window name, kept for when the pane
+// is gone. The agent layer keeps them; the panel shows the agent under
+// its owner.
+const (
+	OptOwner     = "@agent_owner"
+	OptOwnerName = "@agent_owner_name"
+)
+
 // Label is what one source (a tool, or tmux-agent itself) says about a
 // pane: a short text the panel shows on the row's second line, and tokens
 // for tools to read. The core knows no source and no token.

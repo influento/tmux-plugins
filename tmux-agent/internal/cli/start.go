@@ -22,10 +22,6 @@ import (
 // for tools: a field's meaning changes only with it.
 const contractVersion = 1
 
-// startScript runs the launcher, then leaves a login shell in the window,
-// as an agent typed into a shell would: $1 is tmux-agent, $2 the shell.
-const startScript = `self=$1 sh=$2; shift 2; "$self" run "$@"; unset ` + agent.StartEnv + `; exec "$sh" -l`
-
 // exitNameInUse is start's exit code when a window has the name already.
 const exitNameInUse = 3
 
@@ -108,6 +104,10 @@ func (a *app) start(args []string) int {
 	if err != nil {
 		return fail(1, "%v", err)
 	}
+	owner, owned, err := a.env.OwnerFor(ctx, a.getenv("TMUX_PANE"))
+	if err != nil {
+		return fail(1, "%v", err)
+	}
 	sh, _, err := a.tmux.Option(ctx, "-g", "", "default-shell")
 	if err != nil {
 		return fail(1, "%v", err)
@@ -121,7 +121,10 @@ func (a *app) start(args []string) int {
 	if *name != "" {
 		cmd = append(cmd, "-n", *name)
 	}
-	cmd = append(cmd, "sh", "-c", startScript, "tmux-agent-start", a.self, cmp.Or(sh, "/bin/sh"), ag.Name())
+	// The launcher is the pane's first process, so tmux names the pane
+	// after the agent; then it leaves a login shell, as an agent typed into
+	// a shell would.
+	cmd = append(cmd, a.self, "run", thenShellFlag, cmp.Or(sh, "/bin/sh"), ag.Name())
 	cmd = append(cmd, fs.Args()[1:]...)
 	out, err := a.tmux.Output(ctx, cmd...)
 	if err != nil {
@@ -132,6 +135,11 @@ func (a *app) start(args []string) int {
 		return fail(1, "new-window printed %q", out)
 	}
 	opened := startedJSON{Version: contractVersion, Pane: f[0], Window: f[1], Session: f[2], Name: *name, Agent: ag.Name()}
+	if owned {
+		if err := a.env.Own(ctx, opened.Pane, owner); err != nil {
+			return fail(1, "%v", err)
+		}
+	}
 	if bind {
 		// Before the agent's session starts, which notes the task in its
 		// record: the agent takes far longer to start than this call.

@@ -367,7 +367,11 @@ Rules:
 - `start` and `close` (step 5) are the contract for tools such as
   workbench, which then call no tmux for agent windows; their JSON has
   `version` (`contractVersion`). `start` opens a window that runs
-  `tmux-agent run`, then a login shell, and waits on a tmux `wait-for`
+  `tmux-agent run --then-shell SHELL` as its first process, so tmux names
+  the pane after the agent; the launcher becomes a login shell once the
+  run is over (and leaves `TMUX_AGENT_START` out of it), unless a hangup
+  ended the run: the window closed, and the profile must not run. It waits on a
+  tmux `wait-for`
   channel it names in the window's environment (`TMUX_AGENT_START`). The
   launcher keeps it in `@agent_starting` before the agent starts, and
   leaves it out of the agent's environment; the hook of the session's
@@ -379,6 +383,33 @@ Rules:
   matches window names in every session and closes the caller's own
   window last, through the panel's kill. Agents run workbench, not the
   user: tmux-agent has no keys, menus or palette for workbench commands.
+- Owners: `start` from a pane where an agent process (or the launcher
+  of `@agent_run`) runs makes that
+  pane the new agent's owner (`@agent_owner`, and `@agent_owner_name`,
+  its window's name, for when the pane is gone: the window-renamed hook
+  and each sweep keep it current while the owner's agent runs, as its
+  launcher's end gives the window an automatic name back); `adopt TARGET` (as
+  `prompt` names it) moves an agent to the caller's pane, refusing a
+  loop of owners. When no agent process is left below the owner's pane,
+  or the pane is gone, the owned agent gets a needs-you flag
+  `orphaned: <owner> ended` (a notification) and its owner goes. A
+  busy agent (working, or waiting on the user) keeps its own flags and
+  notifications: the core sets the orphan flag (`@attention_after_turn`)
+  when its turn ends, done or cleared, after that end's own flag, so a
+  `prompt --wait` gets its answer; the agent's end first (its session
+  end, the launcher's end, the sweep's) and a new run drop it. Adopt takes the
+  orphan flag back, or the one that waits. The launcher's end looks at once, also when its
+  pane is gone (a closed window runs no hook that sweeps), and so does a
+  watcher's end, for an agent outside the launcher; both also drop their
+  own pane's owner (a SessionEnd does not: `/clear` sends one); seen, status, sweep
+  and list look too. The sweep leaves an owned pane where no agent runs
+  alone (its agent may not have started yet); the pane's launcher's end,
+  or the sweep's end of a session gone without a word, drops its owner,
+  and `list` names an owner only on an agent's row. The session's record
+  keeps its owner's session (start, adopt; an orphan keeps it, as at a
+  shutdown the owner's run can end first): its
+  resume after a restart holds it in `@agent_owner_session` until a pane
+  runs that session, whichever resumes first, and is owned by that pane.
 - Tasks (T1): `start --task ID --source S [--title T]` binds the new
   window's pane (`@agent_task` source/id, `@agent_task_title`) to an open
   task, `$XDG_STATE_HOME/tmux-agent/tasks/<source>/<id>.json`, opened if
@@ -439,7 +470,12 @@ Rules:
   the pane that waits for the user, else the one that works; a role run
   below that pane's agent (a review in a hook) shows instead, with `–` for
   its share. Agents group by the git label's `repo` under rule lines
-  (labels) when there are two or more repositories; tasks first in each.
+  (labels) when there are two or more repositories; tasks first in each;
+  the session's plain windows then go under a rule line with no name.
+  An owned agent's row comes right after its owner's rows in the same
+  session (whatever its repository), `└` before its mark, two columns
+  further in for each level; the by-state view puts `← <owner>` first on
+  its second line, a task's row too.
   An idle agent's age counts
   from `@attention_idle_at`, the time its last flag was set. A split
   window lists its panes only when two or more run an agent or have a
