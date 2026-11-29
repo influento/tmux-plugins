@@ -38,12 +38,17 @@ Reviewed with the user on 2026-11-29; what was agreed:
   state (Edit, Write, NotebookEdit, SendMessage, Agent, CronCreate,
   CronDelete, TaskStop) stop the cycle with no `/clear`. Bash and read-only
   tools are allowed.
-- tmux-agent saves the block to
-  `$XDG_STATE_HOME/tmux-agent/handoff/<old session id>.md` (0700/0600) with
-  a header: old session id, transcript path, cwd, pane, time, the uuids of
-  the prompt and the answer. It copies each file the block names anywhere
-  that lies under the session's scratchpad, with a cap per file and in
-  total, and rewrites their paths.
+- A handoff's files live in one folder per session that both modes share
+  (auto, and `/handoff` typed by the user, where the skill copies):
+  `~/.local/state/handoff/<old session id>/` (0700/0600). tmux-agent types
+  `/handoff auto` (the default of `@agent_handoff_prompt`; with `auto` the
+  skill copies nothing), saves the block there as `handoff.md` with a
+  header (old session id, transcript path, cwd, pane, time, the uuids of
+  the prompt and the answer), and copies the sources of the block's
+  `Drafts:` line and each other path in the block that lies under the
+  session's scratchpad: regular files only, no links, with a cap per file
+  and in total. tmux-agent computes each kept path itself, never from the
+  block, and rewrites the paths in the saved block.
 - `/clear` only if no turn started since the handoff turn ended (the done
   flag's time as the mark, under the pane lock), typed right after the
   block is read; confirmed by SessionStart `source: clear` on the pane,
@@ -77,3 +82,4 @@ Reviewed with the user on 2026-11-29; what was agreed:
 - 2026-11-29, on the order and the near-full trigger: "After it merges (Recommended)"; "Yes, in this item (Recommended)".
 - 2026-11-29, on the countdown and near-full waiting until the user leaves the pane, crons carried by the handoff, undo through revive: "1. I agree 2. good 3. yeah 4. cool".
 - 2026-11-29, on workshop-handoff's findings (copy every scratchpad path in the block; a turn before /clear makes the handoff stale, never delivered, next turn end re-arms): "Accept both (Recommended)".
+- 2026-11-29, on where a handoff's files live, now that a typed /handoff also copies drafts: "~/.local/state/handoff/<id>/ (Recommended)".
