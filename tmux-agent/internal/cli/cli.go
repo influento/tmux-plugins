@@ -120,8 +120,16 @@ const usage = `usage:
   tmux-agent sweep [--window ID]       drop dead flags, sessions and titles; set the
                                        window's borders
   tmux-agent borders WINDOW            borders on for a split window, off otherwise
-  tmux-agent renamed WINDOW            give the window's agents its new name (the
-                                       window-renamed and pane-focus-out hooks)
+  tmux-agent renamed WINDOW [PANE]     give the window's agents its new name (the
+                                       window-renamed and pane-focus-out hooks); with
+                                       PANE, the pane the user left: its armed handoff
+                                       looks again
+  tmux-agent handoff context AGENT     the agent's session-start hook: prints the
+                                       handoff of the cycle whose clear started the
+                                       session, once, else nothing
+  tmux-agent handoff undo [PANE]       take the pane (as prompt names it; the caller's
+                                       by default) back to the session its last
+                                       handoff left
   tmux-agent shell-init SHELL [NAME...]  shell functions that start agents through run
   tmux-agent tmux-init                 set tmux-agent's hooks, at index [10]
   tmux-agent subagents scan            fill the records of ended subagents from each
@@ -251,6 +259,8 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return a.subagents(rest)
 	case "tokens":
 		return a.tokenReport(rest, time.Now())
+	case "handoff":
+		return a.handoffCommand(rest, stdin)
 	case "watch":
 		return a.watch(rest)
 	case "--version", "version":
@@ -673,8 +683,11 @@ func (a *app) command(ctx context.Context, cmd string, args []string) error {
 		}
 		return a.core.Borders(ctx, args[0])
 	case "renamed":
-		if len(args) != 1 {
+		if len(args) != 1 && len(args) != 2 {
 			return errUsage
+		}
+		if len(args) == 2 {
+			a.env.LeftPane(args[1])
 		}
 		return errors.Join(a.env.Renamed(ctx, args[0]), a.env.RenamedOwners(ctx), a.reloadPanels(ctx))
 	case "list":
@@ -1789,7 +1802,7 @@ var tmuxHooks = []struct {
 	{"window-linked", "sidebar reload", true},
 	{"window-unlinked", "sidebar reload", true},
 	{"window-renamed", "renamed #{window_id}", false},
-	{"pane-focus-out", "renamed #{window_id}", false},
+	{"pane-focus-out", "renamed #{window_id} #{pane_id}", false},
 }
 
 // tmuxInit sets tmux-agent's hooks at its own index, so prefix r leaves no
@@ -1811,9 +1824,10 @@ func (a *app) tmuxInit(ctx context.Context) error {
 			// shows it.
 			cmd = fmt.Sprintf(`if-shell -F "#{?automatic-rename,#{%s},1}" '%s'`, sidebar.OptOpen, cmd)
 		case h.event == "pane-focus-out":
-			// Only a pane whose agent waits on its new name: the user
-			// may have left a draft that held it.
-			cmd = fmt.Sprintf(`if-shell -F "#{&&:#{%s},#{!=:#{%s},#{%s}}}" '%s'`, agent.OptName, agent.OptName, agent.OptNameGiven, cmd)
+			// Only a pane whose agent waits on its new name (the user
+			// may have left a draft that held it), or whose handoff is
+			// armed (a full context waits for the user to leave).
+			cmd = fmt.Sprintf(`if-shell -F "#{||:#{&&:#{%s},#{!=:#{%s},#{%s}}},#{==:#{%s},%s}}" '%s'`, agent.OptName, agent.OptName, agent.OptNameGiven, agent.OptHandoffState, agent.HandoffArmed, cmd)
 		}
 		if h.event == "after-select-pane" {
 			cmd += " ; " + sidebar.RecordLast

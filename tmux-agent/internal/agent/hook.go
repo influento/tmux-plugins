@@ -168,6 +168,8 @@ type live struct {
 	autoRename, inMode                                                  bool
 	windowName, title                                                   string
 	name, nameGiven                                                     string
+	handoff                                                             string // the state of a handoff cycle (OptHandoffState)
+	handoffOn                                                           bool   // OptHandoff, for the pane
 }
 
 var liveFormat = strings.Join([]string{
@@ -180,10 +182,10 @@ var liveFormat = strings.Join([]string{
 	"#{" + attention.OptContext + "}", "#{" + OptStarting + "}",
 	"#{" + attention.OptTask + "}", "#{" + attention.OptRole + "}",
 	"#{" + OptName + "}", "#{" + OptNameGiven + "}", "#{pane_in_mode}",
-	"#{" + optWindow + "}", "#{" + attention.OptModel + "}",
+	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptHandoffState + "}", "#{" + OptHandoff + "}",
 }, "\x1f")
 
-const liveFields = 30
+const liveFields = 32
 
 func (e *Env) readLive(ctx context.Context) (live, error) { return e.liveOf(ctx, e.Pane) }
 
@@ -205,7 +207,7 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 		nested: strings.Fields(f[18]), held: f[19] != "", heldBy: f[19], panePid: atoi(f[20]), context: f[21],
 		starting: f[22], task: f[23], role: f[24],
 		name: f[25], nameGiven: f[26], inMode: f[27] == "1",
-		window: f[28], model: f[29],
+		window: f[28], model: f[29], handoff: f[30], handoffOn: f[31] == "on",
 	}, nil
 }
 
@@ -351,6 +353,9 @@ func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
 		if err := e.start(ctx, a, ev, l); err != nil {
 			return err
 		}
+		if err := e.handoffStart(ctx, a, ev); err != nil {
+			return err
+		}
 		return e.refresh(ctx, a, ev, l, ev.SessionID)
 	case SessionEnd:
 		return e.end(ctx, a, ev, l)
@@ -369,6 +374,11 @@ func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
 	if l.held && ev.By == "" && (ev.Kind == Working || ev.Kind == NeedsInput) {
 		// The agent took a turn again: what holds it now is the turn.
 		if err := e.paneOpts(ctx, map[string]string{optHeld: ""}); err != nil {
+			return err
+		}
+	}
+	if ev.Kind == Working || ev.Kind == NeedsInput {
+		if err := e.handoffTurnStart(ctx, a, ev, l); err != nil {
 			return err
 		}
 	}
@@ -638,6 +648,9 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 	}
 	const reason = "turn ended"
 	changed, err := e.flag(ctx, a, attention.Done, reason)
+	if err == nil {
+		err = e.handoffTurnEnd(ctx, a, l)
+	}
 	if err != nil || !changed {
 		return err
 	}

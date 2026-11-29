@@ -201,6 +201,9 @@ func wrap(s string, first, rest int) []string {
 // model and effort.
 func shownLabels(r Row) []string {
 	var out []string
+	if r.HandoffIn != "" {
+		out = append(out, handoffMark+r.HandoffIn)
+	}
 	labels := slices.Clone(r.Labels)
 	slices.SortStableFunc(labels, func(a, b Label) int {
 		return cmp.Compare(boolInt(a.Tokens["branch"] == ""), boolInt(b.Tokens["branch"] == ""))

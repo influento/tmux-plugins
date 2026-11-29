@@ -72,7 +72,10 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 	again := time.NewTimer(time.Hour)
 	again.Stop()
 	defer again.Stop()
-	w := &watchState{a: a, agentPid: agentPid, process: agentPid, files: files, exits: exits, start: startFolder(agentPid), again: again}
+	handoff := time.NewTimer(time.Hour)
+	handoff.Stop()
+	defer handoff.Stop()
+	w := &watchState{a: a, agentPid: agentPid, process: agentPid, files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff}
 	exits.set(w.pids(nil))
 	if err := e.look(ctx, w, true, false); err != nil {
 		if isGone(err) || ctx.Err() != nil {
@@ -96,6 +99,7 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 			}
 			scan = scan || word != wakeLook
 		case <-again.C:
+		case <-handoff.C:
 		case p := <-files.changes:
 			if w.gitDir != "" && p == w.gitDir {
 				git = true
@@ -150,6 +154,7 @@ type watchState struct {
 	runs       []int       // the nested runs' pids
 	start      string      // the folder the agent process started in
 	again      *time.Timer // a look asked for another (typeName)
+	handoff    *time.Timer // a handoff cycle's next step is due
 }
 
 // pids are the processes to follow: the agent, when the watch ends with
@@ -191,6 +196,7 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 		e.setShare(ctx, w.a, l.transcript, l.cwd, w.start, l),
 		e.endedSubagents(ctx, w.a, l),
 	)
+	err = errors.Join(err, e.handoffStep(ctx, w, l))
 	if git && l.cwd != "" {
 		err = errors.Join(err, e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, l.cwd)))
 	}
