@@ -66,3 +66,8 @@ Reviewed with the user on 2026-11-29; what was agreed:
 
 ## Proof
 
+### Agreement on the Why
+
+- 2026-11-29, on the spec review: "1. can we proactively know when cache will get invalidated so we get handoff it in time? ... if we already late and cache is cold there is no reason for it. Until.. Maybe we also should force it on turn end if there are less than 10% of context left for session become autocompact. 2. Agree 3. Yeah I agree. so no handoff on handoff. ... 4. I likely agree. 5. Whatsd the problem with pending cron/scheduled wakeup? ... 6. Make it holistic overall I agree. 7. ok I guiess 8. I agree 9. ... have a wrapper overall on commands which would route it to proper command under the hood is a good think likely ... 10. ok I guess. Im ok with tests."
+- 2026-11-29, on the order and the near-full trigger: "After it merges (Recommended)"; "Yes, in this item (Recommended)".
+- 2026-11-29, on the countdown and near-full waiting until the user leaves the pane, crons carried by the handoff, undo through revive: "1. I agree 2. good 3. yeah 4. cool".
