@@ -565,7 +565,10 @@ Rules:
   adapter names them (`ModelTeller`; Claude Code's `claude-opus-5-5` at
   `perTurnEffort`, else `effort`, high is `opus 5.5 high`). Read and
   written where the share is, and gone with it; a `/model` or `/effort`
-  shows after the next call.
+  shows after the next call. `tmux-init` fills it for each agent pane that
+  has none (one started before a release that keeps it) while an agent
+  process runs below it, from its transcript, so an idle agent shows its
+  last turn's.
 - Token analytics (step 4b): `tokens` reads every transcript in the
   agent's files (not only the sessions tmux-agent ran) from where the
   session's tally stopped, then reports. Each model call counts once, by

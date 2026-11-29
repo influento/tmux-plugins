@@ -1808,6 +1808,9 @@ func (a *app) tmuxInit(ctx context.Context) error {
 	if err := a.env.WatchAll(ctx); err != nil {
 		return err
 	}
+	if err := a.env.FillModels(ctx); err != nil {
+		return err
+	}
 	return a.core.Redraw(ctx)
 }
 
