@@ -118,3 +118,70 @@ func (e *Env) setShare(ctx context.Context, a Agent, transcript, cwd, start stri
 	e.changed(ctx)
 	return nil
 }
+
+// FillModels sets the model (attention.OptModel) of each agent pane that
+// has none from its transcript, so an agent started before a release that
+// keeps it shows its last turn's without waiting for the next. Only while
+// an agent process runs below the pane: a run killed and kept for a resume
+// has its model cleared. A pane gone or changed meanwhile is left as it is.
+func (e *Env) FillModels(ctx context.Context) error {
+	format := strings.Join([]string{
+		"#{pane_id}", "#{" + optAgent + "}", "#{" + optOneShot + "}",
+		"#{" + attention.OptModel + "}", "#{" + optTranscript + "}", "#{pane_pid}",
+	}, "\x1f")
+	out, err := e.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
+	if err != nil {
+		return err
+	}
+	filled := false
+	var tree map[int][]proc
+	names := e.Registry.ProcessNames()
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.SplitN(line, "\x1f", 6)
+		if len(f) < 6 || f[1] == "" || f[2] == "1" || f[3] != "" || f[4] == "" {
+			continue
+		}
+		panePid, err := strconv.Atoi(f[5])
+		if err != nil {
+			continue
+		}
+		if tree == nil {
+			if tree = processTree(); tree == nil {
+				return nil // no process table to find the agents in
+			}
+		}
+		if firstAgentBelow(panePid, names, tree) == 0 {
+			continue
+		}
+		a, ok := e.Registry.Lookup(f[1])
+		if !ok {
+			continue
+		}
+		m, ok := a.(ModelTeller)
+		if !ok {
+			continue
+		}
+		model := m.Model(f[4])
+		if model == "" {
+			continue
+		}
+		if e.fillModel(ctx, f[0], f[4], model) {
+			filled = true
+		}
+	}
+	if filled {
+		e.changed(ctx)
+	}
+	return nil
+}
+
+// fillModel writes model to pane under the lock, while the pane still has
+// none and reads the same transcript.
+func (e *Env) fillModel(ctx context.Context, pane, transcript, model string) bool {
+	defer e.lock(ctx)()
+	l, err := e.liveOf(ctx, pane)
+	if err != nil || l.model != "" || l.transcript != transcript {
+		return false
+	}
+	return e.optsOf(ctx, pane, map[string]string{attention.OptModel: model}) == nil
+}

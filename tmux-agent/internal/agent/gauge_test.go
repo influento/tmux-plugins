@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -173,6 +175,8 @@ type modelAgent struct {
 
 func (m modelAgent) Model(string) string { return *m.model }
 
+func (modelAgent) ProcessNames() []string { return []string{"fakeagent"} }
+
 // The model is read where the share is: it follows the main agent's turn
 // ends, writes and reloads the panels only when it changes, and goes with
 // the session.
@@ -214,5 +218,60 @@ func TestModelFollowsTurns(t *testing.T) {
 		if step.ev.Kind != SessionStart && step.ev.Kind != Working && (reloads > 0) != step.reload {
 			t.Errorf("%s: %d panel reloads, want reload %v", step.name, reloads, step.reload)
 		}
+	}
+}
+
+// tmux-init fills the model of an agent pane that has none from its
+// transcript; a pane with a model keeps it, and a one-shot run, a pane with
+// no agent and a killed run kept for a resume (no agent process) get none.
+func TestFillModels(t *testing.T) {
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	script := filepath.Join(s.Dir, "fakeagent")
+	write(t, script, "#!/bin/sh\nsleep 600\n")
+	idle := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	s.MustTmux(t, "respawn-pane", "-k", "-t", idle, "exec bash -c 'exec -a fakeagent sh "+script+"'")
+	pid, err := strconv.Atoi(s.Display(t, idle, "#{pane_pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmuxtest.WaitFor(t, 5*time.Second, "the agent", func() bool {
+		return firstAgentBelow(pid, []string{"fakeagent"}, processTree()) == pid
+	})
+	for range 4 {
+		s.MustTmux(t, "split-window", "-d", "-t", idle)
+	}
+	panes := strings.Fields(s.MustTmux(t, "list-panes", "-t", "proj-a:0", "-F", "#{pane_id}"))
+	others := slices.DeleteFunc(panes, func(p string) bool { return p == idle })
+	kept, shot, plain, killed := others[0], others[1], others[2], others[3]
+	for _, o := range [][]string{
+		{idle, "@agent", "fakeagent"},
+		{idle, "@agent_transcript", "/t/idle.jsonl"},
+		{kept, "@agent", "fakeagent"},
+		{kept, "@agent_transcript", "/t/kept.jsonl"},
+		{kept, attention.OptModel, "haiku 5.5 low"},
+		{shot, "@agent", "fakeagent"},
+		{shot, "@agent_transcript", "/t/shot.jsonl"},
+		{shot, "@agent_oneshot", "1"},
+		{plain, "@agent_transcript", "/t/plain.jsonl"},
+		{killed, "@agent", "fakeagent"},
+		{killed, "@agent_transcript", "/t/killed.jsonl"},
+	} {
+		s.MustTmux(t, "set-option", "-p", "-t", o[0], o[1], o[2])
+	}
+	model, reloads := "opus 5.5 high", 0
+	e := &Env{
+		Tmux: s.Client, Registry: NewRegistry(modelAgent{Generic: "fakeagent", model: &model}),
+		Core: &attention.Core{Tmux: s.Client, Changed: func(context.Context) { reloads++ }},
+	}
+	if err := e.FillModels(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for pane, want := range map[string]string{idle: "opus 5.5 high", kept: "haiku 5.5 low", shot: "", plain: "", killed: ""} {
+		if got := s.Display(t, pane, "#{"+attention.OptModel+"}"); got != want {
+			t.Errorf("pane %s: model %q, want %q", pane, got, want)
+		}
+	}
+	if reloads != 1 {
+		t.Errorf("%d panel reloads, want 1", reloads)
 	}
 }
