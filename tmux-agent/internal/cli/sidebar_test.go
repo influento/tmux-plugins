@@ -687,8 +687,8 @@ func openPanelSearch(t *testing.T) (s *tmuxtest.Server, panel, three string, set
 			t.Fatalf("flag: %v: %s", err, out)
 		}
 	}
-	s.WaitForContent(t, panel, "w-ten")
 	socket := s.Display(t, panel, "#{"+sidebar.OptListen+"}")
+	waitPanelRows(t, socket, "=proj-a:0", "=proj-a:1", "=proj-a:2", "=proj-a:3", "=proj-a:0")
 	client := func() string {
 		return s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}")
 	}
@@ -751,7 +751,7 @@ func TestPanelTracesMoves(t *testing.T) {
 	if out, err := s.Command(t, origin, "tmux-agent", "flag", "working", "--pane", p).CombinedOutput(); err != nil {
 		t.Fatalf("flag: %v: %s", err, out)
 	}
-	s.WaitForContent(t, panel, "w-two")
+	waitPanelRows(t, s.Display(t, panel, "#{"+sidebar.OptListen+"}"), "=proj-a:0", "=proj-a:1", "=proj-a:0")
 	two := s.Display(t, "=proj-a:1", "#{window_id}")
 	logPath := filepath.Join(s.Sandbox.StateHome, "tmux-agent", "log")
 	log := func() string {
@@ -790,16 +790,19 @@ func TestPanelTracesMoves(t *testing.T) {
 func openPanelRows(t *testing.T) (s *tmuxtest.Server, origin, panel, socket string, panes []string) {
 	t.Helper()
 	s, origin, panel = openPanel(t)
-	for _, n := range []string{"a-popup-closed-by-its-hotkey-leaves-the-client", "a-split-window-with-an-agent-and-a-shell", "short-one"} {
+	for i, n := range []string{"a-popup-closed-by-its-hotkey-leaves-the-client", "a-split-window-with-an-agent-and-a-shell", "short-one"} {
 		p := s.MustTmux(t, "new-window", "-d", "-n", n, "-P", "-F", "#{pane_id}")
+		if i == 1 { // before its flag's reload, which reads the split
+			s.MustTmux(t, "split-window", "-d", "-t", p)
+		}
 		if out, err := s.Command(t, origin, "tmux-agent", "flag", "working", "--pane", p).CombinedOutput(); err != nil {
 			t.Fatalf("flag: %v: %s", err, out)
 		}
 		panes = append(panes, p)
 	}
-	s.MustTmux(t, "split-window", "-d", "-t", panes[1])
-	s.WaitForContent(t, panel, "short-one")
-	return s, origin, panel, s.Display(t, panel, "#{"+sidebar.OptListen+"}"), panes
+	socket = s.Display(t, panel, "#{"+sidebar.OptListen+"}")
+	waitPanelRows(t, socket, "=proj-a:0", "=proj-a:1", "=proj-a:2.0", "=proj-a:3", "=proj-a:0")
+	return s, origin, panel, socket, panes
 }
 
 // The rows' names as the panel shows them: open, whole, or cut.
