@@ -62,7 +62,12 @@ func (a *app) handoffContext(args []string, stdin io.Reader) (code int) {
 		return 0
 	}
 	if text != "" {
-		_, _ = a.stdout.Write(h.ContextOutput(text)) // the agent reads it, or nothing
+		out, err := h.ContextOutput(text)
+		if err != nil {
+			a.logf("handoff context %s: %v", args[0], err)
+			return 0
+		}
+		_, _ = a.stdout.Write(out) // the agent reads it, or nothing
 	}
 	return 0
 }

@@ -515,9 +515,14 @@ func (e *Env) saveHandoff(h Handoffer, l live, body string, t HandoffTurn, typed
 	}
 	var b strings.Builder
 	for _, kv := range [][2]string{
-		{headSession, l.session}, {headTranscript, l.transcript}, {"cwd", l.cwd}, {"pane", e.Pane},
-		{"time", e.now().Format(time.RFC3339)}, {headTyped, strconv.FormatInt(typed.UnixMilli(), 10)},
-		{"prompt", t.PromptID}, {"answer", t.AnswerID},
+		{headSession, l.session},
+		{headTranscript, l.transcript},
+		{"cwd", l.cwd},
+		{"pane", e.Pane},
+		{"time", e.now().Format(time.RFC3339)},
+		{headTyped, strconv.FormatInt(typed.UnixMilli(), 10)},
+		{"prompt", t.PromptID},
+		{"answer", t.AnswerID},
 	} {
 		fmt.Fprintf(&b, "%s: %s\n", kv[0], strings.ReplaceAll(kv[1], "\n", " "))
 	}

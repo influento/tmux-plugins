@@ -31,8 +31,7 @@ const handoffTail = 8 << 20
 // cold. A call that only read renews what it read.
 func (Claude) CacheExpiry(transcript string) (last, expiry time.Time, short, ok bool) {
 	lines := tailLines(transcript, contextTail)
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := lines[i]
+	for _, line := range slices.Backward(lines) {
 		if !bytes.Contains(line, []byte(`"assistant"`)) || !bytes.Contains(line, []byte(`"usage"`)) {
 			continue
 		}
@@ -206,9 +205,12 @@ var scratchPath = regexp.MustCompile(`/[^\s` + "`" + `'"()<>\[\]{}]*?/-[^/\s]*/(
 
 // ContextOutput is what a SessionStart hook prints for Claude Code to add
 // text to the session's first request.
-func (Claude) ContextOutput(text string) []byte {
-	out, _ := json.Marshal(map[string]any{ // a map of strings always encodes
-		"hookSpecificOutput": map[string]string{"hookEventName": "SessionStart", "additionalContext": text},
-	})
-	return out
+func (Claude) ContextOutput(text string) ([]byte, error) {
+	type specific struct {
+		Event   string `json:"hookEventName"`
+		Context string `json:"additionalContext"`
+	}
+	return json.Marshal(struct {
+		Specific specific `json:"hookSpecificOutput"`
+	}{specific{"SessionStart", text}})
 }

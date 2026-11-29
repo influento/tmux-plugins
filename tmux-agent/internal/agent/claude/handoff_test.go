@@ -34,11 +34,19 @@ func TestCacheExpiry(t *testing.T) {
 	}{
 		{"an hour", []string{cacheCall("2026-01-01T10:00:00Z", 5, 0)}, "2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z", false, true},
 		{"five minutes", []string{cacheCall("2026-01-01T10:00:00Z", 0, 5)}, "2026-01-01T10:00:00Z", "2026-01-01T10:05:00Z", true, true},
-		{"a read takes an earlier write's time", []string{cacheCall("2026-01-01T09:00:00Z", 5, 0), cacheCall("2026-01-01T10:00:00Z", 0, 0)},
-			"2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z", false, true},
-		{"a subagent's call does not count", []string{cacheCall("2026-01-01T10:00:00Z", 5, 0),
-			strings.Replace(cacheCall("2026-01-01T10:30:00Z", 0, 5), `"type":"assistant"`, `"type":"assistant","isSidechain":true`, 1)},
-			"2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z", false, true},
+		{
+			"a read takes an earlier write's time",
+			[]string{cacheCall("2026-01-01T09:00:00Z", 5, 0), cacheCall("2026-01-01T10:00:00Z", 0, 0)},
+			"2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z", false, true,
+		},
+		{
+			"a subagent's call does not count",
+			[]string{
+				cacheCall("2026-01-01T10:00:00Z", 5, 0),
+				strings.Replace(cacheCall("2026-01-01T10:30:00Z", 0, 5), `"type":"assistant"`, `"type":"assistant","isSidechain":true`, 1),
+			},
+			"2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z", false, true,
+		},
 		{"no call", []string{`{"type":"user","message":{"content":"hi"}}`}, "", "", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
