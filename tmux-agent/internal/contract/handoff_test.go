@@ -269,8 +269,13 @@ func TestHandoffSkips(t *testing.T) {
 		setup   func(t *testing.T, h *handoffEnv)
 		why     string // "" for a pane that never arms
 	}{
-		{name: "off by default", setup: func(t *testing.T, h *handoffEnv) { h.MustTmux(t, "set-option", "-gu", "@agent_handoff") }},
+		{name: "off by default", setup: func(t *testing.T, h *handoffEnv) {
+			t.Helper()
+			h.MustTmux(t, "set-option", "-gu", "@agent_handoff")
+		}},
 		{name: "off for the pane", setup: func(t *testing.T, h *handoffEnv) {
+			t.Helper()
+
 			h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_handoff", "off")
 		}},
 		{name: "a 5 minute cache", stubEnv: []string{"STUB_TTL=5m"}, why: "skipped: the cache lasts 5 minutes"},
@@ -314,17 +319,36 @@ func TestHandoffStops(t *testing.T) {
 		setup func(t *testing.T, h *handoffEnv)
 		why   string
 	}{
-		{name: "no block", setup: func(t *testing.T, h *handoffEnv) { h.answer(t, "No block here.") }, why: "the answer has no handoff block"},
-		{name: "two blocks", setup: func(t *testing.T, h *handoffEnv) { h.answer(t, goodBlock+"\n"+goodBlock) }, why: "the answer has 2 handoff blocks"},
-		{name: "an empty block", setup: func(t *testing.T, h *handoffEnv) { h.answer(t, "~~~handoff\n\n~~~") }, why: "the handoff block is empty"},
-		{name: "an edit", setup: func(t *testing.T, h *handoffEnv) { h.answer(t, goodBlock, "Bash", "Edit") }, why: "the handoff turn called Edit"},
-		{name: "a permission ask", setup: func(t *testing.T, h *handoffEnv) { h.write(t, "agent.ask", "") }, why: "the handoff turn asked: Bash(ls)"},
+		{name: "no block", setup: func(t *testing.T, h *handoffEnv) {
+			t.Helper()
+			h.answer(t, "No block here.")
+		}, why: "the answer has no handoff block"},
+		{name: "two blocks", setup: func(t *testing.T, h *handoffEnv) {
+			t.Helper()
+			h.answer(t, goodBlock+"\n"+goodBlock)
+		}, why: "the answer has 2 handoff blocks"},
+		{name: "an empty block", setup: func(t *testing.T, h *handoffEnv) {
+			t.Helper()
+			h.answer(t, "~~~handoff\n\n~~~")
+		}, why: "the handoff block is empty"},
+		{name: "an edit", setup: func(t *testing.T, h *handoffEnv) {
+			t.Helper()
+			h.answer(t, goodBlock, "Bash", "Edit")
+		}, why: "the handoff turn called Edit"},
+		{name: "a permission ask", setup: func(t *testing.T, h *handoffEnv) {
+			t.Helper()
+			h.write(t, "agent.ask", "")
+		}, why: "the handoff turn asked: Bash(ls)"},
 		{name: "no answer in time", opts: map[string]string{"@agent_handoff_timeout": "2s"}, why: "no answer in 2s"},
 		{name: "a turn after the handoff", setup: func(t *testing.T, h *handoffEnv) {
+			t.Helper()
+
 			h.answer(t, goodBlock)
 			h.write(t, "agent.late", "")
 		}, why: "a turn started after the handoff"},
 		{name: "a line of another turn after the answer", setup: func(t *testing.T, h *handoffEnv) {
+			t.Helper()
+
 			h.answerThen(t, goodBlock, "<task-notification>done</task-notification>")
 		}, why: "a turn started after the handoff"},
 	} {

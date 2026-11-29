@@ -241,7 +241,7 @@ type Handoffer interface {
 	ScratchFiles(text, session string) []string
 	// ContextOutput is what a session-start hook prints to give the new
 	// session text in its first request.
-	ContextOutput(text string) []byte
+	ContextOutput(text string) ([]byte, error)
 }
 
 // HandoffTurn is what the transcript holds of a handoff turn.
