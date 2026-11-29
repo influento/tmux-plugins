@@ -528,8 +528,9 @@ Rules:
   takes the client, under the panel lock, to the row in `.want` that
   is not in `.gone` (place notes the client's own row in both, as done) (a
   pane's row to its pane), again while it changes, notes each row it is done with (taken,
-  or given up on an error) in `.gone`, and looks once more after it
-  removes `.going`. A go that held up fzf's next key left a queue of
+  or given up on an error) in `.gone`, which it removes before it takes
+  the next (a key back to the last row is a move on its way), and looks
+  once more after it removes `.going`. A go that held up fzf's next key left a queue of
   moves that ran on for seconds after a held key; a go per key starved
   a slow machine. A go compares the client's own window, not
   `@sidebar_went`: the client can have moved some other way. Place keeps
