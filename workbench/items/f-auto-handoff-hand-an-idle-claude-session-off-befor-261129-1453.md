@@ -1,0 +1,68 @@
+# f-auto-handoff-hand-an-idle-claude-session-off-befor-261129-1453 — auto-handoff: hand an idle claude session off before its cache goes cold
+
+Starts after f-agents-that-start-agents-recognised-owned-flagged-261129-0106
+merges (both change the watcher and the prompt claim). Its check is written
+from the findings of spike
+s-claude-code-across-clear-messages-crons-subagents-261129-1448.
+
+## Why
+
+A Claude Code session that sits idle past its prompt cache's TTL is woken
+on a cold cache and re-reads its whole context uncached (about $2 on Opus at
+250k). Claude Code's own idle compaction is refused silently near the usage
+limit. The auditor's spec (outside this repo)
+and its prototype show that a handoff typed into the idle pane while the
+cache is warm costs about $0.08, and the cleared session starts small.
+Reviewed with the user on 2026-11-29; what was agreed:
+
+- Off by default: `@agent_handoff` on or off, globally, and per pane to opt
+  out. Lives in the watcher, behind the Claude adapter.
+- Idle trigger: the cache goes cold at the last main-agent model call's
+  time plus its TTL (1 h or 5 min, from the transcript's `cache_creation`).
+  The watcher fires `@agent_handoff_lead` before that. A cache already cold
+  (a suspend, a 5 min TTL) is a skip.
+- Near-full trigger: at a turn end with the context share at or above
+  `@agent_handoff_full` (90 %), hand off once no focused client shows the
+  pane, or at the idle deadline.
+- The panel shows the time left to an armed pane's handoff (`↻ 12m`).
+- Skips (the session goes cold as today): the pane not idle, a draft in the
+  input box, a key in the last seconds, context under
+  `@agent_handoff_min_tokens` (120k), a background shell, Monitor,
+  subagent or nested run; crons and wakeups only if the spike shows that
+  `/clear` drops them.
+- The handoff turn types `@agent_handoff_prompt` (`/handoff`). The skill
+  (workshop-handoff's) answers with one block between a line `~~~handoff`
+  and a line `~~~` as the turn's last message, and writes no file. The
+  answer is read from the transcript. Zero or several blocks, an empty one,
+  `@agent_handoff_timeout` (5 min), a permission ask, or a tool that changes
+  state (Edit, Write, NotebookEdit, SendMessage, Agent, CronCreate,
+  CronDelete, TaskStop) stop the cycle with no `/clear`. Bash and read-only
+  tools are allowed.
+- tmux-agent saves the block to
+  `$XDG_STATE_HOME/tmux-agent/handoff/<old session id>.md` (0700/0600) with
+  a header: old session id, transcript path, cwd, pane, time, the uuids of
+  the prompt and the answer. It copies scratchpad files the block names
+  under Read, with a cap per file and in total, and rewrites their paths.
+- `/clear` only if no turn started since the handoff turn ended (the done
+  flag's time as the mark, under the pane lock); confirmed by SessionStart
+  `source: clear` on the pane, else a needs-you flag.
+- Delivery is reactive: nothing is typed after `/clear`. The new session
+  gets the handoff as SessionStart `additionalContext` from a hook command
+  of its own (`tmux-agent hook` prints nothing). An entry in the old
+  transcript after the answer adds "a turn arrived after this handoff; read
+  the last entries of <old transcript>".
+- The handoff turn's own end arms nothing; after a skip or a stop nothing
+  re-arms until a real new turn.
+- Log each cycle; the panel's label shows done and stopped cycles only.
+- `tmux-agent handoff undo [PANE]` ends the new session and revives the old
+  one through the adapter's resume (`tmux-agent revive`).
+- Measured once in a scratch pane on Opus at about 250k in a real project's
+  folder: the handoff turn's cache read, and ts-gate's Stop hook a no-op.
+  Turning it on for a project is the user's decision.
+
+## Check
+
+<written after the spike's findings, agreed with the user>
+
+## Proof
+
