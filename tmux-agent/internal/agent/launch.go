@@ -22,22 +22,37 @@ import (
 //
 // It returns the code to exit with: the agent's. When the agent died from
 // a signal, the launcher dies from the same one where it can, so loops and
-// && chains stop as they would without it.
+// && chains stop as they would without it. With ThenShell it becomes that
+// shell instead.
 //
 // Outside tmux, or when called from inside another agent (a tool call), it
 // runs the agent in its place and records nothing.
 func (e *Env) Launch(a Agent, args, self []string, stderr io.Writer) int {
+	code, hungUp := e.launch(a, args, self, stderr)
+	// A hangup is the window's end (close, kill-window): no terminal is
+	// left for the shell, and its login profile must not run.
+	if e.ThenShell != "" && !hungUp {
+		_ = os.Unsetenv(StartEnv) // the shell's agents are no start's
+		err := syscall.Exec(e.ThenShell, []string{e.ThenShell, "-l"}, os.Environ())
+		fmt.Fprintf(stderr, "tmux-agent: %s: %v\n", e.ThenShell, err)
+	}
+	return code
+}
+
+// launch is Launch without ThenShell; hungUp reports a SIGHUP that the
+// launcher passed on.
+func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, hungUp bool) {
 	path, err := exec.LookPath(a.Command())
 	if err != nil {
 		fmt.Fprintf(stderr, "tmux-agent: %v\n", err)
 		e.signalStartNow()
-		return 127
+		return 127, false
 	}
 	if e.Pane == "" || InsideAgent(e.Registry.ProcessNames()) {
 		argv := append([]string{a.Command()}, args...)
 		err := syscall.Exec(path, argv, os.Environ())
 		fmt.Fprintf(stderr, "tmux-agent: %s: %v\n", path, err)
-		return 126
+		return 126, false
 	}
 	// tmux names the pane after the argv[0] of the terminal's foreground
 	// process group leader, which is this launcher. The agent's name there
@@ -94,17 +109,18 @@ func (e *Env) Launch(a Agent, args, self []string, stderr io.Writer) int {
 		<-watching
 		fmt.Fprintf(stderr, "tmux-agent: %v\n", err)
 		e.finish(a, oneShot, false, 126, "exit 126")
-		return 126
+		return 126, false
 	}
 	pid := proc.Pid
 	started <- pid
-	var killed atomic.Bool
+	var killed, hangup atomic.Bool
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for s := range sigs {
 			if s == syscall.SIGTERM || s == syscall.SIGHUP {
 				killed.Store(true)
+				hangup.Store(s == syscall.SIGHUP)
 				_ = syscall.Kill(pid, s.(syscall.Signal)) // gone already: nothing to pass on
 			}
 		}
@@ -117,6 +133,7 @@ func (e *Env) Launch(a Agent, args, self []string, stderr io.Writer) int {
 	signal.Stop(sigs)
 	close(sigs)
 	<-done
+	hungUp = hangup.Load()
 	code, desc := 0, "exit 0"
 	switch {
 	case err != nil:
@@ -128,10 +145,10 @@ func (e *Env) Launch(a Agent, args, self []string, stderr io.Writer) int {
 		code, desc = ws.ExitStatus(), "exit "+strconv.Itoa(ws.ExitStatus())
 	}
 	e.finish(a, oneShot, killed.Load(), code, desc)
-	if err == nil && ws.Signaled() {
+	if err == nil && ws.Signaled() && (e.ThenShell == "" || hungUp) {
 		dieBy(ws.Signal())
 	}
-	return code
+	return code, hungUp
 }
 
 // waitAgent waits for the agent to end. A TUI reads Ctrl-Z as a key and
@@ -208,6 +225,7 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 		optStarted: strconv.FormatInt(e.now().Unix(), 10),
 		optSession: "", optTranscript: "", optCwd: "", optState: "", optReason: "", optWait: "", optWaitBy: "", OptRevive: "",
 		attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptModel: "",
+		attention.OptAfterTurn: "", attention.OptAfterTurnOwner: "",
 	}
 	if r, ok := a.(Roler); ok {
 		opts[attention.OptRole] = r.Role(args)
@@ -246,6 +264,14 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	defer e.lock(ctx)()
+	// The agents this one owns lose their owner now, not at the next
+	// sweep: also when the pane is gone (its window closed, which no hook
+	// sweeps after).
+	defer func() {
+		if err := e.sweepOwners(ctx); err != nil {
+			e.logf("owners end: %v", err)
+		}
+	}()
 	l, err := e.readLive(ctx)
 	if err != nil || l.run != strconv.Itoa(os.Getpid()) {
 		return // the pane is gone, or another run took it
@@ -253,6 +279,9 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	// A start still waiting learns that the run ended, once the pane says
 	// how.
 	defer e.signalStart(ctx, l.starting)
+	if err := e.dropAfterTurn(ctx, e.Pane); err != nil {
+		e.logf("after turn end: %v", err)
+	}
 	var flagErr error
 	switch {
 	case killed:
@@ -271,7 +300,7 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	if err := e.releaseTitle(ctx, e.Pane, l); err != nil {
 		e.logf("title end: %v", err)
 	}
-	opts := map[string]string{optRun: "", optOneShot: "", optResume: "", optStarted: "", optNamed: "", OptName: "", OptNameGiven: "", optHolds: "", attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptModel: ""}
+	opts := map[string]string{optRun: "", optOneShot: "", optResume: "", optStarted: "", optNamed: "", attention.OptOwner: "", attention.OptOwnerName: "", OptName: "", OptNameGiven: "", optHolds: "", attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptModel: ""}
 	end := EndKilled
 	if !killed {
 		end = EndExited

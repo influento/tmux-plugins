@@ -85,6 +85,10 @@ type Row struct {
 	// title.
 	Task      string `json:"task,omitempty"`
 	TaskTitle string `json:"task_title,omitempty"`
+	// Owner is the window name of the pane whose agent owns the pane's
+	// agent (OptOwner), and OwnerPane that pane; "" for none.
+	Owner     string `json:"owner,omitempty"`
+	OwnerPane string `json:"-"`
 	// Native is the pane's agent's address in that agent's own channel
 	// between its sessions; nil for none. The core does not fill it.
 	Native *Native `json:"native,omitempty"`
@@ -229,15 +233,22 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		"#{" + OptNested + "}", "#{" + OptContext + "}",
 		"#{" + OptRole + "}", "#{" + OptNestedRoles + "}", "#{" + OptTask + "}", "#{" + OptTaskTitle + "}",
 		"#{window_id}", "#{session_id}", "#{window_linked}", "#{" + OptModel + "}",
+		"#{" + OptOwner + "}", "#{" + OptOwnerName + "}",
 	}, sep)
 	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, 0, err
 	}
 	now := c.now().Unix()
+	const fields = 28
+	windowOf := map[string]string{}
+	for _, l := range lines(out) {
+		f := split(l, fields)
+		windowOf[f[2]] = f[3]
+	}
 	var rows []Row
 	for _, l := range lines(out) {
-		f := split(l, 26)
+		f := split(l, fields)
 		if skip(f[0]) || f[14] != "" { // the panel is no row of its own
 			continue
 		}
@@ -254,6 +265,9 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		r.At, _ = strconv.ParseInt(f[6], 10, 64) // unset or garbled: no age
 		r.Context, _ = strconv.Atoi(f[17])       // unset or garbled: unknown
 		r.IsAgent = c.isAgent(r.Command, r.Agent)
+		if r.IsAgent && f[26] != "" { // a pane where no agent runs has none yet, or none now
+			r.OwnerPane, r.Owner = f[26], cmp.Or(windowOf[f[26]], f[27])
+		}
 		describe(&r, now, r.IsAgent)
 		if at, err := strconv.ParseInt(f[12], 10, 64); err == nil && r.IsAgent && r.State == "" && at > 0 {
 			r.IdleAge, r.IdleAt = Humanize(max(now-at, 0)), at

@@ -105,6 +105,15 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 				if err := e.SweepAgents(ctx); err != nil && !isGone(err) {
 					return err
 				}
+				// The pane's owner goes, as at a launcher's end: an
+				// agent typed there next is another one. The agents this
+				// one owns lose their owner now.
+				if err := e.dropOwner(ctx, e.Pane); err != nil && !isGone(err) {
+					return err
+				}
+				if err := e.SweepOwners(ctx); err != nil && !isGone(err) {
+					return err
+				}
 				return nil
 			}
 			scan = true

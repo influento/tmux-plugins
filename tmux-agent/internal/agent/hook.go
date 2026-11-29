@@ -68,6 +68,11 @@ type Env struct {
 	// Lineage names the agent process of the calling hook and the agent
 	// process above that one; procLineage when nil.
 	Lineage func(names []string) (self, parent string)
+	// ThenShell is a shell the launcher becomes, as a login shell, once its
+	// run is over, in place of exiting: start's window keeps a shell, and
+	// the launcher is its pane's first process, so tmux names the pane
+	// after the agent. None when empty.
+	ThenShell string
 }
 
 func (e *Env) now() time.Time {
@@ -458,8 +463,15 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live) error {
 	case attention.Done:
 		_, err = e.flag(ctx, a, attention.Done, reason)
 	default:
-		state, reason = attention.Idle, ""
-		err = e.Core.Clear(ctx, e.Pane)
+		state = attention.Idle
+		var st attention.State
+		if st, reason, err = e.Core.FlagOf(ctx, e.Pane); err == nil && st == attention.NeedsYou && strings.HasPrefix(reason, OrphanPrefix) {
+			// The owner ended before this session started: the flag stays.
+			state = st
+		} else if err == nil {
+			reason = ""
+			err = e.Core.Clear(ctx, e.Pane)
+		}
 	}
 	if err != nil {
 		return err
@@ -480,20 +492,32 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live) error {
 			opts[attention.OptTask], opts[attention.OptTaskTitle] = task, t.Title
 		}
 	}
+	all, _, err := e.ownerPanes(ctx)
+	if err != nil {
+		return err
+	}
+	owner := "" // the owner's session
+	opts[optOwnerSession] = ""
+	if me := all[e.Pane]; me.owner != "" {
+		owner = all[me.owner].session
+	} else if restoring && rec.Owner != "" {
+		owner = rec.Owner
+		opts[optOwnerSession] = owner
+	}
 	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
 	}
 	now := e.now().Unix()
 	e.remember(a, ev.SessionID, func(s *store.Session) {
 		s.Transcript, s.Cwd, s.State, s.Reason, s.Pane = ev.Transcript, ev.Cwd, string(state), reason, e.Pane
-		s.Task = task
+		s.Task, s.Owner = task, owner
 		if s.Started == 0 {
 			s.Started = now
 		}
 		s.Title = l.named
 		s.End, s.Ended, s.Exit = "", 0, ""
 	})
-	return nil
+	return e.claimOwners(ctx)
 }
 
 // working: a turn or a tool started, or a tool finished. A pending decision
@@ -644,6 +668,9 @@ func renameWindow(target, name string) []string {
 // named keeps its name: its agent can go on to another session (/clear),
 // and the launcher gives the window back when the run ends.
 func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
+	if err := e.dropAfterTurn(ctx, e.Pane); err != nil {
+		return err
+	}
 	if err := e.Core.Clear(ctx, e.Pane); err != nil {
 		return err
 	}

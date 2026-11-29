@@ -37,7 +37,9 @@ import (
 )
 
 const usage = `usage:
-  tmux-agent run AGENT [ARGS...]       start an agent through the launcher
+  tmux-agent run [--then-shell SHELL] AGENT [ARGS...]
+                                       start an agent through the launcher; then become
+                                       SHELL, as a login shell
   tmux-agent start [--name NAME] [--cwd DIR] [--session NAME] [--focus] [--timeout 30s]
                    [--json] [--] AGENT [ARGS...]
                                        open a window (in the caller's session, in the
@@ -45,8 +47,10 @@ const usage = `usage:
                                        through the launcher, then a login shell; return
                                        once the agent's session started. Prints the
                                        pane, or with --json the pane, window, session
-                                       and the agent's session. Exit 3: a window NAME
-                                       is open already
+                                       and the agent's session. Run from an agent's
+                                       pane, that pane owns the new agent: when its
+                                       agent ends, the new one is flagged orphaned.
+                                       Exit 3: a window NAME is open already
                    [--task ID --source S [--title T]]
                                        bind the window to a task, opened if new (a
                                        window NAME open already joins it too)
@@ -61,6 +65,10 @@ const usage = `usage:
                                        agent runs in TARGET; 5: the turn ended without an
                                        answer; 6: the agent took no prompt, or other
                                        text; 130: interrupted
+  tmux-agent adopt TARGET              make the caller's pane, where an agent runs, the
+                                       owner of the agent in TARGET (as prompt names
+                                       it), and clear its orphaned flag. Exit 4: no
+                                       agent runs in TARGET
   tmux-agent read [--last N] [--json] TARGET
                                        the agent's last N answers (1), oldest first
   tmux-agent task end ID --source S [--close] [--json]
@@ -146,6 +154,10 @@ const usage = `usage:
   tmux-agent --version
 `
 
+// thenShellFlag is run's flag for the shell the launcher becomes after
+// the run: start's window.
+const thenShellFlag = "--then-shell"
+
 // hookIndex is tmux-agent's slot in each tmux hook array; tmux-revive has
 // [20]. Setting an index again replaces it.
 const hookIndex = 10
@@ -209,6 +221,9 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 	case "statusline":
 		return a.fromAgent(cmd, rest, stdin, a.env.Status)
 	case "run":
+		if len(rest) >= 2 && rest[0] == thenShellFlag {
+			a.env.ThenShell, rest = rest[1], rest[2:]
+		}
 		if len(rest) == 0 {
 			fmt.Fprint(stderr, usage)
 			return 2
@@ -221,6 +236,8 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return a.runCode(cmd, func() error { return a.promptCommand(rest, stdin) })
 	case "read":
 		return a.runCode(cmd, func() error { return a.readCommand(rest) })
+	case "adopt":
+		return a.runCode(cmd, func() error { return a.adopt(rest) })
 	case "task":
 		return a.taskCommand(rest)
 	case "revive":
@@ -605,6 +622,9 @@ func (a *app) sweepAgents(ctx context.Context) error {
 	if err := a.env.SweepAgents(ctx); err != nil {
 		return err
 	}
+	if err := a.env.SweepOwners(ctx); err != nil {
+		return err
+	}
 	if err := a.env.SweepTurns(ctx); err != nil {
 		return err
 	}
@@ -656,7 +676,7 @@ func (a *app) command(ctx context.Context, cmd string, args []string) error {
 		if len(args) != 1 {
 			return errUsage
 		}
-		return errors.Join(a.env.Renamed(ctx, args[0]), a.reloadPanels(ctx))
+		return errors.Join(a.env.Renamed(ctx, args[0]), a.env.RenamedOwners(ctx), a.reloadPanels(ctx))
 	case "list":
 		return a.list(ctx, args)
 	case "rows":

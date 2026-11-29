@@ -355,26 +355,39 @@ func renderTree(rows []Row, sessions []string, p Panel) []PickRow {
 				plain = append(plain, w)
 			}
 		}
+		roots, owned := ownedEntries(entries)
 		var body []PickRow
-		for _, g := range byRepo(entries, func(e *entry) string {
+		var add func(e *entry, depth int)
+		add = func(e *entry, depth int) {
+			if e.isItem() {
+				body = append(body, itemRow(windowRowsOf(e.wins), e.title, p, depth))
+			} else {
+				body = append(body, windowRows(e.wins[0], true, p, depth)...)
+			}
+			for _, o := range owned[e] {
+				add(o, depth+1)
+			}
+		}
+		groups := byRepo(roots, func(e *entry) string {
 			if e.isItem() {
 				return itemPane(windowRowsOf(e.wins)).Repo()
 			}
 			return e.wins[0].repo()
-		}) {
+		})
+		for _, g := range groups {
 			if g.rule {
 				body = append(body, ruleRow(s, g.repo, p))
 			}
 			for _, e := range g.members {
-				if e.isItem() {
-					body = append(body, itemRow(windowRowsOf(e.wins), e.title, p))
-				} else {
-					body = append(body, windowRows(e.wins[0], true, p)...)
-				}
+				add(e, 0)
 			}
 		}
+		if len(plain) > 0 && slices.ContainsFunc(groups, func(g repoGroup[*entry]) bool { return g.rule }) {
+			// Plain windows belong to no repository the rule above names.
+			body = append(body, ruleRow(s, "", p))
+		}
 		for _, w := range plain {
-			body = append(body, windowRows(w, false, p)...)
+			body = append(body, windowRows(w, false, p, 0)...)
 		}
 		if len(body) == 0 {
 			continue
@@ -388,6 +401,47 @@ func renderTree(rows []Row, sessions []string, p Panel) []PickRow {
 		out = append(out, body...)
 	}
 	return out
+}
+
+// ownedEntries are the entries no other entry owns, and the entries each
+// one owns, in order: an entry is owned by the entry of the first of its
+// panes' owners (Row.OwnerPane) in the session. A loop of owners keeps
+// none of its links but the last.
+func ownedEntries(entries []*entry) (roots []*entry, owned map[*entry][]*entry) {
+	at := map[string]*entry{}
+	for _, e := range entries {
+		for _, r := range windowRowsOf(e.wins) {
+			at[r.Pane] = e
+		}
+	}
+	ownerOf := map[*entry]*entry{}
+	for _, e := range entries {
+		for _, r := range windowRowsOf(e.wins) {
+			if o, ok := at[r.OwnerPane]; ok && r.OwnerPane != "" && o != e {
+				ownerOf[e] = o
+				break
+			}
+		}
+	}
+	for _, e := range entries {
+		seen := map[*entry]bool{e: true}
+		for prev, o := e, ownerOf[e]; o != nil; prev, o = o, ownerOf[o] {
+			if seen[o] {
+				delete(ownerOf, prev)
+				break
+			}
+			seen[o] = true
+		}
+	}
+	owned = map[*entry][]*entry{}
+	for _, e := range entries {
+		if o, ok := ownerOf[e]; ok {
+			owned[o] = append(owned[o], e)
+		} else {
+			roots = append(roots, e)
+		}
+	}
+	return roots, owned
 }
 
 // repoGroup is the members of one repository, and whether a rule line
@@ -434,10 +488,18 @@ func boolInt(b bool) int {
 	return 0
 }
 
-// ruleRow is a repository's rule line: ─ name ────, to the row's width.
-// The cursor steps over it.
+// plainRule is the label of the rule line over the windows of no
+// repository.
+const plainRule = "─"
+
+// ruleRow is a repository's rule line: ─ name ────, to the row's width;
+// with no name, a line of ─ alone. The cursor steps over it.
 func ruleRow(session, repo string, p Panel) PickRow {
 	dim := ansiFg(p.Col.Dim)
+	if repo == "" {
+		return PickRow{Label: plainRule, Session: session, Target: "=" + session + ":",
+			Text: "  " + dim + strings.Repeat("─", max(p.Width-3, 1)) + "\x1b[0m"}
+	}
 	name := truncEllipsis(repo, max(p.Width-8, 1))
 	rest := max(p.Width-6-utf8.RuneCountInString(name), 1)
 	return PickRow{Label: repo, Session: session, Target: "=" + session + ":",
@@ -473,9 +535,10 @@ func itemPane(rows []Row) Row {
 // that matters now. A working pane whose agent runs a role below it (a
 // review in a hook) shows that role: no context share of its own, and
 // its age since it started.
-func itemRow(rows []Row, title string, p Panel) PickRow {
+func itemRow(rows []Row, title string, p Panel, depth int) PickRow {
 	r := itemPane(rows)
 	c := cellOf(r, title, p)
+	c.nest(depth, glyphOf(r, p.Col), markOf(r, p))
 	c.bold = true
 	if State(r.State) == Working && len(r.Runs) > 0 {
 		run := slices.MaxFunc(r.Runs, func(a, b RoleRun) int { return cmp.Compare(a.Start, b.Start) })
@@ -513,6 +576,23 @@ func cellOf(r Row, name string, p Panel) cell {
 		name: name, tag: runsTag(r, p), role: r.Role, share: share, shareFg: fg, age: ageOf(r)}
 }
 
+// ownedMark leads the mark of an agent shown under its owner.
+const ownedMark = "└"
+
+// nestStep is how far each level of owners moves a row right.
+const nestStep = 2
+
+// nest moves the cell's mark in under its owner's, depth levels down: a
+// └ before it, two more columns in for each level past the first.
+func (c *cell) nest(depth int, glyph, mark string) {
+	if depth == 0 {
+		return
+	}
+	// └ under the owner's mark, the agent's mark under the owner's name.
+	c.lead = " " + glyph + " " + strings.Repeat(" ", nestStep*(depth-1)) + ownedMark + " " + mark + " "
+	c.leadLen = leadLen + nestStep*depth
+}
+
 // ageOf is a row's age as the table shows it: its flag's, or for an idle
 // agent the time since its last flag.
 func ageOf(r Row) string {
@@ -536,7 +616,7 @@ const leadLen = 5
 // window shows its flag, its agent's mark, its role, context share and
 // age; another window shows its name dim, and its command. Window indexes
 // are left out: the names say more.
-func windowRows(w *window, agent bool, p Panel) []PickRow {
+func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 	r := w.best()
 	busy := w.busyPanes()
 	var row PickRow
@@ -548,12 +628,16 @@ func windowRows(w *window, agent bool, p Panel) []PickRow {
 		}
 		row = line(strings.Repeat(" ", leadLen), leadLen, r.Window, ansiFg(p.Col.Dim), right, "", Row{}, p)
 	case len(busy) >= 2:
-		row = cell{lead: " " + glyphOf(r, p.Col) + " " + markOfWindow(w, p) + " ", leadLen: leadLen, name: r.Window}.render(p)
+		c := cell{lead: " " + glyphOf(r, p.Col) + " " + markOfWindow(w, p) + " ", leadLen: leadLen, name: r.Window}
+		c.nest(depth, glyphOf(r, p.Col), markOfWindow(w, p))
+		row = c.render(p)
 	default:
 		if len(busy) == 1 {
 			r = busy[0].row
 		}
-		row = cellOf(r, r.Window, p).render(p)
+		c := cellOf(r, r.Window, p)
+		c.nest(depth, glyphOf(r, p.Col), markOf(r, p))
+		row = c.render(p)
 	}
 	row.Session, row.Window, row.Target, row.Kill = w.session, r.Window, w.target(), w.target()
 	row.Key = r.paneKey()
@@ -624,6 +708,20 @@ func (u stateUnit) row() Row {
 	return u.rows[0]
 }
 
+// owner is the owner's name of the unit's pane, else of the first of a
+// task's panes that has one; "" for none.
+func (u stateUnit) owner() string {
+	if o := u.row().Owner; o != "" {
+		return o
+	}
+	for _, r := range u.rows {
+		if r.Owner != "" {
+			return r.Owner
+		}
+	}
+	return ""
+}
+
 // renderState lists every agent pane, and each task as one item, under
 // the group of its flag, oldest flag first, grouped by repository under a
 // rule line when a group has two or more.
@@ -665,15 +763,19 @@ func renderState(rows []Row, p Panel) []PickRow {
 				out = append(out, ruleRow("", rg.repo, p))
 			}
 			for _, u := range rg.members {
+				var row PickRow
 				if u.isItem() {
-					out = append(out, itemRow(u.rows, u.title, p))
-					continue
+					row = itemRow(u.rows, u.title, p, 0)
+				} else {
+					r := u.rows[0]
+					row = cellOf(r, r.Window, p).render(p)
+					row.Session, row.Window, row.Target, row.Kill = r.Session, r.Window, "="+r.Target, "="+r.Target
+					row.Key = r.paneKey()
+					row.Labels = shownLabels(r)
 				}
-				r := u.rows[0]
-				row := cellOf(r, r.Window, p).render(p)
-				row.Session, row.Window, row.Target, row.Kill = r.Session, r.Window, "="+r.Target, "="+r.Target
-				row.Key = r.paneKey()
-				row.Labels = shownLabels(r)
+				if owner := u.owner(); owner != "" {
+					row.Labels = append([]string{ownerLabel + owner}, row.Labels...)
+				}
 				out = append(out, row)
 			}
 		}
@@ -683,6 +785,10 @@ func renderState(rows []Row, p Panel) []PickRow {
 	}
 	return out
 }
+
+// ownerLabel leads the owner's name on a row's second line in the
+// by-state view, where the agent does not show under its owner.
+const ownerLabel = "← "
 
 // glyphOf is a row's flag in its colour; a space for none.
 func glyphOf(r Row, col Colours) string {

@@ -38,6 +38,9 @@ type Session struct {
 	// Task is the open task the session's pane was bound to (Task.Key),
 	// so a resume after a restart binds its new pane again.
 	Task string `json:"task,omitempty"`
+	// Owner is the session of the agent that owned the session's agent,
+	// so a resume after a restart is owned again.
+	Owner string `json:"owner,omitempty"`
 }
 
 // Store is the folder that holds the records.
