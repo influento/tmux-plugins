@@ -41,11 +41,16 @@ Reviewed with the user on 2026-11-29; what was agreed:
 - tmux-agent saves the block to
   `$XDG_STATE_HOME/tmux-agent/handoff/<old session id>.md` (0700/0600) with
   a header: old session id, transcript path, cwd, pane, time, the uuids of
-  the prompt and the answer. It copies scratchpad files the block names
-  under Read, with a cap per file and in total, and rewrites their paths.
+  the prompt and the answer. It copies each file the block names anywhere
+  that lies under the session's scratchpad, with a cap per file and in
+  total, and rewrites their paths.
 - `/clear` only if no turn started since the handoff turn ended (the done
-  flag's time as the mark, under the pane lock); confirmed by SessionStart
-  `source: clear` on the pane, else a needs-you flag.
+  flag's time as the mark, under the pane lock), typed right after the
+  block is read; confirmed by SessionStart `source: clear` on the pane,
+  else a needs-you flag. If a turn started in between (a background job's
+  notice starts one by itself), no `/clear`: the saved handoff is stale
+  and never delivered, also not at a later `/clear` the user types; the
+  next turn end arms a fresh cycle.
 - Delivery is reactive: nothing is typed after `/clear`. The new session
   gets the handoff as SessionStart `additionalContext` from a hook command
   of its own (`tmux-agent hook` prints nothing). An entry in the old
@@ -71,3 +76,4 @@ Reviewed with the user on 2026-11-29; what was agreed:
 - 2026-11-29, on the spec review: "1. can we proactively know when cache will get invalidated so we get handoff it in time? ... if we already late and cache is cold there is no reason for it. Until.. Maybe we also should force it on turn end if there are less than 10% of context left for session become autocompact. 2. Agree 3. Yeah I agree. so no handoff on handoff. ... 4. I likely agree. 5. Whatsd the problem with pending cron/scheduled wakeup? ... 6. Make it holistic overall I agree. 7. ok I guiess 8. I agree 9. ... have a wrapper overall on commands which would route it to proper command under the hood is a good think likely ... 10. ok I guess. Im ok with tests."
 - 2026-11-29, on the order and the near-full trigger: "After it merges (Recommended)"; "Yes, in this item (Recommended)".
 - 2026-11-29, on the countdown and near-full waiting until the user leaves the pane, crons carried by the handoff, undo through revive: "1. I agree 2. good 3. yeah 4. cool".
+- 2026-11-29, on workshop-handoff's findings (copy every scratchpad path in the block; a turn before /clear makes the handoff stale, never delivered, next turn end re-arms): "Accept both (Recommended)".
