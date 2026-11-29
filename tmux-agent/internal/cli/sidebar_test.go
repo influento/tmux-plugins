@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -433,6 +434,48 @@ func panelRow(t *testing.T, socket string) (label, target string) {
 	return f[0], f[1]
 }
 
+// waitPanelRows waits until the panel's rows but its labels are targets,
+// in that order, with the cursor on cursor: what a key then does is
+// known. A window's name on the screen is not enough. A new window shows
+// as a plain row under the others first; its flag's reload moves it up.
+func waitPanelRows(t *testing.T, socket, cursor string, targets ...string) {
+	t.Helper()
+	hc := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "unix", socket)
+		},
+	}}
+	type row struct{ Text string }
+	// The cursor and the rows in one answer: the rows' reload moves both.
+	tmuxtest.WaitFor(t, 5*time.Second, fmt.Sprintf("the panel's rows %q, the cursor on %s", targets, cursor), func() bool {
+		resp, err := hc.Get("http://fzf/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var st struct {
+			Current *row
+			Matches []row
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, r := range st.Matches {
+			if label, rest, _ := strings.Cut(r.Text, "\t"); label == "" {
+				target, _, _ := strings.Cut(rest, "\t")
+				got = append(got, target)
+			}
+		}
+		if st.Current == nil || !slices.Equal(got, targets) {
+			return false
+		}
+		f := strings.Split(st.Current.Text, "\t")
+		return len(f) > 1 && f[1] == cursor
+	})
+}
+
 // Keys at a held arrow's repeat move the cursor as fast as they come, and
 // the client follows to the row it stops on: no queue of moves runs on
 // after the keys end. Up at the top row stays there, never on the
@@ -585,8 +628,8 @@ func TestPanelFollowsSwitchAfterGo(t *testing.T) {
 			t.Fatalf("flag: %v: %s", err, out)
 		}
 	}
-	s.WaitForContent(t, panel, "w-three")
 	socket := s.Display(t, panel, "#{"+sidebar.OptListen+"}")
+	waitPanelRows(t, socket, "=proj-a:0", "=proj-a:1", "=proj-a:2", "=proj-a:0")
 	client := func() string {
 		return s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}")
 	}
