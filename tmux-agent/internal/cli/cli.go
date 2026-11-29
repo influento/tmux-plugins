@@ -1090,10 +1090,20 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 		return string(data)
 	}
 	// A row in .gone is done: place notes the client's own row in both
-	// files, and a client moved on since must stay where it went.
+	// files, and a client moved on since must stay where it went. A go
+	// that takes a row first removes .gone: a key back to the row in it,
+	// pressed during the go, is a move on its way, not one done.
 	pending := func() string {
+		g, _ := os.ReadFile(gone) // none: no go took a row yet
+		if w := read(); w == "" || w == string(g) {
+			return ""
+		}
+		_ = os.Remove(gone)
 		w := read()
-		if g, _ := os.ReadFile(gone); string(g) == w {
+		if w == "" || w == string(g) { // a key meanwhile, back to the row done
+			if err := writeFileAtomic(gone, g); err != nil {
+				a.logf("sidebar go: %v", err)
+			}
 			return ""
 		}
 		return w

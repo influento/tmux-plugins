@@ -671,6 +671,69 @@ func TestPanelGoSkipsRowDone(t *testing.T) {
 	}
 }
 
+// A key back to the row of the last go, pressed while the next go has
+// switched the client and is not done, keeps the cursor there while the
+// panel reloads, and the client follows. The last go's note in .gone made
+// place take that row for done: it put the cursor on the row of the go
+// under way, and the key was lost. A hook that waits holds the go once
+// its command list switched the client.
+func TestPanelKeyBackDuringGo(t *testing.T) {
+	var two, three string
+	s, origin, panel := openPanelAfter(t, func(s *tmuxtest.Server, origin string) {
+		for _, w := range []struct {
+			name string
+			pane *string
+		}{{"w-two", &two}, {"w-three", &three}} {
+			*w.pane = s.MustTmux(t, "new-window", "-d", "-n", w.name, "-P", "-F", "#{pane_id}")
+			if out, err := s.Command(t, origin, "tmux-agent", "flag", "working", "--pane", *w.pane).CombinedOutput(); err != nil {
+				t.Fatalf("flag: %v: %s", err, out)
+			}
+		}
+	})
+	socket := s.Display(t, panel, "#{"+sidebar.OptListen+"}")
+	client := func() string {
+		return s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}")
+	}
+	goneFile := filepath.Join(s.RuntimeDir, "tmux-agent", "panel-"+s.Display(t, panel, "#{pid}")+"-"+strings.TrimPrefix(panel, "%")+".gone")
+	goneIs := func(pane string) func() bool {
+		return func() bool {
+			data, _ := os.ReadFile(goneFile)
+			return string(data) == pane
+		}
+	}
+	waitPanelRows(t, socket, "=proj-a:0", "=proj-a:1", "=proj-a:2", "=proj-a:0")
+	for _, pane := range []string{three, two} {
+		s.MustTmux(t, "send-keys", "-t", panel, "Up")
+		tmuxtest.WaitFor(t, 5*time.Second, "the go to "+pane+" done", goneIs(pane))
+	}
+
+	s.MustTmux(t, "set-hook", "-g", "after-select-layout[99]",
+		fmt.Sprintf("if-shell -F '#{==:#{window_id},%s}' 'wait-for hold-go'", s.Display(t, three, "#{window_id}")))
+	s.MustTmux(t, "send-keys", "-t", panel, "Down")
+	tmuxtest.WaitFor(t, 5*time.Second, "the client on w-three", func() bool { return client() == "=proj-a:2" })
+	s.MustTmux(t, "set-hook", "-gu", "after-select-layout[99]") // the go's hook waits already
+	s.MustTmux(t, "send-keys", "-t", panel, "Up")
+	tmuxtest.WaitFor(t, 5*time.Second, "the cursor on w-two", func() bool { return panelCursor(t, socket) == "=proj-a:1" })
+	// Each report reloads the panel; once the last shows, the places of
+	// the reloads before it are done.
+	for _, text := range []string{"probe-one", "probe-two"} {
+		if out, err := s.Command(t, origin, "tmux-agent", "report", "--source", "probe", "--text", text, "--pane", three).CombinedOutput(); err != nil {
+			t.Fatalf("report: %v: %s", err, out)
+		}
+		s.WaitForContent(t, panel, text)
+	}
+	if got := client(); got != "=proj-a:2" {
+		t.Fatalf("client on %s with the go held, want =proj-a:2", got)
+	}
+	if got := panelCursor(t, socket); got != "=proj-a:1" {
+		t.Errorf("cursor on %s after the key back and reloads, want =proj-a:1", got)
+	}
+	s.MustTmux(t, "wait-for", "-S", "hold-go")
+	tmuxtest.WaitFor(t, 5*time.Second, "the client and the cursor on w-two", func() bool {
+		return client() == "=proj-a:1" && panelCursor(t, socket) == "=proj-a:1"
+	})
+}
+
 // openPanelSearch opens the panel over w-one to w-ten, moves the client
 // to w-ten with the panel, and types the search w-t: its rows are w-two
 // (proj-a:1), w-three (proj-a:2) and w-ten (proj-a:3). The cursor goes to
