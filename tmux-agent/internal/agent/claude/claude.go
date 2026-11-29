@@ -206,7 +206,7 @@ func (Claude) ReadHook(payload []byte) (agent.Event, bool, error) {
 			ev.Kind = agent.Compacted
 			break
 		}
-		ev.Kind, ev.Resume = agent.SessionStart, source == "resume"
+		ev.Kind, ev.Resume, ev.Clear = agent.SessionStart, source == "resume", source == "clear"
 	case "SessionEnd":
 		ev.Kind, ev.End = agent.SessionEnd, agent.EndExited
 		if f.str("reason") == "other" {

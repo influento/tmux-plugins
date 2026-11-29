@@ -66,10 +66,23 @@ var agents = []string{"claude", "fakeagent"}
 //	named   start session $STUB_SESSION, keep Claude Code's file for the
 //	        process (sessions/<pid>.json in $HOME/.claude) with the name
 //	        --name gave, idle, and draw an input box under that name.
-//	        Each line typed in and sent with Enter: "/rename NAME" renames
+//	        Each line typed in and sent with Enter goes to $tag.lines:
+//	        "/rename NAME" renames
 //	        the session, appended to $STUB_DIR/$tag.renames (its time in
 //	        ms in $tag.renamed_at); "draft TEXT"
 //	        draws TEXT in the box as a draft, "clear" an empty box again.
+//	        "turn" runs a turn whose one model call, at $STUB_CALL_AT
+//	        (now), wrote $STUB_TOKENS (200000) to the cache for $STUB_TTL
+//	        (1h, or 5m), and leaves the status $STUB_IDLE (idle);
+//	        "turn-draft" one that leaves a draft. "/handoff auto" runs the handoff
+//	        turn: its prompt, Stop, then the lines of $tag.handoff; with
+//	        $tag.ask it asks for a permission instead; with $tag.late
+//	        (removed) another turn starts after it, its hook before the
+//	        lines. "/clear" starts
+//	        session $STUB_SESSION2 (a line of another turn in the old
+//	        transcript first with $tag.after) and saves what
+//	        tmux-agent handoff context prints in $tag.contextN;
+//	        "/resume ID" resumes ID.
 //
 // It waits on a FIFO, not with sleep, so the terminal's signals reach no
 // child of its own.
@@ -208,7 +221,15 @@ case ${STUB_MODE:-exit} in
   named)
     t=$d/$tag.transcript
     : > "$t"
-    tmux-agent hook claude <<< "{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$STUB_SESSION\",\"transcript_path\":\"$t\",\"cwd\":\"$d\",\"source\":\"startup\"}"
+    session=$STUB_SESSION
+    hk() {
+      tmux-agent hook claude <<< "{\"hook_event_name\":\"$1\",\"session_id\":\"$session\",\"transcript_path\":\"$t\",\"cwd\":\"$d\"${2-}}"
+    }
+    now() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }
+    prompt_line() {
+      printf '{"type":"user","uuid":"u%s","timestamp":"%s","message":{"content":"%s"}}\n' "$RANDOM$RANDOM" "$(now)" "$1" >> "$t"
+    }
+    hk SessionStart ',"source":"startup"'
     name=
     args=("$@")
     for ((i = 0; i < ${#args[@]}; i++)); do
@@ -217,9 +238,10 @@ case ${STUB_MODE:-exit} in
     sessions=$HOME/.claude/sessions
     mkdir -p "$sessions"
     status() {
-      printf '{"pid":%s,"sessionId":"%s","status":"idle","name":"%s"}' "$$" "$STUB_SESSION" "$name" > "$sessions/$$.json.tmp"
+      printf '{"pid":%s,"sessionId":"%s","status":"%s","name":"%s"}' "$$" "$session" "${1:-idle}" "$name" > "$sessions/$$.json.tmp"
       mv "$sessions/$$.json.tmp" "$sessions/$$.json"
     }
+    clears=0
     box() {
       printf '\e[2J\e[H%s\n%s\n%s\n%s\n' "──────── $name ─" "❯ $1" "──────────" "  -- INSERT --"
     }
@@ -227,7 +249,60 @@ case ${STUB_MODE:-exit} in
     box ""
     : > "$d/$tag.drawn"
     while IFS= read -r line; do
+      printf '%s\n' "$line" >> "$d/$tag.lines"
       case $line in
+        turn | turn-draft)
+          prompt_line turn
+          status busy
+          hk UserPromptSubmit ',"prompt":"turn"'
+          printf '{"type":"assistant","uuid":"a%s","timestamp":"%s","message":{"model":"claude-opus-5-5","id":"msg_%s","stop_reason":"end_turn","usage":{"input_tokens":%s,"cache_creation_input_tokens":10,"cache_read_input_tokens":0,"output_tokens":1,"cache_creation":{"ephemeral_%s_input_tokens":10}},"content":[{"type":"text","text":"done"}]}}\n' \
+            "$RANDOM" "${STUB_CALL_AT:-$(now)}" "$RANDOM" "${STUB_TOKENS:-200000}" "${STUB_TTL:-1h}" >> "$t"
+          status "${STUB_IDLE:-idle}"
+          if [[ $line == turn-draft ]]; then box "a draft"; else box ""; fi
+          hk Stop
+          ;;
+        "/handoff auto")
+          prompt_line "<command-name>/handoff</command-name>"
+          status busy
+          hk UserPromptSubmit ',"prompt":"/handoff auto"'
+          if [[ -e $d/$tag.ask ]]; then
+            hk PermissionRequest ',"tool_name":"Bash","tool_input":{"command":"ls"}'
+            status waiting
+          else
+            hk Stop
+            if [[ -e $d/$tag.late ]]; then
+              # Its hook comes before the answer is in the transcript.
+              rm "$d/$tag.late"
+              hk UserPromptSubmit ',"prompt":"<task-notification>done</task-notification>"'
+              [[ -e $d/$tag.handoff ]] && cat "$d/$tag.handoff" >> "$t"
+              prompt_line "<task-notification>done</task-notification>"
+              status busy
+            else
+              [[ -e $d/$tag.handoff ]] && cat "$d/$tag.handoff" >> "$t"
+              status
+            fi
+          fi
+          box ""
+          ;;
+        /clear)
+          hk SessionEnd ',"reason":"clear"'
+          [[ -e $d/$tag.after ]] && prompt_line "a message after"
+          session=$STUB_SESSION2 t=$d/$tag.transcript2 clears=$((clears + 1))
+          : > "$t"
+          status
+          payload="{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$session\",\"transcript_path\":\"$t\",\"cwd\":\"$d\",\"source\":\"clear\"}"
+          tmux-agent hook claude <<< "$payload"
+          tmux-agent handoff context claude <<< "$payload" > "$d/$tag.context$clears.tmp"
+          mv "$d/$tag.context$clears.tmp" "$d/$tag.context$clears"
+          box ""
+          ;;
+        "/resume "*)
+          hk SessionEnd ',"reason":"resume"'
+          session=${line#/resume } t=$d/$tag.transcript
+          status
+          hk SessionStart ',"source":"resume"'
+          box ""
+          ;;
         "/rename "*)
           name=${line#/rename }
           printf '%s\n' "$name" >> "$d/$tag.renames"

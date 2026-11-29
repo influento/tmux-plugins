@@ -217,6 +217,49 @@ const (
 	OutcomeUnknown Outcome = "unknown" // its files stop without saying
 )
 
+// Handoffer hands an idle session off before its prompt cache goes cold
+// (handoff.go): a prompt that makes the agent write what the next session
+// needs, then a clear that starts that session in the same process.
+type Handoffer interface {
+	// CacheExpiry reads, from the transcript, the main agent's last model
+	// call (last) and when the cache it used goes cold; short is a cache
+	// kept for minutes, not an hour. ok is false when no call tells.
+	CacheExpiry(transcript string) (last, expiry time.Time, short, ok bool)
+	// HandoffPrompt is the text typed in to start the handoff turn.
+	HandoffPrompt() string
+	// ClearInput is the text that ends the session and starts a new one
+	// in the same process.
+	ClearInput() string
+	// HandoffTurn reads the turn whose prompt came at or after since. ok
+	// is false while the transcript has no such prompt.
+	HandoffTurn(transcript string, since time.Time) (t HandoffTurn, ok bool)
+	// BackgroundWork reports whether work the agent process pid started
+	// in session runs on in the background (a shell).
+	BackgroundWork(pid int, session string, getenv func(string) string) bool
+	// ScratchFiles are the paths in text that lie in the folder the agent
+	// gives session for its own files.
+	ScratchFiles(text, session string) []string
+	// ContextOutput is what a session-start hook prints to give the new
+	// session text in its first request.
+	ContextOutput(text string) []byte
+}
+
+// HandoffTurn is what the transcript holds of a handoff turn.
+type HandoffTurn struct {
+	PromptID, AnswerID string   // the lines of the prompt and of the answer
+	Text               string   // the answer's text
+	Ended              bool     // the answer is there
+	Changed            []string // the tools the turn called that change state
+	After              bool     // a line of another turn came after the answer
+}
+
+// ResumeInputer gives the text that, typed into the agent's input box,
+// leaves its session for session in the same process. Without it, a
+// session goes back by ending the agent and resuming (Resumer).
+type ResumeInputer interface {
+	ResumeInput(session string) string
+}
+
 // Marker gives the glyph and the colour (#rrggbb) the panel marks the
 // agent's windows with. Without it the agent gets the panel's default mark.
 type Marker interface {
@@ -344,8 +387,9 @@ type Event struct {
 	SessionID  string // empty when the agent did not say
 	Transcript string
 	Cwd        string
-	// Resume marks a SessionStart that continues an earlier session.
-	Resume bool
+	// Resume marks a SessionStart that continues an earlier session, and
+	// Clear one that replaced the last session in the same process.
+	Resume, Clear bool
 	// Reason is what a NeedsInput event waits on, as the flag shows it.
 	Reason string
 	// Tool identifies the tool call a Working or NeedsInput event is about,

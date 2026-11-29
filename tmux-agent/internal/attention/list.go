@@ -79,6 +79,10 @@ type Row struct {
 	Role string `json:"role,omitempty"`
 	// Model is the pane's agent's model and effort (OptModel).
 	Model string `json:"model,omitempty"`
+	// HandoffAt is when the pane's armed handoff fires, unix seconds
+	// (OptHandoffAt); 0 for none. HandoffIn is the time left to it.
+	HandoffAt int64  `json:"handoff_at,omitempty"`
+	HandoffIn string `json:"-"`
 	// Runs are the nested runs that run as a role (OptNestedRoles).
 	Runs []RoleRun `json:"runs,omitempty"`
 	// Task is the task the pane is bound to (OptTask), and TaskTitle its
@@ -152,6 +156,21 @@ func Humanize(s int64) string {
 	return strconv.FormatInt(s/86400, 10) + "d"
 }
 
+// floorShown is the largest time at or below s that Humanize shows as it shows
+// s: a count down shows another value one second past it.
+func floorShown(s int64) int64 {
+	unit := int64(1)
+	switch {
+	case s >= 86400:
+		unit = 86400
+	case s >= 3600:
+		unit = 3600
+	case s >= 60:
+		unit = 60
+	}
+	return s - s%unit
+}
+
 // AgeChange is how many seconds pass until Humanize shows another value
 // for age.
 func AgeChange(age int64) int64 {
@@ -181,6 +200,10 @@ func NextChange(rows []Row, now int64) (at int64, ok bool) {
 			take(now + AgeChange(now-r.At))
 		case r.IdleAge != "":
 			take(now + AgeChange(now-r.IdleAt))
+		}
+		if r.HandoffAt > now {
+			left := r.HandoffAt - now
+			take(min(r.HandoffAt, now+left-floorShown(left)+1))
 		}
 		for _, l := range r.Labels {
 			if l.Until != 0 {
@@ -233,14 +256,14 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		"#{" + OptNested + "}", "#{" + OptContext + "}",
 		"#{" + OptRole + "}", "#{" + OptNestedRoles + "}", "#{" + OptTask + "}", "#{" + OptTaskTitle + "}",
 		"#{window_id}", "#{session_id}", "#{window_linked}", "#{" + OptModel + "}",
-		"#{" + OptOwner + "}", "#{" + OptOwnerName + "}",
+		"#{" + OptOwner + "}", "#{" + OptOwnerName + "}", "#{" + OptHandoffAt + "}",
 	}, sep)
 	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, 0, err
 	}
 	now := c.now().Unix()
-	const fields = 28
+	const fields = 29
 	windowOf := map[string]string{}
 	for _, l := range lines(out) {
 		f := split(l, fields)
@@ -267,6 +290,9 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		r.IsAgent = c.isAgent(r.Command, r.Agent)
 		if r.IsAgent && f[26] != "" { // a pane where no agent runs has none yet, or none now
 			r.OwnerPane, r.Owner = f[26], cmp.Or(windowOf[f[26]], f[27])
+		}
+		if at, err := strconv.ParseInt(f[28], 10, 64); err == nil && r.IsAgent && at > now {
+			r.HandoffAt, r.HandoffIn = at, Humanize(at-now)
 		}
 		describe(&r, now, r.IsAgent)
 		if at, err := strconv.ParseInt(f[12], 10, 64); err == nil && r.IsAgent && r.State == "" && at > 0 {

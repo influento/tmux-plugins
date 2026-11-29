@@ -32,6 +32,14 @@ const OptContext = "@agent_context"
 // agent layer keeps it; the panel shows it after the labels.
 const OptModel = "@agent_model"
 
+// OptHandoffAt is the pane option that holds when the pane's armed
+// handoff fires, unix seconds. The agent layer keeps it; the panel shows
+// the time left first on the labels' line.
+const OptHandoffAt = "@agent_handoff_at"
+
+// handoffMark marks the time left to a pane's handoff.
+const handoffMark = "↻ "
+
 // OptNested is the pane option that lists, by name and space-separated,
 // the agent processes that run below the pane's agent without being its
 // subagents: a script of claude -p runs it started, say. The agent layer
