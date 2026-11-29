@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -114,6 +115,13 @@ type meta struct {
 // ReadSubagent reads a subagent's meta file and, once it ended, its
 // history. One whose meta never says it ended counts as over, its outcome
 // unknown, when its history has not been written for staleAfter.
+//
+// A subagent that runs across a /clear has its files split: the history
+// up to the /clear in the old session's folder, under a meta that never
+// says it ended, and the rest in the new session's. Its parts are the
+// histories of its id in the sessions of the project's folder, oldest
+// write first. Read from the first part, it is all of them; read from a
+// later one, it is only Elsewhere, the session of the first.
 func (c Claude) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 	base := filepath.Join(subagentsDir(transcript), "agent-"+id)
 	data, err := os.ReadFile(base + ".meta.json")
@@ -125,13 +133,31 @@ func (c Claude) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 		return agent.Subagent{}, err
 	}
 	sub := agent.Subagent{ID: id, Type: m.AgentType, Description: m.Description, Depth: m.SpawnDepth, Transcript: base + ".jsonl"}
+	parts, err := historyParts(transcript, id)
+	if err != nil {
+		return sub, err
+	}
+	switch own := slices.Index(parts, sub.Transcript); {
+	case own < 0:
+		parts = nil // its history is gone: another session's copy of its meta keeps none
+	case own > 0:
+		sub.Elsewhere = filepath.Base(filepath.Dir(filepath.Dir(parts[0])))
+		return sub, nil
+	}
+	last := sub.Transcript
+	if len(parts) > 1 {
+		last = parts[len(parts)-1]
+		if data, err := os.ReadFile(strings.TrimSuffix(last, ".jsonl") + ".meta.json"); err == nil {
+			_ = json.Unmarshal(data, &m) // a damaged meta of a later part: the first part's says how it ended
+		}
+	}
 	switch {
 	case m.Finished:
 		sub.Outcome = agent.OutcomeDone
 	case m.StoppedByUser:
 		sub.Outcome = agent.OutcomeStopped
 	default:
-		fi, err := os.Stat(sub.Transcript)
+		fi, err := os.Stat(last)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return sub, err
 		}
@@ -140,21 +166,70 @@ func (c Claude) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 		}
 		sub.Outcome = agent.OutcomeUnknown
 	}
-	f, err := os.Open(sub.Transcript)
-	if errors.Is(err, os.ErrNotExist) {
+	if len(parts) == 0 {
 		return sub, nil // Claude Code deleted its history
 	}
-	if err != nil {
-		return sub, err
-	}
-	defer f.Close()
-	h, err := readHistory(f)
-	if err != nil {
-		return sub, err
+	var h history
+	seen := map[string]bool{}
+	for i, p := range parts {
+		ph, err := readHistoryFile(p, seen)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return sub, err
+		}
+		if i == 0 {
+			h = ph
+			continue
+		}
+		h.add(ph)
 	}
 	sub.Prompt, sub.Result, sub.Model, sub.Effort, sub.Tokens = h.prompt, h.result, h.model, h.effort, &h.tokens
 	sub.Started, sub.Ended = h.first, h.last
 	return sub, nil
+}
+
+// historyParts lists the histories of subagent id in the sessions of
+// transcript's project folder, oldest write first: one part, or none
+// when its history is gone, unless it ran across a /clear.
+func historyParts(transcript, id string) ([]string, error) {
+	paths, err := filepath.Glob(filepath.Join(filepath.Dir(transcript), "*", "subagents", "agent-"+id+".jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	type part struct {
+		path string
+		mod  time.Time
+	}
+	parts := make([]part, 0, len(paths))
+	for _, p := range paths {
+		fi, err := os.Stat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, part{p, fi.ModTime()})
+	}
+	slices.SortFunc(parts, func(a, b part) int { return a.mod.Compare(b.mod) })
+	out := make([]string, len(parts))
+	for i, p := range parts {
+		out[i] = p.path
+	}
+	return out, nil
+}
+
+// readHistoryFile reads the history at path; seen holds the message ids
+// already counted in its earlier parts.
+func readHistoryFile(path string, seen map[string]bool) (history, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return history{}, err
+	}
+	defer f.Close()
+	return readHistory(f, seen)
 }
 
 // history is what a subagent's history tells.
@@ -162,6 +237,29 @@ type history struct {
 	prompt, result, model, effort string
 	first, last                   time.Time
 	tokens                        agent.Tokens
+}
+
+// add puts a later part of the history after h.
+func (h *history) add(later history) {
+	if h.prompt == "" {
+		h.prompt = later.prompt
+	}
+	if later.result != "" {
+		h.result = later.result
+	}
+	if later.model != "" {
+		h.model, h.effort = later.model, later.effort
+	}
+	if h.first.IsZero() {
+		h.first = later.first
+	}
+	if !later.last.IsZero() {
+		h.last = later.last
+	}
+	h.tokens.Input += later.tokens.Input
+	h.tokens.CacheWrite += later.tokens.CacheWrite
+	h.tokens.CacheRead += later.tokens.CacheRead
+	h.tokens.Output += later.tokens.Output
 }
 
 // historyLine is the part of a history line a record keeps.
@@ -203,10 +301,9 @@ var (
 // its last text), its model and the effort it ran at, its first and last
 // times, and its tokens.
 // Claude Code writes one model call as several lines with one message id
-// and the same usage, so each id counts once.
-func readHistory(r io.Reader) (history, error) {
+// and the same usage, so each id counts once; seen holds the ids counted.
+func readHistory(r io.Reader, seen map[string]bool) (history, error) {
 	var h history
-	seen := map[string]bool{}
 	lastText := ""
 	err := eachLine(bufio.NewReaderSize(r, 64<<10), func(line []byte) {
 		if t, ok := lineTime(line); ok {

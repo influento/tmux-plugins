@@ -25,6 +25,7 @@ func (e *Env) subagentStart(ctx context.Context, a Agent, ev Event, l live, sess
 	if sub == nil || sub.ID == "" {
 		return nil
 	}
+	session, _ = e.subagentHome(a, session, "", sub.ID)
 	e.rememberSubagent(a, session, Subagent{ID: sub.ID, Type: sub.Type, Started: e.now()})
 	if slices.Contains(l.subagents, sub.ID) {
 		return nil
@@ -39,8 +40,9 @@ func (e *Env) subagentEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 	if sub == nil || sub.ID == "" {
 		return nil
 	}
-	e.rememberSubagent(a, session, Subagent{ID: sub.ID, Type: sub.Type, Transcript: sub.Transcript, Ended: e.now()})
-	e.fill(a, session, or(ev.Transcript, l.transcript), []string{sub.ID})
+	home, transcript := e.subagentHome(a, session, or(ev.Transcript, l.transcript), sub.ID)
+	e.rememberSubagent(a, home, Subagent{ID: sub.ID, Type: sub.Type, Transcript: sub.Transcript, Ended: e.now()})
+	e.fill(a, home, transcript, []string{sub.ID})
 	if !slices.Contains(l.subagents, sub.ID) {
 		return nil
 	}
@@ -56,16 +58,49 @@ func (e *Env) syncSubagents(ctx context.Context, a Agent, ev Event, l live, sess
 			gone = append(gone, id)
 		}
 	}
-	for _, id := range gone {
-		e.rememberSubagent(a, session, Subagent{ID: id, Ended: e.now()})
-	}
-	if len(gone) > 0 {
-		e.fill(a, session, or(ev.Transcript, l.transcript), gone)
-	}
+	e.subagentsEnded(a, session, or(ev.Transcript, l.transcript), gone)
 	if slices.Equal(l.subagents, ev.Subagents) {
 		return nil
 	}
 	return e.setRunning(ctx, ev.Subagents)
+}
+
+// subagentsEnded records the end of the subagents ids of the session
+// whose transcript is given, and starts the read of their files.
+func (e *Env) subagentsEnded(a Agent, session, transcript string, ids []string) {
+	byHome := map[[2]string][]string{}
+	for _, id := range ids {
+		home, t := e.subagentHome(a, session, transcript, id)
+		e.rememberSubagent(a, home, Subagent{ID: id, Ended: e.now()})
+		byHome[[2]string{home, t}] = append(byHome[[2]string{home, t}], id)
+	}
+	for k, ids := range byHome {
+		e.fill(a, k[0], k[1], ids)
+	}
+}
+
+// subagentHome is the session that keeps subagent id's record, and its
+// transcript: the session that started it. A subagent runs on across a
+// /clear, and its later hooks name the new session.
+func (e *Env) subagentHome(a Agent, session, transcript, id string) (string, string) {
+	if e.Store == nil || !store.ValidName(session) || !store.ValidName(id) {
+		return session, transcript
+	}
+	if _, ok, err := e.Store.LoadSubagent(a.Name(), session, id); ok || err != nil {
+		return session, transcript
+	}
+	home, ok, err := e.Store.SubagentSession(a.Name(), id)
+	if err != nil {
+		e.logf("subagent record %s: %v", id, err)
+	}
+	if !ok || home == session {
+		return session, transcript
+	}
+	rec, _, err := e.Store.Load(a.Name(), home)
+	if err != nil {
+		e.logf("record %s: %v", home, err)
+	}
+	return home, rec.Transcript
 }
 
 // setRunning writes the pane's running subagents and tells the panels,
@@ -185,6 +220,9 @@ func (e *Env) ScanSubagents(ctx context.Context, a Agent, sf SessionFiles, ids [
 			continue // read once, and again only by a newer version
 		}
 		f, err := readEnded(ctx, sr, sf.Transcript, id, deadline, e.now)
+		if err == nil && f.Elsewhere != "" {
+			continue // its record is in the session where it started
+		}
 		if ok && rec.Complete && (err != nil || f.Outcome == "") {
 			// An older version's record that its files cannot fill again
 			// stays as it is: one try, not one each pass.
@@ -220,7 +258,7 @@ func (e *Env) ScanSubagents(ctx context.Context, a Agent, sf SessionFiles, ids [
 func readEnded(ctx context.Context, sr SubagentReader, transcript, id string, deadline time.Time, now func() time.Time) (Subagent, error) {
 	for {
 		f, err := sr.ReadSubagent(transcript, id)
-		if err != nil || f.Outcome != "" || !now().Before(deadline) {
+		if err != nil || f.Outcome != "" || f.Elsewhere != "" || !now().Before(deadline) {
 			return f, err
 		}
 		select {
