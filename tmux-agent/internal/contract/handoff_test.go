@@ -161,6 +161,18 @@ func (h *handoffEnv) wantSessions(t *testing.T, want int) {
 	}
 }
 
+// waitDropped waits until the run that prepares a session wrote it whole,
+// and its session is gone: the move stopped meanwhile. left sessions have
+// a transcript then.
+func (h *handoffEnv) waitDropped(t *testing.T, left int) {
+	t.Helper()
+	h.waitExists(t, "prep.over")
+	tmuxtest.WaitFor(t, 10*time.Second, "the session prepared to be dropped", func() bool {
+		found, err := filepath.Glob(filepath.Join(h.Home, ".claude", "projects", "*", "*.jsonl"))
+		return err == nil && len(found) == left
+	})
+}
+
 type row struct {
 	Type       string
 	Entrypoint string
@@ -708,12 +720,7 @@ func TestHandoffInputBox(t *testing.T) {
 		h.say(t, "comes "+notice)
 		h.say(t, "draft not sent yet")
 		h.remove(t, "prep.hold")
-		h.waitStep(t, "preparing")
-		tmuxtest.WaitFor(t, 10*time.Second, "the new session", func() bool {
-			m := h.moveRecord(t)
-			id, _ := m["new"].(string)
-			return id != "" && h.transcript(id) != ""
-		})
+		h.waitLog(t, "the switch waits")
 		h.waitLog(t, "stopped: not done in", func() { h.setRecord(t, "deadline", 1000); h.look(t) })
 		if _, err := os.Stat(filepath.Join(h.dir, "agent.cleared")); err == nil {
 			t.Errorf("the user's draft was cleared")
@@ -1352,7 +1359,7 @@ func TestHandoffStops(t *testing.T) {
 		h.look(t)
 		h.waitLabel(t, "↻ stopped: auto-handoff was turned off")
 		h.remove(t, "prep.hold")
-		h.wantSessions(t, 1)
+		h.waitDropped(t, 1)
 	})
 	t.Run("the user goes elsewhere", func(t *testing.T) {
 		t.Parallel()
@@ -1366,7 +1373,7 @@ func TestHandoffStops(t *testing.T) {
 		h.remove(t, "prep.hold")
 		h.wantOpt(t, "@agent_session", sessionB)
 		h.waitDelivered(t, sessionB, notice)
-		h.wantSessions(t, 2)
+		h.waitDropped(t, 2)
 		h.waitLog(t, "stopped: the session changed")
 	})
 }
