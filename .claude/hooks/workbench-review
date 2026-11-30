@@ -8,6 +8,7 @@
 # the Proof and commits them. Each agent runs in a headless session. Then
 # the hook gives the item's session its next step. The state is in
 # <git common dir>/workbench-reviews/<id>/state, which merge reads.
+# A light item's review is not here: 'workbench review' opens it in a window.
 set -euo pipefail
 # The reviewer's session runs the project's hooks too, in the same worktree.
 [ -z "${WORKBENCH_REVIEW:-}" ] || exit 0
@@ -308,8 +309,7 @@ except (OSError, ValueError, KeyError, TypeError):
     # No review saw the code, so merge still refuses it.
     save(ready="")
     say(f"review {n} of {short} did not finish. Its output is in {report}. Tell the user. "
-        "Merge refuses this code until a review of it "
-        "finishes. The user decides what follows.")
+        + "Merge refuses this code until a review of it finishes. The user decides what follows.")
 
 lines = []
 for i, f in enumerate(findings, 1):
@@ -323,7 +323,8 @@ if blocked:
     save(ready="")
     say(f"review {n} of {short} could not run a part of the project: {blocked.rstrip('.')}." + found
         + "Tell the user. "
-        "Merge refuses this code until a review runs each such part. The user decides what follows.")
+        + "Merge refuses this code until a review runs each such part. "
+        + "The user decides what follows.")
 save(reviewed=ready, count=str(n))
 if not findings:
     test(f"review {n} of {short} found no bug.")
