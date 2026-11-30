@@ -20,6 +20,37 @@ func (e *Env) headOf(ctx context.Context, dir string) (git.Head, error) {
 	return git.HeadOf(ctx, dir)
 }
 
+// checkout reads the checkout of an agent whose folder is cwd: that folder's,
+// or, when git cannot read it, that of the folder the agent process runs in:
+// a shell of the agent's that leaves the checkout does not take it along.
+func (e *Env) checkout(ctx context.Context, cwd string, start func() string) (git.Head, error) {
+	h, err := e.headOf(ctx, cwd)
+	if err == nil {
+		return h, nil
+	}
+	if dir := start(); dir != "" && dir != cwd {
+		return e.headOf(ctx, dir)
+	}
+	return h, err
+}
+
+// gitLabelOf is the git label of the agent's checkout: empty without one.
+func (e *Env) gitLabelOf(ctx context.Context, cwd string, start func() string) attention.Label {
+	if h, err := e.checkout(ctx, cwd, start); err == nil {
+		return gitLabel(h)
+	}
+	return attention.Label{Source: GitSource}
+}
+
+// agentFolder is the folder the agent process below panePid runs in; "" when
+// none runs.
+func (e *Env) agentFolder(panePid int) string {
+	if pid := firstAgentBelow(panePid, e.Registry.ProcessNames(), processTree()); pid > 0 {
+		return startFolder(pid)
+	}
+	return ""
+}
+
 // refresh keeps what the pane shows of its agent current, after the
 // event: the git label (place), then the context share (gauge). The caller
 // holds the lock.
@@ -40,9 +71,9 @@ func (e *Env) refresh(ctx context.Context, a Agent, ev Event, l live, session st
 
 // place keeps the pane's transcript, folder and git label current. The
 // label is read at a session start, at a turn end (the agent may have
-// switched branches) and whenever the folder changes; a folder git cannot
-// read (outside a checkout, or git too slow) clears it. Only the agent's
-// own events count. The caller holds the lock.
+// switched branches) and whenever the folder changes; no checkout (or git
+// too slow) clears it. Only the agent's own events count. The caller holds
+// the lock.
 func (e *Env) place(ctx context.Context, a Agent, ev Event, l live, session string) error {
 	if ev.Cwd == "" || ev.By != "" {
 		// A subagent's folder is its own, such as a worktree it was given.
@@ -66,11 +97,7 @@ func (e *Env) place(ctx context.Context, a Agent, ev Event, l live, session stri
 		}
 		e.remember(a, session, func(s *store.Session) { s.Cwd = ev.Cwd })
 	}
-	label := attention.Label{Source: GitSource}
-	if h, err := e.headOf(ctx, ev.Cwd); err == nil {
-		label = gitLabel(h)
-	}
-	return e.Core.Report(ctx, e.Pane, label)
+	return e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, ev.Cwd, func() string { return e.agentFolder(l.panePid) }))
 }
 
 // gitLabel is how the panel shows a checkout: ⎇ and the branch, then wt
