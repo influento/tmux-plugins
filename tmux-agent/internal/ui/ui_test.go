@@ -8,7 +8,7 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/ui"
 )
 
-// The cursor row's tmux style becomes fzf's bg+ and fg+; what fzf would
+// The cursor row's tmux style becomes fzf's bg+; what fzf would
 // refuse is left out.
 func TestCursorColor(t *testing.T) {
 	for _, c := range []struct{ style, want string }{
