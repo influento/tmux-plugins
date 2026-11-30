@@ -68,7 +68,9 @@ var agents = []string{"claude", "fakeagent"}
 //	        --name gave, idle, and draw an input box under that name.
 //	        A session's transcript is in the folder of its project, which is
 //	        the stub's folder, or $STUB_CWD, which the hooks then name.
-//	        $STUB_PROJECT is another folder's name. The session's jobs, as a
+//	        $STUB_PROJECT is another folder's name. "worktree DIR" is a turn
+//	        that goes to DIR, as EnterWorktree does: the transcript moves to
+//	        that folder's project. The session's jobs, as a
 //	        Stop lists them, are in jobs.<session>.
 //
 //	        A line typed in joins what the box holds and is sent; Ctrl-C
@@ -359,6 +361,14 @@ case ${STUB_MODE:-exit} in
       status busy
       if prompt "$1"; then
         call "done: $1"
+        if [[ $1 == "worktree "* ]]; then
+          cwd=${1#* }
+          project=$HOME/.claude/projects/$(sed 's/[^a-zA-Z0-9]/-/g' <<< "$cwd")
+          mkdir -p "$project"
+          mv "$t" "$project/"
+          t=$project/$session.jsonl
+          ln -sf "$t" "$d/$tag.transcript"
+        fi
         stop "done: $1"
         if [[ $1 == turn-draft ]]; then box "a draft"; else box ""; fi
         status "${STUB_IDLE:-idle}"

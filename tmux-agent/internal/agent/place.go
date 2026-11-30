@@ -38,15 +38,23 @@ func (e *Env) refresh(ctx context.Context, a Agent, ev Event, l live, session st
 	return e.gauge(ctx, a, ev, l, session)
 }
 
-// place keeps the pane's folder and its git label current: at a session
-// start, at a turn end (the agent may have switched branches) and whenever
-// the folder changes. The caller holds the lock. A folder git cannot read
-// (outside a checkout, or git too slow) clears the label. Only the agent's
-// own events move it.
+// place keeps the pane's transcript, folder and git label current. The
+// label is read at a session start, at a turn end (the agent may have
+// switched branches) and whenever the folder changes; a folder git cannot
+// read (outside a checkout, or git too slow) clears it. Only the agent's
+// own events count. The caller holds the lock.
 func (e *Env) place(ctx context.Context, a Agent, ev Event, l live, session string) error {
 	if ev.Cwd == "" || ev.By != "" {
 		// A subagent's folder is its own, such as a worktree it was given.
 		return nil
+	}
+	if ev.Transcript != "" && ev.Transcript != l.transcript {
+		// The agent moved it, as Claude Code does to the project of a
+		// worktree it enters (EnterWorktree, 2.1.332).
+		if err := e.paneOpts(ctx, map[string]string{optTranscript: ev.Transcript}); err != nil {
+			return err
+		}
+		e.remember(a, session, func(s *store.Session) { s.Transcript = ev.Transcript })
 	}
 	moved := ev.Cwd != l.cwd
 	if !moved && ev.Kind != SessionStart && ev.Kind != TurnEnd {
