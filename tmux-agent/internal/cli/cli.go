@@ -1093,20 +1093,21 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 	// files, and a client moved on since must stay where it went. A go
 	// that takes a row first removes .gone: a key back to the row in it,
 	// pressed during the go, is a move on its way, not one done.
+	saw := "" // what pending read in .want
 	pending := func() string {
 		g, _ := os.ReadFile(gone) // none: no go took a row yet
-		if w := read(); w == "" || w == string(g) {
+		if saw = read(); saw == "" || saw == string(g) {
 			return ""
 		}
 		_ = os.Remove(gone)
-		w := read()
-		if w == "" || w == string(g) { // a key meanwhile, back to the row done
+		saw = read()
+		if saw == "" || saw == string(g) { // a key meanwhile, back to the row done
 			if err := writeFileAtomic(gone, g); err != nil {
 				a.logf("sidebar go: %v", err)
 			}
 			return ""
 		}
-		return w
+		return saw
 	}
 	owned := going // .going while this go holds it
 	defer func() {
@@ -1117,7 +1118,9 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 	for ctx.Err() == nil {
 		target, moved, err := a.side.GoWant(ctx, client, pending)
 		if target == "" && err == nil {
-			target = read() // nothing on its way: .gone has it already
+			// Nothing on its way: .gone has it already, or a key's write
+			// is under way, whose row the next read sees.
+			target = saw
 		} else {
 			done := target
 			if err != nil {
@@ -1156,12 +1159,24 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 // placeRow is the row, from 1, place puts the panel's cursor on: the row
 // the keys noted last while a go to it is on its way (.gone is not that
 // row) or the client shows its window; else the row of
-// the client's window, here, which the client went to some other way.
+// the client's window, which the client went to some other way.
 // The keys then note that row.
-func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, here string) (int, error) {
+//
+// It reads .want, then .gone, then the window: fzf runs no key during
+// place, but a go can end. One noted in .gone has switched the client.
+func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, client string) (int, error) {
 	pane := a.getenv("TMUX_PANE")
 	path, gonePath := a.panelSocket(pane, ".want"), a.panelSocket(pane, ".gone")
 	want, gone, going := "", "", false
+	if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
+		want = string(data)
+		data, _ := os.ReadFile(gonePath) // none: no go took a row yet
+		gone = string(data)
+	}
+	_, here, err := a.where(ctx, client)
+	if err != nil {
+		return 0, err
+	}
 	// A place that moves the cursor goes to the trace, with what it read.
 	trace := func(pos int, why string) {
 		if strconv.Itoa(pos) != a.getenv("FZF_POS") || rows[pos-1].Key != want {
@@ -1169,10 +1184,7 @@ func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, here strin
 				here, a.getenv("FZF_POS"), pos, rows[pos-1].Target, why, want, gone, going)
 		}
 	}
-	if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
-		want = string(data)
-		data, _ := os.ReadFile(gonePath) // none: no go took a row yet
-		gone = string(data)
+	if want != "" {
 		if i := slices.IndexFunc(rows, func(r attention.PickRow) bool { return !r.IsLabel() && r.Named(want) }); i >= 0 {
 			_, err := os.Stat(a.panelSocket(pane, ".going"))
 			going = err == nil
@@ -1275,10 +1287,9 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 		fmt.Fprintln(a.stdout, "accept")
 	case "place":
 		// The row of CLIENT's window in the rows pick-rows noted last,
-		// which fzf shows. Without them the cursor stays. The window is
-		// read now: fzf runs this after the go of every move before it,
-		// so that switch is done. The move to the row is no move of the
-		// user's: the client is there.
+		// which fzf shows. Without them the cursor stays. placeRow
+		// reads the window. The move to the row is no move of the user's:
+		// the client is there, or a go takes it there.
 		if len(args) != 2 {
 			return errUsage
 		}
@@ -1286,15 +1297,11 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 		if noted == nil {
 			return nil
 		}
-		_, here, err := a.where(ctx, args[1])
-		if err != nil {
-			return err
-		}
 		rows := make([]attention.PickRow, len(noted))
 		for i, r := range noted {
 			rows[i] = attention.PickRow{Target: r.Target, Session: r.Session, Label: r.Label, Key: r.Key, Also: r.Also, Keys: r.Keys}
 		}
-		pos, err := a.placeRow(ctx, rows, here)
+		pos, err := a.placeRow(ctx, rows, args[1])
 		if err != nil {
 			return err
 		}

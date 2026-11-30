@@ -3,7 +3,9 @@ package cli_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -732,6 +734,119 @@ func TestPanelKeyBackDuringGo(t *testing.T) {
 	tmuxtest.WaitFor(t, 5*time.Second, "the client and the cursor on w-two", func() bool {
 		return client() == "=proj-a:1" && panelCursor(t, socket) == "=proj-a:1"
 	})
+}
+
+// openQuietPanel opens the panel over w-two, with an agent, and w-one,
+// with no reload under way or to come: the flag is two hours old, so no
+// age ticks. It returns the panel's client, w-two's pane, and the path
+// of the panel's files without their extension.
+func openQuietPanel(t *testing.T) (s *tmuxtest.Server, panel, client, two, files string) {
+	t.Helper()
+	s, origin, panel := openPanelAfter(t, func(s *tmuxtest.Server, origin string) {
+		two = s.MustTmux(t, "new-window", "-d", "-n", "w-two", "-P", "-F", "#{pane_id}")
+		if out, err := s.Command(t, origin, "tmux-agent", "flag", "working", "--pane", two).CombinedOutput(); err != nil {
+			t.Fatalf("flag: %v: %s", err, out)
+		}
+		s.MustTmux(t, "set-option", "-p", "-t", two, "@attention_at", strconv.FormatInt(time.Now().Add(-2*time.Hour).Unix(), 10))
+	})
+	waitPanelRows(t, s.Display(t, panel, "#{"+sidebar.OptListen+"}"), "=proj-a:0", "=proj-a:1", "=proj-a:0")
+	// Each report reloads the panel; once the last shows, the reloads
+	// before it are done, with all they ran.
+	for _, text := range []string{"probe-one", "probe-two"} {
+		if out, err := s.Command(t, origin, "tmux-agent", "report", "--source", "probe", "--text", text, "--pane", two).CombinedOutput(); err != nil {
+			t.Fatalf("report: %v: %s", err, out)
+		}
+		s.WaitForContent(t, panel, text)
+	}
+	client = s.MustTmux(t, "list-clients", "-F", "#{client_name}")
+	files = filepath.Join(s.RuntimeDir, "tmux-agent", "panel-"+s.Display(t, panel, "#{pid}")+"-"+strings.TrimPrefix(panel, "%"))
+	return s, panel, client, two, files
+}
+
+// holdRead makes path a FIFO, whose reader waits. It returns a function
+// that waits for the reader, puts a plain file with data at path for the
+// next reads, and returns the end the waiting reader reads from.
+func holdRead(t *testing.T, path string) (held func(data string) *os.File) {
+	t.Helper()
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return func(data string) *os.File {
+		t.Helper()
+		var w *os.File
+		tmuxtest.WaitFor(t, 5*time.Second, "a read of "+filepath.Base(path), func() bool {
+			f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+			w = f
+			return err == nil // ENXIO: no reader yet
+		})
+		if err := os.WriteFile(path+".next", []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".next", path); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+}
+
+// Place keeps the cursor on the row of a go that ends while place runs:
+// place read the client's window before .want and .gone, so it took the
+// go for done with the client still on the window it had left, and put
+// the cursor back there.
+func TestPanelPlaceDuringGoEnd(t *testing.T) {
+	s, panel, client, two, files := openQuietPanel(t)
+	held := holdRead(t, files+".want")
+	place := s.Command(t, panel, "tmux-agent", "pick-key", "place", client)
+	var out strings.Builder
+	place.Stdout, place.Stderr = &out, &out
+	if err := place.Start(); err != nil {
+		t.Fatal(err)
+	}
+	w := held(two) // place waits at .want; the go and its note come now
+	if err := os.Remove(files + ".gone"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.Command(t, panel, "tmux-agent", "sidebar", "go", client).CombinedOutput(); err != nil {
+		t.Fatalf("sidebar go: %v: %s", err, out)
+	}
+	if got := s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}"); got != "=proj-a:1" {
+		t.Fatalf("client on %s after the go, want =proj-a:1", got)
+	}
+	_, werr := w.WriteString(two)
+	if err := errors.Join(werr, w.Close(), place.Wait()); err != nil {
+		t.Fatalf("place: %v: %s", err, out.String())
+	}
+	// The rows: proj-a, w-two, w-one.
+	if !strings.Contains(out.String(), "pos(2)") {
+		t.Errorf("place printed %q, want the cursor on row 2, w-two's", out.String())
+	}
+	if data, err := os.ReadFile(files + ".want"); err != nil || string(data) != two {
+		t.Errorf(".want = %q, %v after place, want %s", data, err, two)
+	}
+}
+
+// A go that reads .want while a key writes it, emptied and not written
+// yet, takes the row the key writes: it read the row once more, took it
+// for the one it was done with, and the client stayed behind.
+func TestPanelGoDuringKeyWrite(t *testing.T) {
+	s, panel, client, two, files := openQuietPanel(t)
+	held := holdRead(t, files+".want")
+	goCmd := s.Command(t, panel, "tmux-agent", "sidebar", "go", client)
+	var out strings.Builder
+	goCmd.Stdout, goCmd.Stderr = &out, &out
+	if err := goCmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	w := held(two) // the read that waits gets nothing, the next the row
+	if err := errors.Join(w.Close(), goCmd.Wait()); err != nil {
+		t.Fatalf("sidebar go: %v: %s", err, out.String())
+	}
+	if got := s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}"); got != "=proj-a:1" {
+		t.Errorf("client on %s after the go, want =proj-a:1", got)
+	}
 }
 
 // openPanelSearch opens the panel over w-one to w-ten, moves the client
