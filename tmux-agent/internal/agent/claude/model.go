@@ -19,6 +19,19 @@ func (Claude) Model(transcript string) string {
 	return strings.Map(printable, strings.TrimSpace(shortModel(model)+" "+effort))
 }
 
+// effortLevels are Claude Code's efforts on the panel's scale.
+var effortLevels = map[string]int{"low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
+
+// ModelParts splits what Model tells: "opus 5.5 high" is "opus" at the
+// level of high.
+func (Claude) ModelParts(model string) (name string, level int) {
+	f := strings.Fields(model)
+	if len(f) == 0 {
+		return "", 0
+	}
+	return f[0], effortLevels[f[len(f)-1]]
+}
+
 // printable drops the control characters a transcript's field could hold:
 // the panel prints the text as it is.
 func printable(r rune) rune {

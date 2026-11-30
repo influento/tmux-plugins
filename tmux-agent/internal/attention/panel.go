@@ -42,6 +42,7 @@ type Panel struct {
 	Width   int      // the columns of a row
 	Col     Colours
 	Marks   map[string]AgentMark // by agent name or command
+	modelW  int                  // the model column's width, 0 for no column
 }
 
 // SubagentGlyph marks a row's count of running subagents.
@@ -159,13 +160,13 @@ const labelsIndent = 2
 // labels over as many lines as they take.
 func (r PickRow) Display() string {
 	text := r.Text
-	if r.Open && r.whole != "" {
-		text = r.whole
-	}
-	if len(r.Labels) == 0 {
-		return text
+	if r.Open {
+		text = or(r.whole, text)
 	}
 	labels, colours := r.joined()
+	if labels == "" {
+		return text
+	}
 	room := max(r.width-r.indent, 1)
 	pad := strings.Repeat(" ", r.indent)
 	if !r.Open || len(colours) <= room {
@@ -184,20 +185,31 @@ func (r PickRow) Display() string {
 }
 
 // LabelText is a label as line two shows it: Colour is an escape, "" for
-// the dim colour.
-type LabelText struct{ Text, Colour string }
+// the dim colour. Only the open row shows one that is OpenOnly.
+type LabelText struct {
+	Text, Colour string
+	OpenOnly     bool
+}
+
+// labelSep goes between two labels.
+const labelSep = " · "
 
 // joined is the row's labels on one line, and each character's colour.
 func (r PickRow) joined() (text string, colours []string) {
-	for i, l := range r.Labels {
-		if i > 0 {
-			text += " · "
-			colours = append(colours, r.dimText, r.dimText, r.dimText)
+	add := func(s, colour string) {
+		text += s
+		for range utf8.RuneCountInString(s) {
+			colours = append(colours, colour)
 		}
-		text += l.Text
-		for range utf8.RuneCountInString(l.Text) {
-			colours = append(colours, or(l.Colour, r.dimText))
+	}
+	for _, l := range r.Labels {
+		if l.OpenOnly && !r.Open {
+			continue
 		}
+		if text != "" {
+			add(labelSep, r.dimText)
+		}
+		add(l.Text, or(l.Colour, r.dimText))
 	}
 	return text, colours
 }
@@ -243,11 +255,13 @@ func wrap(s string, first, rest int) []string {
 
 // shownLabels are a row's labels as line two shows them: the branch (a
 // label with the token "branch") first, then the others, then the agent's
-// model and effort.
-func shownLabels(r Row, col Colours) []LabelText {
+// model and effort. A closed row leaves out a main branch, and the model
+// its model column shows.
+func shownLabels(r Row, p Panel) []LabelText {
+	col := p.Col
 	var out []LabelText
 	if r.HandoffIn != "" {
-		out = append(out, LabelText{handoffMark + r.HandoffIn, ansiFg(col.Move)})
+		out = append(out, LabelText{Text: handoffMark + r.HandoffIn, Colour: ansiFg(col.Move)})
 	}
 	labels := slices.Clone(r.Labels)
 	slices.SortStableFunc(labels, func(a, b Label) int {
@@ -263,12 +277,47 @@ func shownLabels(r Row, col Colours) []LabelText {
 		case l.Tokens["branch"] != "":
 			colour = ansiFg(col.Branch)
 		}
-		out = append(out, LabelText{s, colour})
+		out = append(out, LabelText{Text: s, Colour: colour, OpenOnly: l.onMain()})
 	}
 	if r.Model != "" {
-		out = append(out, LabelText{Text: r.Model})
+		out = append(out, LabelText{Text: r.Model, Colour: ansiFg(col.effort(r.Effort)), OpenOnly: modelCell(r, p) != ""})
 	}
 	return out
+}
+
+// onMain reports whether the label only says that its checkout is the main
+// one, on a main branch: what most are.
+func (l Label) onMain() bool {
+	b := l.Tokens["branch"]
+	return (b == "main" || b == "master") && l.Tokens["worktree"] == "" && strings.HasSuffix(l.Shown(), b)
+}
+
+// maxModel is the longest name the model column shows; a longer one stays
+// on line two, as does that of a row with a role, whose role column takes
+// the room: beside both, few names fit. A panel too narrow for a name of
+// minName characters beside the column has no column.
+const maxModel = 6
+
+// modelCell is what the model column shows of a row; "" for nothing.
+func modelCell(r Row, p Panel) string {
+	if p.modelW == 0 || r.Role != "" || utf8.RuneCountInString(r.ModelName) > maxModel {
+		return ""
+	}
+	return r.ModelName
+}
+
+// modelWidth is the width of the model column: the longest name it shows.
+func modelWidth(rows []Row, p Panel) int {
+	w := 0
+	for _, r := range rows {
+		if n := utf8.RuneCountInString(r.ModelName); r.Role == "" && n <= maxModel {
+			w = max(w, n)
+		}
+	}
+	if p.Width-endGap-ageW-1-shareW-leadLen-1-w-1 < minName {
+		return 0
+	}
+	return w
 }
 
 // paneOf is a pane's index in its window and its row.
@@ -329,6 +378,7 @@ func (w *window) target() string { return "=" + w.session + ":" + strconv.Itoa(w
 // RenderPickRows lays out the panel from List's rows (best first) and the
 // sessions in tmux's order.
 func RenderPickRows(rows []Row, sessions []string, p Panel) []PickRow {
+	p.modelW = modelWidth(rows, p)
 	if p.View == StateView {
 		return renderState(rows, p)
 	}
@@ -597,6 +647,7 @@ func itemRow(rows []Row, title string, p Panel, depth int) PickRow {
 	c.bold = r.Move == ""
 	if State(r.State) == Working && len(r.Runs) > 0 {
 		run := slices.MaxFunc(r.Runs, func(a, b RoleRun) int { return cmp.Compare(a.Start, b.Start) })
+		r.Role, c.model = run.Role, "" // the role has the model's column
 		c.role, c.share, c.shareFg, c.age = run.Role, "–", p.Col.Dim, run.Age
 		c.tag = ""
 		if r.Subagents > 0 {
@@ -612,7 +663,7 @@ func itemRow(rows []Row, title string, p Panel, depth int) PickRow {
 			row.Also = append(row.Also, w)
 		}
 	}
-	row.Labels = shownLabels(r, p.Col)
+	row.Labels = shownLabels(r, p)
 	row.Key = r.paneKey()
 	for _, o := range rows {
 		if o.Pane != r.Pane {
@@ -623,12 +674,12 @@ func itemRow(rows []Row, title string, p Panel, depth int) PickRow {
 }
 
 // cellOf is a row of the table for an agent pane, named name: its flag,
-// its agent's mark, its runs after the name, its role, context share and
-// age.
+// its agent's mark, its runs after the name, its role, model, context share
+// and age.
 func cellOf(r Row, name string, p Panel) cell {
 	share, fg := gaugeOf(r, p.Col)
 	return cell{move: r.Move, window: r.Window, dimName: r.Move != "", lead: " " + glyphOf(r, p.Col) + " " + markOf(r, p) + " ", leadLen: leadLen,
-		name: name, tag: runsTag(r, p), role: r.Role, share: share, shareFg: fg, age: ageOf(r)}
+		name: name, tag: runsTag(r, p), role: r.Role, model: modelCell(r, p), modelFg: p.Col.effort(r.Effort), share: share, shareFg: fg, age: ageOf(r)}
 }
 
 // ownedMark leads the mark of an agent shown under its owner.
@@ -706,7 +757,7 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 		row.Keys = []string{r.windowKey()}
 	}
 	if len(busy) < 2 {
-		row.Labels = shownLabels(r, p.Col)
+		row.Labels = shownLabels(r, p)
 		if len(w.panes) > 1 && len(busy) == 1 {
 			row.Target = w.target() + "." + strconv.Itoa(busy[0].index)
 		}
@@ -726,7 +777,7 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 			c.share, c.age = "", ""
 		}
 		row := c.render(p)
-		row.Labels = shownLabels(pr, p.Col)
+		row.Labels = shownLabels(pr, p)
 		target := w.target() + "." + strconv.Itoa(pn.index)
 		row.Session, row.Window, row.Target, row.Kill = w.session, r.Window, target, target
 		row.Key = pr.paneKey()
@@ -826,7 +877,7 @@ func renderState(rows []Row, p Panel) []PickRow {
 					row = cellOf(r, r.Window, p).render(p)
 					row.Session, row.Window, row.Target, row.Kill = r.Session, r.Window, "="+r.Target, "="+r.Target
 					row.Key = r.paneKey()
-					row.Labels = shownLabels(r, p.Col)
+					row.Labels = shownLabels(r, p)
 				}
 				if owner := u.owner(); owner != "" {
 					row.Labels = append([]LabelText{{Text: ownerLabel + owner}}, row.Labels...)
@@ -892,8 +943,8 @@ func markOfWindow(w *window, p Panel) string {
 }
 
 // The table's columns at a row's right edge: the context share, a space
-// and the age, endGap columns before the edge. The role column ends a
-// space before them.
+// and the age, endGap columns before the edge. The model column ends where
+// they start; a row with a role has its role column there instead.
 const (
 	shareW = 4
 	ageW   = 3
@@ -909,6 +960,7 @@ type cell struct {
 	bold, dimName  bool
 	tag            string // after the name, in the working colour
 	role           string
+	model, modelFg string // the model's short name and its effort's colour; "" for none
 	share, shareFg string // the context share and its colour; "" for none
 	age            string
 	// move is the step of the move that takes the agent to a new session,
@@ -930,15 +982,19 @@ func (c cell) moveLine(p Panel) string {
 }
 
 // render lays the cell out: the lead, the name and its tag, then in their
-// columns the role, the share and the age. A name too long for its column
-// takes a line of its own, its columns below it. A row with no role lends
-// that column to its name.
+// columns the role or the model (blank for neither), the share and the age.
+// A name too long for its column takes a line of its own, its columns
+// below it.
 func (c cell) render(p Panel) PickRow {
 	start := max(p.Width-endGap-ageW-1-shareW, c.leadLen+4) // where the share starts
-	area := start - c.leadLen - 1                           // the name's, and the role's, after a space
+	modelArea := 0
+	if p.modelW > 0 && c.role == "" {
+		modelArea = p.modelW + 1
+	}
+	area := max(start-c.leadLen-1-modelArea, 0) // the name's, and the role's, after a space
 	nameArea := area
 	if c.role != "" {
-		nameArea = area - roleW - 1
+		nameArea = max(area-roleW-1, 0)
 	}
 	tagLen, tag := 0, ""
 	if c.tag != "" {
@@ -960,14 +1016,27 @@ func (c cell) render(p Panel) PickRow {
 	if c.role != "" {
 		role = " " + ansiFg(p.Col.Role) + padRight(truncEllipsis(c.role, roleW), roleW) + "\x1b[0m"
 	}
+	model := ""
+	if c.model != "" {
+		model = ansiFg(c.modelFg) + padRight(c.model, p.modelW) + "\x1b[0m"
+	}
 	row := PickRow{indent: c.leadLen + 1, width: p.Width, dimText: ansiFg(p.Col.Dim)}
+	cols := role
+	if model != "" || right != "" {
+		if model == "" {
+			cols += strings.Repeat(" ", modelArea)
+		} else {
+			cols += " " + model
+		}
+		cols += right
+	}
 	colour := func(s string) string { return style + s + "\x1b[0m" }
 	shown := func(name string) string { return colour(highlight(name, p.Words)) }
 	nameLen := utf8.RuneCountInString(c.name)
 	if nameLen+tagLen <= nameArea {
 		row.Text = c.lead + " " + shown(c.name) + tag
-		if role != "" || right != "" {
-			row.Text += strings.Repeat(" ", nameArea-nameLen-tagLen) + role + right
+		if cols != "" {
+			row.Text += strings.Repeat(" ", nameArea-nameLen-tagLen) + cols
 		}
 		if c.move != "" {
 			row.Text += c.moveLine(p)
@@ -976,14 +1045,8 @@ func (c cell) render(p Panel) PickRow {
 	}
 	room := max(p.Width-c.leadLen-1-tagLen, 1)
 	below := ""
-	if role != "" || right != "" {
-		below = "\n" + strings.Repeat(" ", c.leadLen+1)
-		if role != "" {
-			below += strings.Repeat(" ", nameArea) + role
-		} else {
-			below += strings.Repeat(" ", area)
-		}
-		below += right
+	if cols != "" {
+		below = "\n" + strings.Repeat(" ", c.leadLen+1+nameArea) + cols
 	}
 	if c.move != "" {
 		below += c.moveLine(p)

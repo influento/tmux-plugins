@@ -148,6 +148,13 @@ type ModelTeller interface {
 	Model(transcript string) string
 }
 
+// ModelSplitter splits what its ModelTeller tells into the model's short
+// name, for the panel's model column, and its effort on the panel's scale
+// (1 to attention.EffortLevels, 0 for unknown).
+type ModelSplitter interface {
+	ModelParts(model string) (name string, level int)
+}
+
 // Status is what an agent tells its status line command.
 type Status struct {
 	Session string // the session it is of
@@ -351,6 +358,16 @@ func (r *Registry) Get(name string) Agent {
 		return a
 	}
 	return Generic(name)
+}
+
+// ModelParts splits the model of the named agent (ModelSplitter); "" for
+// an agent that does not.
+func (r *Registry) ModelParts(name, model string) (short string, level int) {
+	a, _ := r.Lookup(name)
+	if s, ok := a.(ModelSplitter); ok {
+		return s.ModelParts(model)
+	}
+	return "", 0
 }
 
 // ByProcess is the agent whose process names hold name.

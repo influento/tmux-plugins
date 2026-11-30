@@ -245,8 +245,9 @@ func panelSkipsSessionLines(t *testing.T, sb *tmuxtest.Sandbox) {
 	}
 }
 
-// @sidebar_cursor_style colours the panel's cursor row: fzf gets its bg
-// and fg after FZF_DEFAULT_OPTS, so they win there.
+// @sidebar_cursor_style gives the panel's cursor row its background: fzf
+// gets it after FZF_DEFAULT_OPTS, so it wins there. The row's text keeps
+// its colour and weight.
 func TestPickCursorStyle(t *testing.T) {
 	tmuxtest.Require(t, "tmux")
 	sb := tmuxtest.NewSandbox(t)
@@ -265,8 +266,10 @@ func TestPickCursorStyle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(got), "\n--color=bg+:#45475a,fg+:#b4befe\n") {
-		t.Errorf("fzf arguments lack the cursor row's colours:\n%s", got)
+	for _, want := range []string{"\n--color=bg+:#45475a\n", "fg+:-1:regular\n"} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("fzf arguments lack %q:\n%s", want, got)
+		}
 	}
 }
 

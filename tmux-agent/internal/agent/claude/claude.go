@@ -60,6 +60,7 @@ var (
 	_ agent.Interrupter   = Claude{}
 	_ agent.ContextGauge  = Claude{}
 	_ agent.ModelTeller   = Claude{}
+	_ agent.ModelSplitter = Claude{}
 	_ agent.StatusReader  = Claude{}
 	_ agent.FileWatcher   = Claude{}
 	_ agent.SubagentEnder = Claude{}
