@@ -488,7 +488,9 @@ Rules:
   window lists its panes only when two or more run an agent or have a
   flag; with one, the window's row goes to that pane. A row's second line
   is its pane's labels (see below), the branch first, then its agent's
-  model and effort, dim, cut to the width. The row under the cursor is open: its whole name and labels,
+  model and effort, cut to the width: dim, but a branch in
+  `@attention_fg_branch` and a move's labels in `@attention_fg_move`
+  (a session's line: `@attention_fg_session`). The row under the cursor is open: its whole name and labels,
   broken after a `-` or a space, its columns on the line below. fzf
   shows a row only as it read it, so each move of the user's reads the
   rows again: the focus event's reload opens the row by its key (fzf's

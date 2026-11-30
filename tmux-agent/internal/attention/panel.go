@@ -99,14 +99,14 @@ func gaugeOf(r Row, col Colours) (text, colour string) {
 // PickRow is one item of the panel: a label (a session's name, a group's
 // title) the cursor steps over, a window, or a pane of a split window.
 type PickRow struct {
-	Label   string   // a label's text; "" on the other rows
-	Session string   // the session the row is in
-	Window  string   // the window's name
-	Target  string   // what switch-client takes: "=name:", "=name:index" or "=name:index.pane"
-	Kill    string   // what ctrl-x kills; "" for nothing
-	Also    []string // on an item's row, its other windows ("=name:index")
-	Text    string   // line one, with colour escapes
-	Labels  []string // line two: the pane's labels; none, no line
+	Label   string      // a label's text; "" on the other rows
+	Session string      // the session the row is in
+	Window  string      // the window's name
+	Target  string      // what switch-client takes: "=name:", "=name:index" or "=name:index.pane"
+	Kill    string      // what ctrl-x kills; "" for nothing
+	Also    []string    // on an item's row, its other windows ("=name:index")
+	Text    string      // line one, with colour escapes
+	Labels  []LabelText // line two: the pane's labels; none, no line
 	// Key names the row across reloads, as its target does not: the
 	// panel's join renumbers its window's panes. tmux's id of the pane
 	// the row stands for, of the window for a split window's row; "" for
@@ -165,13 +165,58 @@ func (r PickRow) Display() string {
 	if len(r.Labels) == 0 {
 		return text
 	}
-	labels, room := strings.Join(r.Labels, " · "), max(r.width-r.indent, 1)
+	labels, colours := r.joined()
+	room := max(r.width-r.indent, 1)
 	pad := strings.Repeat(" ", r.indent)
-	if !r.Open || utf8.RuneCountInString(labels) <= room {
-		return text + "\n" + pad + r.dimText + truncEllipsis(labels, room) + "\x1b[0m"
+	if !r.Open || len(colours) <= room {
+		return text + "\n" + pad + coloured(truncEllipsis(labels, room), colours)
 	}
-	lines := wrap(labels, room, max(room-labelsIndent, 1))
-	return text + "\n" + pad + r.dimText + strings.Join(lines, "\x1b[0m\n"+pad+strings.Repeat(" ", labelsIndent)+r.dimText) + "\x1b[0m"
+	lines, at := wrap(labels, room, max(room-labelsIndent, 1)), 0
+	runes := []rune(labels)
+	for i, l := range lines {
+		for i > 0 && at < len(runes) && runes[at] == ' ' { // the break's spaces, which wrap trims
+			at++
+		}
+		lines[i] = coloured(l, colours[at:])
+		at += utf8.RuneCountInString(l)
+	}
+	return text + "\n" + pad + strings.Join(lines, "\n"+pad+strings.Repeat(" ", labelsIndent))
+}
+
+// LabelText is a label as line two shows it: Colour is an escape, "" for
+// the dim colour.
+type LabelText struct{ Text, Colour string }
+
+// joined is the row's labels on one line, and each character's colour.
+func (r PickRow) joined() (text string, colours []string) {
+	for i, l := range r.Labels {
+		if i > 0 {
+			text += " · "
+			colours = append(colours, r.dimText, r.dimText, r.dimText)
+		}
+		text += l.Text
+		for range utf8.RuneCountInString(l.Text) {
+			colours = append(colours, or(l.Colour, r.dimText))
+		}
+	}
+	return text, colours
+}
+
+// coloured is s, each character in its colour.
+func coloured(s string, colours []string) string {
+	var b strings.Builder
+	last := ""
+	for i, c := range []rune(s) {
+		if colours[i] != last {
+			if last != "" {
+				b.WriteString("\x1b[0m")
+			}
+			last = colours[i]
+			b.WriteString(last)
+		}
+		b.WriteRune(c)
+	}
+	return b.String() + "\x1b[0m"
 }
 
 // wrap cuts s into lines of at most first characters, then rest, each
@@ -199,22 +244,29 @@ func wrap(s string, first, rest int) []string {
 // shownLabels are a row's labels as line two shows them: the branch (a
 // label with the token "branch") first, then the others, then the agent's
 // model and effort.
-func shownLabels(r Row) []string {
-	var out []string
+func shownLabels(r Row, col Colours) []LabelText {
+	var out []LabelText
 	if r.HandoffIn != "" {
-		out = append(out, handoffMark+r.HandoffIn)
+		out = append(out, LabelText{handoffMark + r.HandoffIn, ansiFg(col.Move)})
 	}
 	labels := slices.Clone(r.Labels)
 	slices.SortStableFunc(labels, func(a, b Label) int {
 		return cmp.Compare(boolInt(a.Tokens["branch"] == ""), boolInt(b.Tokens["branch"] == ""))
 	})
 	for _, l := range labels {
-		if s := l.Shown(); s != "" {
-			out = append(out, s)
+		s, colour := l.Shown(), ""
+		switch {
+		case s == "":
+			continue
+		case strings.HasPrefix(s, handoffMark):
+			colour = ansiFg(col.Move)
+		case l.Tokens["branch"] != "":
+			colour = ansiFg(col.Branch)
 		}
+		out = append(out, LabelText{s, colour})
 	}
 	if r.Model != "" {
-		out = append(out, r.Model)
+		out = append(out, LabelText{Text: r.Model})
 	}
 	return out
 }
@@ -400,7 +452,7 @@ func renderTree(rows []Row, sessions []string, p Panel) []PickRow {
 			mark = "▾ "
 		}
 		out = append(out, PickRow{Label: s, Session: s, Target: "=" + s + ":",
-			Text: "\x1b[1m" + mark + highlight(s, p.Words) + "\x1b[0m"})
+			Text: "\x1b[1m" + ansiFg(p.Col.Session) + mark + highlight(s, p.Words) + "\x1b[0m"})
 		out = append(out, body...)
 	}
 	return out
@@ -560,7 +612,7 @@ func itemRow(rows []Row, title string, p Panel, depth int) PickRow {
 			row.Also = append(row.Also, w)
 		}
 	}
-	row.Labels = shownLabels(r)
+	row.Labels = shownLabels(r, p.Col)
 	row.Key = r.paneKey()
 	for _, o := range rows {
 		if o.Pane != r.Pane {
@@ -654,7 +706,7 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 		row.Keys = []string{r.windowKey()}
 	}
 	if len(busy) < 2 {
-		row.Labels = shownLabels(r)
+		row.Labels = shownLabels(r, p.Col)
 		if len(w.panes) > 1 && len(busy) == 1 {
 			row.Target = w.target() + "." + strconv.Itoa(busy[0].index)
 		}
@@ -674,7 +726,7 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 			c.share, c.age = "", ""
 		}
 		row := c.render(p)
-		row.Labels = shownLabels(pr)
+		row.Labels = shownLabels(pr, p.Col)
 		target := w.target() + "." + strconv.Itoa(pn.index)
 		row.Session, row.Window, row.Target, row.Kill = w.session, r.Window, target, target
 		row.Key = pr.paneKey()
@@ -774,10 +826,10 @@ func renderState(rows []Row, p Panel) []PickRow {
 					row = cellOf(r, r.Window, p).render(p)
 					row.Session, row.Window, row.Target, row.Kill = r.Session, r.Window, "="+r.Target, "="+r.Target
 					row.Key = r.paneKey()
-					row.Labels = shownLabels(r)
+					row.Labels = shownLabels(r, p.Col)
 				}
 				if owner := u.owner(); owner != "" {
-					row.Labels = append([]string{ownerLabel + owner}, row.Labels...)
+					row.Labels = append([]LabelText{{Text: ownerLabel + owner}}, row.Labels...)
 				}
 				out = append(out, row)
 			}

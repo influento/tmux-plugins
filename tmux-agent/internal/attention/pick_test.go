@@ -136,7 +136,7 @@ func TestLabelsLine(t *testing.T) {
 	if strings.Contains(r.Display(), "\n") {
 		t.Errorf("a row without labels has two lines: %q", r.Display())
 	}
-	r.Labels = []string{"⎇ main", "3/12"}
+	r.Labels = []LabelText{{Text: "⎇ main"}, {Text: "3/12"}}
 	got := escape.ReplaceAllString(r.Display(), "")
 	if want := " ? ✳  gamma\n      ⎇ main · 3/12"; got != want {
 		t.Errorf("Display = %q, want %q", got, want)
@@ -561,4 +561,31 @@ func TestRenderMove(t *testing.T) {
 	check(t, []string{escape.ReplaceAllString(item[1].Display(), "")}, []string{
 		" ● ✳  The task                91%  9s\n   └ ↻ alpha                  writing\n      ⎇ main",
 	})
+}
+
+// A row's labels have their colours: a move's and a branch's, the others
+// dim, also where the line is cut and where an open row breaks it.
+func TestLabelColours(t *testing.T) {
+	const move, branch, dim, off = "\x1b[38;2;1;1;1m", "\x1b[38;2;2;2;2m", "\x1b[38;2;3;3;3m", "\x1b[0m"
+	col := Colours{Move: "#010101", Branch: "#020202", Dim: "#030303", Session: "#040404"}
+	row := Row{Target: "proj-a:1.1", Session: "proj-a", Window: "alpha", Rank: 3, Age: "-", Command: "agent-a", IsAgent: true,
+		HandoffIn: "8m", Model: "model-a high", Labels: []Label{{Source: "tool-a", Text: "↻ moved"}, {Source: "git", Text: "⎇ fix-the-long-name wt", Tokens: map[string]string{"branch": "fix-the-long-name"}}}}
+	rows := RenderPickRows([]Row{row}, []string{"proj-a"}, Panel{View: TreeView, Width: 39, Marks: testMarks, Col: col})
+	if want := "\x1b[1m\x1b[38;2;4;4;4m▸ proj-a"; !strings.HasPrefix(rows[0].Text, want) {
+		t.Errorf("session line = %q, want %q first", rows[0].Text, want)
+	}
+	line := func(r PickRow) string { _, l, _ := strings.Cut(r.Display(), "\n"); return l }
+	if got, want := line(rows[1]), "      "+move+"↻ 8m"+off+dim+" · "+off+branch+"⎇ fix-the-long-name wt"+off+dim+" · "+off+move+"…"+off; got != want {
+		t.Errorf("labels = %q, want %q", got, want)
+	}
+	rows[1].Open = true
+	if got, want := line(rows[1]), "      "+move+"↻ 8m"+off+dim+" · "+off+branch+"⎇ fix-the-long-name wt"+off+dim+" · "+off+move+"↻"+off+
+		"\n        "+move+"moved"+off+dim+" · model-a high"+off; got != want {
+		t.Errorf("open labels = %q, want %q", got, want)
+	}
+	col.Branch = "default"
+	rows = RenderPickRows([]Row{row}, []string{"proj-a"}, Panel{View: TreeView, Width: 39, Marks: testMarks, Col: col})
+	if got := line(rows[1]); !strings.Contains(got, dim+" · ⎇ fix") {
+		t.Errorf("a branch with no colour = %q, want it dim", got)
+	}
 }
