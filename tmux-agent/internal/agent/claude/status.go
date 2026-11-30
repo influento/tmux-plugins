@@ -35,15 +35,28 @@ func (Claude) StatusFile(pid int, getenv func(string) string) string {
 // process reads the file of process pid; ok is false when it is missing,
 // unreadable or of another session.
 func (c Claude) process(pid int, session string, getenv func(string) string) (processFile, bool) {
+	f, ok := c.processNow(pid, getenv)
+	return f, ok && f.SessionID == session
+}
+
+// processNow reads the file of process pid, whatever its session.
+func (c Claude) processNow(pid int, getenv func(string) string) (processFile, bool) {
 	data, err := os.ReadFile(c.StatusFile(pid, getenv))
 	if err != nil {
 		return processFile{}, false
 	}
 	var f processFile
-	if json.Unmarshal(data, &f) != nil || f.SessionID != session {
+	if json.Unmarshal(data, &f) != nil || f.SessionID == "" {
 		return processFile{}, false
 	}
 	return f, true
+}
+
+// SessionOf: the process's file names the session, from the moment a
+// /resume or /clear changes it and before any hook runs.
+func (c Claude) SessionOf(pid int, getenv func(string) string) (string, bool) {
+	f, ok := c.processNow(pid, getenv)
+	return f.SessionID, ok
 }
 
 var idleStatuses = []string{"idle", "shell"}

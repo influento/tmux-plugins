@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
 // Named is the name --name (or -n) gives the session; "" for none.
@@ -78,11 +80,11 @@ func (c Claude) Ready(pid int, session, screen string, getenv func(string) strin
 	return inputEmpty(screen)
 }
 
-// inputEmpty finds Claude Code's input box, one line between two rules,
-// the upper one with the session's name in it, and the line that starts
-// with ❯ at column 0 in it. It is empty when nothing but the faint placeholder
-// follows the ❯, and vim mode, when on, inserts.
-func inputEmpty(screen string) bool {
+// inputBox finds Claude Code's input box: the lines between two rules, the
+// upper one with the session's name in it, the first of them starting with
+// ❯ at column 0. raw are its lines as drawn, text as read, the ❯ left out.
+// ok is false without one, or in a vim mode in which keys are no text.
+func inputBox(screen string) (raw, text []string, ok bool) {
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	plain := make([]string, len(lines))
 	for i, l := range lines {
@@ -90,27 +92,51 @@ func inputEmpty(screen string) bool {
 		// next lines start two columns in, whatever they hold.
 		plain[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace)
 	}
-	for i := len(plain) - 1; i >= 2; i-- {
-		if !isRule(plain[i]) {
-			continue
-		}
-		input, ok := strings.CutPrefix(plain[i-1], promptMark)
-		if !ok || !strings.HasPrefix(plain[i-2], string(ruleChar)) {
-			return false
-		}
-		for _, below := range plain[i+1:] {
-			if strings.Contains(below, vimNormal) || strings.Contains(below, vimVisual) {
-				return false
-			}
-		}
-		if strings.TrimSpace(input) == "" {
-			return true
-		}
-		raw := lines[i-1][strings.Index(lines[i-1], promptMark)+len(promptMark):]
-		return strings.TrimSpace(sgr.ReplaceAllString(dim.ReplaceAllString(raw, ""), "")) == ""
+	low := len(plain) - 1
+	for low >= 0 && !isRule(plain[low]) {
+		low--
 	}
-	return false
+	up := low - 1
+	for up >= 0 && !strings.HasPrefix(plain[up], string(ruleChar)) {
+		up--
+	}
+	if up < 0 || low-up < 2 {
+		return nil, nil, false
+	}
+	first, ok := strings.CutPrefix(plain[up+1], promptMark)
+	if !ok {
+		return nil, nil, false
+	}
+	for _, below := range plain[low+1:] {
+		if strings.Contains(below, vimNormal) || strings.Contains(below, vimVisual) {
+			return nil, nil, false
+		}
+	}
+	raw, text = slices.Clone(lines[up+1:low]), slices.Clone(plain[up+1:low])
+	raw[0] = raw[0][strings.Index(raw[0], promptMark)+len(promptMark):]
+	text[0] = first
+	return raw, text, true
 }
+
+// inputEmpty reports whether the input box holds nothing but the faint
+// placeholder.
+func inputEmpty(screen string) bool {
+	raw, text, ok := inputBox(screen)
+	if !ok || len(text) != 1 {
+		return false
+	}
+	return strings.TrimSpace(text[0]) == "" || strings.TrimSpace(sgr.ReplaceAllString(dim.ReplaceAllString(raw[0], ""), "")) == ""
+}
+
+// InputHolds: Claude Code wraps the box's text, so white space does not
+// count. A long paste it shows as a placeholder is not the text.
+func (Claude) InputHolds(screen, text string) bool {
+	_, box, ok := inputBox(screen)
+	return ok && agent.PromptKey(strings.Join(box, "\n")) == agent.PromptKey(text) && !inputEmpty(screen)
+}
+
+// ClearInput: Ctrl-C empties a box with text in it, all its lines.
+func (Claude) ClearInput() string { return "C-c" }
 
 // isRule is a line of rule characters only.
 func isRule(s string) bool {

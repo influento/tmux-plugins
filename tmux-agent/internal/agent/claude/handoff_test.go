@@ -1,13 +1,17 @@
 package claude
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
 func handoffTranscript(t *testing.T, lines ...string) string {
@@ -58,41 +62,208 @@ func TestCacheExpiry(t *testing.T) {
 	}
 }
 
-func TestHandoffTurn(t *testing.T) {
-	since, _ := time.Parse(time.RFC3339, "2026-01-01T10:00:00Z")
-	before := `{"type":"user","uuid":"u0","timestamp":"2026-01-01T09:59:00Z","message":{"content":"old"}}`
-	prompt := `{"type":"user","uuid":"u1","timestamp":"2026-01-01T10:00:01Z","message":{"content":"<command-name>/handoff</command-name>"}}`
-	skill := `{"type":"user","uuid":"u2","isMeta":true,"timestamp":"2026-01-01T10:00:01Z","message":{"content":[{"type":"text","text":"Write the first prompt"}]}}`
-	bash := `{"type":"assistant","uuid":"a1","timestamp":"2026-01-01T10:00:02Z","message":{"id":"m1","stop_reason":"tool_use","content":[{"type":"tool_use","name":"Bash"}]}}`
-	edit := `{"type":"assistant","uuid":"a1","timestamp":"2026-01-01T10:00:02Z","message":{"id":"m1","stop_reason":"tool_use","content":[{"type":"tool_use","name":"Edit"}]}}`
-	result := `{"type":"user","uuid":"r1","timestamp":"2026-01-01T10:00:03Z","message":{"content":[{"type":"tool_result","content":"x"}]}}`
-	thinking := `{"type":"assistant","uuid":"a3","timestamp":"2026-01-01T10:00:04Z","message":{"id":"m2","stop_reason":"end_turn","content":[{"type":"thinking","thinking":""}]}}`
-	answer := `{"type":"assistant","uuid":"a2","timestamp":"2026-01-01T10:00:04Z","message":{"id":"m2","stop_reason":"end_turn","content":[{"type":"text","text":"~~~handoff\nbody\n~~~"}]}}`
-	notice := `{"type":"user","uuid":"u3","timestamp":"2026-01-01T10:00:09Z","message":{"content":"<task-notification>done</task-notification>"}}`
+// A message that the running turn took joined it, the main agent's alone,
+// since the time asked.
+func TestJoined(t *testing.T) {
+	since := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	joined := func(ts, more string) string {
+		return `{"type":"attachment",` + more + `"timestamp":"` + ts + `","attachment":{"type":"queued_command","prompt":"hi"}}`
+	}
 	for _, tc := range []struct {
-		name    string
-		lines   []string
-		found   bool
-		ended   bool
-		changed []string
-		after   bool
+		name, line string
+		want       bool
 	}{
-		{"no prompt yet", []string{before}, false, false, nil, false},
-		{"no answer yet", []string{before, prompt, skill, bash, result}, true, false, nil, false},
-		{"answered", []string{before, prompt, skill, bash, result, answer}, true, true, nil, false},
-		{"a thinking block first", []string{prompt, skill, thinking, answer}, true, true, nil, false},
-		{"an edit", []string{prompt, edit, result, answer}, true, true, []string{"Edit"}, false},
-		{"a turn after", []string{prompt, answer, notice}, true, true, nil, true},
+		{"joined", joined("2026-01-01T10:00:01Z", ""), true},
+		{"at that time", joined("2026-01-01T10:00:00Z", ""), true},
+		{"before", joined("2026-01-01T09:59:59Z", ""), false},
+		{"a subagent's", joined("2026-01-01T10:00:01Z", `"isSidechain":true,`), false},
+		{"another attachment", `{"type":"attachment","timestamp":"2026-01-01T10:00:01Z","attachment":{"type":"hook_success","about":"queued_command"}}`, false},
+	} {
+		if got := (Claude{}).Joined(handoffTranscript(t, tc.line), since); got != tc.want {
+			t.Errorf("%s: Joined = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A prepared session holds the text whole, as what a hook gave it, and no
+// model answered in it.
+func TestPrepared(t *testing.T) {
+	given := `{"type":"attachment","attachment":{"type":"hook_additional_context","content":["the text"]}}`
+	blocked := `{"type":"system","subtype":"informational","content":"blocked by hook"}`
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"held", []string{given, blocked}, true},
+		{"a model asked", []string{given, `{"type":"assistant","message":{"content":[]}}`}, false},
+		{"a part", []string{strings.Replace(given, "the text", "the te", 1)}, false},
+		{"more than it", []string{strings.Replace(given, "the text", "the text and more", 1)}, false},
+		{"another attachment", []string{strings.Replace(given, "hook_additional_context", "hook_success", 1)}, false},
+		{"nothing", nil, false},
+	} {
+		if got := (Claude{}).Prepared(handoffTranscript(t, tc.lines...), "the text"); got != tc.want {
+			t.Errorf("%s: Prepared = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Claude Code cuts a hook's context over 10,000 characters.
+func TestContextMax(t *testing.T) {
+	if got := (Claude{}).ContextMax(); got > 10_000 {
+		t.Errorf("ContextMax = %d, want 10,000 at most", got)
+	}
+}
+
+// What a hook prints: a block that drops the prompt, and text beside it.
+func TestHookReplies(t *testing.T) {
+	hold, err := Claude{}.HoldReply("held")
+	if want := `{"decision":"block","reason":"held","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}`; err != nil || string(hold) != want {
+		t.Errorf("HoldReply = %s, %v; want %s", hold, err, want)
+	}
+	tell, err := Claude{}.TellReply("a\nb")
+	if want := `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"a\nb"}}`; err != nil || string(tell) != want {
+		t.Errorf("TellReply = %s, %v; want %s", tell, err, want)
+	}
+}
+
+// The box holds a text however it wraps, and nothing else.
+func TestInputHolds(t *testing.T) {
+	long := "a long prompt that wraps in the box"
+	wrapped := strings.Replace(screen("a long prompt that", insert), "❯\u00a0a long prompt that", "❯\u00a0a long prompt that\n  wraps in the box", 1)
+	for _, tc := range []struct {
+		name, screen, text string
+		want               bool
+	}{
+		{"one line", screen("one more thing", insert), "one more thing", true},
+		{"wrapped", wrapped, long, true},
+		{"more than it", screen("one more thing, and", insert), "one more thing", false},
+		{"a part", screen("one more", insert), "one more thing", false},
+		{"a placeholder", screen("\x1b[2mone more thing\x1b[0m", insert), "one more thing", false},
+		{"empty", screen("", insert), "", false},
+		{"no box", "one more thing\n", "one more thing", false},
+	} {
+		if got := (Claude{}).InputHolds(tc.screen, tc.text); got != tc.want {
+			t.Errorf("%s: InputHolds = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// CarryJobs writes the row Claude Code reads a session's jobs from, after
+// the transcript's last row: ids kept, what the Stop cut or lacks from the
+// transcript that made them.
+func TestCarryJobs(t *testing.T) {
+	const day = 24 * 60 * 60 * 1000
+	long := strings.Repeat("y", 1500)
+	cut := long[:1000] + "… [+500 chars]"
+	create := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"CronCreate","input":{"cron":"0 9 * * *","prompt":"` + long + `"}}]}}`
+	created := `{"type":"user","timestamp":"2026-01-01T10:00:00Z","toolUseResult":{"id":"aaa","recurring":true,"maxAgeMs":604800000,"nextFireAt":1795968134069.797},"message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}`
+	failed := `{"type":"user","toolUseResult":"Error: no","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true}]}}`
+	wakeup := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"ScheduleWakeup","input":{"delaySeconds":60,"prompt":"` + long + `"}}]}}`
+	carried := `{"type":"attachment","attachment":{"type":"session_cron_carry","tasks":[{"id":"bbb","cron":"1 1 * * *","prompt":"p","createdAt":7,"recurring":true,"maxAgeMs":9}],"otherArmed":[{"id":"ccc","cron":"2 2 * * *","prompt":"q","createdAt":8,"recurring":true,"maxAgeMs":10}],"ended":[]}}`
+	sidechain := func(line string) string {
+		return strings.Replace(line, `{"type"`, `{"isSidechain":true,"type"`, 1)
+	}
+	job := func(id, cron, prompt string, recurring bool) agent.Job {
+		return agent.Job{ID: id, Schedule: cron, Prompt: prompt, Recurring: recurring, Cut: strings.HasSuffix(prompt, "chars]")}
+	}
+	for _, tc := range []struct {
+		name  string
+		from  []string
+		jobs  []agent.Job
+		ended []string
+		want  string // the tasks; "" for an error
+	}{
+		{
+			"made here",
+			[]string{create, created},
+			[]agent.Job{job("aaa", "0 9 * * *", cut, true)},
+			nil,
+			`[{"id":"aaa","cron":"0 9 * * *","prompt":"` + long + `","createdAt":1767261600000,"recurring":true,"maxAgeMs":604800000}]`,
+		},
+		{
+			"taken over",
+			[]string{carried},
+			[]agent.Job{job("bbb", "1 1 * * *", "p", true), job("ccc", "2 2 * * *", "q", true)},
+			nil,
+			`[{"id":"bbb","cron":"1 1 * * *","prompt":"p","createdAt":7,"recurring":true,"maxAgeMs":9},{"id":"ccc","cron":"2 2 * * *","prompt":"q","createdAt":8,"recurring":true,"maxAgeMs":10}]`,
+		},
+		{
+			"unknown",
+			[]string{`{}`},
+			[]agent.Job{job("ddd", "*/5 1-3,7 * * *", "p", true)},
+			nil,
+			`[{"id":"ddd","cron":"*/5 1-3,7 * * *","prompt":"p","createdAt":0,"recurring":true,"maxAgeMs":` + strconv.Itoa(30*day) + `}]`,
+		},
+		{
+			"a wakeup",
+			[]string{wakeup},
+			[]agent.Job{job("eee", "5 10 1 1 *", cut, false)},
+			nil,
+			`[{"id":"eee","cron":"5 10 1 1 *","prompt":"` + long + `","createdAt":0,"recurring":false}]`,
+		},
+		{"only ended", []string{`{}`}, nil, []string{"zzz"}, `[]`},
+		{"cut, made nowhere", []string{`{}`}, []agent.Job{job("aaa", "0 9 * * *", cut, true)}, nil, ""},
+		{"cut, made by a subagent", []string{sidechain(create), sidechain(created)}, []agent.Job{job("aaa", "0 9 * * *", cut, true)}, nil, ""},
+		{"cut, a call that failed", []string{create, failed}, []agent.Job{job("aaa", "0 9 * * *", cut, true)}, nil, ""},
+		{"no schedule", []string{`{}`}, []agent.Job{job("aaa", "@daily", "p", true)}, nil, ""},
+		{"no id", []string{`{}`}, []agent.Job{job("", "0 9 * * *", "p", true)}, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, found := Claude{}.HandoffTurn(handoffTranscript(t, tc.lines...), since)
-			if found != tc.found || got.Ended != tc.ended || !slices.Equal(got.Changed, tc.changed) || got.After != tc.after {
-				t.Fatalf("HandoffTurn = %+v %v", got, found)
+			to := handoffTranscript(t, `{"type":"attachment","uuid":"u1","sessionId":"s1","cwd":"/proj-a","version":"2.1.332","entrypoint":"sdk-cli","userType":"external","gitBranch":"main"}`,
+				`{"type":"custom-title","customTitle":"x","sessionId":"s1"}`)
+			err := Claude{}.CarryJobs(handoffTranscript(t, tc.from...), to, tc.jobs, tc.ended)
+			b, rerr := os.ReadFile(to)
+			if rerr != nil {
+				t.Fatal(rerr)
 			}
-			if tc.ended && (got.PromptID != "u1" || got.AnswerID != "a2" || got.Text != "~~~handoff\nbody\n~~~") {
-				t.Errorf("HandoffTurn = %+v", got)
+			lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+			if tc.want == "" {
+				if err == nil || len(lines) != 2 {
+					t.Errorf("CarryJobs = %v, %d rows; want an error and no row", err, len(lines)-2)
+				}
+				return
+			}
+			if err != nil || len(lines) != 3 {
+				t.Fatalf("CarryJobs = %v, %d rows", err, len(lines)-2)
+			}
+			var row struct {
+				Type, ParentUUID, UUID, SessionID, Cwd, Version, Entrypoint, GitBranch string
+				Timestamp                                                              time.Time
+				Attachment                                                             struct {
+					Type  string
+					Tasks json.RawMessage
+					Ended []string
+				}
+			}
+			if err := json.Unmarshal([]byte(lines[2]), &row); err != nil {
+				t.Fatal(err)
+			}
+			if row.Type != "attachment" || row.ParentUUID != "u1" || row.UUID == "" || row.SessionID != "s1" || row.Cwd != "/proj-a" ||
+				row.Version != "2.1.332" || row.Entrypoint != "sdk-cli" || row.GitBranch != "main" || row.Timestamp.IsZero() || row.Attachment.Type != "session_cron_carry" {
+				t.Errorf("row = %s", lines[2])
+			}
+			tasks := string(row.Attachment.Tasks)
+			if strings.Contains(tc.want, `"createdAt":0,`) { // now
+				tasks = regexp.MustCompile(`"createdAt":1[0-9]{12},`).ReplaceAllString(tasks, `"createdAt":0,`)
+			}
+			if tasks != tc.want || !strings.Contains(lines[2], `"ended":[`) || !slices.Equal(row.Attachment.Ended, tc.ended) {
+				t.Errorf("tasks = %s, ended %v; want %s, %v", tasks, row.Attachment.Ended, tc.want, tc.ended)
 			}
 		})
+	}
+	t.Run("nothing to carry", func(t *testing.T) {
+		if err := (Claude{}).CarryJobs("/gone", "/gone", nil, nil); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+func TestSameProject(t *testing.T) {
+	for dir, want := range map[string]bool{"/src/proj.a/.claude/worktrees/wt1": true, "/src/proj.a": false} {
+		if got := (Claude{}).SameProject("/c/projects/-src-proj-a--claude-worktrees-wt1/x.jsonl", dir); got != want {
+			t.Errorf("SameProject(%s) = %v, want %v", dir, got, want)
+		}
 	}
 }
 

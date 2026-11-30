@@ -66,23 +66,48 @@ var agents = []string{"claude", "fakeagent"}
 //	named   start session $STUB_SESSION, keep Claude Code's file for the
 //	        process (sessions/<pid>.json in $HOME/.claude) with the name
 //	        --name gave, idle, and draw an input box under that name.
-//	        Each line typed in and sent with Enter goes to $tag.lines:
+//	        A session's transcript is in the folder of its project, which is
+//	        the stub's folder, or $STUB_CWD, which the hooks then name.
+//	        $STUB_PROJECT is another folder's name. The session's jobs, as a
+//	        Stop lists them, are in jobs.<session>.
+//
+//	        A line typed in joins what the box holds and is sent; Ctrl-C
+//	        empties the box. Each goes to $tag.lines.
 //	        "/rename NAME" renames
 //	        the session, appended to $STUB_DIR/$tag.renames (its time in
 //	        ms in $tag.renamed_at); "draft TEXT"
-//	        draws TEXT in the box as a draft, "clear" an empty box again.
-//	        "turn" runs a turn whose one model call, at $STUB_CALL_AT
-//	        (now), wrote $STUB_TOKENS (200000) to the cache for $STUB_TTL
-//	        (1h, or 5m), and leaves the status $STUB_IDLE (idle);
-//	        "turn-draft" one that leaves a draft. "/handoff auto" runs the handoff
-//	        turn: its prompt, Stop, then the lines of $tag.handoff; with
-//	        $tag.ask it asks for a permission instead; with $tag.late
-//	        (removed) another turn starts after it, its hook before the
-//	        lines. "/clear" starts
-//	        session $STUB_SESSION2 (a line of another turn in the old
-//	        transcript first with $tag.after) and saves what
-//	        tmux-agent handoff context prints in $tag.contextN;
-//	        "/resume ID" resumes ID.
+//	        draws TEXT in the box as a draft, "clear" an empty box again;
+//	        "comes TEXT" is a message that comes by itself, not typed in.
+//	        "/clear" starts session $STUB_SESSION2.
+//	        "/resume ID" goes to session ID, when it has a transcript;
+//	        its jobs are those of its last session_cron_carry row, if it
+//	        has one. With
+//	        sw.late its text is a prompt that comes first, with
+//	        sw.ignore it does nothing, with sw.nohook no hook runs, with
+//	        sw.nostart only SessionEnd's, with sw.nojobs the jobs do not
+//	        come, with sw.hold it waits, busy, until that file goes. The
+//	        session it went to is in sw.done once its box is drawn.
+//	        Any other line is a prompt: its hook, and a turn whose one model
+//	        call, at $STUB_CALL_AT (now), wrote $STUB_TOKENS (200000) to the
+//	        cache for $STUB_TTL (1h, or 5m); "turn-draft" leaves a draft. It
+//	        leaves the status $STUB_IDLE (idle). A prompt its hook blocks
+//	        leaves no turn, and comes back into the box if it was typed in.
+//	        What the hook tells the model goes into the transcript as
+//	        Claude Code puts it there, but with tell.drop.
+//	        "/handoff auto" runs the handoff turn, with the steps in
+//	        $tag.turn, one a line: "ask" asks for a permission, "tool NAME"
+//	        calls a tool, "comes TEXT" is a message that joins the turn, "types TEXT" the user's,
+//	        "esc" cuts the turn short, "shell" ends it with a background
+//	        shell, "wait FILE" waits until FILE goes, "stop [PROMPT ID]" is a Stop that says $tag.answer, or
+//	        $tag.answer2 the second time; with "hooks" for the id, other
+//	        hooks of it run until that file goes. Without the file it is one stop.
+//
+// Started with -p --setting-sources= it is the run that prepares a session
+// for a handoff: its settings' hooks run, and it writes the session's
+// transcript: what the start hook gave, and a model's answer unless the
+// prompt hook blocks the prompt. With prep.hold it waits until that file
+// goes, with prep.fail it fails once it wrote, with prep.cut it keeps only
+// the start of the context, with prep.none it writes nothing.
 //
 // It waits on a FIFO, not with sleep, so the terminal's signals reach no
 // child of its own.
@@ -90,6 +115,64 @@ const stub = `#!/usr/bin/env bash
 set -uo pipefail
 d=${STUB_DIR:?}
 tag=${STUB_TAG:-agent}
+now() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }
+json_str() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\t'/\\t}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\e'/\\u001b}
+  printf '"%s"' "$s"
+}
+# row SESSION TYPE FIELDS: a transcript's row.
+row() {
+  printf '{"type":"%s","uuid":"r%s%s","timestamp":"%s","isSidechain":false,"userType":"external","entrypoint":"%s","cwd":"%s","sessionId":"%s","version":"2.1.332",%s}\n' \
+    "$2" "$RANDOM" "$RANDOM" "$(now)" "${entry:-cli}" "$PWD" "$1" "$3"
+}
+# told JSON: the additionalContext of a hook's output, a JSON string; none
+# for one it has not.
+told() {
+  [[ $1 == *'"additionalContext":'* ]] || return 1
+  local text=${1#*\"additionalContext\":}
+  printf '%s' "${text%\}\}*}"
+}
+context_row() { row "$1" attachment "\"attachment\":{\"type\":\"hook_additional_context\",\"content\":[$2],\"hookName\":\"$3\"}"; }
+project=$HOME/.claude/projects/$(sed 's/[^a-zA-Z0-9]/-/g' <<< "${STUB_PROJECT:-${STUB_CWD:-$PWD}}")
+if [[ ${1-} == -p && ${2-} == --setting-sources= ]]; then
+  env > "$d/prep.env"
+  pwd > "$d/prep.cwd"
+  printf '%s\0' "$@" > "$d/prep.args"
+  echo run >> "$d/prep.runs"
+  while [[ -e $d/prep.hold ]]; do sleep 0.02; done
+  [[ -e $d/prep.none ]] && exit 0
+  while [[ $# -gt 1 ]]; do
+    case $1 in
+      --settings) settings=$2 ;;
+      --session-id) id=$2 ;;
+    esac
+    shift
+  done
+  # run EVENT: the output of the settings' hook for it.
+  run() {
+    local c=${settings#*\"$1\"}
+    c=${c#*\"command\":\"}
+    bash -c "${c%%\"*}"
+  }
+  entry=sdk-cli t=$project/$id.jsonl
+  mkdir -p "$project"
+  text=$(told "$(run SessionStart)")
+  [[ -e $d/prep.cut ]] && text='"cut"'
+  context_row "$id" "$text" SessionStart:startup >> "$t"
+  if [[ $(run UserPromptSubmit) == *'"decision":"block"'* ]]; then
+    row "$id" system '"subtype":"informational","content":"blocked by hook"' >> "$t"
+  else
+    row "$id" assistant '"message":{"id":"m","stop_reason":"end_turn","content":[{"type":"text","text":"hi"}]}' >> "$t"
+  fi
+  [[ -e $d/prep.fail ]] && { echo "no such thing"; exit 1; }
+  exit 0
+fi
 printf '%s\n' "${TMUX_AGENT_RUN-}" > "$d/$tag.run"
 printf '%s\n' "$PPID" > "$d/$tag.ppid"
 printf '%s\0' "$@" > "$d/$tag.args"
@@ -161,16 +244,6 @@ case ${STUB_MODE:-exit} in
     hook() {
       tmux-agent hook claude <<< "{\"hook_event_name\":\"$1\",\"session_id\":\"$STUB_SESSION\",\"transcript_path\":\"$t\",\"cwd\":\"$d\"${2-}}"
     }
-    json_str() {
-      local s=$1
-      s=${s//\\/\\\\}
-      s=${s//\"/\\\"}
-      s=${s//$'\n'/\\n}
-      s=${s//$'\t'/\\t}
-      s=${s//$'\r'/\\r}
-      s=${s//$'\e'/\\u001b}
-      printf '"%s"' "$s"
-    }
     wait_file() {
       until [[ -e $1 ]]; do read -r -t 0.02 -u "$nap" _ || true; done
     }
@@ -219,15 +292,17 @@ case ${STUB_MODE:-exit} in
     done
     ;;
   named)
-    t=$d/$tag.transcript
-    : > "$t"
     session=$STUB_SESSION
-    hk() {
-      tmux-agent hook claude <<< "{\"hook_event_name\":\"$1\",\"session_id\":\"$session\",\"transcript_path\":\"$t\",\"cwd\":\"$d\"${2-}}"
+    mkdir -p "$project"
+    cwd=${STUB_CWD:-$PWD}
+    goto() {
+      session=$1 t=$project/$1.jsonl
     }
-    now() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }
-    prompt_line() {
-      printf '{"type":"user","uuid":"u%s","timestamp":"%s","message":{"content":"%s"}}\n' "$RANDOM$RANDOM" "$(now)" "$1" >> "$t"
+    goto "$STUB_SESSION"
+    [[ -e $t ]] || : > "$t"
+    ln -sf "$t" "$d/$tag.transcript"
+    hk() {
+      tmux-agent hook claude <<< "{\"hook_event_name\":\"$1\",\"session_id\":\"$session\",\"transcript_path\":\"$t\",\"cwd\":\"$cwd\"${2-}}"
     }
     hk SessionStart ',"source":"startup"'
     name=
@@ -238,71 +313,132 @@ case ${STUB_MODE:-exit} in
     sessions=$HOME/.claude/sessions
     mkdir -p "$sessions"
     status() {
-      printf '{"pid":%s,"sessionId":"%s","status":"%s","name":"%s"}' "$$" "$session" "${1:-idle}" "$name" > "$sessions/$$.json.tmp"
+      printf '{"pid":%s,"sessionId":"%s","status":"%s","statusUpdatedAt":%s,"name":"%s"}' "$$" "$session" "${1:-idle}" "$(date +%s%3N)" "$name" > "$sessions/$$.json.tmp"
       mv "$sessions/$$.json.tmp" "$sessions/$$.json"
     }
-    clears=0
+    in=
     box() {
+      in=$1
       printf '\e[2J\e[H%s\n%s\n%s\n%s\n' "──────── $name ─" "❯ $1" "──────────" "  -- INSERT --"
+    }
+    trap 'echo clear >> "$d/$tag.cleared"; box ""' INT
+    nprompt=0
+    # prompt TEXT [JOINED]: the hook of a prompt, which takes it or not.
+    prompt() {
+      local out text
+      [[ -n ${2-} ]] || { nprompt=$((nprompt + 1)); id=p$nprompt; }
+      # No subshell: the hook would count as a nested agent's.
+      hk UserPromptSubmit ",\"prompt_id\":\"$id\",\"prompt\":$(json_str "$1")" > "$d/$tag.reply"
+      out=$(cat "$d/$tag.reply")
+      if [[ $out == *'"decision":"block"'* ]]; then
+        row "$session" system '"subtype":"informational","content":"blocked by hook"' >> "$t"
+        return 1
+      fi
+      if [[ -n ${2-} ]]; then
+        row "$session" attachment "\"attachment\":{\"type\":\"queued_command\",\"prompt\":$(json_str "$1")}" >> "$t"
+      else
+        row "$session" user "\"promptId\":\"$id\",\"message\":{\"role\":\"user\",\"content\":$(json_str "$1")}" >> "$t"
+      fi
+      if text=$(told "$out") && [[ ! -e $d/tell.drop ]]; then
+        context_row "$session" "$text" UserPromptSubmit >> "$t"
+      fi
+    }
+    # call TEXT: a model call that answers.
+    call() {
+      printf '{"type":"assistant","uuid":"a%s","sessionId":"%s","entrypoint":"cli","timestamp":"%s","message":{"model":"claude-opus-5-5","id":"msg_%s","stop_reason":"end_turn","usage":{"input_tokens":%s,"cache_creation_input_tokens":10,"cache_read_input_tokens":0,"output_tokens":1,"cache_creation":{"ephemeral_%s_input_tokens":10}},"content":[{"type":"text","text":%s}]}}\n' \
+        "$RANDOM" "$session" "${STUB_CALL_AT:-$(now)}" "$RANDOM" "${STUB_TOKENS:-200000}" "${STUB_TTL:-1h}" "$(json_str "$1")" >> "$t"
+    }
+    # stop TEXT [PROMPT ID]: the end of a turn.
+    stop() {
+      local jobs=[]
+      [[ -s $d/jobs.$session ]] && jobs=$(cat "$d/jobs.$session")
+      hk Stop ",\"prompt_id\":\"${2:-$id}\",\"last_assistant_message\":$(json_str "$1"),\"session_crons\":$jobs,\"background_tasks\":[]"
+    }
+    # turn TEXT TYPED: a prompt and its turn.
+    turn() {
+      status busy
+      if prompt "$1"; then
+        call "done: $1"
+        stop "done: $1"
+        if [[ $1 == turn-draft ]]; then box "a draft"; else box ""; fi
+        status "${STUB_IDLE:-idle}"
+      else
+        status
+        if [[ -n ${2-} ]]; then box "$1"; else box "$in"; fi
+      fi
+    }
+    handoff_turn() {
+      local step rest answers=0 left=
+      status busy
+      prompt "/handoff auto" || { status; box ""; return; }
+      [[ -e $d/$tag.turn ]] || echo stop > "$d/$tag.turn"
+      while read -r step rest; do
+        case $step in
+          ask) hk PermissionRequest ',"tool_name":"Bash","tool_input":{"command":"ls"}'; status waiting; box ""; return ;;
+          tool)
+            hk PreToolUse ",\"tool_name\":\"$rest\",\"tool_input\":{}"
+            hk PostToolUse ",\"tool_name\":\"$rest\",\"tool_input\":{}"
+            ;;
+          comes) prompt "$rest" joined || true ;;
+          types) prompt "$rest" joined || { left=$rest; box "$left"; } ;;
+          esc) row "$session" user '"message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}' >> "$t"; status; box ""; return ;;
+          wait) while [[ -e $d/$rest ]]; do read -r -t 0.02 -u "$nap" _ || true; done ;;
+          stop | shell)
+            answers=$((answers + 1))
+            local said=
+            if [[ $answers -gt 1 ]]; then said=$(cat "$d/$tag.answer2"); elif [[ -e $d/$tag.answer ]]; then said=$(cat "$d/$tag.answer"); fi
+            call "$said"
+            # As Claude Code does, idle only once its turn-end hooks ran.
+            stop "$said" "${rest%hooks}"
+            while [[ $rest == hooks && -e $d/hooks ]]; do read -r -t 0.02 -u "$nap" _ || true; done
+            status idle
+            [[ $step == shell ]] && status shell
+            ;;
+        esac
+      done < "$d/$tag.turn"
+      box "$left"
+    }
+    resume() {
+      local to=$1
+      local tt=$project/$to.jsonl
+      if [[ -e $d/sw.ignore || ! -e $tt ]]; then box ""; return; fi
+      if [[ -e $d/sw.hold ]]; then
+        status busy
+        while [[ -e $d/sw.hold ]]; do read -r -t 0.02 -u "$nap" _ || true; done
+      fi
+      if [[ -e $d/sw.late ]]; then turn "$(cat "$d/sw.late")"; fi
+      [[ -e $d/sw.nohook ]] || hk SessionEnd ',"reason":"resume"'
+      goto "$to"
+      local carry
+      if carry=$(grep '"session_cron_carry"' "$t" | tail -n 1) && [[ ! -e $d/sw.nojobs ]]; then
+        carry=${carry#*\"tasks\":}
+        carry=${carry%%,\"ended\":*}
+        printf '%s' "${carry//\"cron\":/\"schedule\":}" > "$d/jobs.$session"
+      fi
+      status
+      [[ -e $d/sw.nohook || -e $d/sw.nostart ]] || hk SessionStart ',"source":"resume"'
+      row "$session" assistant '"message":{"model":"<synthetic>","id":"s","stop_reason":"stop_sequence","content":[{"type":"text","text":"No response requested."}]}' >> "$t"
+      box ""
+      printf '%s' "$to" > "$d/sw.done"
     }
     status
     box ""
     : > "$d/$tag.drawn"
-    while IFS= read -r line; do
+    while IFS= read -r line || [[ $? -gt 128 ]]; do
+      [[ -n $line ]] || continue
+      line=$in$line
       printf '%s\n' "$line" >> "$d/$tag.lines"
       case $line in
-        turn | turn-draft)
-          prompt_line turn
-          status busy
-          hk UserPromptSubmit ',"prompt":"turn"'
-          printf '{"type":"assistant","uuid":"a%s","timestamp":"%s","message":{"model":"claude-opus-5-5","id":"msg_%s","stop_reason":"end_turn","usage":{"input_tokens":%s,"cache_creation_input_tokens":10,"cache_read_input_tokens":0,"output_tokens":1,"cache_creation":{"ephemeral_%s_input_tokens":10}},"content":[{"type":"text","text":"done"}]}}\n' \
-            "$RANDOM" "${STUB_CALL_AT:-$(now)}" "$RANDOM" "${STUB_TOKENS:-200000}" "${STUB_TTL:-1h}" >> "$t"
-          status "${STUB_IDLE:-idle}"
-          if [[ $line == turn-draft ]]; then box "a draft"; else box ""; fi
-          hk Stop
-          ;;
-        "/handoff auto")
-          prompt_line "<command-name>/handoff</command-name>"
-          status busy
-          hk UserPromptSubmit ',"prompt":"/handoff auto"'
-          if [[ -e $d/$tag.ask ]]; then
-            hk PermissionRequest ',"tool_name":"Bash","tool_input":{"command":"ls"}'
-            status waiting
-          else
-            hk Stop
-            if [[ -e $d/$tag.late ]]; then
-              # Its hook comes before the answer is in the transcript.
-              rm "$d/$tag.late"
-              hk UserPromptSubmit ',"prompt":"<task-notification>done</task-notification>"'
-              [[ -e $d/$tag.handoff ]] && cat "$d/$tag.handoff" >> "$t"
-              prompt_line "<task-notification>done</task-notification>"
-              status busy
-            else
-              [[ -e $d/$tag.handoff ]] && cat "$d/$tag.handoff" >> "$t"
-              status
-            fi
-          fi
-          box ""
-          ;;
+        "/handoff auto") handoff_turn ;;
         /clear)
           hk SessionEnd ',"reason":"clear"'
-          [[ -e $d/$tag.after ]] && prompt_line "a message after"
-          session=$STUB_SESSION2 t=$d/$tag.transcript2 clears=$((clears + 1))
+          goto "$STUB_SESSION2"
           : > "$t"
           status
-          payload="{\"hook_event_name\":\"SessionStart\",\"session_id\":\"$session\",\"transcript_path\":\"$t\",\"cwd\":\"$d\",\"source\":\"clear\"}"
-          tmux-agent hook claude <<< "$payload"
-          tmux-agent handoff context claude <<< "$payload" > "$d/$tag.context$clears.tmp"
-          mv "$d/$tag.context$clears.tmp" "$d/$tag.context$clears"
+          hk SessionStart ',"source":"clear"'
           box ""
           ;;
-        "/resume "*)
-          hk SessionEnd ',"reason":"resume"'
-          session=${line#/resume } t=$d/$tag.transcript
-          status
-          hk SessionStart ',"source":"resume"'
-          box ""
-          ;;
+        "/resume "*) resume "${line#/resume }" ;;
         "/rename "*)
           name=${line#/rename }
           printf '%s\n' "$name" >> "$d/$tag.renames"
@@ -310,8 +446,10 @@ case ${STUB_MODE:-exit} in
           status
           box ""
           ;;
-        "draft "*) box "${line#draft }" ;;
-        clear) box "" ;;
+        "comes "*) turn "${line#comes }" ;;
+        *"draft "*) box "${line##*draft }" ;;
+        *clear) box "" ;;
+        *) turn "$line" typed ;;
       esac
       : > "$d/$tag.drawn"
     done

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -233,42 +234,92 @@ const (
 	pauseRetry = time.Second     // when a look waits out the pause
 )
 
-// typeName types the pane's new name into its agent, once the agent
-// idles at an empty input box and the user's keys there pause. Until then
-// the name waits on the pane: each look tries again, and a look that
-// waits on the pause alone asks for another. The caller holds the lock.
+// typeName types the pane's new name into its agent, once it takes text.
+// Until then the name waits on the pane: each look tries again, and a look
+// that waits on the pause in the keys alone asks for another. The caller
+// holds the lock.
 func (e *Env) typeName(ctx context.Context, w *watchState, l live) error {
 	n, ok := w.a.(Namer)
-	if !ok || l.name == "" || l.name == l.nameGiven || l.inMode || w.process <= 0 {
+	if !ok || l.name == "" || l.name == l.nameGiven || w.process <= 0 || e.moving(l) {
 		return nil
 	}
 	text := n.RenameInput(l.name)
-	if strings.ContainsFunc(text, unicode.IsControl) {
-		return nil // the agent would act on it as it arrives
-	}
-	screen, err := e.Tmux.Output(ctx, "capture-pane", "-p", "-e", "-t", e.Pane)
-	if err != nil {
+	why, err := e.typeIn(ctx, w.a, w.process, l, text, nil, "set-option", "-p", "-t", e.Pane, OptNameGiven, l.name)
+	switch {
+	case err != nil:
 		return err
-	}
-	if !n.Ready(w.process, l.session, screen, e.getenv) {
-		e.debugf("rename %s to %s: the agent is not ready", e.Pane, l.name)
-		return nil
-	}
-	typing, err := e.typing(ctx)
-	if err != nil {
-		return err
-	}
-	if typing {
+	case why == whyKeys:
 		w.again.Reset(pauseRetry)
-		return nil
-	}
-	_, err = e.Tmux.Run(ctx, "send-keys", "-t", e.Pane, "-l", text, ";",
-		"send-keys", "-t", e.Pane, "Enter", ";",
-		"set-option", "-p", "-t", e.Pane, OptNameGiven, l.name)
-	if err == nil {
+	case why != "":
+		e.debugf("rename %s to %s: %s", e.Pane, l.name, why)
+	default:
 		e.debugf("rename %s: typed %q", e.Pane, text)
 	}
+	return nil
+}
+
+// Why the agent takes no text now (typeIn).
+const (
+	whyMode  = "the pane is in a mode"
+	whyReady = "the agent is not idle at an empty input box"
+	whyKeys  = "a key in the pane just now"
+)
+
+// typeIn types text into the input box of the pane's agent, process pid,
+// and sends it with Enter: the one place that types into an agent, but
+// prompt. It types only where the text joins no draft, answers no dialog
+// and queues behind no turn: the agent idles at an empty box, the pane is
+// in no mode, and the user's keys there pause. Else why says what is in
+// the way. before runs when nothing is, and its error stops the typing.
+// The tmux commands first run in one list with the keys, before them. The
+// caller holds the lock.
+func (e *Env) typeIn(ctx context.Context, a Agent, pid int, l live, text string, before func() error, first ...string) (why string, err error) {
+	n, ok := a.(Namer)
+	if !ok || pid <= 0 || strings.ContainsFunc(text, unicode.IsControl) {
+		return whyReady, nil // it would act on a control character as it arrives
+	}
+	if l.inMode {
+		return whyMode, nil
+	}
+	screen, err := e.screen(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !n.Ready(pid, l.session, screen, e.getenv) {
+		return whyReady, nil
+	}
+	if typing, err := e.typing(ctx); err != nil || typing {
+		return whyKeys, err
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			return "", err
+		}
+	}
+	return "", e.SendText(ctx, e.Pane, text, first...)
+}
+
+// SendText pastes text into the input box of the agent in pane and presses
+// Enter; the tmux commands first run in one list with that, before it. Keys
+// sent one by one are no way: Claude Code takes a long burst for a paste,
+// and the Enter in it for a new line (seen in 2.1.332).
+func (e *Env) SendText(ctx context.Context, pane, text string, first ...string) error {
+	buf := NewPromptChannel() // a buffer name no other paste uses
+	if err := e.Tmux.LoadBuffer(ctx, buf, []byte(text)); err != nil {
+		return err
+	}
+	if len(first) > 0 {
+		first = append(slices.Clone(first), ";")
+	}
+	_, err := e.Tmux.Run(ctx, append(first,
+		"paste-buffer", "-p", "-r", "-d", "-b", buf, "-t", pane, ";",
+		"send-keys", "-t", pane, "Enter")...)
 	return err
+}
+
+// screen is the pane's screen, with its colours.
+func (e *Env) screen(ctx context.Context) (string, error) {
+	return e.Tmux.Output(ctx, "capture-pane", "-p", "-e", "-t", e.Pane)
 }
 
 // typing reports whether a client that shows the pane had a key within

@@ -71,7 +71,13 @@ type usageLine struct {
 	} `json:"message"`
 }
 
-var cwdMark = []byte(`"cwd":"`)
+var (
+	cwdMark         = []byte(`"cwd":"`)
+	interactiveMark = []byte(`"entrypoint":"cli"`)
+)
+
+// headless is the entrypoint of a line that claude -p wrote.
+const headless = "sdk-cli"
 
 // loose is a string field that a value of another type leaves empty
 // instead of failing the line: a line's tokens count whatever its other
@@ -113,8 +119,13 @@ func (Claude) ReadUsage(transcript string, from int64, recent []string) (agent.U
 				Entrypoint string `json:"entrypoint"`
 			}
 			if json.Unmarshal(line, &c) == nil {
-				read.Cwd, read.OneShot = c.Cwd, c.Entrypoint == "sdk-cli"
+				read.Cwd, read.OneShot = c.Cwd, c.Entrypoint == headless
 			}
+		}
+		// A session that a run of claude -p made for a handoff goes on in
+		// the interactive process that resumed it.
+		if !read.Interactive && bytes.Contains(line, interactiveMark) {
+			read.Interactive = true
 		}
 		if !bytes.Contains(line, assistantMark) {
 			return

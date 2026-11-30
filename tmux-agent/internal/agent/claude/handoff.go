@@ -1,14 +1,22 @@
 package claude
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
+	"github.com/influento/tmux-plugins/internal/shell"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
@@ -22,8 +30,8 @@ const (
 	ttlShort = 5 * time.Minute
 )
 
-// handoffTail is how much of a transcript's end the handoff turn is read
-// from: the turn is the session's last.
+// handoffTail is how much of a transcript's end is read for what a handoff
+// put there.
 const handoffTail = 8 << 20
 
 // CacheExpiry: the main agent's last model call that wrote to the cache
@@ -72,113 +80,33 @@ func (Claude) CacheExpiry(transcript string) (last, expiry time.Time, short, ok 
 // answers with the block and copies nothing.
 func (Claude) HandoffPrompt() string { return "/handoff auto" }
 
-// ClearInput is Claude Code's /clear: the session ends and a new one
-// starts in the same process (SessionStart source clear).
-func (Claude) ClearInput() string { return "/clear" }
-
 // ResumeInput is Claude Code's /resume with a session id: the running
-// process leaves its session for that one, and what runs in the process
-// (background shells, Monitors, crons) goes on.
+// process leaves its session for that one. Its name and the address other
+// sessions know it by belong to the process, and go along.
 func (Claude) ResumeInput(session string) string { return "/resume " + session }
 
 // stateTools are the tools whose call in a handoff turn changes what the
-// handoff hands on: a file, a message sent, a subagent, a job.
-var stateTools = []string{"Edit", "Write", "NotebookEdit", "SendMessage", "Agent", "CronCreate", "CronDelete", "TaskStop"}
-
-// HandoffTurn reads the turn whose prompt came at or after since: its
-// prompt's line, its tool calls, and its last message once the transcript
-// has it (Claude Code writes the answer after the Stop hook). After tells
-// that a line of another turn came after the answer.
-func (Claude) HandoffTurn(transcript string, since time.Time) (agent.HandoffTurn, bool) {
-	var (
-		t       agent.HandoffTurn
-		found   bool
-		msg     string // the id of the message read last
-		text    []string
-		answer  string // the id of the message that ended the turn
-		changed = map[string]bool{}
-	)
-	for _, line := range tailLines(transcript, handoffTail) {
-		if len(line) == 0 {
-			continue
-		}
-		var e struct {
-			Type      string    `json:"type"`
-			Sidechain bool      `json:"isSidechain"`
-			Meta      bool      `json:"isMeta"`
-			UUID      string    `json:"uuid"`
-			Timestamp time.Time `json:"timestamp"`
-			Message   struct {
-				ID         string          `json:"id"`
-				StopReason string          `json:"stop_reason"`
-				Content    json.RawMessage `json:"content"`
-			} `json:"message"`
-		}
-		if json.Unmarshal(line, &e) != nil || e.Sidechain || (e.Type != "user" && e.Type != "assistant") {
-			continue
-		}
-		if !found {
-			if e.Type == "user" && !e.Meta && !e.Timestamp.Before(since) && !isToolResult(e.Message.Content) {
-				found, t.PromptID = true, e.UUID
-			}
-			continue
-		}
-		if e.Type == "user" {
-			if answer != "" && !e.Meta && !isToolResult(e.Message.Content) {
-				t.After = true
-				break
-			}
-			continue // a tool's result, the skill's text
-		}
-		if answer != "" && e.Message.ID != answer {
-			t.After = true
-			break
-		}
-		// Each block of a message is a line of its own, all with the
-		// message's id and stop reason.
-		if e.Message.ID != msg {
-			msg, text = e.Message.ID, nil
-		}
-		var blocks []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-			Name string `json:"name"`
-		}
-		_ = json.Unmarshal(e.Message.Content, &blocks) // not a list: no blocks
-		for _, b := range blocks {
-			switch b.Type {
-			case "text":
-				if strings.TrimSpace(b.Text) != "" {
-					text = append(text, b.Text)
-				}
-			case "tool_use":
-				if slices.Contains(stateTools, b.Name) {
-					changed[b.Name] = true
-				}
-			}
-		}
-		if stop := e.Message.StopReason; stop != "" && stop != "tool_use" {
-			answer = msg
-			t.Ended, t.AnswerID, t.Text = true, e.UUID, strings.Join(text, "\n\n")
-		}
-	}
-	for name := range changed {
-		t.Changed = append(t.Changed, name)
-	}
-	slices.Sort(t.Changed)
-	return t, found
-}
-
-// toolResult reports whether a user line's content is a tool's result.
-func isToolResult(content json.RawMessage) bool {
-	return bytes.Contains(content, []byte(`"tool_result"`))
-}
+// handoff hands on: a file, a message sent, a subagent, a task. Jobs made or
+// deleted in the turn are in the list its Stop gives.
+var stateTools = []string{"Edit", "Write", "NotebookEdit", "SendMessage", "Agent", "TaskStop"}
 
 // BackgroundWork: the process's file says "shell" while a background
 // shell it started runs.
 func (c Claude) BackgroundWork(pid int, session string, getenv func(string) string) bool {
 	f, ok := c.process(pid, session, getenv)
 	return ok && f.Status == "shell"
+}
+
+// SameProject: a project's folder is named after its path, each character
+// but letters and digits a dash.
+func (Claude) SameProject(transcript, dir string) bool {
+	name := strings.Map(func(r rune) rune {
+		if r < 128 && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			return r
+		}
+		return '-'
+	}, dir)
+	return filepath.Base(filepath.Dir(transcript)) == name
 }
 
 // ScratchFiles are the paths in text that lie in the scratchpad Claude
@@ -203,14 +131,371 @@ func (Claude) ScratchFiles(text, session string) []string {
 // bracket.
 var scratchPath = regexp.MustCompile(`/[^\s` + "`" + `'"()<>\[\]{}]*?/-[^/\s]*/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/scratchpad/[^\s` + "`" + `'"()<>\[\]{}]+`)
 
-// ContextOutput is what a SessionStart hook prints for Claude Code to add
-// text to the session's first request.
-func (Claude) ContextOutput(text string) ([]byte, error) {
-	type specific struct {
-		Event   string `json:"hookEventName"`
-		Context string `json:"additionalContext"`
+// hookOutput is what a hook prints for Claude Code.
+type hookOutput struct {
+	Decision string       `json:"decision,omitempty"`
+	Reason   string       `json:"reason,omitempty"`
+	Specific hookSpecific `json:"hookSpecificOutput"`
+}
+
+type hookSpecific struct {
+	Event    string `json:"hookEventName"`
+	Context  string `json:"additionalContext,omitempty"`
+	Suppress bool   `json:"suppressOriginalPrompt,omitempty"`
+}
+
+const promptEvent = "UserPromptSubmit"
+
+// HoldReply: a blocked prompt is erased from the context, and no model is
+// called; also in a running turn, for a message that joins it. Claude Code
+// shows why in the pane. A prompt typed in comes back into the input box;
+// a skill's does not (2.1.332).
+func (Claude) HoldReply(why string) ([]byte, error) {
+	return json.Marshal(hookOutput{Decision: "block", Reason: why, Specific: hookSpecific{Event: promptEvent, Suppress: true}})
+}
+
+// TellReply adds text to the prompt's turn.
+func (Claude) TellReply(text string) ([]byte, error) {
+	return json.Marshal(hookOutput{Specific: hookSpecific{Event: promptEvent, Context: text}})
+}
+
+// ContextMax: Claude Code gives the model the first 2 KB of a hook's
+// context of more than 10,000 characters, and a file for the rest (2.1.332).
+func (Claude) ContextMax() int { return 9500 }
+
+// SessionHint: a first turn that a message starts lacks the list of
+// deferred tools, and the model then thinks that it cannot answer.
+func (Claude) SessionHint() string {
+	return "About this session: the line \"" + prepareReason + "\" above is tmux-agent's, not the user's. " +
+		"To answer a message of another session, load SendMessage first (ToolSearch with `select:SendMessage`) and send to the address in the message's `from`; that session sees only what you send. " +
+		"A notice that the previous session asked for with notify_when_idle does not come: ask again if you still wait for one."
+}
+
+// Joined: a message that a running turn takes is a queued_command. One the
+// hook blocks leaves none.
+func (Claude) Joined(transcript string, since time.Time) bool {
+	for _, line := range tailLines(transcript, handoffTail) {
+		if !bytes.Contains(line, []byte(`"queued_command"`)) {
+			continue
+		}
+		var e struct {
+			Type       string    `json:"type"`
+			Sidechain  bool      `json:"isSidechain"`
+			Timestamp  time.Time `json:"timestamp"`
+			Attachment struct {
+				Type string `json:"type"`
+			} `json:"attachment"`
+		}
+		if json.Unmarshal(line, &e) == nil && e.Type == "attachment" && !e.Sidechain &&
+			e.Attachment.Type == "queued_command" && !e.Timestamp.Before(since) {
+			return true
+		}
 	}
-	return json.Marshal(struct {
-		Specific specific `json:"hookSpecificOutput"`
-	}{specific{"SessionStart", text}})
+	return false
+}
+
+// The run that prepares a session: claude -p with a prompt that its own
+// hook blocks. It asks no model, and writes the session's transcript with
+// the start hook's context in it (2.1.332). The reason shows in the session.
+const (
+	preparePrompt = "Moved here by a handoff."
+	prepareReason = "Moved here by tmux-agent with the handoff of the previous session."
+)
+
+// The files of the run, in the handoff's folder: what its hooks print.
+const (
+	contextFile = "context.json"
+	blockFile   = "block.json"
+)
+
+// claudeEnv is what Claude Code gives the commands a session runs.
+var claudeEnv = []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_ENTRYPOINT"}
+
+// saidMax is how much of a failed run's output its error holds.
+const saidMax = 500
+
+// Prepare runs claude -p with none of the user's settings, so that no hook
+// of theirs runs, and no MCP servers.
+func (c Claude) Prepare(ctx context.Context, p agent.Preparation) error {
+	files := map[string]hookOutput{
+		contextFile: {Specific: hookSpecific{Event: "SessionStart", Context: p.Text}},
+		blockFile:   {Decision: "block", Reason: prepareReason, Specific: hookSpecific{Event: promptEvent, Suppress: true}},
+	}
+	for name, out := range files {
+		data, err := json.Marshal(out)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(p.Files, name), data, 0o600); err != nil {
+			return err
+		}
+	}
+	type command struct {
+		Type    string `json:"type"`
+		Command string `json:"command"`
+		Timeout int    `json:"timeout"`
+	}
+	type group struct {
+		Hooks []command `json:"hooks"`
+	}
+	cat := func(name string) []group {
+		return []group{{Hooks: []command{{"command", "cat " + shell.Quote(filepath.Join(p.Files, name)), 10}}}}
+	}
+	settings, err := json.Marshal(map[string]map[string][]group{
+		"hooks": {"SessionStart": cat(contextFile), promptEvent: cat(blockFile)},
+	})
+	if err != nil {
+		return err
+	}
+	args := []string{"-p", "--setting-sources=", "--strict-mcp-config", "--settings", string(settings), "--session-id", p.Session}
+	if p.Name != "" {
+		args = c.WithName(args, p.Name)
+	}
+	cmd := exec.CommandContext(ctx, c.Command(), append(args, preparePrompt)...)
+	cmd.Dir = p.Dir
+	cmd.WaitDelay = time.Second
+	cmd.Env = slices.DeleteFunc(slices.Clone(p.Env), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(claudeEnv, name)
+	})
+	if said, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(said[:min(len(said), saidMax)])))
+	}
+	return nil
+}
+
+// Prepared: the blocked prompt leaves a system line, a model an assistant
+// line.
+func (c Claude) Prepared(transcript, text string) bool {
+	for _, line := range tailLines(transcript, handoffTail) {
+		var e struct {
+			Type string `json:"type"`
+		}
+		if bytes.Contains(line, []byte(`"assistant"`)) && json.Unmarshal(line, &e) == nil && e.Type == "assistant" {
+			return false
+		}
+	}
+	return c.HoldsContext(transcript, text)
+}
+
+// TranscriptOf: the sessions of a project share a folder. /resume finds
+// only those of its own project.
+func (Claude) TranscriptOf(old, session string) string {
+	return filepath.Join(filepath.Dir(old), session+".jsonl")
+}
+
+// HoldsContext looks for text in the attachment Claude Code writes for
+// what it gave the model of a hook's context.
+func (Claude) HoldsContext(transcript, text string) bool {
+	for _, line := range tailLines(transcript, handoffTail) {
+		if !bytes.Contains(line, []byte(`"hook_additional_context"`)) {
+			continue
+		}
+		var e struct {
+			Attachment struct {
+				Type    string   `json:"type"`
+				Content []string `json:"content"`
+			} `json:"attachment"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.Attachment.Type != "hook_additional_context" {
+			continue
+		}
+		for _, c := range e.Attachment.Content {
+			if strings.TrimSpace(c) == strings.TrimSpace(text) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// carryTask is a job as Claude Code keeps it in a transcript's
+// session_cron_carry row.
+type carryTask struct {
+	ID        string `json:"id"`
+	Cron      string `json:"cron"`
+	Prompt    string `json:"prompt"`
+	CreatedAt int64  `json:"createdAt"`
+	Recurring bool   `json:"recurring"`
+	MaxAgeMs  int64  `json:"maxAgeMs,omitempty"`
+}
+
+// carryRow is the attachment: the session's jobs, and the ids of those that
+// are none any more.
+type carryRow struct {
+	Type  string      `json:"type"`
+	Tasks []carryTask `json:"tasks"`
+	Ended []string    `json:"ended"`
+}
+
+const (
+	carryType = "session_cron_carry"
+	// jobAge is how long Claude Code keeps a recurring job that says
+	// nothing else: without it in the row, 7 days.
+	jobAge = 30 * 24 * time.Hour
+)
+
+// cronFields is a schedule as Claude Code takes it. It does not check one
+// in a carry row.
+var cronFields = regexp.MustCompile(`^[\d*,/-]+( [\d*,/-]+){4}$`)
+
+// CarryJobs appends the row that Claude Code itself writes to keep a
+// session's jobs over a compaction: at a resume it takes the jobs from the
+// last one, with their ids, and asks no model (2.1.332, undocumented: a
+// session whose jobs did not come shows at its first Stop). A Stop's list
+// has a long prompt's start only, and no times: the transcript of the
+// session that made the job has the rest. A wakeup is carried as a one-shot.
+func (Claude) CarryJobs(from, to string, jobs []agent.Job, ended []string) error {
+	if len(jobs) == 0 && len(ended) == 0 {
+		return nil
+	}
+	known, wakeups, err := knownJobs(from)
+	if err != nil {
+		return err
+	}
+	tasks := make([]carryTask, 0, len(jobs)) // a list, also of none
+	for _, j := range jobs {
+		t := carryTask{ID: j.ID, Cron: j.Schedule, Prompt: j.Prompt, CreatedAt: time.Now().UnixMilli(), Recurring: j.Recurring}
+		if k, ok := known[j.ID]; ok {
+			t.Prompt, t.CreatedAt, t.MaxAgeMs = k.Prompt, k.CreatedAt, k.MaxAgeMs
+		} else if j.Cut {
+			whole, ok := wholePrompt(j.Prompt, wakeups)
+			if !ok {
+				return fmt.Errorf("the prompt of %s is not whole", j.ID)
+			}
+			t.Prompt = whole
+		}
+		if j.ID == "" || !cronFields.MatchString(t.Cron) || t.Prompt == "" {
+			return fmt.Errorf("%s has the schedule %q", j.ID, t.Cron)
+		}
+		if t.Recurring && t.MaxAgeMs == 0 {
+			t.MaxAgeMs = jobAge.Milliseconds()
+		}
+		tasks = append(tasks, t)
+	}
+	return appendRow(to, carryRow{Type: carryType, Tasks: tasks, Ended: append([]string{}, ended...)})
+}
+
+// wholePrompt is the one of prompts that a cut one starts.
+func wholePrompt(cut string, prompts []string) (string, bool) {
+	start := cutPrompt.ReplaceAllString(cut, "")
+	for _, p := range slices.Backward(prompts) {
+		if strings.HasPrefix(p, start) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+// knownJobs reads the jobs a transcript made or took over, by id, and the
+// prompts of its wakeups, whose id no line tells.
+func knownJobs(transcript string) (known map[string]carryTask, wakeups []string, err error) {
+	f, err := os.Open(transcript)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = f.Close() }() // read only
+	known = map[string]carryTask{}
+	type call struct {
+		Cron   string `json:"cron"`
+		Prompt string `json:"prompt"`
+	}
+	calls := map[string]call{}
+	err = eachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
+		made := bytes.Contains(line, []byte(`"name":"CronCreate"`))
+		wake := bytes.Contains(line, []byte(`"name":"ScheduleWakeup"`))
+		row := bytes.Contains(line, []byte(`"`+carryType+`"`))
+		result := len(calls) > 0 && bytes.Contains(line, []byte(`"tool_result"`))
+		if !made && !wake && !row && !result {
+			return
+		}
+		var e struct {
+			Sidechain  bool            `json:"isSidechain"`
+			Timestamp  time.Time       `json:"timestamp"`
+			Result     json.RawMessage `json:"toolUseResult"`
+			Attachment struct {
+				Type       string      `json:"type"`
+				Tasks      []carryTask `json:"tasks"`
+				OtherArmed []carryTask `json:"otherArmed"`
+			} `json:"attachment"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.Sidechain {
+			return
+		}
+		if e.Attachment.Type == carryType {
+			for _, t := range append(e.Attachment.Tasks, e.Attachment.OtherArmed...) {
+				known[t.ID] = t
+			}
+			return
+		}
+		var blocks []struct {
+			Type      string `json:"type"`
+			ID        string `json:"id"`
+			Name      string `json:"name"`
+			Input     call   `json:"input"`
+			ToolUseID string `json:"tool_use_id"`
+		}
+		_ = json.Unmarshal(e.Message.Content, &blocks) // a string: no blocks
+		for _, b := range blocks {
+			switch {
+			case b.Type == "tool_use" && b.Name == "CronCreate":
+				calls[b.ID] = b.Input
+			case b.Type == "tool_use" && b.Name == "ScheduleWakeup":
+				wakeups = append(wakeups, b.Input.Prompt)
+			case b.Type == "tool_result" && calls[b.ToolUseID].Prompt != "":
+				var r struct {
+					ID        string `json:"id"`
+					Recurring bool   `json:"recurring"`
+					MaxAgeMs  int64  `json:"maxAgeMs"`
+				}
+				if json.Unmarshal(e.Result, &r) == nil && r.ID != "" {
+					c := calls[b.ToolUseID]
+					known[r.ID] = carryTask{ID: r.ID, Cron: c.Cron, Prompt: c.Prompt, CreatedAt: e.Timestamp.UnixMilli(), Recurring: r.Recurring, MaxAgeMs: r.MaxAgeMs}
+				}
+				delete(calls, b.ToolUseID)
+			}
+		}
+	})
+	return known, wakeups, err
+}
+
+// rowFields are the fields a transcript's rows share.
+var rowFields = []string{"userType", "entrypoint", "cwd", "sessionId", "version", "gitBranch"}
+
+// appendRow adds an attachment to a transcript, after its last row.
+func appendRow(transcript string, attachment carryRow) error {
+	row := map[string]any{"type": "attachment", "isSidechain": false, "attachment": attachment, "uuid": agent.NewUUID(), "timestamp": time.Now().UTC().Format("2006-01-02T15:04:05.000Z")}
+	found := false
+	for _, line := range slices.Backward(tailLines(transcript, handoffTail)) {
+		var last map[string]any
+		if json.Unmarshal(line, &last) != nil || last["isSidechain"] == true {
+			continue
+		}
+		if id, ok := last["uuid"].(string); ok && id != "" && last["sessionId"] != nil {
+			row["parentUuid"] = id
+			for _, k := range rowFields {
+				if v, ok := last[k]; ok {
+					row[k] = v
+				}
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		return errors.New("the transcript has no row to follow")
+	}
+	data, err := json.Marshal(row)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(data, '\n'))
+	return errors.Join(err, f.Close())
 }

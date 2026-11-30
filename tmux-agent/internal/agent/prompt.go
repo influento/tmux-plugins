@@ -27,25 +27,30 @@ type AgentPane struct {
 	// and its PromptKey ("-" when the agent did not tell the text).
 	PromptGot    time.Time
 	PromptGotKey string
+	// Moving tells that the pane's agent is on its way to a new session (a
+	// handoff).
+	Moving bool
 }
 
 var agentPaneFormat = strings.Join([]string{
 	"#{pane_id}", "#{window_id}", "#{window_name}", "#{session_name}",
 	"#{" + optAgent + "}", "#{" + optSession + "}", "#{" + optTranscript + "}",
 	"#{@attention}", "#{@attention_reason}", "#{" + attention.OptWait + "}", "#{pane_pid}",
-	"#{" + optPromptGot + "}",
+	"#{" + optPromptGot + "}", "#{" + OptMove + "}",
 }, "\x1f")
 
+const agentPaneFields = 13
+
 func parseAgentPane(line string) AgentPane {
-	f := strings.SplitN(line, "\x1f", 12)
-	for len(f) < 12 {
+	f := strings.SplitN(line, "\x1f", agentPaneFields)
+	for len(f) < agentPaneFields {
 		f = append(f, "")
 	}
 	pid, _ := strconv.Atoi(f[10]) // 0 for a dead pane: no process
 	p := AgentPane{
 		Pane: f[0], Window: f[1], WindowName: f[2], TmuxSession: f[3],
 		Agent: f[4], Session: f[5], Transcript: f[6],
-		Flag: attention.State(f[7]), Reason: f[8], Wait: f[9], Pid: pid,
+		Flag: attention.State(f[7]), Reason: f[8], Wait: f[9], Pid: pid, Moving: movingAt(f[12], time.Now()),
 	}
 	if ms, key, ok := strings.Cut(f[11], " "); ok {
 		if n, err := strconv.ParseInt(ms, 10, 64); err == nil {
@@ -99,7 +104,8 @@ var ErrNoAgentRuns = errors.New("no agent runs in the pane")
 
 // ClaimForPrompt takes the pane for one prompt, under the lock, so that
 // two prompts never both find it free. It reads the pane again; a pane
-// whose agent works or waits on the user it returns unclaimed. Else it
+// whose agent works, waits on the user or moves to a new session it
+// returns unclaimed. Else it
 // answers a done flag (seen) and flags the pane working, as the agent's
 // prompt hook does, before the text is typed.
 func (e *Env) ClaimForPrompt(ctx context.Context, pane string) (p AgentPane, claimed bool, err error) {
@@ -112,7 +118,7 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane string) (p AgentPane, cla
 	if !ok || p.Session == "" || p.Pid == 0 || tree == nil || !runsAgentBelow(p.Pid, e.Registry.ProcessNames(), tree) {
 		return p, false, ErrNoAgentRuns
 	}
-	if p.Flag == attention.Working || p.Flag == attention.NeedsYou {
+	if p.Flag == attention.Working || p.Flag == attention.NeedsYou || p.Moving {
 		return p, false, nil
 	}
 	if err := e.Core.Seen(ctx, pane); err != nil {

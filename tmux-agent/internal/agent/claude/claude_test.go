@@ -66,6 +66,13 @@ func TestReadHook(t *testing.T) {
 			true, agent.Event{Kind: agent.TurnEnd}},
 		{"subagent tool", map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a1", "tool_name": "Bash"},
 			true, agent.Event{Kind: agent.Working, ToolEnd: true, By: "a1", Tool: toolKey(fields{"tool_name": json.RawMessage(`"Bash"`)})}},
+		{"stop with its turn", map[string]any{"hook_event_name": "Stop", "prompt_id": "p1", "last_assistant_message": "a\nb", "session_crons": []any{
+			map[string]any{"id": "c1", "schedule": "0 9 * * *", "recurring": true, "prompt": "go\non"},
+			map[string]any{"id": "c2", "schedule": "5 9 1 1 *", "recurring": false, "prompt": "yyy… [+500 chars]"},
+		}}, true, agent.Event{Kind: agent.TurnEnd, PromptID: "p1", Answer: "a\nb", JobsKnown: true, Jobs: []agent.Job{
+			{ID: "c1", Schedule: "0 9 * * *", Recurring: true, Prompt: "go\non"},
+			{ID: "c2", Schedule: "5 9 1 1 *", Prompt: "yyy… [+500 chars]", Cut: true},
+		}}},
 		{"unknown", map[string]any{"hook_event_name": "TeammateIdle"}, false, agent.Event{}},
 		{"subagent start", map[string]any{"hook_event_name": "SubagentStart", "agent_id": "a1", "agent_type": "general-purpose"},
 			true, agent.Event{Kind: agent.SubagentStart, By: "a1", Subagent: &agent.Subagent{ID: "a1", Type: "general-purpose"}}},
@@ -92,6 +99,42 @@ func TestReadHook(t *testing.T) {
 				t.Errorf("ReadHook = %+v, %v, %v; want %+v, %v", ev, ok, err, c.want, c.ok)
 			}
 		})
+	}
+}
+
+// What no person wrote is delivered.
+func TestReadHookDelivered(t *testing.T) {
+	for prompt, want := range map[string]bool{
+		"<cross-session-message from=\"uds:/a\">hi</cross-session-message>": true,
+		"<task-notification>done</task-notification>":                       true,
+		"<agent-message from=\"a1\">done</agent-message>":                   true,
+		"[Cross-session idle notice] proj-b is idle":                        true,
+		"[Cross-session delivery notice] delivered":                         true,
+		"tell me about <task-notification>":                                 false,
+		"/handoff auto":                                                     false,
+	} {
+		ev, _, err := Claude{}.ReadHook(payload(t, map[string]any{"hook_event_name": "UserPromptSubmit", "prompt_id": "p1", "prompt": prompt}))
+		if err != nil || ev.Delivered != want || ev.PromptID != "p1" {
+			t.Errorf("%q: delivered %v, id %q, %v; want %v", prompt, ev.Delivered, ev.PromptID, err, want)
+		}
+	}
+}
+
+// A tool that changes what a handoff hands on, called by the main agent.
+func TestReadHookAlters(t *testing.T) {
+	for tool, want := range map[string]string{
+		"Edit": "Edit", "Write": "Write", "NotebookEdit": "NotebookEdit", "SendMessage": "SendMessage", "Agent": "Agent", "TaskStop": "TaskStop",
+		"Read": "", "Bash": "", "CronCreate": "", "CronDelete": "",
+	} {
+		in := map[string]any{"hook_event_name": "PreToolUse", "tool_name": tool}
+		ev, _, _ := Claude{}.ReadHook(payload(t, in))
+		if ev.Alters != want {
+			t.Errorf("%s: alters %q, want %q", tool, ev.Alters, want)
+		}
+		in["agent_id"] = "a1"
+		if ev, _, _ := (Claude{}).ReadHook(payload(t, in)); ev.Alters != "" {
+			t.Errorf("a subagent's %s alters %q", tool, ev.Alters)
+		}
 	}
 }
 

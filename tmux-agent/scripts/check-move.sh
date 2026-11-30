@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# Runs auto-handoff's move on the real Claude Code, with bin/tmux-agent, on
+# a tmux server of its own: before a release, and after an upgrade of Claude
+# Code, whose hooks, transcripts and input box the move relies on. Two
+# agents, a few short turns on $MOVE_MODEL (haiku). Everything it makes goes
+# at the end, but with MOVE_KEEP=1.
+#
+# shellcheck disable=SC2329 # wait_for, check and trap call the functions
+set -euo pipefail
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+model=${MOVE_MODEL:-haiku}
+unset TMUX TMUX_PANE CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_ENTRYPOINT TMUX_AGENT_RUN TMUX_AGENT_START
+
+dir=$(mktemp -d)
+mkdir -p "$dir"/{h,rt,st,bin,src/a,src/b}
+chmod 700 "$dir/rt"
+cp "$repo/bin/tmux-agent" "$dir/bin/"
+projects=$HOME/.claude/projects/${dir//[^a-zA-Z0-9]/-}-src
+tag=mv$$
+
+tm() {
+  env -i HOME="$HOME" USER="$USER" LANG=C.UTF-8 TERM=xterm-256color SHELL=/bin/bash XDG_RUNTIME_DIR="$dir/rt" XDG_STATE_HOME="$dir/st" PATH="$dir/bin:$PATH" tmux -S "$dir/s" -f "$dir/tmux.conf" "$@"
+}
+
+clean_up() {
+  local f pid
+  tm list-panes -a -F '#{pane_pid}' 2> /dev/null > "$dir/pids" || true
+  while read -r pid; do kill -HUP "$pid" 2> /dev/null || true; done < "$dir/pids"
+  sleep 3
+  tm kill-server 2> /dev/null || true
+  if [[ -n ${MOVE_KEEP:-} ]]; then
+    echo "kept: $dir and $projects-*"
+    return
+  fi
+  for f in "$projects"-?/*.jsonl; do
+    [[ -e $f ]] && rm -rf "$HOME/.local/state/handoff/$(basename "$f" .jsonl)"
+  done
+  rm -rf "$projects-a" "$projects-b" "$dir"
+}
+trap clean_up EXIT
+
+cat > "$dir/tmux.conf" << CONF
+set -g focus-events on
+set -g @agent_handoff_lead 59m55s
+set -g @agent_handoff_min_tokens 0
+set -g @agent_handoff_prompt "Use no tools. Answer with only this block, filled in: a line '~~~handoff', then what this session knows in two lines, then the numbers 1 to 60 one per line, then a line '~~~'."
+run-shell 'HOME="$dir/h" "$dir/bin/tmux-agent" tmux-init || true'
+CONF
+
+hook="{\"hooks\":[{\"type\":\"command\",\"command\":\"$dir/bin/tmux-agent hook claude\",\"timeout\":10}]}"
+events=
+# A turn ends only once the gate is gone: what comes meanwhile is held.
+gate="{\"hooks\":[{\"type\":\"command\",\"command\":\"while [ -e $dir/gate ]; do sleep 0.5; done\",\"timeout\":200}]}"
+for ev in SessionStart SessionEnd UserPromptSubmit PreToolUse PostToolUse PermissionRequest Notification Stop SubagentStart SubagentStop; do
+  groups=$hook
+  [[ $ev == Stop ]] && groups+=,$gate
+  events+=${events:+,}"\"$ev\":[$groups]"
+done
+cat > "$dir/settings.json" << JSON
+{"permissions":{"allow":["Read","Bash","SendMessage","ToolSearch","CronCreate","CronList","CronDelete"]},
+ "statusLine":{"type":"command","command":"$dir/bin/tmux-agent statusline claude"},"hooks":{$events}}
+JSON
+
+# say AGENT TEXT: types a prompt, as the user does.
+say() {
+  tm send-keys -t "mv:$tag-$1" -l "$2"
+  sleep 0.5
+  tm send-keys -t "mv:$tag-$1" Enter
+}
+opt() { tm display -p -t "mv:$tag-$1" "#{$2}"; }
+check() {
+  if "${@:2}"; then
+    echo "ok: $1"
+  else
+    echo "FAILED: $1"
+    failed=1
+  fi
+}
+failed=0
+# wait_for WHAT SECONDS COMMAND...: waits until the command succeeds.
+wait_for() {
+  local i
+  for ((i = 0; i < $2 * 4; i++)); do
+    "${@:3}" > /dev/null 2>&1 && return
+    sleep 0.25
+  done
+  echo "FAILED: no $1 in $2 s"
+  tail -n 40 "$dir/st/tmux-agent/log" | grep handoff || true
+  tm capture-pane -p -t "mv:$tag-a" | grep -v '^\s*$' | tail -n 20 || true
+  exit 1
+}
+flag_is() { [[ $(opt "$1" @attention) == "$2" ]]; }
+# turns_ended SESSION: how many turns have their last row written; there is
+# no transcript before the first prompt.
+turns_ended() { { cat "$(transcript "$1")" 2> /dev/null || true; } | jq -s '[.[] | select(.subtype == "turn_duration")] | length'; }
+more_turns_ended() { (($(turns_ended "$1") > $2)); }
+# ask AGENT TEXT: a prompt, to the end of its turn. The flag's end comes
+# before Claude Code writes the answer.
+ask() {
+  local session ended
+  session=$(opt "$1" @agent_session)
+  ended=$(turns_ended "$session")
+  say "$1" "$2"
+  wait_for "turn of $1" 20 flag_is "$1" working
+  wait_for "end of the turn of $1" 120 flag_is "$1" "done"
+  wait_for "answer of $1" 20 more_turns_ended "$session" "$ended"
+}
+session_is() { [[ $(opt a @agent_session) == "$1" ]]; }
+session_is_not() { [[ -n $(opt a @agent_session) && $(opt a @agent_session) != "$1" ]]; }
+transcript() { printf '%s-a/%s.jsonl' "$projects" "$1"; }
+# answer SESSION: the last answer of its main agent.
+answer() {
+  jq -rs '[.[] | select(.type == "assistant" and (.isSidechain | not)) | .message.content[]? | select(.type == "text") | .text] | last' "$(transcript "$1")"
+}
+answer_has() { answer "$1" | grep -q "$2"; }
+# prompts SESSION: what the model saw as prompts.
+prompts() { jq -r 'select(.type == "user") | .message.content | if type == "string" then . else (.[]? | .text? // empty) end' "$(transcript "$1")"; }
+no_prompt() { ! prompts "$1" | grep -q "$2"; }
+contexts() { jq -r 'select(.attachment.type == "hook_additional_context") | .attachment.content[]' "$(transcript "$1")"; }
+context_has() { contexts "$1" | grep -q "$2"; }
+step_is() { [[ $(jq -r .step "$HOME/.local/state/handoff/$1/move.json") == "$2" ]]; }
+held_has() { grep -q "$2" "$HOME/.local/state/handoff/$1/held.jsonl"; }
+# waits_in SESSION TEXT: a message that came while the turn's end is held;
+# its hook runs after that.
+waits_in() { jq -r 'select(.type == "queue-operation") | .content // empty' "$(transcript "$1")" | grep -q "$2"; }
+delivered_has() { grep -q "$2" "$HOME/.local/state/handoff/$1/delivered.jsonl"; }
+label_has() { opt a @labels | grep -q "$1"; }
+job_count() { jq -r '.new_jobs | length' "$HOME/.local/state/handoff/$old/move.json"; }
+# in_session AGENT: whether it runs; answers its question on a new folder.
+in_session() {
+  tm capture-pane -p -t "mv:$tag-$1" > "$dir/screen"
+  if grep -q 'trust this folder' "$dir/screen"; then
+    if grep -q '❯.*Yes' "$dir/screen"; then
+      tm send-keys -t "mv:$tag-$1" Enter
+    else
+      tm send-keys -t "mv:$tag-$1" Down
+    fi
+    sleep 1
+  fi
+  [[ -n $(opt "$1" @agent_session) ]]
+}
+
+for n in a b; do
+  cmd="env PATH=$dir/bin:\$PATH TMUX_AGENT_DEBUG=1 $dir/bin/tmux-agent run --then-shell /bin/bash claude --setting-sources project,local --settings $dir/settings.json --permission-mode acceptEdits --model $model"
+  if [[ $n == a ]]; then
+    tm new-session -d -s mv -n "$tag-a" -x 150 -y 44 -c "$dir/src/a" "$cmd"
+  else
+    tm new-window -d -t mv: -n "$tag-b" -c "$dir/src/b" "$cmd"
+  fi
+done
+for n in a b; do wait_for "session of $n" 60 in_session "$n"; done
+sleep 2
+claude --version
+
+echo "== a move, with a peer's message, the user's own and a job"
+ask a "Remember: the owner is KIWI. Then call CronCreate once: cron '0 9 1 1 *', prompt 'yearly check', recurring. Reply ok."
+old=$(opt a @agent_session)
+tm set -p -t "mv:$tag-a" @agent_handoff on
+say a "Reply ok, no tools." # arms the pane
+wait_for "move" 60 step_is "$old" typed
+touch "$dir/gate"
+say b "Load SendMessage with ToolSearch, then send the session named $tag-a exactly: 'The limit is 250.' Nothing else."
+say a "The colour is teal."
+wait_for "the user's prompt held" 25 held_has "$old" teal
+wait_for "the peer's message" 60 waits_in "$old" 'limit is 250'
+rm "$dir/gate"
+wait_for "new session" 120 session_is_not "$old"
+new=$(opt a @agent_session)
+wait_for "delivery" 60 delivered_has "$new" 'limit is 250'
+tm set -p -t "mv:$tag-a" @agent_handoff off
+wait_for "end of the first turn" 120 flag_is a "done"
+check "the old session saw no held prompt" no_prompt "$old" teal
+check "the new session holds the handoff" context_has "$new" 'Handoff from the previous session'
+check "it got the user's prompt" context_has "$new" 'colour is teal'
+check "its job came" test "$(job_count)" = 1
+ask a "One line, no tools: the owner, the limit, the colour?"
+for word in KIWI 250 teal; do check "it knows $word" answer_has "$new" "$word"; done
+
+echo "== undo"
+env -i PATH="$dir/bin:$PATH" HOME="$HOME" XDG_RUNTIME_DIR="$dir/rt" XDG_STATE_HOME="$dir/st" TMUX="$dir/s,1,0" tmux-agent handoff undo "$(opt a pane_id)"
+wait_for "old session" 30 session_is "$old"
+sleep 2
+ask a "Call CronList. Reply with how many jobs there are, as 'jobs: N', and the owner."
+check "the old session has one job" answer_has "$old" 'jobs: 1'
+check "it knows the owner" answer_has "$old" KIWI
+
+echo "== a move that stops"
+tm set -g @agent_handoff_timeout 30s
+tm set -p -t "mv:$tag-a" @agent_handoff on
+say a "Reply ok, no tools."
+wait_for "move" 60 step_is "$old" typed
+touch "$dir/gate"
+say b "Load SendMessage with ToolSearch, then send the session named $tag-a exactly: 'The shape is round.' Nothing else."
+say a "The size is nine."
+wait_for "the user's prompt held" 25 held_has "$old" 'size is nine'
+wait_for "the peer's message" 60 waits_in "$old" 'shape is round'
+wait_for "stop" 60 label_has 'not done in 30s'
+tm set -p -t "mv:$tag-a" @agent_handoff off
+rm "$dir/gate"
+wait_for "delivery to the old session" 60 delivered_has "$old" 'size is nine'
+sleep 5 # the two messages can be a turn each
+wait_for "end of its turn" 120 flag_is a "done"
+check "the pane is in its old session" session_is "$old"
+ask a "One line, no tools: the shape and the size?"
+check "it knows the peer's message" answer_has "$old" round
+check "it knows the user's prompt" answer_has "$old" '[Nn]ine\|9'
+
+grep handoff "$dir/st/tmux-agent/log" | cut -c1-200
+exit "$failed"

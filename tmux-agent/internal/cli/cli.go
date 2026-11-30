@@ -124,9 +124,6 @@ const usage = `usage:
                                        window-renamed and pane-focus-out hooks); with
                                        PANE, the pane the user left: its armed handoff
                                        looks again
-  tmux-agent handoff context AGENT     the agent's session-start hook: prints the
-                                       handoff of the cycle whose clear started the
-                                       session, once, else nothing
   tmux-agent handoff undo [PANE]       take the pane (as prompt names it; the caller's
                                        by default) back to the session its last
                                        handoff left
@@ -260,7 +257,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 	case "tokens":
 		return a.tokenReport(rest, time.Now())
 	case "handoff":
-		return a.handoffCommand(rest, stdin)
+		return a.handoffCommand(rest)
 	case "watch":
 		return a.watch(rest)
 	case "--version", "version":
@@ -587,11 +584,17 @@ func (a *app) scanTokens(wait bool) int {
 }
 
 // fromAgent handles what an agent sends a command it runs itself: one hook
-// event, or its status line's input. It never writes stdout, which Claude
-// Code adds to the model's context (a hook) or shows (a status line);
-// never fails, since exit 2 from PreToolUse blocks the tool call; and gives
+// event, or its status line's input. It writes nothing to stdout, which
+// Claude Code adds to the model's context (a hook) or shows (a status
+// line), but what a hook means to tell the agent (Env.Reply); never fails, since exit 2 from PreToolUse blocks the tool call; and gives
 // up in time, since the agent waits.
 func (a *app) fromAgent(cmd string, args []string, stdin io.Reader, apply func(context.Context, agent.Agent, []byte) error) (code int) {
+	reply := a.stdout
+	if fd, _, errno := syscall.Syscall(syscall.SYS_FCNTL, 1, syscall.F_DUPFD_CLOEXEC, 0); errno == 0 && a.stdout == os.Stdout {
+		f := os.NewFile(fd, "stdout")
+		defer f.Close()
+		reply = f
+	}
 	if devnull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
 		_ = syscall.Dup3(int(devnull.Fd()), 1, 0) // nothing can reach the agent through fd 1
 		devnull.Close()
@@ -618,6 +621,9 @@ func (a *app) fromAgent(cmd string, args []string, stdin io.Reader, apply func(c
 		return 0
 	}
 	a.env.Log, a.env.Debug = a.logf, a.debugf
+	if cmd == "hook" {
+		a.env.Reply = func(b []byte) { _, _ = reply.Write(b) } // the watcher checks that it arrived
+	}
 	if err := apply(ctx, ag, payload); err != nil {
 		fmt.Fprintf(a.stderr, "tmux-agent %s %s: %v\n", cmd, args[0], err)
 		a.logf("%s %s: %v", cmd, args[0], err)
@@ -626,8 +632,9 @@ func (a *app) fromAgent(cmd string, args []string, stdin io.Reader, apply func(c
 }
 
 // sweepAgents ends the sessions of agents gone without a word, clears the
-// flags of turns the user cut short, and counts the agents each agent
-// started: no hook reports any of these.
+// flags of turns the user cut short, raises the alarm for moves nobody
+// follows, and counts the agents each agent started: no hook reports any of
+// these.
 func (a *app) sweepAgents(ctx context.Context) error {
 	if err := a.env.SweepAgents(ctx); err != nil {
 		return err
@@ -636,6 +643,9 @@ func (a *app) sweepAgents(ctx context.Context) error {
 		return err
 	}
 	if err := a.env.SweepTurns(ctx); err != nil {
+		return err
+	}
+	if err := a.env.SweepMoves(ctx); err != nil {
 		return err
 	}
 	return a.env.SweepNested(ctx)
@@ -1842,9 +1852,11 @@ func (a *app) tmuxInit(ctx context.Context) error {
 			cmd = fmt.Sprintf(`if-shell -F "#{?automatic-rename,#{%s},1}" '%s'`, sidebar.OptOpen, cmd)
 		case h.event == "pane-focus-out":
 			// Only a pane whose agent waits on its new name (the user
-			// may have left a draft that held it), or whose handoff is
-			// armed (a full context waits for the user to leave).
-			cmd = fmt.Sprintf(`if-shell -F "#{||:#{&&:#{%s},#{!=:#{%s},#{%s}}},#{==:#{%s},%s}}" '%s'`, agent.OptName, agent.OptName, agent.OptNameGiven, agent.OptHandoffState, agent.HandoffArmed, cmd)
+			// may have left a draft that held it), or whose handoff waits
+			// for the user to leave: armed with a full context, or ready
+			// to switch.
+			cmd = fmt.Sprintf(`if-shell -F "#{||:#{&&:#{%s},#{!=:#{%s},#{%s}}},#{||:#{%s},#{%s}}}" '%s'`, agent.OptName, agent.OptName, agent.OptNameGiven,
+				agent.OptArmed, agent.OptMove, cmd)
 		}
 		if h.event == "after-select-pane" {
 			cmd += " ; " + sidebar.RecordLast

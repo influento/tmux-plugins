@@ -181,7 +181,7 @@ Packages in `tmux-agent/internal/`:
   context share, the watcher.
   Knows no particular agent.
 - `agent/claude`: the Claude Code adapter: hook mapping, one-shot and resume
-  arguments, the handoff turn (cache time, block, tools, `/clear`,
+  arguments, a move's adapter side (cache time, hold, prepare, jobs,
   `/resume ID`), the session's name (`--name`, `/rename`, its input box), the
   session's title for the token report (Claude Code's own `ai-title` from
   the transcript, cut at a word to 24 characters; the first prompt until
@@ -204,7 +204,8 @@ Packages in `tmux-agent/internal/`:
 Rules:
 
 - `tmux-agent hook <agent>` prints nothing on stdout (Claude Code adds hook
-  stdout to the model's context), recovers panics and exits 0 (exit 2 from
+  stdout to the model's context), but what a move holds and hands on
+  (`Env.Reply`), recovers panics and exits 0 (exit 2 from
   PreToolUse blocks the tool call), and has a timeout on its lock and on
   every tmux call. `tmux-agent statusline <agent>` runs the same way:
   Claude Code shows a status line command's stdout, and keeps an empty row
@@ -646,56 +647,47 @@ Rules:
   The read runs without the lock; the write, under it, drops a read when
   another pass moved the tally. `tmux-init` spawns `tokens scan`; one
   pass reads at a time (`tokens.lock`), and a report waits for it.
-- Auto-handoff (`agent/handoff.go`, `Handoffer`): an idle session is
-  handed off before its prompt cache goes cold, with `@agent_handoff on`
-  (global; `off` per pane opts out). A real turn's done end arms the pane
-  (`@agent_handoff_state` armed; the handoff turn's own end only marks
-  `@agent_handoff_ended`); a prompt disarms it. The watcher reads the last
-  main-agent call that wrote to the cache: `ephemeral_5m` is a skip, 1 h
-  fires `@agent_handoff_lead` (10m) before call + 1 h, and a cache cold
-  already is a skip. It keeps the time in `@agent_handoff_at` (the panel's
-  `↻ 12m`, first on the labels' line) and a timer. A context share at or
-  above `@agent_handoff_full` (90) fires at once when no client with the
-  `focused` flag shows the pane (`pane-focus-out` wakes the watcher
-  through `renamed WINDOW PANE`). Skips (the log only): working or
-  waiting, subagents, nested runs or a held turn, a mode, status `shell`
-  (a background shell or a Monitor, seen in 2.1.332), context under
-  `@agent_handoff_min_tokens` (120000), not `Ready` (a draft), a key
-  within `keyPause`. Crons and `/loop` wakeups are no skip: they live on
-  across `/clear` (seen in 2.1.332). Firing types
-  `@agent_handoff_prompt` (the adapter's `/handoff auto`). Stop fires
-  before Claude Code writes the answer, so the watcher reads the turn
-  (`HandoffTurn`, from the first prompt line at or after the time typed)
-  once the transcript has its last message and the hook marked its end.
-  It stops (label `↻ stopped: …`, 1 h) at zero, several or an empty
-  `~~~handoff`/`~~~` block, `@agent_handoff_timeout` (5m), a permission
-  ask, a call of Edit, Write, NotebookEdit, SendMessage, Agent,
-  CronCreate, CronDelete or TaskStop, or a turn after the handoff turn
-  (a main-agent Working event once it ended, or a user line after the
-  answer: a background job's notice). Else it saves
-  `~/.local/state/handoff/<old session>/handoff.md` (0700/0600; the
-  skill's typed `/handoff` copies there too): a header (session,
-  transcript, cwd, pane, time, typed ms, prompt and answer uuids), a blank
-  line, the block. Each path in the block below the old session's
-  scratchpad (`ScratchFiles`) that is a regular file and no link is
-  copied beside it by its base name (`2-name` on a clash), 1 MiB each, 8
-  MiB in all, and rewritten in the saved block. Then, under the lock, it
-  types `/clear` (`@agent_handoff_dir`, `@agent_handoff_from`); the
-  SessionStart `source: clear` on the pane confirms it (label `↻ handed
-  off`, `@agent_handoff_new`), and none in 30 s gives a needs-you flag.
-  `/clear` sends no UserPromptSubmit, and writes no user or assistant
-  line to the old transcript. Delivery is the new session's own hook,
-  `tmux-agent handoff context claude`, which prints SessionStart
-  `additionalContext` ("Handoff from the previous session of this
-  pane:", the block, and a pointer to the old transcript when a line of
-  another turn came after the answer) once, for the start the cycle's
-  `/clear` made; any other start drops a waiting handoff. Its entry in
-  Claude Code's settings (dotfiles): event `SessionStart`, no matcher,
-  `{"type": "command", "command": "tmux-agent handoff context claude",
-  "timeout": 10}`. `handoff undo [PANE]` types the adapter's
-  `ResumeInput` (`/resume <old id>`, which 2.1.332 takes in the same
-  process: SessionEnd `resume`, SessionStart `resume`, jobs and crons go
-  on) while the agent is `Ready`. Each step goes to the log.
+- Auto-handoff (`agent/handoff.go` the watcher's steps, `agent/move.go` the
+  record, the hook's side and what is held; `Handoffer` the adapter): an
+  idle session moves to a new one before its prompt cache goes cold, with
+  `@agent_handoff on` (global; `off` per pane opts out). The pane's agent
+  ends up in a new session with the handoff, every message and every
+  session job, or stays in the old one with a label that says why
+  (`↻ stopped: …`) or, when the switch was typed and not seen, an alarm.
+  - Fire: a real turn's end arms the pane; a prompt disarms it. The
+    watcher fires `@agent_handoff_lead` (10m) before the cache goes cold,
+    or at once at a context share of `@agent_handoff_full` (90) when no
+    focused client shows the pane. `armed` and `hindrance` hold the skips.
+  - Freeze: from the handoff prompt to the switch the hook blocks every
+    other prompt of the session, a peer's, a job's or the user's alike, and
+    keeps it in `held.jsonl` (`hold`). The user decided that their own
+    prompt is no exception: it goes to the new session.
+  - Prepare, check, switch: as the comment in `handoff.go` says. The new
+    session is on disk, checked, before one `/resume NEW` is typed; until
+    then the old session is not touched. A step that types asks the agent's own
+    status whether it idles, not the flag alone: a key sent while its
+    turn-end hooks run cancels them (seen in 2.1.332).
+  - After it, moved or stopped, `wakeStep` types one prompt if any were
+    held, whose hook gives them as context; it checks the transcript holds
+    them, else they wait again. A held prompt of the user's that Claude Code
+    put back in its input box is cleared from there.
+  - One record per move, `move.json` in the old session's handoff folder
+    (`HandoffDir`), says all that is known; `@agent_move` names it. A move
+    counts only while its process lives and its deadline is ahead, so a
+    watcher that dies leaves none behind; the sweep ends those
+    (`SweepMoves`). While one is under way the pane takes no rename and no
+    `tmux-agent prompt` (exit 3).
+  - Jobs: Claude Code's crons and wakeups live in their session. Their list
+    comes with each Stop (`session_crons`); the new session's transcript
+    gets Claude Code's own carry row, undocumented, so the first Stop after
+    the move is checked (`jobsCame`) and one that did not come is an alarm.
+  - `handoff undo [PANE]` types `/resume <old id>`, and brings jobs and
+    undelivered messages back (`@agent_moved`).
+  - The unit and contract tests run a stub agent whose records were copied
+    from real ones. `tmux-agent/scripts/check-move.sh` (after `make build`)
+    runs a move, an undo and a stop on the real Claude Code (Haiku, a
+    private server, about 90 s): run it after a Claude Code update, and
+    after a change here.
 - The log, `$XDG_STATE_HOME/tmux-agent/log` (to `log.old` past 4 MiB),
   gets every error no caller can show: the hook's, the watcher's. It
   always gets the panel's trace: each move of a client or a panel and why,
