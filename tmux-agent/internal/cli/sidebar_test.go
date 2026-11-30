@@ -980,6 +980,11 @@ func openPanelRows(t *testing.T) (s *tmuxtest.Server, origin, panel, socket stri
 	}
 	socket = s.Display(t, panel, "#{"+sidebar.OptListen+"}")
 	waitPanelRows(t, socket, "=proj-a:0", "=proj-a:1", "=proj-a:2.0", "=proj-a:3", "=proj-a:0")
+	// fzf tells its rows before it draws them.
+	drawn := regexp.MustCompile("(?s)" + popupCut + ".*" + splitCut + ".*short-one.*▌ +w-one")
+	tmuxtest.WaitFor(t, 5*time.Second, "the rows drawn", func() bool {
+		return drawn.MatchString(s.MustTmux(t, "capture-pane", "-p", "-t", panel))
+	})
 	return s, origin, panel, socket, panes
 }
 
