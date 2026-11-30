@@ -38,7 +38,7 @@ func TestTmuxInit(t *testing.T) {
 	if _, code := run(t, "flag", "done", "--failed"); code != 0 {
 		t.Fatalf("flag exit = %d", code)
 	}
-	s.MustTmux(t, "set-option", "-g", "@attention_fg_failed", "#aa0000")
+	s.MustTmux(t, "set-option", "-g", "@color_peach", "#aa0000")
 	s.MustTmux(t, "set-hook", "-g", "pane-focus-in[0]", "display-message mine")
 	s.MustTmux(t, "set-hook", "-g", "pane-focus-in[20]", "display-message revive")
 	for range 2 {

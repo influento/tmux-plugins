@@ -20,6 +20,7 @@ import (
 
 	"github.com/influento/tmux-plugins/internal/layout"
 	"github.com/influento/tmux-plugins/internal/lockfile"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/theme"
 )
 
 // Options the sidebar keeps.
@@ -30,13 +31,6 @@ const (
 	OptMark   = "@sidebar_mark"   // window: its panes' places as the sidebar left them
 	OptLast   = "@sidebar_last"   // window: the main pane that had the focus last
 	OptOpen   = "@sidebar_open"   // global: 1 while a panel is open; the hooks run only then
-	OptStyle  = "@sidebar_style"  // global, from tmux.conf: the panel's window-style
-	// OptActiveStyle, from tmux.conf, is the panel's style while it has the
-	// focus; without it, OptStyle serves both.
-	OptActiveStyle = "@sidebar_active_style"
-	// OptCursorStyle, from tmux.conf, colours the panel's cursor row: its
-	// bg and fg, as #rrggbb. Without it, FZF_DEFAULT_OPTS's bg+ and fg+.
-	OptCursorStyle = "@sidebar_cursor_style"
 	// OptListen is the unix socket a panel's fzf takes actions on: Reload's.
 	OptListen = "@sidebar_listen"
 	// OptWent is the window (its id) a panel last took its client to, or
@@ -379,24 +373,11 @@ func (s *Sidebar) open(ctx context.Context, clientName, origin string) error {
 		"set-option", "-w", "-t", w.id, OptLast, origin, ";",
 		"set-option", "-g", OptOpen, "1", ";",
 	}
-	style, err := s.Tmux.Output(ctx, "show-options", "-gqv", OptStyle)
-	if err != nil {
-		return err
-	}
-	active, err := s.Tmux.Output(ctx, "show-options", "-gqv", OptActiveStyle)
-	if err != nil {
-		return err
-	}
-	if active == "" {
-		active = style
-	}
-	if style != "" {
-		args = append(args, "set-option", "-p", "-t", pane, "window-style", style, ";")
-	}
-	if active != "" {
-		args = append(args, "set-option", "-p", "-t", pane, "window-active-style", active, ";")
-	}
-	args = append(args, "select-layout", "-t", w.id, craft(main, w.width, w.height, pane, width, true).String())
+	colours := theme.Read(ctx, s.Tmux)
+	args = append(args,
+		"set-option", "-p", "-t", pane, "window-style", "bg="+colours.Base+",fg="+colours.Subtext0, ";",
+		"set-option", "-p", "-t", pane, "window-active-style", "bg="+colours.Base+",fg="+colours.Text, ";",
+		"select-layout", "-t", w.id, craft(main, w.width, w.height, pane, width, true).String())
 	if _, err := s.Tmux.Run(ctx, args...); err != nil {
 		return err
 	}

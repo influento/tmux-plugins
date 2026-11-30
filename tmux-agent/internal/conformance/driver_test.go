@@ -125,12 +125,16 @@ type env struct {
 }
 
 // testConfig is the tmux config every case starts with: theme colours for
-// the flags, and focus events so a test can blur a client.
+// the flags, under the options of each implementation, and focus events so a test can blur a client.
 const testConfig = tmuxtest.DefaultConfig + `set -g focus-events on
 set -g @attention_fg_needs_you "#ff0001"
 set -g @attention_fg_done "#00ff02"
 set -g @attention_fg_working "#0000f3"
 set -g @attention_fg_dim "#444444"
+set -g @color_red "#ff0001"
+set -g @color_green "#00ff02"
+set -g @color_blue "#0000f3"
+set -g @color_overlay1 "#444444"
 `
 
 // each runs fn once per driver, each on a fresh server whose first session

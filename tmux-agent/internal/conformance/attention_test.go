@@ -96,19 +96,6 @@ func TestStatusCounts(t *testing.T) {
 	})
 }
 
-// Without theme options the counts fall back to plain colour names.
-func TestStatusDefaultColours(t *testing.T) {
-	each(t, func(t *testing.T, e *env) {
-		for _, o := range []string{"needs_you", "done", "working", "dim"} {
-			e.MustTmux(t, "set-option", "-gu", "@attention_fg_"+o)
-		}
-		e.d.Set(t, e.Server, e.firstPane(t), Flag{State: "needs-you", Quiet: true})
-		if got, want := e.opt(t, "-g", "", "@attention_status"), "#[fg=red]? 1  #[fg=default]│"; got != want {
-			t.Errorf("@attention_status = %q, want %q", got, want)
-		}
-	})
-}
-
 func TestClearIsIdempotent(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		p := e.firstPane(t)

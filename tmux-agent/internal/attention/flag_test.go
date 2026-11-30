@@ -43,34 +43,34 @@ func TestFailedMark(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const red, green, blue = "#[fg=red]", "#[fg=green]", "#[fg=blue]"
+	const red, peach, green, blue, sep = "#[fg=#f38ba8]", "#[fg=#fab387]", "#[fg=#a6e3a1]", "#[fg=#89b4fa]", "#[fg=#7f849c]│"
 	failed := Flag{State: Done, Reason: FailedPrefix + "exit 3", Failed: true}
 
 	set(p1, Flag{State: Working})
-	wantMarks(t, s, "working", p1, "", blue+"● ", "", blue+"● ", blue+"● 1  #[fg=default]│")
+	wantMarks(t, s, "working", p1, "", blue+"● ", "", blue+"● ", blue+"● 1  "+sep)
 
 	set(p1, failed)
-	wantMarks(t, s, "failed", p1, "1", red+"✗ ", "1", red+"✗ ", red+"✗ 1  #[fg=default]│")
+	wantMarks(t, s, "failed", p1, "1", peach+"✗ ", "1", peach+"✗ ", peach+"✗ 1  #[fg=#7f849c]│")
 	title, body, ok, err := c.Notification(ctx, p1, Done)
 	if err != nil || !ok || title != "w-a failed" || body != "exit 3" {
 		t.Errorf("notification = %q %q %v %v, want \"w-a failed\" \"exit 3\"", title, body, ok, err)
 	}
 
 	set(p2, Flag{State: Done, Reason: "turn ended"})
-	wantMarks(t, s, "beside a done", p2, "", green+"✓ ", "1", red+"✗ ", red+"✗ 1  "+green+"✓ 1  #[fg=default]│")
+	wantMarks(t, s, "beside a done", p2, "", green+"✓ ", "1", peach+"✗ ", peach+"✗ 1  "+green+"✓ 1  "+sep)
 
 	set(p2, Flag{State: NeedsYou})
-	wantMarks(t, s, "beside a needs-you", p2, "", red+"? ", "", red+"? ", red+"? 1  "+red+"✗ 1  #[fg=default]│")
+	wantMarks(t, s, "beside a needs-you", p2, "", red+"? ", "", red+"? ", red+"? 1  "+peach+"✗ 1  "+sep)
 
 	set(p2, Flag{State: Done, Reason: "turn ended"})
 	set(p1, Flag{State: Done, Reason: "turn ended"})
-	wantMarks(t, s, "done again without failing", p1, "", green+"✓ ", "", green+"✓ ", green+"✓ 2  #[fg=default]│")
+	wantMarks(t, s, "done again without failing", p1, "", green+"✓ ", "", green+"✓ ", green+"✓ 2  "+sep)
 
 	set(p1, failed)
 	if err := c.Seen(ctx, p1); err != nil {
 		t.Fatal(err)
 	}
-	wantMarks(t, s, "seen", p1, "", "", "", green+"✓ ", green+"✓ 1  #[fg=default]│")
+	wantMarks(t, s, "seen", p1, "", "", "", green+"✓ ", green+"✓ 1  "+sep)
 
 	if _, _, err := c.Set(ctx, p1, Flag{State: Working, Failed: true}); err == nil || !strings.Contains(err.Error(), "only a done flag") {
 		t.Errorf("a failed working flag: err = %v, want refused", err)
@@ -89,8 +89,8 @@ func TestRedrawUsesTheTheme(t *testing.T) {
 	if _, _, err := c.Set(ctx, p2, Flag{State: Working}); err != nil {
 		t.Fatal(err)
 	}
-	s.MustTmux(t, "set-option", "-g", "@attention_fg_failed", "#aa0000", ";",
-		"set-option", "-g", "@attention_fg_working", "#0000aa")
+	s.MustTmux(t, "set-option", "-g", "@color_peach", "#aa0000", ";",
+		"set-option", "-g", "@color_blue", "#0000aa")
 	// A stale mark on a pane without a flag goes too.
 	p3 := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "proj-a")
 	s.MustTmux(t, "set-option", "-p", "-t", p3, "@attention_mark", "#[fg=red]? ")
@@ -99,9 +99,9 @@ func TestRedrawUsesTheTheme(t *testing.T) {
 	}
 	// The window shows its best-ranked pane: done ranks before working.
 	wantMarks(t, s, "p1", p1, "1", "#[fg=#aa0000]✗ ", "1", "#[fg=#aa0000]✗ ",
-		"#[fg=#0000aa]● 1  #[fg=#aa0000]✗ 1  #[fg=default]│")
+		"#[fg=#0000aa]● 1  #[fg=#aa0000]✗ 1  #[fg=#7f849c]│")
 	wantMarks(t, s, "p2", p2, "", "#[fg=#0000aa]● ", "1", "#[fg=#aa0000]✗ ",
-		"#[fg=#0000aa]● 1  #[fg=#aa0000]✗ 1  #[fg=default]│")
+		"#[fg=#0000aa]● 1  #[fg=#aa0000]✗ 1  #[fg=#7f849c]│")
 	if got := s.Display(t, p3, "#{@attention_mark}|#{@attention_win_mark}"); got != "|" {
 		t.Errorf("idle pane marks = %q, want none", got)
 	}
@@ -154,7 +154,7 @@ func TestRedrawManyWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{panes[0], panes[n]} {
-		if got := s.Display(t, p, "#{@attention_mark}|#{@attention_win_mark}"); got != "#[fg=blue]● |#[fg=blue]● " {
+		if got := s.Display(t, p, "#{@attention_mark}|#{@attention_win_mark}"); got != "#[fg=#89b4fa]● |#[fg=#89b4fa]● " {
 			t.Errorf("%s marks = %q, want working marks", p, got)
 		}
 	}

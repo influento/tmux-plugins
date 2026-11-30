@@ -12,15 +12,15 @@ import (
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 )
 
-// An agent's row shows its model on line one, in its effort's colour: an
-// option of its own for each effort, dim for another. The main branch
+// An agent's row shows its model on line one, in its effort's colour,
+// from the theme's palette, dim for another effort. The main branch
 // takes no line of its own; another branch does.
 func TestModelColumn(t *testing.T) {
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
-	e.MustTmux(t, "set", "-g", "@attention_fg_dim", "#090909")
-	for level := 1; level <= 5; level++ {
-		e.MustTmux(t, "set", "-g", fmt.Sprintf("@attention_fg_effort_%d", level), fmt.Sprintf("#0%d0%d0%d", level, level, level))
+	e.MustTmux(t, "set", "-g", "@color_overlay1", "#090909")
+	for i, name := range []string{"overlay0", "overlay2", "yellow", "peach", "red"} {
+		e.MustTmux(t, "set", "-g", "@color_"+name, fmt.Sprintf("#0%[1]d0%[1]d0%[1]d", i+1))
 	}
 	// row is the agent's row, with its colours.
 	row := func(t *testing.T) string {
@@ -58,7 +58,7 @@ func TestModelColumn(t *testing.T) {
 	}
 	model(t, "claude-sonnet-5-5", "other", "9;9;9m", "sonnet")
 	model(t, "claude-haiku-5-5", "", "9;9;9m", "haiku")
-	e.MustTmux(t, "set", "-g", "@attention_fg_effort_3", "#0a0b0c")
+	e.MustTmux(t, "set", "-g", "@color_yellow", "#0a0b0c")
 	model(t, "claude-fable-5-2", "high", "10;11;12m", "fable")
 
 	for _, c := range []struct {
