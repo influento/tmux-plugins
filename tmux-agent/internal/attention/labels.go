@@ -29,7 +29,8 @@ const OptContext = "@agent_context"
 
 // OptModel is the pane option that holds the model of the pane's agent's
 // last model call and its effort, as the agent's adapter names them. The
-// agent layer keeps it; the panel shows it after the labels.
+// agent layer keeps it; the panel shows its short name in the model column
+// (Core.ModelParts) and the whole after the labels.
 const OptModel = "@agent_model"
 
 // OptHandoffAt is the pane option that holds when the pane's armed

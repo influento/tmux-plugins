@@ -313,7 +313,7 @@ func TestRenderItems(t *testing.T) {
 		"=proj-a:4.0| ? ✳  item one    role-d           1m\n      ⎇ item-1",
 		"=proj-a:0|   ✳  fix         role-w           2h\n      ⎇ fix",
 		"=proj-a:|  ─ repo-y ───────────────────────────",
-		"=proj-a:2| ● ✳  docs                         3m\n      ⎇ main",
+		"=proj-a:2| ● ✳  docs                         3m",
 	})
 	item := rows[3]
 	if !strings.Contains(item.Text, "\x1b[1m") {
@@ -351,7 +351,7 @@ func TestRenderItemsByState(t *testing.T) {
 		"| NEEDS YOU · 1",
 		"=proj-a:4.0| ? ✳  item one    role-d           1m\n      ⎇ item-1",
 		"| WORKING · 1",
-		"=proj-a:2.0| ● ✳  docs                         3m\n      ⎇ main",
+		"=proj-a:2.0| ● ✳  docs                         3m",
 		"| DONE · 1",
 		"=proj-a:1.0| ✓ ✳  notes                        9m",
 		"| IDLE · 1",
@@ -519,7 +519,7 @@ func TestRenderModel(t *testing.T) {
 	}
 	check(t, got, []string{
 		" ? ✳  gamma",
-		"   ● .0 ✳  agent-a                 5m\n           ⎇ main · t · opus 5.5 high",
+		"   ● .0 ✳  agent-a                 5m\n           t · opus 5.5 high",
 		"   ? .1 ✳  agent-a                 4m\n           sonnet 5.5",
 		"   ◆  omega                        3h",
 	})
@@ -587,5 +587,73 @@ func TestLabelColours(t *testing.T) {
 	rows = RenderPickRows([]Row{row}, []string{"proj-a"}, Panel{View: TreeView, Width: 39, Marks: testMarks, Col: col})
 	if got := line(rows[1]); !strings.Contains(got, dim+" · ⎇ fix") {
 		t.Errorf("a branch with no colour = %q, want it dim", got)
+	}
+}
+
+// modelRow is an agent's row with a model and the main branch.
+func modelRow(window, model, name string, effort int) Row {
+	return Row{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: window, State: "working", Rank: 2,
+		Age: "3m", Context: 60, Command: "agent-a", IsAgent: true, Model: model, ModelName: name, Effort: effort,
+		Labels: []Label{{Source: "git", Text: "⎇ main", Tokens: map[string]string{"branch": "main"}}}}
+}
+
+// The model column is as wide as its longest name. A name too long for
+// what is left takes a line of its own; a row with no model leaves the
+// column blank; a row with a role, and a model too long for the column,
+// have the model on line two. No line is wider than the panel.
+func TestModelColumn(t *testing.T) {
+	rows := []Row{
+		modelRow("short", "opus 5.5 high", "opus", 3),
+		modelRow("a-name-of-25-characters-x", "sonnet 5.5 max", "sonnet", 5),
+		modelRow("none", "", "", 0),
+		modelRow("with-role", "opus 5.5 high", "opus", 3),
+		modelRow("long-model", "model-x high", "model-x", 3),
+	}
+	rows[3].Role = "role-w"
+	for i := range rows {
+		rows[i].Target = "proj-a:" + string(rune('1'+i)) + ".0"
+	}
+	p := Panel{View: TreeView, Width: 39, Marks: testMarks}
+	var got []string
+	for _, r := range RenderPickRows(rows, []string{"proj-a"}, p)[1:] {
+		got = append(got, escape.ReplaceAllString(r.Display(), ""))
+	}
+	check(t, got, []string{
+		" ● ✳  short            opus   60%  3m",
+		" ● ✳  a-name-of-25-characters-x\n                       sonnet 60%  3m",
+		" ● ✳  none                    60%  3m",
+		" ● ✳  with-role   role-w      60%  3m\n      opus 5.5 high",
+		" ● ✳  long-model              60%  3m\n      model-x high",
+	})
+	for _, l := range strings.Split(strings.Join(got, "\n"), "\n") {
+		if n := utf8.RuneCountInString(l); n > p.Width {
+			t.Errorf("line of %d characters: %q", n, l)
+		}
+	}
+	p.View = StateView
+	if state := shown(RenderPickRows(rows[:1], nil, p)); state[1] != "=proj-a:1.0| ● ✳  short              opus 60%  3m" {
+		t.Errorf("by state: %q", state[1])
+	}
+	p.View, p.Width = TreeView, 20
+	for _, r := range RenderPickRows(rows, []string{"proj-a"}, p)[1:] {
+		if strings.Contains(escape.ReplaceAllString(r.Text, ""), "opus") {
+			t.Errorf("a narrow panel has a model column: %q", r.Text)
+		}
+	}
+}
+
+// The cursor's row has the whole branch and model below what it shows
+// without the cursor, in the same colours.
+func TestModelColumnOpen(t *testing.T) {
+	p := Panel{View: TreeView, Width: 39, Marks: testMarks, Col: Colours{Dim: "#010101", Branch: "#010101", Effort: [EffortLevels]string{2: "#020202"}}}
+	row := RenderPickRows([]Row{modelRow("short", "opus 5.5 high", "opus", 3)}, []string{"proj-a"}, p)[1]
+	const dim, effort, off = "\x1b[38;2;1;1;1m", "\x1b[38;2;2;2;2m", "\x1b[0m"
+	closed := row.Display()
+	if !strings.Contains(closed, effort+"opus") || strings.Contains(closed, "\n") {
+		t.Errorf("closed row = %q", closed)
+	}
+	row.Open = true
+	if got, want := row.Display(), closed+"\n      "+dim+"⎇ main · "+off+effort+"opus 5.5 high"+off; got != want {
+		t.Errorf("open row = %q, want %q", got, want)
 	}
 }

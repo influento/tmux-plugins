@@ -470,10 +470,12 @@ Rules:
   then its other windows one dim row each, which the cursor and the
   client go to as to any row. By state lists only agents under Needs you, Working,
   Done (✗ included) and Idle. Both are one table: flag, the agent's mark
-  (its adapter's `Mark`), name, role, context share, age; no reasons
+  (its adapter's `Mark`), name, role or model, context share, age; no reasons
   (notifications keep them), no index, no session column. A row with no
-  role lends that column to its name; a name too long for it takes a line
-  of its own. A task's windows are one bold row, its title, standing for
+  role has its model's short name there, in the colour of its effort
+  (`@attention_fg_effort_1` to `_5`: each adapter's `ModelParts` puts its
+  efforts on that scale; another effort is dim); a name too long for its
+  column takes a line of its own. A task's windows are one bold row, its title, standing for
   the pane that waits for the user, else the one that works; a role run
   below that pane's agent (a review in a hook) shows instead, with `–` for
   its share. Agents group by the git label's `repo` under rule lines
@@ -488,9 +490,10 @@ Rules:
   window lists its panes only when two or more run an agent or have a
   flag; with one, the window's row goes to that pane. A row's second line
   is its pane's labels (see below), the branch first, then its agent's
-  model and effort, cut to the width: dim, but a branch in
+  model and effort, cut to the width; closed, it leaves out a main branch
+  (`main` or `master`, not in a worktree) and a model line one shows. Dim, but a branch in
   `@attention_fg_branch` and a move's labels in `@attention_fg_move`
-  (a session's line: `@attention_fg_session`). The row under the cursor is open: its whole name and labels,
+  (a session's line: `@attention_fg_session`). The row under the cursor is open, in the same colours: its whole name and labels,
   broken after a `-` or a space, its columns on the line below. fzf
   shows a row only as it read it, so each move of the user's reads the
   rows again: the focus event's reload opens the row by its key (fzf's

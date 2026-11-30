@@ -120,6 +120,11 @@ type Core struct {
 	// MoveStep, when set, is the step of the move whose record OptMove
 	// names, in a word; "" for a move that no longer goes on.
 	MoveStep func(record string) string
+	// ModelParts, when set, splits what OptModel holds for a pane of the
+	// named agent: the model's short name, and its effort on the panel's
+	// scale (1 to EffortLevels, 0 for unknown). "" for an agent it does not
+	// know.
+	ModelParts func(agent, model string) (name string, level int)
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -589,22 +594,44 @@ type Colours struct {
 	// The panel's line and labels of a move, a label's branch, and its
 	// sessions' names.
 	Move, Branch, Session string
+	// Effort colours an agent's model by its effort, level 1 first.
+	Effort [EffortLevels]string
+}
+
+// EffortLevels is how many levels of effort the panel tells apart. Each
+// agent's adapter puts its own on that scale (Core.ModelParts).
+const EffortLevels = 5
+
+// effort is the colour of an effort level; dim for one that is unknown.
+func (c Colours) effort(level int) string {
+	if level < 1 || level > EffortLevels {
+		return c.Dim
+	}
+	return c.Effort[level-1]
 }
 
 // colours reads the theme options, with plain colour names for unset ones.
 func (c *Core) colours(ctx context.Context) Colours {
-	out, err := c.Tmux.Output(ctx, "display-message", "-p",
-		"#{@attention_fg_needs_you}"+sep+"#{@attention_fg_done}"+sep+"#{@attention_fg_working}"+sep+
-			"#{@attention_fg_dim}"+sep+"#{@attention_fg_failed}"+sep+"#{@attention_fg_role}"+sep+"#{@attention_fg_repo}"+sep+"#{@attention_fg_move}"+sep+"#{@attention_fg_branch}"+sep+"#{@attention_fg_session}")
+	format := "#{@attention_fg_needs_you}" + sep + "#{@attention_fg_done}" + sep + "#{@attention_fg_working}" + sep +
+		"#{@attention_fg_dim}" + sep + "#{@attention_fg_failed}" + sep + "#{@attention_fg_role}" + sep + "#{@attention_fg_repo}" + sep + "#{@attention_fg_move}" + sep + "#{@attention_fg_branch}" + sep + "#{@attention_fg_session}"
+	const fixed = 10
+	for level := range EffortLevels {
+		format += sep + "#{@attention_fg_effort_" + strconv.Itoa(level+1) + "}"
+	}
+	out, err := c.Tmux.Output(ctx, "display-message", "-p", format)
 	if err != nil {
 		out = ""
 	}
-	f := split(out, 10)
-	return Colours{
+	f := split(out, fixed+EffortLevels)
+	col := Colours{
 		NeedsYou: or(f[0], "red"), Done: or(f[1], "green"), Working: or(f[2], "blue"),
 		Dim: or(f[3], "default"), Failed: or(f[4], "red"), Role: or(f[5], "magenta"), Repo: or(f[6], "cyan"),
 		Move: or(f[7], "yellow"), Branch: or(f[8], or(f[3], "default")), Session: or(f[9], "default"),
 	}
+	for level := range EffortLevels {
+		col.Effort[level] = or(f[fixed+level], col.Dim)
+	}
+	return col
 }
 
 // Counts are the number of panes in each state. Done leaves out the

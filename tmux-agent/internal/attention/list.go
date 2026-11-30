@@ -79,6 +79,10 @@ type Row struct {
 	Role string `json:"role,omitempty"`
 	// Model is the pane's agent's model and effort (OptModel).
 	Model string `json:"model,omitempty"`
+	// ModelName is the model's short name and Effort its effort's level
+	// (Core.ModelParts).
+	ModelName string `json:"-"`
+	Effort    int    `json:"-"`
 	// HandoffAt is when the pane's armed handoff fires, unix seconds
 	// (OptHandoffAt); 0 for none. HandoffIn is the time left to it.
 	HandoffAt int64  `json:"handoff_at,omitempty"`
@@ -297,6 +301,9 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		}
 		if at, err := strconv.ParseInt(f[28], 10, 64); err == nil && r.IsAgent && at > now {
 			r.HandoffAt, r.HandoffIn = at, Humanize(at-now)
+		}
+		if r.Model != "" && c.ModelParts != nil {
+			r.ModelName, r.Effort = c.ModelParts(r.Agent, r.Model)
 		}
 		if f[29] != "" && c.MoveStep != nil {
 			r.Move = c.MoveStep(f[29])

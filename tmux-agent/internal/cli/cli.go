@@ -309,6 +309,7 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 		NotesDir: filepath.Join(store.RuntimeDir(getenv), "agents"),
 	}
 	a.core.MoveStep = a.env.MoveStep
+	a.core.ModelParts = a.reg.ModelParts
 	a.core.Changed = func(ctx context.Context) {
 		if err := a.reloadPanels(ctx); err != nil {
 			a.logf("reload panels: %v", err)

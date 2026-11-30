@@ -40,7 +40,7 @@ type PickOptions struct {
 	State  PanelState
 	Width  int // the columns of a row
 	// Cursor is the cursor row's tmux style (@sidebar_cursor_style): its
-	// bg and fg replace FZF_DEFAULT_OPTS's bg+ and fg+ in the panel only.
+	// bg replaces FZF_DEFAULT_OPTS's bg+ in the panel only.
 	Cursor string
 	// Listen is the unix socket fzf takes actions on, for Reload; "" for
 	// none. A key would do for fzf, but one that lands just after the
@@ -71,15 +71,15 @@ const queryChanged = "changed"
 
 var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
-// CursorColors turns a tmux style into fzf's colours for the cursor row:
-// "bg=#45475a,fg=#b4befe" is "bg+:#45475a,fg+:#b4befe". Only bg and fg
-// count, as #rrggbb or default; fzf refuses to start on a colour it does
-// not know, so anything else is left out. "" when nothing is left.
-func CursorColors(style string) string {
-	var out []string
+// CursorColor turns a tmux style into fzf's colour for the cursor row's
+// background: "bg=#45475a,fg=#b4befe" is "bg+:#45475a". Only bg counts, as
+// the row keeps its text's colours, and only as #rrggbb or default; fzf
+// refuses to start on a colour it does not know. "" when nothing is left.
+func CursorColor(style string) string {
+	out := ""
 	for _, f := range strings.FieldsFunc(style, func(r rune) bool { return r == ',' || r == ' ' }) {
 		name, colour, ok := strings.Cut(f, "=")
-		if !ok || (name != "bg" && name != "fg") {
+		if !ok || name != "bg" {
 			continue
 		}
 		switch {
@@ -88,9 +88,9 @@ func CursorColors(style string) string {
 		case !hexColour.MatchString(colour):
 			continue
 		}
-		out = append(out, name+"+:"+colour)
+		out = "bg+:" + colour
 	}
-	return strings.Join(out, ",")
+	return out
 }
 
 // PickLines are the rows as fzf reads them, tab separated: a label's text
@@ -205,7 +205,8 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		// The views in the text's colour, not the theme's header colour. The
 		// text and the background are the pane's, not a theme's from
 		// FZF_DEFAULT_OPTS: tmux's styles colour the panel, focused or not.
-		"--color=header:-1,fg:-1,bg:-1",
+		// The cursor's row has the colours and the weight it has without.
+		"--color=header:-1,fg:-1,bg:-1,fg+:-1:regular",
 		// Plain: no borders, labels or footer; one column before the rows.
 		"--margin=0", "--padding=0", "--border=none", "--list-border=none", "--input-border=none",
 		"--info=hidden", "--no-scrollbar", "--no-separator", "--highlight-line",
@@ -258,7 +259,7 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 			"--bind=esc:transform:"+toggleSearch("abort", list),
 			"--listen="+opts.Listen)
 	}
-	if c := CursorColors(opts.Cursor); c != "" {
+	if c := CursorColor(opts.Cursor); c != "" {
 		args = append(args, "--color="+c)
 	}
 	cmd := exec.CommandContext(ctx, "fzf", args...)
