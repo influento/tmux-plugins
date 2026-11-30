@@ -68,6 +68,8 @@ type Env struct {
 	// Lineage names the agent process of the calling hook and the agent
 	// process above that one; procLineage when nil.
 	Lineage func(names []string) (self, parent string)
+	// Reply prints what the calling hook tells the agent; none when nil.
+	Reply func([]byte)
 	// ThenShell is a shell the launcher becomes, as a login shell, once its
 	// run is over, in place of exiting: start's window keeps a shell, and
 	// the launcher is its pane's first process, so tmux names the pane
@@ -168,8 +170,8 @@ type live struct {
 	autoRename, inMode                                                  bool
 	windowName, title                                                   string
 	name, nameGiven                                                     string
-	handoff                                                             string // the state of a handoff cycle (OptHandoffState)
-	handoffOn                                                           bool   // OptHandoff, for the pane
+	move, moved                                                         string // OptMove, OptMoved
+	armed, handoffOn                                                    bool   // OptArmed; OptHandoff, for the pane
 }
 
 var liveFormat = strings.Join([]string{
@@ -182,10 +184,11 @@ var liveFormat = strings.Join([]string{
 	"#{" + attention.OptContext + "}", "#{" + OptStarting + "}",
 	"#{" + attention.OptTask + "}", "#{" + attention.OptRole + "}",
 	"#{" + OptName + "}", "#{" + OptNameGiven + "}", "#{pane_in_mode}",
-	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptHandoffState + "}", "#{" + OptHandoff + "}",
+	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptMove + "}", "#{" + OptMoved + "}",
+	"#{" + OptArmed + "}", "#{" + OptHandoff + "}",
 }, "\x1f")
 
-const liveFields = 32
+const liveFields = 34
 
 func (e *Env) readLive(ctx context.Context) (live, error) { return e.liveOf(ctx, e.Pane) }
 
@@ -207,7 +210,8 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 		nested: strings.Fields(f[18]), held: f[19] != "", heldBy: f[19], panePid: atoi(f[20]), context: f[21],
 		starting: f[22], task: f[23], role: f[24],
 		name: f[25], nameGiven: f[26], inMode: f[27] == "1",
-		window: f[28], model: f[29], handoff: f[30], handoffOn: f[31] == "on",
+		window: f[28], model: f[29], move: f[30], moved: f[31],
+		armed: f[32] != "", handoffOn: f[33] == "on",
 	}, nil
 }
 
@@ -353,7 +357,7 @@ func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
 		if err := e.start(ctx, a, ev, l); err != nil {
 			return err
 		}
-		if err := e.handoffStart(ctx, a, ev); err != nil {
+		if err := e.moveStart(ctx, a, ev, l); err != nil {
 			return err
 		}
 		return e.refresh(ctx, a, ev, l, ev.SessionID)
@@ -361,6 +365,9 @@ func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
 		return e.end(ctx, a, ev, l)
 	case Compacted:
 		return e.refresh(ctx, a, ev, l, l.session)
+	}
+	if ev.Submitted && ev.By == "" && e.hold(ctx, a, ev, l) {
+		return nil // the session never sees it
 	}
 	session := l.session
 	if ev.SessionID != "" && ev.SessionID != l.session {
@@ -378,7 +385,12 @@ func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
 		}
 	}
 	if ev.Kind == Working || ev.Kind == NeedsInput {
-		if err := e.handoffTurnStart(ctx, a, ev, l); err != nil {
+		if err := e.moveTurn(ctx, a, ev, l, session); err != nil {
+			return err
+		}
+	}
+	if ev.Kind == TurnEnd {
+		if err := e.moveAnswer(ctx, a, ev, l, session); err != nil {
 			return err
 		}
 	}
@@ -388,7 +400,9 @@ func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
 	case NeedsInput:
 		err = e.needsInput(ctx, a, ev, session)
 	case TurnEnd:
-		err = e.turnEnd(ctx, a, ev, l, session)
+		if err = e.turnEnd(ctx, a, ev, l, session); err == nil {
+			err = e.jobsCame(ctx, a, ev, l, session)
+		}
 	case SubagentStart:
 		err = e.subagentStart(ctx, a, ev, l, session)
 	case SubagentEnd:
@@ -530,6 +544,12 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live) error {
 		s.Title = l.named
 		s.End, s.Ended, s.Exit = "", 0, ""
 	})
+	// The agents this pane's agent owns follow it to the session.
+	for _, p := range all {
+		if p.owner == e.Pane {
+			e.rememberOwner(p, ev.SessionID)
+		}
+	}
 	return e.claimOwners(ctx)
 }
 
@@ -652,7 +672,7 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 	const reason = "turn ended"
 	changed, err := e.flag(ctx, a, attention.Done, reason)
 	if err == nil {
-		err = e.handoffTurnEnd(ctx, a, l)
+		err = e.arm(ctx, a, l)
 	}
 	if err != nil || !changed {
 		return err

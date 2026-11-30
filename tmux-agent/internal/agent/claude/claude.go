@@ -40,6 +40,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -88,6 +89,11 @@ func unpasted(prompt string) string {
 	}
 	return prompt
 }
+
+// deliveredMarks are what a prompt starts with that no person wrote:
+// another session's SendMessage, a background task's notice, a subagent's
+// report, and Claude Code's notices about other sessions (2.1.332).
+var deliveredMarks = []string{"<cross-session-message", "<task-notification", "<agent-message", "[Cross-session "}
 
 // InputCommand: Claude Code's input box takes "/" as a slash command and
 // "!" as a shell command.
@@ -214,6 +220,8 @@ func (Claude) ReadHook(payload []byte) (agent.Event, bool, error) {
 		}
 	case "UserPromptSubmit":
 		ev.Kind, ev.Submitted, ev.Prompt = agent.Working, true, unpasted(f.str("prompt"))
+		ev.PromptID = f.str("prompt_id")
+		ev.Delivered = slices.ContainsFunc(deliveredMarks, func(m string) bool { return strings.HasPrefix(ev.Prompt, m) })
 	case "PreToolUse":
 		ev.Tool = toolKey(f)
 		if f.str("tool_name") == "AskUserQuestion" {
@@ -221,6 +229,9 @@ func (Claude) ReadHook(payload []byte) (agent.Event, bool, error) {
 			ev.Kind, ev.Reason = agent.NeedsInput, "question: "+or(q, "Claude asks")
 		} else {
 			ev.Kind = agent.Working
+		}
+		if name := f.str("tool_name"); ev.By == "" && slices.Contains(stateTools, name) {
+			ev.Alters = name
 		}
 	case "PostToolUse":
 		ev.Kind, ev.ToolEnd, ev.Tool = agent.Working, true, toolKey(f)
@@ -237,6 +248,8 @@ func (Claude) ReadHook(payload []byte) (agent.Event, bool, error) {
 		}
 	case "Stop":
 		ev.Kind, ev.Subagents = agent.TurnEnd, f.runningSubagents()
+		ev.PromptID, ev.Answer = f.str("prompt_id"), f.rawStr("last_assistant_message")
+		ev.Jobs, ev.JobsKnown = f.jobs()
 	case "SubagentStart", "SubagentStop":
 		if f.str("agent_type") == "" || ev.By == "" {
 			return dropped, false, nil
@@ -292,6 +305,30 @@ func (f fields) runningSubagents() []string {
 		}
 	}
 	return ids
+}
+
+// cutPrompt ends a job's prompt that a Stop gives only the start of.
+var cutPrompt = regexp.MustCompile(`… \[\+\d+ chars\]$`)
+
+// jobs are the session's crons and wakeups as a Stop's session_crons lists
+// them: what will wake this session, live, after fires, deletes, a /clear.
+func (f fields) jobs() (jobs []agent.Job, ok bool) {
+	raw, ok := f["session_crons"]
+	if !ok {
+		return nil, false
+	}
+	var crons []fields
+	if json.Unmarshal(raw, &crons) != nil {
+		return nil, false
+	}
+	for _, c := range crons {
+		prompt := c.rawStr("prompt")
+		jobs = append(jobs, agent.Job{
+			ID: c.str("id"), Schedule: c.str("schedule"), Recurring: c.str("recurring") == "true",
+			Prompt: prompt, Cut: cutPrompt.MatchString(prompt),
+		})
+	}
+	return jobs, true
 }
 
 // spawned is the subagent an Agent tool call started, from its

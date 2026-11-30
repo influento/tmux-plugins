@@ -18,9 +18,11 @@ import (
 // usageAgent stands in for an adapter whose transcripts hold one call per
 // line: "<RFC 3339 time> <model> <output tokens> [<effort>]".
 type usageAgent struct {
-	dir    string
-	reads  int
-	during func() // runs in each read, as another pass could
+	dir   string
+	reads int
+	// oneShot and interactive are what a read tells.
+	oneShot, interactive bool
+	during               func() // runs in each read, as another pass could
 }
 
 func (*usageAgent) Name() string    { return "fakeagent" }
@@ -43,7 +45,7 @@ func (u *usageAgent) ReadUsage(transcript string, from int64, recent []string) (
 	if _, err := f.Seek(from, 0); err != nil {
 		return UsageRead{}, err
 	}
-	read := UsageRead{To: from, Cwd: "/proj-a"}
+	read := UsageRead{To: from, Cwd: "/proj-a", OneShot: u.oneShot, Interactive: u.interactive}
 	r := bufio.NewReader(f)
 	for {
 		line, err := r.ReadString('\n')
@@ -257,5 +259,32 @@ func TestScanUsageOlderVersion(t *testing.T) {
 	scan(t, e, a)
 	if u, _, _ := e.Store.LoadUsage("fakeagent", sessionA); u.Hours["2026-01-05T10"]["model-a"][""].Output != 5 || u.Version != 0 {
 		t.Errorf("tally without its transcript = %+v", u)
+	}
+}
+
+// A session that claude -p made and an interactive process went on with is
+// no one-shot run any more.
+func TestScanUsageInteractive(t *testing.T) {
+	e, a, path := usageEnv(t)
+	a.oneShot = true
+	oneShot := func() bool {
+		t.Helper()
+		if _, err := e.ScanUsage(context.Background(), a, os.Getenv); err != nil {
+			t.Fatal(err)
+		}
+		u, ok, err := e.Store.LoadUsage(a.Name(), sessionA)
+		if err != nil || !ok {
+			t.Fatalf("tally: %v, %v", ok, err)
+		}
+		return u.OneShot
+	}
+	writeLines(t, path, false, "2026-01-01T10:00:00Z m 1")
+	if !oneShot() {
+		t.Fatal("fixture: no one-shot run")
+	}
+	a.interactive = true
+	writeLines(t, path, true, "2026-01-01T10:01:00Z m 1")
+	if oneShot() {
+		t.Error("still a one-shot run")
 	}
 }

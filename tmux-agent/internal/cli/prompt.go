@@ -171,6 +171,8 @@ func (a *app) promptCommand(args []string, stdin io.Reader) (err error) {
 		return err
 	case !claimed && now.Flag == attention.NeedsYou:
 		return exitWith(exitBusy, "%s waits on the user: %s", fs.Arg(0), now.Reason)
+	case !claimed && now.Moving:
+		return exitWith(exitBusy, "%s is moving to a new session", fs.Arg(0))
 	case !claimed:
 		return exitWith(exitBusy, "%s is working", fs.Arg(0))
 	}
@@ -240,19 +242,11 @@ func (a *app) promptCommand(args []string, stdin io.Reader) (err error) {
 // copy mode, or any other mode, first: a mode takes the keys. With a
 // channel, the pane keeps it for the turn's end to signal.
 func (a *app) typePrompt(ctx context.Context, pane, text, channel string) error {
-	buf := agent.NewPromptChannel() // a buffer name no other paste uses
-	if err := a.tmux.LoadBuffer(ctx, buf, []byte(text)); err != nil {
-		return err
-	}
-	var args []string
+	first := []string{"copy-mode", "-q", "-t", pane}
 	if channel != "" {
-		args = append(args, "set-option", "-p", "-t", pane, attention.OptWait, channel, ";")
+		first = append(first, ";", "set-option", "-p", "-t", pane, attention.OptWait, channel)
 	}
-	args = append(args, "copy-mode", "-q", "-t", pane, ";",
-		"paste-buffer", "-p", "-r", "-d", "-b", buf, "-t", pane, ";",
-		"send-keys", "-t", pane, "Enter")
-	_, err := a.tmux.Run(ctx, args...)
-	return err
+	return a.env.SendText(ctx, pane, text, first...)
 }
 
 // receipt waits for the agent's receipt of the prompt claimed at claimed,

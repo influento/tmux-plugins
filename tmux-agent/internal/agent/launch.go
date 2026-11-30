@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -220,6 +221,9 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	if oneShot {
 		shot = "1"
 	}
+	if err := errors.Join(e.dropMove(ctx, e.Pane), e.Core.Report(ctx, e.Pane, attention.Label{Source: HandoffSource})); err != nil {
+		e.logf("move: %v", err)
+	}
 	opts := map[string]string{
 		optAgent: a.Name(), optRun: strconv.Itoa(os.Getpid()), optOneShot: shot, optResume: resume,
 		optStarted: strconv.FormatInt(e.now().Unix(), 10),
@@ -281,6 +285,9 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	defer e.signalStart(ctx, l.starting)
 	if err := e.dropAfterTurn(ctx, e.Pane); err != nil {
 		e.logf("after turn end: %v", err)
+	}
+	if err := e.dropMove(ctx, e.Pane); err != nil {
+		e.logf("move end: %v", err)
 	}
 	var flagErr error
 	switch {

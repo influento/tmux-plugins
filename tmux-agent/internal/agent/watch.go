@@ -55,9 +55,12 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 			if err != nil {
 				return // closed
 			}
-			select {
-			case wakes <- string(buf[:n]):
-			default:
+			if word := string(buf[:n]); word != wakePing {
+				select {
+				case wakes <- word:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	}()
@@ -75,7 +78,8 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 	handoff := time.NewTimer(time.Hour)
 	handoff.Stop()
 	defer handoff.Stop()
-	w := &watchState{a: a, agentPid: agentPid, process: agentPid, files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff}
+	w := &watchState{a: a, agentPid: agentPid, process: agentPid, files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff, prepared: make(chan *prepRun, 1)}
+	defer w.endPrep()
 	exits.set(w.pids(nil))
 	if err := e.look(ctx, w, true, false); err != nil {
 		if isGone(err) || ctx.Err() != nil {
@@ -94,18 +98,18 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 			started = nil
 			w.process = pid
 		case word := <-wakes:
-			if word == wakePing {
-				continue
-			}
 			scan = scan || word != wakeLook
 		case <-again.C:
 		case <-handoff.C:
+		case p := <-w.prepared:
+			p.done = true
 		case p := <-files.changes:
 			if w.gitDir != "" && p == w.gitDir {
 				git = true
 			}
 		case pid := <-exits.exited:
 			if pid == agentPid {
+				w.endPrep()
 				if err := e.SweepAgents(ctx); err != nil && !isGone(err) {
 					return err
 				}
@@ -154,7 +158,14 @@ type watchState struct {
 	runs       []int       // the nested runs' pids
 	start      string      // the folder the agent process started in
 	again      *time.Timer // a look asked for another (typeName)
-	handoff    *time.Timer // a handoff cycle's next step is due
+	handoff    *time.Timer // a move's next step is due
+	prep       *prepRun    // the run that prepares the session a move goes to
+	prepared   chan *prepRun
+	arrivedAt  time.Time // when a switch was seen to have happened, its hook not yet
+	idleAt     time.Time // when a handoff turn was seen over, its end not yet
+	wake       wakeState
+	given      []held        // given to the session; the box can still hold their text
+	next       time.Duration // when the look's steps are due again; 0 for never
 }
 
 // pids are the processes to follow: the agent, when the watch ends with
@@ -184,9 +195,19 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 		return err
 	}
 	if l.agent != w.a.Name() || l.transcript == "" {
-		unlock()
+		// No session of this agent yet, or no more: or the pane is on its
+		// way to a new one, which only the process's file tells when the
+		// start hook fails.
 		w.follow(e, ctx, "", "")
-		return nil // no session of this agent yet, or no more
+		var err error
+		if l.move != "" {
+			err = e.moveStep(ctx, w, l)
+			if w.next > 0 {
+				w.handoff.Reset(w.next)
+			}
+		}
+		unlock()
+		return err
 	}
 	w.follow(e, ctx, l.transcript, l.cwd)
 	err = errors.Join(
@@ -196,7 +217,10 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 		e.setShare(ctx, w.a, l.transcript, l.cwd, w.start, l),
 		e.endedSubagents(ctx, w.a, l),
 	)
-	err = errors.Join(err, e.handoffStep(ctx, w, l))
+	err = errors.Join(err, e.moveStep(ctx, w, l))
+	if w.next > 0 {
+		w.handoff.Reset(w.next)
+	}
 	if git && l.cwd != "" {
 		err = errors.Join(err, e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, l.cwd)))
 	}
@@ -240,9 +264,9 @@ func (w *watchState) follow(e *Env, ctx context.Context, transcript, cwd string)
 				paths[p] = nil
 			}
 		}
-		if id, ok := w.a.(Idler); ok && w.process > 0 {
-			paths[id.StatusFile(w.process, e.getenv)] = nil
-		}
+	}
+	if id, ok := w.a.(Idler); ok && w.process > 0 {
+		paths[id.StatusFile(w.process, e.getenv)] = nil
 	}
 	if w.gitDir != "" {
 		paths[w.gitDir] = func(name string) bool { return name == "HEAD" }

@@ -178,6 +178,14 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   title (through tmux's `pane-title-changed` hook) for working and needs input
   where its hooks lack them, and `codex exec` as a one-shot run. Without an
   adapter an agent already gets a failed flag on a non-zero exit.
+- Jobs as one thing for all agents (feature; after auto-handoff's core):
+  what an agent has scheduled (crons, wakeups) and what runs for it in the
+  background (shells, Monitors, watchers) seen as one kind of job, in one
+  interface for all agents. Auto-handoff carries only scheduled jobs; a
+  session with a running background shell or Monitor is not moved, and the
+  user's agents often run such watchers. Then, too: give a job to another
+  running agent, and fire one while its agent is closed, which needs
+  tmux-agent's own scheduler.
 
 ## tmux-agent: panel and views
 

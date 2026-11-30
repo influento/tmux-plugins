@@ -97,7 +97,7 @@ func (l Label) Shown() string {
 
 // Limits of a label.
 const (
-	maxLabelText  = 64
+	MaxLabelText  = 64
 	maxLabelValue = 64
 	maxTokens     = 16
 )
@@ -113,7 +113,7 @@ func (l Label) Valid() error {
 	if !labelName.MatchString(l.Source) {
 		return fmt.Errorf("%w: source %q: use a-z, 0-9, _ and -, up to 32", ErrBadLabel, l.Source)
 	}
-	if err := labelText("text", l.Text, maxLabelText); err != nil {
+	if err := labelText("text", l.Text, MaxLabelText); err != nil {
 		return err
 	}
 	if len(l.Tokens) > maxTokens {

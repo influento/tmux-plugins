@@ -154,6 +154,27 @@ func TestReadUsageOneShot(t *testing.T) {
 	}
 }
 
+// A session that claude -p made and an interactive process went on with
+// is no one-shot run.
+func TestReadUsageInteractive(t *testing.T) {
+	made := `{"type":"attachment","cwd":"/proj-a","entrypoint":"sdk-cli"}`
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"a run", []string{made}, false},
+		{"taken on", []string{made, `{"type":"user","cwd":"/proj-a","entrypoint":"cli","message":{"content":"go"}}`}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			read, err := (Claude{}).ReadUsage(writeTranscript(t, strings.Join(tc.lines, "\n")), 0, nil)
+			if err != nil || read.Interactive != tc.want {
+				t.Errorf("interactive %v, %v; want %v", read.Interactive, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestRunOwner(t *testing.T) {
 	const a, b = "11111111-2222-4333-8444-555555555555", "66666666-2222-4333-8444-555555555555"
 	for cwd, want := range map[string]string{

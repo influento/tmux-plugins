@@ -6,6 +6,7 @@
 package agent
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -221,40 +222,80 @@ const (
 	OutcomeUnknown Outcome = "unknown" // its files stop without saying
 )
 
-// Handoffer hands an idle session off before its prompt cache goes cold
-// (handoff.go): a prompt that makes the agent write what the next session
-// needs, then a clear that starts that session in the same process.
+// Handoffer moves an idle session to a new one before its prompt cache goes
+// cold (handoff.go): a prompt that makes the agent write what the next
+// session needs, a new session prepared beside the old one that holds it,
+// then one switch to that session in the same process (ResumeInput). The
+// shared code asks it for results; how the agent gets there is its own.
 type Handoffer interface {
+	ResumeInputer
 	// CacheExpiry reads, from the transcript, the main agent's last model
 	// call (last) and when the cache it used goes cold; short is a cache
 	// kept for minutes, not an hour. ok is false when no call tells.
 	CacheExpiry(transcript string) (last, expiry time.Time, short, ok bool)
 	// HandoffPrompt is the text typed in to start the handoff turn.
 	HandoffPrompt() string
-	// ClearInput is the text that ends the session and starts a new one
-	// in the same process.
-	ClearInput() string
-	// HandoffTurn reads the turn whose prompt came at or after since. ok
-	// is false while the transcript has no such prompt.
-	HandoffTurn(transcript string, since time.Time) (t HandoffTurn, ok bool)
 	// BackgroundWork reports whether work the agent process pid started
 	// in session runs on in the background (a shell).
 	BackgroundWork(pid int, session string, getenv func(string) string) bool
 	// ScratchFiles are the paths in text that lie in the folder the agent
 	// gives session for its own files.
 	ScratchFiles(text, session string) []string
-	// ContextOutput is what a session-start hook prints to give the new
-	// session text in its first request.
-	ContextOutput(text string) ([]byte, error)
+	// HoldReply is what a prompt's hook prints so that the agent drops the
+	// prompt, with no model asked; why is shown to the user. TellReply is
+	// what it prints to give the agent text beside the prompt, at most
+	// ContextMax bytes.
+	HoldReply(why string) ([]byte, error)
+	TellReply(text string) ([]byte, error)
+	ContextMax() int
+	// Joined reports whether a message joined a running turn since.
+	Joined(transcript string, since time.Time) bool
+	// SessionHint is what a prepared session must know of the agent's own
+	// ways: how to answer a message, and what a move loses.
+	SessionHint() string
+	// SameProject reports whether a session started in dir is kept beside
+	// transcript, where the agent finds it; TranscriptOf is the transcript
+	// of session there.
+	SameProject(transcript, dir string) bool
+	TranscriptOf(old, session string) string
+	// Prepare makes a session on disk whose context is p.Text, and asks no
+	// model. Prepared reports whether the session holds text whole and no
+	// model was asked in it.
+	Prepare(ctx context.Context, p Preparation) error
+	Prepared(transcript, text string) bool
+	// CarryJobs makes the session of transcript to have jobs, and none of
+	// ended (ids), once it is resumed; from is the transcript of the session
+	// that has them now.
+	CarryJobs(from, to string, jobs []Job, ended []string) error
+	// HoldsContext reports whether the transcript holds text whole as what
+	// a hook gave the agent.
+	HoldsContext(transcript, text string) bool
+	// SessionOf is the session the agent process pid is in now.
+	SessionOf(pid int, getenv func(string) string) (session string, ok bool)
+	// InputHolds reports whether the input box on the screen (capture-pane
+	// -e) holds exactly text; ClearInput is the key that empties the box.
+	InputHolds(screen, text string) bool
+	ClearInput() string
 }
 
-// HandoffTurn is what the transcript holds of a handoff turn.
-type HandoffTurn struct {
-	PromptID, AnswerID string   // the lines of the prompt and of the answer
-	Text               string   // the answer's text
-	Ended              bool     // the answer is there
-	Changed            []string // the tools the turn called that change state
-	After              bool     // a line of another turn came after the answer
+// Preparation is the session a Handoffer prepares.
+type Preparation struct {
+	Session string
+	Text    string
+	Name    string   // the name it runs under; "" for none
+	Dir     string   // the folder the run starts in
+	Files   string   // a folder for the run's own files
+	Env     []string // the run's environment
+}
+
+// Job is a prompt an agent is to get at a set time, which lives in its
+// session alone.
+type Job struct {
+	ID        string `json:"id"`
+	Schedule  string `json:"schedule"` // five cron fields, local time
+	Recurring bool   `json:"recurring"`
+	Prompt    string `json:"prompt"`
+	Cut       bool   `json:"cut,omitempty"` // the prompt is not whole
 }
 
 // ResumeInputer gives the text that, typed into the agent's input box,
@@ -415,6 +456,21 @@ type Event struct {
 	// Prompt is its text when the agent tells it.
 	Submitted bool
 	Prompt    string
+	// Delivered marks a prompt that no person wrote: another agent's
+	// message, a background job's notice. A scheduled job's prompt carries
+	// no mark.
+	Delivered bool
+	// PromptID names the prompt whose turn the event is of, when the agent
+	// tells it: a message that joins a running turn carries that turn's.
+	PromptID string
+	// Answer is, on a TurnEnd, the turn's last message, and Jobs are the
+	// session's scheduled jobs; JobsKnown tells that the agent gave them.
+	Answer    string
+	Jobs      []Job
+	JobsKnown bool
+	// Alters names the tool a Working event is about to run when it changes
+	// what a handoff hands on: a file, a message sent, an agent started.
+	Alters string
 	// Subagent is what the event tells about a subagent: the one a
 	// SubagentStart or SubagentEnd is about, or on a Working event one that
 	// the agent's tool call started, with its prompt. nil for none.

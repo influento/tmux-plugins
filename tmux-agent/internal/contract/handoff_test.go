@@ -1,10 +1,13 @@
 package contract
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,16 +16,15 @@ import (
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 )
 
-// handoffEnv is a pane whose stub agent (mode named) runs session A, and
-// whose /clear starts session B.
+// handoffEnv is a pane whose stub agent (mode named) runs session A.
 type handoffEnv struct {
 	*env
 	pad string // session A's scratchpad
 }
 
-// fireSoon is a lead that fires a cycle two seconds after the turn's
-// model call, whose cache lasts an hour.
-const fireSoon = "59m58s"
+// fireSoon is a lead that fires a move a second after the turn's model
+// call, whose cache lasts an hour.
+const fireSoon = "59m59s"
 
 func newHandoff(t *testing.T, opts map[string]string, stubEnv ...string) *handoffEnv {
 	t.Helper()
@@ -32,79 +34,39 @@ func newHandoff(t *testing.T, opts map[string]string, stubEnv ...string) *handof
 	for k, v := range opts {
 		e.MustTmux(t, "set-option", "-g", k, v)
 	}
-	pad := filepath.Join(e.dir, "tmp", "claude-1000", "-work-proj-a", sessionA, "scratchpad")
-	if err := os.MkdirAll(pad, 0o700); err != nil {
+	h := &handoffEnv{env: e, pad: filepath.Join(e.dir, "tmp", "claude-1000", "-work-proj-a", sessionA, "scratchpad")}
+	if err := os.MkdirAll(h.pad, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	line := strings.Join(append(stubEnv, "STUB_MODE=named", "STUB_SESSION="+sessionA, "STUB_SESSION2="+sessionB, "tmux-agent run claude"), " ")
-	e.typeLine(t, line)
-	e.file(t, "agent.pid")
-	tmuxtest.WaitFor(t, 10*time.Second, "the agent's box", func() bool {
-		_, err := os.Stat(filepath.Join(e.dir, "agent.drawn"))
-		return err == nil
+	t.Cleanup(func() {
+		if t.Failed() {
+			m, _ := os.ReadFile(h.kept(sessionA, "move.json"))
+			kept, _ := filepath.Glob(h.kept("*", "*"))
+			t.Logf("typed %q\nflag %s\nmove: %s\nkept: %q\nlog:\n%s", h.lines(), h.opt(t, "@attention"), m, kept, h.log())
+		}
 	})
-	return &handoffEnv{env: e, pad: pad}
+
+	h.launchAgent(t, stubEnv...)
+	return h
+}
+
+// launchAgent starts the stub in session A, in the folder proj-a.
+func (h *handoffEnv) launchAgent(t *testing.T, stubEnv ...string) {
+	t.Helper()
+	line := strings.Join(append(stubEnv, "TMUX_AGENT_DEBUG=1", "STUB_MODE=named", "STUB_SESSION="+sessionA, "STUB_SESSION2="+sessionB, "tmux-agent run claude --agent proj-role"), " ")
+	h.typeLine(t, `mkdir -p "$HOME/proj-a" && cd "$HOME/proj-a" && `+line)
+	h.file(t, "agent.pid")
+	h.waitExists(t, "agent.drawn")
 }
 
 // say types a line into the stub and waits for it to draw its box again.
 func (h *handoffEnv) say(t *testing.T, line string) {
 	t.Helper()
-	drawn := filepath.Join(h.dir, "agent.drawn")
-	if err := os.Remove(drawn); err != nil {
+	if err := os.Remove(filepath.Join(h.dir, "agent.drawn")); err != nil {
 		t.Fatal(err)
 	}
 	h.typeLine(t, line)
-	tmuxtest.WaitFor(t, 10*time.Second, "the agent's box after "+line, func() bool {
-		_, err := os.Stat(drawn)
-		return err == nil
-	})
-}
-
-// answer writes the lines the handoff turn adds after its prompt: tool
-// calls by name, then the last message with text.
-func (h *handoffEnv) answer(t *testing.T, text string, tools ...string) {
-	t.Helper()
-	h.answerThen(t, text, "", tools...)
-}
-
-// answerThen is answer, and a line of another turn with text then after
-// it, when then is not "".
-func (h *handoffEnv) answerThen(t *testing.T, text, then string, tools ...string) {
-	t.Helper()
-	var lines []string
-	add := func(v any) {
-		b, err := json.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
-		}
-		lines = append(lines, string(b))
-	}
-	type block struct {
-		Type string `json:"type"`
-		Text string `json:"text,omitempty"`
-		Name string `json:"name,omitempty"`
-	}
-	type msg struct {
-		ID         string  `json:"id"`
-		StopReason string  `json:"stop_reason"`
-		Content    []block `json:"content"`
-	}
-	type entry struct {
-		Type      string `json:"type"`
-		UUID      string `json:"uuid"`
-		Timestamp string `json:"timestamp"`
-		Message   any    `json:"message"`
-	}
-	ts := time.Now().UTC().Format(time.RFC3339Nano)
-	for i, tool := range tools {
-		add(entry{"assistant", "tool" + tool, ts, msg{"msg_t" + tool, "tool_use", []block{{Type: "tool_use", Name: tool}}}})
-		add(entry{"user", "result" + tool, ts, map[string]any{"content": []map[string]string{{"type": "tool_result", "content": "ok" + string(rune('a'+i))}}}})
-	}
-	add(entry{"assistant", "answer-uuid", ts, msg{"msg_answer", "end_turn", []block{{Type: "text", Text: text}}}})
-	if then != "" {
-		add(entry{"user", "then-uuid", ts, map[string]string{"content": then}})
-	}
-	h.write(t, "agent.handoff", strings.Join(lines, "\n")+"\n")
+	h.waitExists(t, "agent.drawn")
 }
 
 func (h *handoffEnv) write(t *testing.T, name, data string) {
@@ -114,15 +76,34 @@ func (h *handoffEnv) write(t *testing.T, name, data string) {
 	}
 }
 
-// lines are the lines typed into the agent so far.
-func (h *handoffEnv) lines() string {
-	b, _ := os.ReadFile(filepath.Join(h.dir, "agent.lines"))
-	return string(b)
+func (h *handoffEnv) remove(t *testing.T, name string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(h.dir, name)); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func (h *handoffEnv) waitLines(t *testing.T, want string) {
+// answer sets what the handoff turn says.
+func (h *handoffEnv) answer(t *testing.T, text string) {
 	t.Helper()
-	tmuxtest.WaitFor(t, 10*time.Second, "lines "+want, func() bool { return h.lines() == want })
+	h.write(t, "agent.answer", text)
+}
+
+// turn sets the steps of the handoff turn.
+func (h *handoffEnv) turn(t *testing.T, steps ...string) {
+	t.Helper()
+	h.write(t, "agent.turn", strings.Join(steps, "\n")+"\n")
+}
+
+// lines are the lines sent in the agent's input box so far.
+func (h *handoffEnv) lines() []string {
+	b, _ := os.ReadFile(filepath.Join(h.dir, "agent.lines"))
+	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+}
+
+func (h *handoffEnv) waitLine(t *testing.T, want string) {
+	t.Helper()
+	tmuxtest.WaitFor(t, 10*time.Second, "the line "+want, func() bool { return slices.Contains(h.lines(), want) })
 }
 
 // label is the text of the pane's handoff label.
@@ -147,90 +128,879 @@ func (h *handoffEnv) waitLabel(t *testing.T, want string) {
 	tmuxtest.WaitFor(t, 10*time.Second, "label "+want, func() bool { return h.label(t) == want })
 }
 
-// An idle session whose cache is warm is handed off: the handoff prompt
-// is typed at its time, the block is saved with the scratchpad files it
-// names, /clear starts the new session, and its start hook gets the
-// handoff once. Undo goes back to the old session in the same process.
-func TestHandoffCycle(t *testing.T) {
-	h := newHandoff(t, nil)
-	plan := filepath.Join(h.pad, "plan.md")
-	h.write(t, filepath.Join("tmp", "claude-1000", "-work-proj-a", sessionA, "scratchpad", "plan.md"), "the plan\n")
-	if err := os.Symlink(plan, filepath.Join(h.pad, "link.md")); err != nil {
-		t.Fatal(err)
-	}
-	kept := filepath.Join(h.Home, ".local", "state", "handoff", sessionA)
-	h.answer(t, "Here it is.\n~~~handoff\nGoal: proj-a.\n\nRead: "+filepath.Join(h.pad, "link.md")+"\n\nDrafts: "+plan+" → ~/.local/state/handoff/"+sessionA+"/plan.md\n~~~")
+// waitMoved waits until the pane is in the session that a /resume typed
+// last names, and returns it.
+func (h *handoffEnv) waitMoved(t *testing.T) string {
+	t.Helper()
+	session := ""
+	tmuxtest.WaitFor(t, 15*time.Second, "the agent's box in a new session", func() bool {
+		b, err := os.ReadFile(filepath.Join(h.dir, "sw.done"))
+		session = string(b)
+		return err == nil && session != "" && h.opt(t, "@agent_session") == session
+	})
+	h.wantOpt(t, "@revive_cmd", "tmux-agent revive claude "+session)
+	tmuxtest.WaitFor(t, 10*time.Second, "the move to be over", func() bool { return h.opt(t, "@agent_move") == "" })
+	return session
+}
 
-	h.say(t, "turn")
-	h.waitLines(t, "turn\n/handoff auto\n/clear\n")
-	keptPlan := filepath.Join(kept, "plan.md")
-	want := "Handoff from the previous session of this pane:\n\nGoal: proj-a.\n\nRead: " + filepath.Join(h.pad, "link.md") +
-		"\n\nDrafts: " + keptPlan + " → ~/.local/state/handoff/" + sessionA + "/plan.md"
-	if got := h.context(t, 1); got != want {
-		t.Errorf("the new session's context =\n%q\nwant\n%q", got, want)
+// transcript is the path of a session's transcript, "" for none.
+func (h *handoffEnv) transcript(session string) string {
+	found, _ := filepath.Glob(filepath.Join(h.Home, ".claude", "projects", "*", session+".jsonl"))
+	if len(found) != 1 {
+		return ""
 	}
-	h.waitLabel(t, "↻ handed off")
-	h.wantOpt(t, "@agent_session", sessionB)
-	if b, err := os.ReadFile(keptPlan); err != nil || string(b) != "the plan\n" {
-		t.Errorf("kept plan = %q, %v", b, err)
+	return found[0]
+}
+
+// wantSessions checks how many sessions have a transcript.
+func (h *handoffEnv) wantSessions(t *testing.T, want int) {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(h.Home, ".claude", "projects", "*", "*.jsonl"))
+	if err != nil || len(found) != want {
+		t.Errorf("sessions on disk: %q, %v; want %d", found, err, want)
 	}
-	wantMode(t, kept, 0o700|os.ModeDir)
-	wantMode(t, keptPlan, 0o600)
-	wantMode(t, filepath.Join(kept, "handoff.md"), 0o600)
-	if _, err := os.Lstat(filepath.Join(kept, "link.md")); err == nil {
-		t.Errorf("a link was copied")
+}
+
+type row struct {
+	Type       string
+	Entrypoint string
+	Attachment struct {
+		Type    string
+		Content []string
+		Prompt  string
+		Tasks   []map[string]any
+		Ended   []string
 	}
-	saved, err := os.ReadFile(filepath.Join(kept, "handoff.md"))
+	Message struct{ Content json.RawMessage }
+}
+
+// rows are a session's transcript.
+func (h *handoffEnv) rows(t *testing.T, session string) []row {
+	t.Helper()
+	b, err := os.ReadFile(h.transcript(session))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range []string{"session: " + sessionA, "transcript: " + filepath.Join(h.dir, "agent.transcript"), "pane: " + h.pane, "answer: answer-uuid", "Drafts: " + keptPlan + " → ~/.local/state/handoff/" + sessionA + "/plan.md"} {
-		if !strings.Contains(string(saved), "\n"+line+"\n") && !strings.HasPrefix(string(saved), line+"\n") {
+	var out []row
+	for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
+		var r row
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatalf("%v: %s", err, line)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// contexts are the texts that hooks gave session.
+func (h *handoffEnv) contexts(t *testing.T, session string) []string {
+	t.Helper()
+	var out []string
+	for _, r := range h.rows(t, session) {
+		out = append(out, r.Attachment.Content...)
+	}
+	return out
+}
+
+// prompts are the prompts session took.
+func (h *handoffEnv) prompts(t *testing.T, session string) []string {
+	t.Helper()
+	var out []string
+	for _, r := range h.rows(t, session) {
+		var s string
+		if r.Type == "user" && json.Unmarshal(r.Message.Content, &s) == nil {
+			out = append(out, s)
+		}
+		if r.Attachment.Type == "queued_command" {
+			out = append(out, r.Attachment.Prompt)
+		}
+	}
+	return out
+}
+
+func (h *handoffEnv) kept(session, name string) string {
+	return filepath.Join(h.Home, ".local", "state", "handoff", session, name)
+}
+
+// heldPrompts are the prompts in a file of session's handoff folder.
+func (h *handoffEnv) heldPrompts(session, name string) []string {
+	b, _ := os.ReadFile(h.kept(session, name))
+	var out []string
+	for line := range strings.SplitSeq(string(b), "\n") {
+		var p struct{ Prompt string }
+		if json.Unmarshal([]byte(line), &p) == nil {
+			out = append(out, p.Prompt)
+		}
+	}
+	return out
+}
+
+func (h *handoffEnv) waitHeld(t *testing.T, want ...string) {
+	t.Helper()
+	tmuxtest.WaitFor(t, 10*time.Second, fmt.Sprintf("%q held", want), func() bool { return slices.Equal(h.heldPrompts(sessionA, "held.jsonl"), want) })
+}
+
+func (h *handoffEnv) waitDelivered(t *testing.T, session string, want ...string) {
+	t.Helper()
+	tmuxtest.WaitFor(t, 10*time.Second, fmt.Sprintf("%q delivered", want), func() bool { return slices.Equal(h.heldPrompts(session, "delivered.jsonl"), want) })
+	if got := h.heldPrompts(session, "held.jsonl"); len(got) > 0 {
+		t.Errorf("still held: %q", got)
+	}
+}
+
+// note is the context that session got with a prompt; its messages in
+// order, each after who it is from.
+func (h *handoffEnv) wantNote(t *testing.T, session string, want ...string) {
+	t.Helper()
+	cs := h.contexts(t, session)
+	if len(cs) == 0 {
+		t.Fatalf("session %s got no context", session)
+	}
+	note := cs[len(cs)-1]
+	if !strings.HasPrefix(note, "## Messages you've missed\n\n") {
+		t.Fatalf("context = %q, want the messages missed", note)
+	}
+	at := 0
+	for i := 0; i+1 < len(want); i += 2 {
+		head := fmt.Sprintf("### %d: from %s, ", i/2+1, want[i])
+		for _, part := range []string{head, "\n\n" + want[i+1]} {
+			n := strings.Index(note[at:], part)
+			if n < 0 {
+				t.Fatalf("the note has no %q after byte %d:\n%s", part, at, note)
+			}
+			at += n + len(part)
+		}
+	}
+	if got := strings.Count(note, "\n### "); got != len(want)/2 {
+		t.Errorf("the note holds %d messages, want %d:\n%s", got, len(want)/2, note)
+	}
+}
+
+// hook sends a hook event of the pane's agent from outside it.
+func (h *handoffEnv) hook(t *testing.T, event string, fields ...any) string {
+	t.Helper()
+	b, err := json.Marshal(hookEvent(event, h.opt(t, "@agent_session"), fields...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, code := h.tmuxAgentIn(t, h.pane, string(b), "hook", "claude")
+	if code != 0 {
+		t.Fatalf("hook %s: exit %d, %s", event, code, stderr)
+	}
+	return out
+}
+
+// look has the pane's watcher look.
+func (h *handoffEnv) look(t *testing.T) {
+	t.Helper()
+	h.tmuxAgent(t, "renamed", h.Display(t, h.pane, "#{window_id}"), h.pane)
+}
+
+// rename renames the pane's window, its hook run.
+func (h *handoffEnv) rename(t *testing.T, name string) {
+	t.Helper()
+	h.MustTmux(t, "rename-window", "-t", h.pane, name)
+	h.tmuxAgent(t, "renamed", h.Display(t, h.pane, "#{window_id}"))
+}
+
+// moveRecord is the pane's move.
+func (h *handoffEnv) moveRecord(t *testing.T) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(h.kept(sessionA, "move.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func (h *handoffEnv) waitStep(t *testing.T, want string) {
+	t.Helper()
+	tmuxtest.WaitFor(t, 10*time.Second, "the move's step "+want, func() bool {
+		b, err := os.ReadFile(h.kept(sessionA, "move.json"))
+		return err == nil && strings.Contains(string(b), `"step":"`+want+`"`)
+	})
+}
+
+// setRecord changes fields of the pane's move.
+func (h *handoffEnv) setRecord(t *testing.T, kv ...any) {
+	t.Helper()
+	m := map[string]any{}
+	if _, err := os.Stat(h.kept(sessionA, "move.json")); err == nil {
+		m = h.moveRecord(t)
+	}
+	for i := 0; i+1 < len(kv); i += 2 {
+		m[kv[i].(string)] = kv[i+1]
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := h.kept(sessionA, "move.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".test", b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".test", path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const (
+	goodBlock   = "~~~handoff\nGoal: proj-a.\n~~~"
+	intro       = "Handoff from the previous session of this pane:\n\n"
+	wakeMoved   = "Go on from the handoff. Handle each of the messages you've missed now: answer each that asks for something."
+	wakeStopped = "The move to a new session stopped. Handle each of the messages you've missed now: answer each that asks for something."
+	notice      = "<task-notification>done</task-notification>"
+	idle        = "[Cross-session idle notice] proj-b is idle"
+	peer        = "<cross-session-message from=\"uds:/b\">hi</cross-session-message>"
+	byItself    = "another agent or a background job"
+)
+
+// wantHandoff checks the context a session was made with: the handoff's
+// body, and what comes after it.
+func (h *handoffEnv) wantHandoff(t *testing.T, session, body string) {
+	t.Helper()
+	cs := h.contexts(t, session)
+	if len(cs) == 0 || !strings.HasPrefix(cs[0], intro+body+"\n\nAbout this session: ") {
+		t.Errorf("contexts of the new session = %q, want the handoff %q first", cs, body)
+	}
+}
+
+// An idle session whose cache is warm moves to a new one: the handoff
+// prompt is typed at its time, the block is saved with the scratchpad
+// files it names, a new session that holds it is prepared, and one /resume
+// goes there. With no message held nothing else is typed. Undo goes back.
+func TestHandoffCycle(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil, "CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=cli")
+	h.rename(t, "proj-a-win")
+	h.waitLine(t, "/rename proj-a-win")
+	put := func(name, data string) string {
+		p := filepath.Join(h.pad, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	plan, other := put("plan.md", "the plan\n"), put("sub/plan.md", "another\n")
+	big := put("big.bin", strings.Repeat("x", 1<<20+1))
+	link := filepath.Join(h.pad, "link.md")
+	if err := os.Symlink(plan, link); err != nil {
+		t.Fatal(err)
+	}
+	kept := func(name string) string { return h.kept(sessionA, name) }
+	body := func(plan, other string) string {
+		return "Goal: proj-a.\n\nRead: " + link + " " + big + "\n\nDrafts: " + plan + " " + other + " → ~/x/plan.md"
+	}
+	h.answer(t, "Here it is.\n~~~handoff\n"+body(plan, other)+"\n~~~")
+
+	h.say(t, "turn")
+	session := h.waitMoved(t)
+	if got, want := h.lines(), []string{"/rename proj-a-win", "turn", "/handoff auto", "/resume " + session}; !slices.Equal(got, want) {
+		t.Errorf("typed %q, want %q", got, want)
+	}
+	// The longer path is copied first, under its own name.
+	h.wantHandoff(t, session, body(kept("2-plan.md"), kept("plan.md")))
+	for name, want := range map[string]string{"plan.md": "another\n", "2-plan.md": "the plan\n"} {
+		if b, err := os.ReadFile(kept(name)); err != nil || string(b) != want {
+			t.Errorf("kept %s = %q, %v; want %q", name, b, err, want)
+		}
+		wantMode(t, kept(name), 0o600)
+	}
+	wantMode(t, kept("."), 0o700|os.ModeDir)
+	wantMode(t, kept("handoff.md"), 0o600)
+	wantMode(t, kept("move.json"), 0o600)
+	for _, name := range []string{"link.md", "big.bin"} {
+		if _, err := os.Lstat(kept(name)); err == nil {
+			t.Errorf("%s was copied", name)
+		}
+	}
+	saved, err := os.ReadFile(kept("handoff.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"session: " + sessionA, "transcript: " + h.transcript(sessionA), "pane: " + h.pane, "prompt: p2", "Goal: proj-a."} {
+		if !strings.Contains("\n"+string(saved), "\n"+line+"\n") {
 			t.Errorf("handoff.md has no line %q:\n%s", line, saved)
 		}
 	}
+	env, err := os.ReadFile(filepath.Join(h.dir, "prep.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TMUX", "TMUX_PANE", "TMUX_AGENT_RUN", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"} {
+		if strings.Contains("\n"+string(env), "\n"+name+"=") {
+			t.Errorf("the run that prepares has %s", name)
+		}
+	}
+	args, err := os.ReadFile(filepath.Join(h.dir, "prep.args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(string(args), "\x00")
+	for _, want := range []string{"--setting-sources=", "--strict-mcp-config"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("the run that prepares has no %s: %q", want, got)
+		}
+	}
+	if i := slices.Index(got, "--name"); i < 0 || got[i+1] != "proj-a-win" {
+		t.Errorf("the run that prepares has %q, want --name proj-a-win", got)
+	}
+	if cwd := h.file(t, "prep.cwd"); cwd != filepath.Join(h.Home, "proj-a") {
+		t.Errorf("the run that prepares runs in %s", cwd)
+	}
+	h.waitLabel(t, "↻ moved")
+	h.wantOpt(t, "@agent_role", "proj-role")
 
-	t.Run("a clear the user types gets no handoff", func(t *testing.T) {
-		h.say(t, "/clear")
-		if got := h.context(t, 2); got != "" {
-			t.Errorf("context = %q, want none", got)
+	t.Run("a prompt in the new session ends the move", func(t *testing.T) {
+		h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", "1m")
+		h.say(t, "turn")
+		if got := h.label(t); got != "" {
+			t.Errorf("label = %q, want none", got)
 		}
 	})
-	t.Run("undo goes back to the old session", func(t *testing.T) {
+	t.Run("undo waits for no mode, then goes back", func(t *testing.T) {
+		h.MustTmux(t, "copy-mode", "-t", h.pane)
+		if _, stderr, code := h.tmuxAgent(t, "handoff", "undo", h.pane); code == 0 || !strings.Contains(stderr, "in a mode") {
+			t.Fatalf("handoff undo in copy mode: exit %d, %s", code, stderr)
+		}
+		h.MustTmux(t, "send-keys", "-t", h.pane, "-X", "cancel")
 		if _, stderr, code := h.tmuxAgent(t, "handoff", "undo", h.pane); code != 0 {
 			t.Fatalf("handoff undo: exit %d, %s", code, stderr)
 		}
-		h.waitLines(t, "turn\n/handoff auto\n/clear\n/clear\n/resume "+sessionA+"\n")
 		tmuxtest.WaitFor(t, 10*time.Second, "session A", func() bool { return h.opt(t, "@agent_session") == sessionA })
-		if _, _, code := h.tmuxAgent(t, "handoff", "undo", h.pane); code == 0 {
-			t.Errorf("a second undo: exit 0, want an error")
+		// The session's own name was an older one.
+		tmuxtest.WaitFor(t, 10*time.Second, "the name typed again", func() bool {
+			lines := h.lines()
+			return lines[len(lines)-1] == "/rename proj-a-win"
+		})
+		if _, stderr, code := h.tmuxAgent(t, "handoff", "undo", h.pane); code == 0 || !strings.Contains(stderr, "no handoff to undo") {
+			t.Errorf("a second undo: exit %d, %s; want an error", code, stderr)
 		}
 	})
 }
 
-// context is what handoff context printed at the stub's nth clear: the
-// additional context, "" for nothing.
-func (h *handoffEnv) context(t *testing.T, n int) string {
-	t.Helper()
-	path := filepath.Join(h.dir, "agent.context"+strconv.Itoa(n))
-	tmuxtest.WaitFor(t, 10*time.Second, path, func() bool {
-		_, err := os.Stat(path)
-		return err == nil
+// What a handoff copies from the scratchpad ends at 8 MiB.
+func TestHandoffCopyLimit(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	var paths []string
+	for i := range 9 {
+		p := filepath.Join(h.pad, fmt.Sprintf("chunk%d", i))
+		if err := os.WriteFile(p, []byte(strings.Repeat("x", 1<<20)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	h.answer(t, "~~~handoff\n"+strings.Join(paths, "\n")+"\n~~~")
+	h.say(t, "turn")
+	h.waitMoved(t)
+	copied, err := filepath.Glob(h.kept(sessionA, "chunk*"))
+	if err != nil || len(copied) != 8 {
+		t.Errorf("copied %q, %v; want 8 files", copied, err)
+	}
+}
+
+// Undo that the agent does not take can be tried again.
+func TestHandoffUndoAgain(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.say(t, "turn")
+	session := h.waitMoved(t)
+	h.write(t, "sw.ignore", "")
+	undo := func() {
+		t.Helper()
+		if _, stderr, code := h.tmuxAgent(t, "handoff", "undo", h.pane); code != 0 {
+			t.Fatalf("handoff undo: exit %d, %s", code, stderr)
+		}
+	}
+	undo()
+	h.waitLine(t, "/resume "+sessionA)
+	h.wantOpt(t, "@agent_session", session)
+	h.remove(t, "sw.ignore")
+	undo()
+	tmuxtest.WaitFor(t, 10*time.Second, "session A", func() bool { return h.opt(t, "@agent_session") == sessionA })
+}
+
+// Undo is for the session the move made, not for one the user went to
+// after it.
+func TestHandoffUndoElsewhere(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.say(t, "turn")
+	h.waitMoved(t)
+	h.say(t, "/clear")
+	h.wantOpt(t, "@agent_session", sessionB)
+	if _, stderr, code := h.tmuxAgent(t, "handoff", "undo", h.pane); code == 0 || !strings.Contains(stderr, "no handoff to undo") {
+		t.Errorf("undo from another session: exit %d, %s; want an error", code, stderr)
+	}
+}
+
+// An undo takes along what did not reach the new session.
+func TestHandoffUndoHeld(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.turn(t, "comes "+notice, "stop")
+	h.write(t, "tell.drop", "")
+	h.say(t, "turn")
+	session := h.waitMoved(t)
+	tmuxtest.WaitFor(t, 10*time.Second, "the note given", func() bool {
+		_, err := os.Stat(h.kept(session, "delivering.json"))
+		return err == nil && h.opt(t, "@attention") == "done"
 	})
-	b, err := os.ReadFile(path)
-	if err != nil || len(b) == 0 {
-		return ""
+	h.remove(t, "tell.drop")
+	tmuxtest.WaitFor(t, 10*time.Second, "undo", func() bool { // once the turn is over
+		_, _, code := h.tmuxAgent(t, "handoff", "undo", h.pane)
+		return code == 0
+	})
+	h.waitDelivered(t, sessionA, notice)
+}
+
+// A handoff too long for a hook's context is given as a file to read.
+func TestHandoffLong(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	long := strings.Repeat("Goal: proj-a, at length.\n", 500)
+	h.answer(t, "~~~handoff\n"+long+"~~~")
+	h.say(t, "turn")
+	session := h.waitMoved(t)
+	file := h.kept(sessionA, "handoff.md")
+	h.wantHandoff(t, session, "It is too long to show here. Read all of "+file+" before anything else.")
+	if b, err := os.ReadFile(file); err != nil || !strings.Contains(string(b), long) {
+		t.Errorf("handoff.md does not hold the block: %v", err)
 	}
-	var out struct {
-		Specific struct {
-			Event   string `json:"hookEventName"`
-			Context string `json:"additionalContext"`
-		} `json:"hookSpecificOutput"`
+}
+
+// From the moment the handoff prompt is typed to the new session's start,
+// every prompt is held, whoever wrote it and however it came: the old
+// session sees none, with no turn and no flag. The new one gets all of
+// them in order, with one prompt typed in.
+func TestHandoffHolds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, h *handoffEnv)
+		do    func(t *testing.T, h *handoffEnv) // while the session is prepared
+		want  []string                          // who from, and what
+	}{
+		{
+			name:  "in the handoff turn",
+			setup: func(t *testing.T, h *handoffEnv) { t.Helper(); h.turn(t, "comes "+notice, "comes "+idle, "stop") },
+			want:  []string{byItself, notice, byItself, idle},
+		},
+		{
+			name: "after it",
+			do: func(t *testing.T, h *handoffEnv) {
+				t.Helper()
+				h.say(t, "comes "+peer)
+				h.say(t, "comes check the build")
+				h.say(t, "wait, one more thing")
+			},
+			want: []string{byItself, peer, "a scheduled job", "check the build", "the user", "wait, one more thing"},
+		},
+		{
+			name:  "while the switch is typed",
+			setup: func(t *testing.T, h *handoffEnv) { t.Helper(); h.write(t, "sw.late", notice) },
+			want:  []string{byItself, notice},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHandoff(t, nil)
+			h.answer(t, goodBlock)
+			h.write(t, "jobs."+sessionA, `[{"id":"job1","schedule":"0 0 1 1 *","recurring":true,"prompt":"check the build"}]`)
+			h.write(t, "prep.hold", "")
+			if tc.setup != nil {
+				tc.setup(t, h)
+			}
+			h.say(t, "turn")
+			h.file(t, "prep.runs")
+			if tc.do != nil {
+				tc.do(t, h)
+				h.wantFlag(t, "done", "turn ended")
+			}
+			h.remove(t, "prep.hold")
+			session := h.waitMoved(t)
+			var texts []string
+			for i := 1; i < len(tc.want); i += 2 {
+				texts = append(texts, tc.want[i])
+			}
+			h.waitDelivered(t, session, texts...)
+			h.wantNote(t, session, tc.want...)
+			if got, want := h.prompts(t, sessionA), []string{"turn", "/handoff auto"}; !slices.Equal(got, want) {
+				t.Errorf("the old session took %q, want %q", got, want)
+			}
+			if got, want := h.prompts(t, session), []string{wakeMoved}; !slices.Equal(got, want) {
+				t.Errorf("the new session took %q, want %q", got, want)
+			}
+			h.wantOpt(t, "@agent_session", session)
+		})
 	}
-	if err := json.Unmarshal(b, &out); err != nil || out.Specific.Event != "SessionStart" {
-		t.Fatalf("handoff context printed %q: %v", b, err)
+}
+
+// A held prompt that the agent left in its input box is cleared from it; a
+// draft is the user's, and the switch waits for it.
+func TestHandoffInputBox(t *testing.T) {
+	t.Parallel()
+	prepared := func(t *testing.T) *handoffEnv {
+		t.Helper()
+		h := newHandoff(t, nil)
+		h.answer(t, goodBlock)
+		h.write(t, "prep.hold", "")
+		h.say(t, "turn")
+		h.file(t, "prep.runs")
+		return h
 	}
-	return out.Specific.Context
+	t.Run("a held prompt", func(t *testing.T) {
+		t.Parallel()
+		h := prepared(t)
+		h.say(t, "one more thing")
+		h.remove(t, "prep.hold")
+		h.waitMoved(t)
+		if got := h.file(t, "agent.cleared"); got != "clear" {
+			t.Errorf("the box was cleared: %q, want once", got)
+		}
+	})
+	t.Run("not while the agent's hooks run", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, nil)
+		h.answer(t, goodBlock)
+		h.write(t, "prep.hold", "")
+		h.write(t, "hooks", "")
+		h.turn(t, "types one more thing", "stop hooks")
+		h.typeLine(t, "turn")
+		h.file(t, "prep.runs")
+		h.waitHeld(t, "one more thing")
+		h.remove(t, "prep.hold")
+		tmuxtest.WaitFor(t, 10*time.Second, "the new session", func() bool {
+			id, _ := h.moveRecord(t)["new"].(string)
+			return id != "" && h.transcript(id) != ""
+		})
+		time.Sleep(300 * time.Millisecond) // the switch would come now
+		h.waitStep(t, "preparing")
+		if _, err := os.Stat(filepath.Join(h.dir, "agent.cleared")); err == nil {
+			t.Errorf("a key in the box while the agent's hooks run")
+		}
+		h.remove(t, "hooks")
+		h.waitMoved(t)
+	})
+	t.Run("a draft", func(t *testing.T) {
+		t.Parallel()
+		h := prepared(t)
+		h.say(t, "comes "+notice)
+		h.say(t, "draft not sent yet")
+		h.remove(t, "prep.hold")
+		h.waitStep(t, "preparing")
+		tmuxtest.WaitFor(t, 10*time.Second, "the new session", func() bool {
+			m := h.moveRecord(t)
+			id, _ := m["new"].(string)
+			return id != "" && h.transcript(id) != ""
+		})
+		h.waitLog(t, "stopped: not done in", func() { h.setRecord(t, "deadline", 1000); h.look(t) })
+		if _, err := os.Stat(filepath.Join(h.dir, "agent.cleared")); err == nil {
+			t.Errorf("the user's draft was cleared")
+		}
+		h.wantSessions(t, 1)
+		h.waitHeld(t, notice) // the draft is in the way of the wake too
+	})
+	t.Run("a prompt while a mode is on", func(t *testing.T) {
+		t.Parallel()
+		h := prepared(t)
+		h.MustTmux(t, "copy-mode", "-t", h.pane)
+		h.remove(t, "prep.hold")
+		h.waitLog(t, "stopped: not done in", func() { h.setRecord(t, "deadline", 1000); h.look(t) })
+		h.MustTmux(t, "send-keys", "-t", h.pane, "-X", "cancel")
+		if got := h.lines(); !slices.Equal(got, []string{"turn", "/handoff auto"}) {
+			t.Errorf("typed %q in copy mode", got)
+		}
+	})
+}
+
+// A start hook that fails at the switch leaves the pane to the watcher,
+// which the process's file tells.
+func TestHandoffNoHook(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"sw.nohook", "sw.nostart"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			h := newHandoff(t, nil)
+			h.answer(t, goodBlock)
+			h.write(t, mode, "")
+			h.turn(t, "comes "+notice, "stop")
+			h.say(t, "turn")
+			session := h.waitMoved(t)
+			h.waitDelivered(t, session, notice)
+			h.wantOpt(t, "@agent_role", "proj-role")
+			h.wantHandoff(t, session, "Goal: proj-a.")
+		})
+	}
+}
+
+// So does a watcher of an agent the launcher did not start, and the pane's
+// role stays.
+func TestHandoffNoLauncher(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.MustTmux(t, "set-option", "-g", "@agent_handoff", "on")
+	e.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
+	h := &handoffEnv{env: e}
+	h.answer(t, goodBlock)
+	h.write(t, "sw.nostart", "")
+	h.typeLine(t, `mkdir -p "$HOME/proj-a" && cd "$HOME/proj-a" && STUB_MODE=named STUB_SESSION=`+sessionA+` claude --agent proj-role`)
+	h.waitExists(t, "agent.drawn")
+	h.say(t, "turn")
+	h.waitMoved(t)
+	h.wantOpt(t, "@agent_role", "proj-role")
+}
+
+// A switch the agent did not take raises the alarm once its time is over;
+// what was held goes to the old session. A switch that comes later is a
+// move all the same.
+func TestHandoffLostSwitch(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.write(t, "sw.ignore", "")
+	h.say(t, "turn")
+	h.waitStep(t, "switching")
+	h.waitLine(t, "/resume "+h.moveRecord(t)["new"].(string))
+	h.setRecord(t, "deadline", 1000)
+	h.look(t)
+	h.waitLabel(t, "↻ stopped: the switch did not happen")
+	h.wantFlag(t, "needs-you", "handoff: the switch did not happen")
+	h.wantOpt(t, "@agent_session", sessionA)
+	lines := h.lines()
+	h.remove(t, "sw.ignore")
+	h.say(t, lines[len(lines)-1])
+	h.waitMoved(t)
+	h.waitLabel(t, "↻ moved")
+}
+
+// The switch waits behind what the agent does, and what comes meanwhile is
+// held.
+func TestHandoffSlowSwitch(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.write(t, "sw.hold", "")
+	h.say(t, "turn")
+	h.waitStep(t, "switching")
+	out := h.hook(t, "UserPromptSubmit", "prompt", notice, "prompt_id", "p9")
+	if !strings.Contains(out, `"decision":"block"`) {
+		t.Errorf("a prompt behind the switch: %q, want it held", out)
+	}
+	h.remove(t, "sw.hold")
+	h.waitDelivered(t, h.waitMoved(t), notice)
+}
+
+// Held prompts that did not reach the agent wait again, and the pane needs
+// its user; the next prompt brings them.
+func TestHandoffNotDelivered(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.turn(t, "comes "+notice, "stop")
+	h.write(t, "tell.drop", "")
+	h.say(t, "turn")
+	session := h.waitMoved(t)
+	h.waitLine(t, wakeMoved)
+	path := h.kept(session, "delivering.json")
+	var d map[string]any
+	tmuxtest.WaitFor(t, 10*time.Second, "the note given", func() bool {
+		b, err := os.ReadFile(path)
+		return err == nil && json.Unmarshal(b, &d) == nil
+	})
+	d["at"] = 1000
+	b, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.look(t)
+	tmuxtest.WaitFor(t, 10*time.Second, "held again", func() bool { return slices.Equal(h.heldPrompts(session, "held.jsonl"), []string{notice}) })
+	h.remove(t, "tell.drop")
+	h.say(t, "hello")
+	h.waitDelivered(t, session, notice)
+	h.wantNote(t, session, byItself, notice)
+}
+
+// A note too long for a hook is a file to read.
+func TestHandoffLongNote(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	long := "<task-notification>" + strings.Repeat("x", 12_000) + "</task-notification>"
+	h.turn(t, "comes "+long, "stop")
+	h.say(t, "turn")
+	session := h.waitMoved(t)
+	h.waitDelivered(t, session, long)
+	cs := h.contexts(t, session)
+	file := h.kept(session, "missed.md")
+	if note := cs[len(cs)-1]; !strings.HasSuffix(note, "Read all of "+file+" before anything else.") {
+		t.Errorf("note = %q, want a pointer to %s", note, file)
+	}
+	if b, err := os.ReadFile(file); err != nil || !strings.Contains(string(b), long) {
+		t.Errorf("missed.md does not hold the message: %v", err)
+	}
+}
+
+// While a pane moves, it takes no prompt from another agent and no rename.
+func TestHandoffRefuses(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.write(t, "prep.hold", "")
+	h.say(t, "turn")
+	h.file(t, "prep.runs")
+	other := h.MustTmux(t, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", h.pane)
+	_, stderr, code := h.tmuxAgentIn(t, other, "", "prompt", h.pane, "hello")
+	if code != 3 || !strings.Contains(stderr, "is moving to a new session") {
+		t.Errorf("prompt: exit %d, %q; want 3, moving", code, stderr)
+	}
+	h.rename(t, "proj-b")
+	tmuxtest.WaitFor(t, 10*time.Second, "the pane's new name", func() bool { return h.opt(t, "@agent_name") == "proj-b" })
+	h.say(t, "comes "+notice) // the watcher looks at what it writes
+	h.waitHeld(t, notice)
+	h.remove(t, "prep.hold")
+	session := h.waitMoved(t)
+	h.waitLine(t, "/rename proj-b")
+	if lines := h.lines(); slices.Index(lines, "/rename proj-b") < slices.Index(lines, "/resume "+session) {
+		t.Errorf("typed %q, want the rename after the switch", lines)
+	}
+}
+
+// The agents a pane's agent owns follow it to the new session: their
+// records name it, so that a restart finds their owner.
+func TestHandoffOwner(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	owned := h.MustTmux(t, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", h.pane)
+	// A pane with a run is one the sweep leaves alone.
+	for _, o := range [][2]string{{"@agent", "claude"}, {"@agent_session", sessionB}, {"@agent_run", "1"}, {"@agent_owner", h.pane}} {
+		h.MustTmux(t, "set-option", "-p", "-t", owned, o[0], o[1])
+	}
+	h.say(t, "turn")
+	session := h.waitMoved(t)
+	b, err := os.ReadFile(filepath.Join(h.StateHome, "tmux-agent", "sessions", "claude", sessionB+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct{ Owner string }
+	if err := json.Unmarshal(b, &rec); err != nil || rec.Owner != session {
+		t.Errorf("owner in the owned agent's record = %q, %v; want %s", rec.Owner, err, session)
+	}
+}
+
+// A move that nobody follows any more holds nothing back, and a sweep ends
+// it: with the alarm when its switch was typed.
+func TestHandoffNobodyFollows(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, step, label, flag string
+		gone                    bool
+	}{
+		{name: "the switch typed", step: "switching", label: "↻ stopped: the switch was not seen", flag: "needs-you"},
+		{name: "before that", step: "typed", label: "↻ stopped: not done in time"},
+		{name: "its agent gone", step: "typed", gone: true, label: "↻ stopped: the agent ended"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
+			h.keys(t, "C-d")
+			tmuxtest.WaitFor(t, 10*time.Second, "the run's end", func() bool { return h.opt(t, "@agent_run") == "" })
+			pid, err := strconv.Atoi(h.Display(t, h.pane, "#{pane_pid}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+			start := f[19]
+			if tc.gone {
+				start = "1"
+			}
+			h.setRecord(t, "version", 1, "step", tc.step, "deadline", 1000, "pane", h.pane, "pid", pid, "start", start, "old", sessionA)
+			h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_move", h.kept(sessionA, "move.json"))
+			h.tmuxAgent(t, "sweep")
+			if got := h.label(t); got != tc.label {
+				t.Errorf("label = %q, want %q", got, tc.label)
+			}
+			if got := h.opt(t, "@attention"); got != tc.flag {
+				t.Errorf("flag = %q, want %q", got, tc.flag)
+			}
+		})
+	}
+	t.Run("a prompt goes through", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
+		h.setRecord(t, "version", 1, "step", "typed", "deadline", time.Now().Add(time.Hour).UnixMilli(), "pane", h.pane, "pid", 1, "start", "0", "old", sessionA)
+		h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_move", h.kept(sessionA, "move.json"))
+		if out := h.hook(t, "UserPromptSubmit", "prompt", "hello", "prompt_id", "p9"); out != "" {
+			t.Errorf("the hook said %q, want nothing", out)
+		}
+	})
+}
+
+// An agent that ends in the middle of a move leaves none behind. What was
+// held comes to its session when that is resumed.
+func TestHandoffAgentEnds(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.write(t, "prep.hold", "")
+	h.say(t, "turn")
+	h.file(t, "prep.runs")
+	h.say(t, "comes "+notice)
+	h.keys(t, "C-d")
+	tmuxtest.WaitFor(t, 10*time.Second, "the run's end", func() bool { return h.opt(t, "@agent_run") == "" })
+	h.wantOpt(t, "@agent_move", "")
+	if got, want := h.label(t), "↻ stopped: the agent ended; its session gets 1 held when resumed"; got != want {
+		t.Errorf("label = %q, want %q", got, want)
+	}
+	h.wantSessions(t, 1)
+	for _, f := range []string{"prep.hold", "agent.pid", "agent.fifo", "agent.drawn"} {
+		h.remove(t, f)
+	}
+	h.launchAgent(t)
+	h.waitDelivered(t, sessionA, notice)
+	h.wantNote(t, sessionA, byItself, notice)
+	if got := h.label(t); got != "" {
+		t.Errorf("label = %q after a new run, want none", got)
+	}
+}
+
+// After a move, the agent's end leaves nothing of it.
+func TestHandoffEndAfterMove(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.say(t, "turn")
+	h.waitMoved(t)
+	h.keys(t, "C-d")
+	tmuxtest.WaitFor(t, 10*time.Second, "the run's end", func() bool { return h.opt(t, "@agent_run") == "" })
+	for _, o := range []string{"@agent_move", "@agent_moved", "@agent_handoff_armed"} {
+		h.wantOpt(t, o, "")
+	}
+	if got := h.label(t); got != "" {
+		t.Errorf("label = %q, want none", got)
+	}
 }
 
 func wantMode(t *testing.T, path string, want os.FileMode) {
@@ -250,20 +1020,22 @@ func (h *handoffEnv) log() string {
 	return string(b)
 }
 
-func (h *handoffEnv) waitLog(t *testing.T, want string) {
+// waitLog waits for the log to say want; first, if any, runs before.
+func (h *handoffEnv) waitLog(t *testing.T, want string, first ...func()) {
 	t.Helper()
+	for _, f := range first {
+		f()
+	}
 	tmuxtest.WaitFor(t, 10*time.Second, "the log to say "+want, func() bool { return strings.Contains(h.log(), want) })
 }
 
-const goodBlock = "~~~handoff\nGoal: proj-a.\n~~~"
-
-// A cycle that cannot start leaves the session as it is: nothing is typed,
+// A move that cannot start leaves the session as it is: nothing is typed,
 // the log says why, and no label shows. Off (by default, or for the pane)
 // nothing arms at all.
 func TestHandoffSkips(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
-		opts    map[string]string
 		stubEnv []string
 		turn    string
 		setup   func(t *testing.T, h *handoffEnv)
@@ -275,146 +1047,563 @@ func TestHandoffSkips(t *testing.T) {
 		}},
 		{name: "off for the pane", setup: func(t *testing.T, h *handoffEnv) {
 			t.Helper()
-
 			h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_handoff", "off")
 		}},
-		{name: "a 5 minute cache", stubEnv: []string{"STUB_TTL=5m"}, why: "skipped: the cache lasts 5 minutes"},
-		{name: "a cold cache", stubEnv: []string{"STUB_CALL_AT=2000-01-01T00:00:00.000Z"}, why: "skipped: the cache is cold already"},
-		{name: "a draft", turn: "turn-draft", why: "skipped: the agent is not idle at an empty input box"},
-		{name: "a small context", stubEnv: []string{"STUB_TOKENS=1000"}, why: "skipped: context 1010 under 120000 tokens"},
-		{name: "a background shell", stubEnv: []string{"STUB_IDLE=shell"}, why: "skipped: a background shell runs"},
+		{name: "a 5 minute cache", stubEnv: []string{"STUB_TTL=5m"}, why: "the cache lasts 5 minutes"},
+		{name: "a cold cache", stubEnv: []string{"STUB_CALL_AT=2000-01-01T00:00:00.000Z"}, why: "the cache is cold already"},
+		{name: "a draft", turn: "turn-draft", why: "the agent is not idle at an empty input box"},
+		{name: "a small context", stubEnv: []string{"STUB_TOKENS=1000"}, why: "context 1010 under 120000 tokens"},
+		{name: "a background shell", stubEnv: []string{"STUB_IDLE=shell"}, why: "a background shell runs"},
+		{name: "in a mode", why: "the pane is in a mode", setup: func(t *testing.T, h *handoffEnv) {
+			t.Helper()
+			h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", "1m")
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newHandoff(t, tc.opts, tc.stubEnv...)
+			t.Parallel()
+			h := newHandoff(t, nil, tc.stubEnv...)
 			h.answer(t, goodBlock)
 			if tc.setup != nil {
 				tc.setup(t, h)
 			}
 			turn := cmp.Or(tc.turn, "turn")
 			h.say(t, turn)
-			if tc.why == "" {
-				if got := h.opt(t, "@agent_handoff_state"); got != "" {
-					t.Errorf("@agent_handoff_state = %q after the turn, want none", got)
-				}
-			} else {
-				h.waitLog(t, "handoff "+h.pane+": "+tc.why)
+			if tc.name == "in a mode" {
+				h.MustTmux(t, "copy-mode", "-t", h.pane)
 			}
-			if got := h.lines(); got != turn+"\n" {
-				t.Errorf("typed %q, want only %q", got, turn)
+			if tc.why == "" {
+				h.wantOpt(t, "@agent_handoff_armed", "")
+			} else {
+				h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
+				h.look(t)
+				h.waitLog(t, "handoff "+h.pane+": skipped: "+tc.why)
+			}
+			if got := h.lines(); len(got) == 0 || slices.Contains(got, "/handoff auto") {
+				t.Errorf("typed %q, want no handoff prompt", got)
 			}
 			if got := h.label(t); got != "" {
 				t.Errorf("label = %q, want none", got)
 			}
-			h.wantOpt(t, "@agent_handoff_state", "")
+			h.wantOpt(t, "@agent_handoff_armed", "")
+			h.wantOpt(t, "@agent_move", "")
+		})
+	}
+	// What another event of the agent tells, right at the time.
+	for _, tc := range []struct{ name, event, why string }{
+		{name: "it works", event: "working", why: "the agent is working"},
+		{name: "it waits", event: "needs-you", why: "the agent is needs-you"},
+		{name: "subagents", event: "subagents", why: "subagents run"},
+		{name: "nested runs", event: "nested", why: "nested runs run"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
+			h.say(t, "turn")
+			h.wantOpt(t, "@agent_handoff_armed", "1")
+			switch tc.event {
+			case "subagents":
+				h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_subagents", "agent1")
+			case "nested":
+				h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_held", "nested")
+			default:
+				h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@attention", tc.event, ";",
+					"set-option", "-p", "-t", h.pane, "@attention_at", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10), ";",
+					"set-option", "-p", "-t", h.pane, "@attention_at_ms", strconv.FormatInt(time.Now().Add(time.Hour).UnixMilli(), 10))
+			}
+			h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
+			h.look(t)
+			h.waitLog(t, "handoff "+h.pane+": skipped: "+tc.why)
 		})
 	}
 }
 
-// A handoff turn that cannot hand off stops the cycle: no /clear, a label
-// that says why, and the log.
+// Messages that wait for a session, left by a move before, are handed on
+// first; the turn that gets them arms no move.
+func TestHandoffHeldFirst(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
+	h.answer(t, goodBlock)
+	h.say(t, "turn")
+	if err := os.MkdirAll(h.kept(sessionA, ""), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.kept(sessionA, "held.jsonl"), []byte(`{"at":1,"from":"the user","prompt":"x"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
+	h.look(t)
+	h.waitDelivered(t, sessionA, "x")
+	h.look(t)
+	if got, want := h.lines(), []string{"turn", wakeStopped}; !slices.Equal(got, want) {
+		t.Errorf("typed %q, want %q", got, want)
+	}
+	h.wantOpt(t, "@agent_handoff_armed", "")
+}
+
+// A prompt the agent takes disarms the pane.
+func TestHandoffDisarm(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
+	h.say(t, "turn")
+	tmuxtest.WaitFor(t, 10*time.Second, "@agent_handoff_at", func() bool { return h.opt(t, "@agent_handoff_at") != "" })
+	h.hook(t, "UserPromptSubmit", "prompt", "go on", "prompt_id", "p8", "agent_id", "sub1")
+	h.wantOpt(t, "@agent_handoff_armed", "1") // a subagent's
+	h.hook(t, "UserPromptSubmit", "prompt", "go on", "prompt_id", "p9")
+	h.wantOpt(t, "@agent_handoff_armed", "")
+	h.wantOpt(t, "@agent_handoff_at", "")
+}
+
+// A session's scheduled jobs go with it, under their ids, whole, and the
+// new session is told of them; undo takes them back as they are by then.
+func TestHandoffJobs(t *testing.T) {
+	t.Parallel()
+	far := time.Now().AddDate(0, 2, 0)
+	once := fmt.Sprintf("%d %d %d %d *", far.Minute(), far.Hour(), far.Day(), far.Month())
+	long := strings.Repeat("y", 1500)
+	jobs := func(list ...string) string { return "[" + strings.Join(list, ",") + "]" }
+	every := `{"id":"job1","schedule":"0 9 * * *","recurring":true,"prompt":"check the build"}`
+	one := `{"id":"job2","schedule":"` + once + `","recurring":false,"prompt":"` + long[:1000] + ` … [+500 chars]"}`
+	made := `{"type":"assistant","uuid":"c1","sessionId":"` + sessionA + `","message":{"content":[{"type":"tool_use","id":"t1","name":"CronCreate","input":{"cron":"` + once + `","prompt":"` + long + `"}}]}}` + "\n" +
+		`{"type":"user","uuid":"c2","sessionId":"` + sessionA + `","timestamp":"2026-01-01T10:00:00Z","toolUseResult":{"id":"job2","recurring":false,"nextFireAt":1795968134069.797},"message":{"content":[{"type":"tool_result","tool_use_id":"t1"}]}}` + "\n"
+	setup := func(t *testing.T, transcript, list string) *handoffEnv {
+		t.Helper()
+		h := newHandoff(t, nil)
+		h.answer(t, goodBlock)
+		f, err := os.OpenFile(h.transcript(sessionA), os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString(transcript); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		h.write(t, "jobs."+sessionA, list)
+		return h
+	}
+	carried := func(t *testing.T, h *handoffEnv, session string) (row, bool) {
+		t.Helper()
+		var last row
+		for _, r := range h.rows(t, session) {
+			if r.Attachment.Type == "session_cron_carry" {
+				last = r
+			}
+		}
+		return last, last.Type != ""
+	}
+	t.Run("there and back", func(t *testing.T) {
+		t.Parallel()
+		h := setup(t, made, jobs(every, one))
+		h.say(t, "turn")
+		session := h.waitMoved(t)
+		c, ok := carried(t, h, session)
+		if !ok || len(c.Attachment.Tasks) != 2 {
+			t.Fatalf("carried %+v", c.Attachment)
+		}
+		if got := c.Attachment.Tasks[0]; got["id"] != "job1" || got["cron"] != "0 9 * * *" || got["recurring"] != true || got["maxAgeMs"] != float64(30*24*time.Hour/time.Millisecond) {
+			t.Errorf("job1 = %v", got)
+		}
+		if got := c.Attachment.Tasks[1]; got["prompt"] != long || got["createdAt"] != float64(time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC).UnixMilli()) {
+			t.Errorf("job2 = %v", got)
+		}
+		h.hook(t, "Stop", "prompt_id", "p9") // one that does not tell the jobs
+		if got := h.opt(t, "@attention"); got == "needs-you" {
+			t.Errorf("the pane needs its user: %s", h.opt(t, "@attention_reason"))
+		}
+		if ctx := h.contexts(t, session)[0]; !strings.Contains(ctx, "- job1, `0 9 * * *`, again and again: check the build") || !strings.Contains(ctx, "- job2, `"+once+"`, once: ") {
+			t.Errorf("the new session is not told of its jobs:\n%s", ctx)
+		}
+		// In the new session job2 is deleted and job3 is made.
+		h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", "1m")
+		h.say(t, "turn")
+		if got := h.opt(t, "@attention"); got == "needs-you" {
+			t.Errorf("the pane needs its user: %s", h.opt(t, "@attention_reason"))
+		}
+		h.write(t, "jobs."+session, jobs(every, `{"id":"job3","schedule":"5 9 * * *","recurring":true,"prompt":"new"}`))
+		h.say(t, "turn")
+		if _, stderr, code := h.tmuxAgent(t, "handoff", "undo", h.pane); code != 0 {
+			t.Fatalf("handoff undo: exit %d, %s", code, stderr)
+		}
+		tmuxtest.WaitFor(t, 10*time.Second, "session A", func() bool { return h.opt(t, "@agent_session") == sessionA })
+		c, _ = carried(t, h, sessionA)
+		ids := []any{}
+		for _, task := range c.Attachment.Tasks {
+			ids = append(ids, task["id"])
+		}
+		if !slices.Equal(ids, []any{"job1", "job3"}) || !slices.Equal(c.Attachment.Ended, []string{"job2"}) {
+			t.Errorf("carried back %v, ended %v; want job1 and job3, job2 ended", ids, c.Attachment.Ended)
+		}
+	})
+	t.Run("that did not come", func(t *testing.T) {
+		t.Parallel()
+		h := setup(t, "", jobs(every))
+		h.write(t, "sw.nojobs", "")
+		h.say(t, "turn")
+		h.waitMoved(t)
+		h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", "1m")
+		h.say(t, "turn")
+		h.waitLabel(t, "↻ stopped: scheduled jobs did not move: job1")
+		h.wantFlag(t, "needs-you", "handoff: scheduled jobs did not move: job1")
+	})
+	t.Run("that cannot move", func(t *testing.T) {
+		t.Parallel()
+		h := setup(t, "", jobs(one))
+		h.say(t, "turn")
+		h.waitLog(t, "stopped: a scheduled job cannot move: the prompt of job2 is not whole")
+		// Cut to what a label holds.
+		h.waitLabel(t, "↻ stopped: a scheduled job cannot move: the prompt of job2 is n…")
+		h.wantSessions(t, 1)
+	})
+	t.Run("about to come", func(t *testing.T) {
+		t.Parallel()
+		soon := time.Now().Add(time.Minute)
+		h := setup(t, "", jobs(fmt.Sprintf(`{"id":"job4","schedule":"%d %d %d %d *","recurring":false,"prompt":"soon"}`, soon.Minute(), soon.Hour(), soon.Day(), soon.Month())))
+		h.say(t, "turn")
+		h.waitLine(t, "/handoff auto")
+		h.waitStep(t, "typed")
+		tmuxtest.WaitFor(t, 10*time.Second, "the answer", func() bool { return h.moveRecord(t)["answered"] != nil })
+		h.waitLog(t, "stopped: not done in", func() { h.look(t); h.setRecord(t, "deadline", 1000); h.look(t) })
+		if _, err := os.Stat(filepath.Join(h.dir, "prep.runs")); err == nil {
+			t.Errorf("a session was prepared with a job on its way")
+		}
+	})
+}
+
+// A move that cannot go on leaves the pane in its session: no switch, a
+// label that says why, the log, and no session prepared left behind. What
+// was held goes to that session with one prompt, whose turn arms nothing.
 func TestHandoffStops(t *testing.T) {
+	t.Parallel()
+	const unprepared = "the new session could not be prepared"
+	const without = "the new session does not hold the handoff"
+	const past = "a message got past the hold"
 	for _, tc := range []struct {
-		name  string
-		opts  map[string]string
-		setup func(t *testing.T, h *handoffEnv)
-		why   string
+		name    string
+		opts    map[string]string
+		stubEnv []string
+		files   []string
+		text    string
+		turn    []string
+		why     string
 	}{
-		{name: "no block", setup: func(t *testing.T, h *handoffEnv) {
-			t.Helper()
-			h.answer(t, "No block here.")
-		}, why: "the answer has no handoff block"},
-		{name: "two blocks", setup: func(t *testing.T, h *handoffEnv) {
-			t.Helper()
-			h.answer(t, goodBlock+"\n"+goodBlock)
-		}, why: "the answer has 2 handoff blocks"},
-		{name: "an empty block", setup: func(t *testing.T, h *handoffEnv) {
-			t.Helper()
-			h.answer(t, "~~~handoff\n\n~~~")
-		}, why: "the handoff block is empty"},
-		{name: "an edit", setup: func(t *testing.T, h *handoffEnv) {
-			t.Helper()
-			h.answer(t, goodBlock, "Bash", "Edit")
-		}, why: "the handoff turn called Edit"},
-		{name: "a permission ask", setup: func(t *testing.T, h *handoffEnv) {
-			t.Helper()
-			h.write(t, "agent.ask", "")
-		}, why: "the handoff turn asked: Bash(ls)"},
-		{name: "no answer in time", opts: map[string]string{"@agent_handoff_timeout": "2s"}, why: "no answer in 2s"},
-		{name: "a turn after the handoff", setup: func(t *testing.T, h *handoffEnv) {
-			t.Helper()
-
-			h.answer(t, goodBlock)
-			h.write(t, "agent.late", "")
-		}, why: "a turn started after the handoff"},
-		{name: "a line of another turn after the answer", setup: func(t *testing.T, h *handoffEnv) {
-			t.Helper()
-
-			h.answerThen(t, goodBlock, "<task-notification>done</task-notification>")
-		}, why: "a turn started after the handoff"},
+		{name: "no block", text: "No block here.", why: "the answer has no handoff block"},
+		{name: "two blocks", text: goodBlock + "\n" + goodBlock, why: "the answer has 2 handoff blocks"},
+		{name: "an empty block", text: "~~~handoff\n\n~~~", why: "the handoff block is empty"},
+		{name: "Edit", turn: []string{"tool Bash", "tool Edit", "stop"}, why: "the handoff turn called Edit"},
+		{name: "Write", turn: []string{"tool Write", "stop"}, why: "the handoff turn called Write"},
+		{name: "SendMessage", turn: []string{"tool SendMessage", "stop"}, why: "the handoff turn called SendMessage"},
+		{name: "Agent", turn: []string{"tool Agent", "stop"}, why: "the handoff turn called Agent"},
+		{name: "TaskStop", turn: []string{"tool TaskStop", "stop"}, why: "the handoff turn called TaskStop"},
+		{name: "a permission ask", turn: []string{"ask"}, why: "the agent asked: Bash(ls)"},
+		{name: "an interrupt", turn: []string{"esc"}, why: "the handoff turn was cut short"},
+		{name: "a background shell", turn: []string{"shell"}, why: "a background shell runs"},
+		{name: "another turn's end", turn: []string{"stop px"}, why: past},
+		{name: "no answer in time", opts: map[string]string{"@agent_handoff_timeout": "2s"}, turn: []string{"wait gate", "stop"}, files: []string{"gate"}, why: "not done in 2s"},
+		{name: "the run fails", files: []string{"prep.fail"}, why: unprepared},
+		{name: "no session made", files: []string{"prep.none"}, why: without},
+		{name: "the handoff is cut", files: []string{"prep.cut"}, why: without},
+		{name: "another project", stubEnv: []string{"STUB_PROJECT=/elsewhere"}, why: "the session's project folder is not known"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newHandoff(t, tc.opts)
-			if tc.setup != nil {
-				tc.setup(t, h)
+			t.Parallel()
+			h := newHandoff(t, tc.opts, tc.stubEnv...)
+			for _, f := range tc.files {
+				h.write(t, f, "")
 			}
+			h.answer(t, cmp.Or(tc.text, goodBlock))
+			h.turn(t, append([]string{"comes " + notice}, stepsOr(tc.turn)...)...)
 			h.say(t, "turn")
 			h.waitLabel(t, "↻ stopped: "+tc.why)
 			h.waitLog(t, "handoff "+h.pane+": stopped: "+tc.why)
-			if got := h.lines(); got != "turn\n/handoff auto\n" {
-				t.Errorf("typed %q, want the turn and the handoff prompt only", got)
+			if tc.name == "no answer in time" {
+				h.remove(t, "gate")
 			}
-			h.wantOpt(t, "@agent_handoff_state", "")
+			if tc.name != "a permission ask" { // the box is a dialog's
+				h.waitDelivered(t, sessionA, notice)
+				h.wantNote(t, sessionA, byItself, notice)
+				if got, want := h.lines(), []string{"turn", "/handoff auto", wakeStopped}; !slices.Equal(got, want) {
+					t.Errorf("typed %q, want %q", got, want)
+				}
+			}
+			h.wantOpt(t, "@agent_session", sessionA)
+			h.wantOpt(t, "@agent_move", "")
+			h.wantOpt(t, "@agent_handoff_armed", "")
+			h.wantSessions(t, 1)
 		})
+	}
+	t.Run("turned off", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, nil)
+		h.answer(t, goodBlock)
+		h.write(t, "prep.hold", "")
+		h.say(t, "turn")
+		h.file(t, "prep.runs")
+		if out := h.hook(t, "UserPromptSubmit", "prompt", "a subagent's", "agent_id", "sub1"); out != "" {
+			t.Errorf("a subagent's prompt: %q, want it let through", out)
+		}
+		h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_handoff", "off")
+		h.look(t)
+		h.waitLabel(t, "↻ stopped: auto-handoff was turned off")
+		h.remove(t, "prep.hold")
+		h.wantSessions(t, 1)
+	})
+	t.Run("the user goes elsewhere", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, nil)
+		h.answer(t, goodBlock)
+		h.write(t, "prep.hold", "")
+		h.say(t, "turn")
+		h.file(t, "prep.runs")
+		h.say(t, "comes "+notice)
+		h.say(t, "/clear")
+		h.remove(t, "prep.hold")
+		h.wantOpt(t, "@agent_session", sessionB)
+		h.waitDelivered(t, sessionB, notice)
+		h.wantSessions(t, 2)
+		h.waitLog(t, "stopped: the session changed")
+	})
+}
+
+func stepsOr(steps []string) []string {
+	if len(steps) == 0 {
+		return []string{"stop"}
+	}
+	return steps
+}
+
+// A message that joined the handoff turn, its hook not run, is in no note:
+// the move stops.
+func TestHandoffJoined(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.write(t, "gate", "")
+	h.turn(t, "wait gate", "stop")
+	h.say(t, "turn")
+	h.waitLine(t, "/handoff auto")
+	tmuxtest.WaitFor(t, 10*time.Second, "the prompt's hook", func() bool { return h.moveRecord(t)["prompt_id"] != nil })
+	f, err := os.OpenFile(h.transcript(sessionA), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(f, `{"type":"attachment","timestamp":"%s","attachment":{"type":"queued_command","prompt":"hi"}}`+"\n", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.remove(t, "gate")
+	h.waitLabel(t, "↻ stopped: a message got past the hold")
+}
+
+// A turn that a Stop hook takes on counts with its last answer, also when
+// a session was prepared from the first; a tool that changes something
+// stops the move.
+func TestHandoffTakenOn(t *testing.T) {
+	t.Parallel()
+	t.Run("the last answer counts", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, nil)
+		h.answer(t, goodBlock)
+		h.write(t, "agent.answer2", "~~~handoff\nGoal: proj-b.\n~~~")
+		h.write(t, "prep.hold", "")
+		h.write(t, "gate", "")
+		h.turn(t, "stop", "wait gate", "stop")
+		h.typeLine(t, "turn")
+		h.file(t, "prep.runs")
+		h.remove(t, "gate")
+		tmuxtest.WaitFor(t, 10*time.Second, "the second answer", func() bool {
+			a, _ := h.moveRecord(t)["answer"].(string)
+			return strings.Contains(a, "proj-b")
+		})
+		time.Sleep(300 * time.Millisecond) // a second run beside the first would come now
+		if got := h.file(t, "prep.runs"); got != "run" {
+			t.Errorf("runs while the first is not over: %q", got)
+		}
+		h.remove(t, "prep.hold")
+		h.wantHandoff(t, h.waitMoved(t), "Goal: proj-b.")
+		h.wantSessions(t, 2)
+	})
+	t.Run("an edit", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, nil)
+		h.answer(t, goodBlock)
+		h.write(t, "agent.answer2", goodBlock)
+		h.write(t, "prep.hold", "")
+		h.write(t, "gate", "")
+		h.turn(t, "stop", "wait gate", "tool Edit", "stop")
+		h.typeLine(t, "turn")
+		h.file(t, "prep.runs")
+		h.remove(t, "agent.drawn")
+		h.remove(t, "gate")
+		h.waitLabel(t, "↻ stopped: the handoff turn called Edit")
+		h.remove(t, "prep.hold")
+		h.waitLog(t, "stopped: the handoff turn called Edit")
+		h.waitExists(t, "agent.drawn")
+		h.wantOpt(t, "@agent_session", sessionA)
+		h.wantOpt(t, "@agent_handoff_armed", "") // the turn's end does not arm
+	})
+}
+
+// What starts while the session is prepared holds the switch.
+func TestHandoffSwitchWaits(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.write(t, "prep.hold", "")
+	h.say(t, "turn")
+	h.file(t, "prep.runs")
+	h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_subagents", "agent1")
+	h.remove(t, "prep.hold")
+	tmuxtest.WaitFor(t, 10*time.Second, "the new session", func() bool {
+		id, _ := h.moveRecord(t)["new"].(string)
+		return id != "" && h.transcript(id) != ""
+	})
+	time.Sleep(300 * time.Millisecond) // the switch would come now
+	if got := h.lines(); len(got) != 2 {
+		t.Errorf("typed %q while a subagent runs", got)
+	}
+	h.MustTmux(t, "set-option", "-pu", "-t", h.pane, "@agent_subagents")
+	h.look(t)
+	h.waitMoved(t)
+}
+
+// A held prompt of the user's that they send again from the input box goes
+// to the session once.
+func TestHandoffSentAgain(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, "no block")
+	h.write(t, "gate", "")
+	h.turn(t, "wait gate", "stop")
+	h.typeLine(t, "turn")
+	tmuxtest.WaitFor(t, 10*time.Second, "the prompt's hook", func() bool {
+		b, err := os.ReadFile(h.kept(sessionA, "move.json"))
+		return err == nil && strings.Contains(string(b), `"prompt_id"`)
+	})
+	h.hook(t, "UserPromptSubmit", "prompt", "my question", "prompt_id", "p2")
+	h.hook(t, "UserPromptSubmit", "prompt", notice, "prompt_id", "p2")
+	h.waitHeld(t, "my question", notice)
+	h.MustTmux(t, "copy-mode", "-t", h.pane) // the wake waits
+	h.remove(t, "gate")
+	h.waitLabel(t, "↻ stopped: the answer has no handoff block")
+	out := h.hook(t, "UserPromptSubmit", "prompt", "my question", "prompt_id", "p3")
+	if strings.Contains(out, "my question") || !strings.Contains(out, "task-notification") {
+		t.Errorf("the hook gave %q, want the notice alone", out)
 	}
 }
 
-// After a stop, a real turn's end arms a fresh cycle: here the turn that
-// made the first handoff stale.
-func TestHandoffAfterStale(t *testing.T) {
+// The user's held prompt that the agent left in its input box goes from
+// there after a stop too: the session is given it.
+func TestHandoffStopClears(t *testing.T) {
+	t.Parallel()
+	cleared := func(t *testing.T, h *handoffEnv) {
+		t.Helper()
+		h.waitDelivered(t, sessionA, "my question")
+		if got := h.file(t, "agent.cleared"); got != "clear" {
+			t.Errorf("the box was cleared: %q, want once", got)
+		}
+	}
+	t.Run("before the wake", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, nil)
+		h.answer(t, "no block")
+		h.turn(t, "types my question", "stop")
+		h.typeLine(t, "turn")
+		h.waitLabel(t, "↻ stopped: the answer has no handoff block")
+		cleared(t, h)
+	})
+	t.Run("given with another prompt", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, nil)
+		h.answer(t, "no block")
+		h.write(t, "gate", "")
+		h.turn(t, "types my question", "wait gate", "comes "+notice, "stop")
+		h.MustTmux(t, "set-option", "-g", "@agent_handoff_timeout", "2s")
+		h.typeLine(t, "turn")
+		h.waitLabel(t, "↻ stopped: not done in 2s")
+		h.remove(t, "gate")
+		cleared(t, h)
+	})
+}
+
+// After a stop, a real turn's end arms a fresh move.
+func TestHandoffAfterStop(t *testing.T) {
+	t.Parallel()
 	h := newHandoff(t, nil)
 	h.answer(t, goodBlock)
-	h.write(t, "agent.late", "")
+	h.write(t, "prep.fail", "")
 	h.say(t, "turn")
-	h.waitLabel(t, "↻ stopped: a turn started after the handoff")
+	h.waitLabel(t, "↻ stopped: the new session could not be prepared")
+	h.remove(t, "prep.fail")
 	h.say(t, "turn")
-	h.waitLines(t, "turn\n/handoff auto\nturn\n/handoff auto\n/clear\n")
-	if got := h.context(t, 1); got != "Handoff from the previous session of this pane:\n\nGoal: proj-a." {
-		t.Errorf("context = %q", got)
+	h.wantHandoff(t, h.waitMoved(t), "Goal: proj-a.")
+}
+
+// In a worktree the agent went to, whose project has the transcript, the
+// session is prepared there.
+func TestHandoffWorktree(t *testing.T) {
+	t.Parallel()
+	wt := filepath.Join(t.TempDir(), "wt1")
+	if err := os.Mkdir(wt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h := newHandoff(t, nil, "STUB_CWD="+wt)
+	h.answer(t, goodBlock)
+	h.say(t, "turn")
+	h.waitMoved(t)
+	if cwd := h.file(t, "prep.cwd"); cwd != wt {
+		t.Errorf("prepared in %s, want %s", cwd, wt)
+	}
+}
+
+// A session whose agent went to another folder is prepared in its own.
+func TestHandoffWentElsewhere(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil, "STUB_CWD="+t.TempDir(), `STUB_PROJECT="$HOME/proj-a"`)
+	h.answer(t, goodBlock)
+	h.say(t, "turn")
+	h.waitMoved(t)
+	if cwd, want := h.file(t, "prep.cwd"), filepath.Join(h.Home, "proj-a"); cwd != want {
+		t.Errorf("prepared in %s, want %s", cwd, want)
 	}
 }
 
 // A context at or above @agent_handoff_full hands off at the turn's end
 // when no focused client shows the pane, not at the idle deadline.
 func TestHandoffFull(t *testing.T) {
-	h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m", "@agent_handoff_full": "10"})
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m", "@agent_handoff_full": "10", "focus-events": "on"})
+	h.tmuxAgent(t, "tmux-init")
 	h.answer(t, goodBlock)
+	other := h.MustTmux(t, "new-window", "-d", "-t", "proj-a:", "-P", "-F", "#{window_id}")
+	h.MustTmux(t, "select-window", "-t", h.pane)
+	c := h.Attach(t, "proj-a", 120, 40)
+	c.Type(t, "\x1b[I") // the terminal has the focus
+	tmuxtest.WaitFor(t, 10*time.Second, "a focused client", func() bool {
+		return strings.Contains(h.MustTmux(t, "list-clients", "-F", "#{client_flags}"), "focused")
+	})
 	h.say(t, "turn")
-	h.waitLines(t, "turn\n/handoff auto\n/clear\n")
+	tmuxtest.WaitFor(t, 10*time.Second, "@agent_handoff_at", func() bool { return h.opt(t, "@agent_handoff_at") != "" })
+	if got := h.lines(); slices.Contains(got, "/handoff auto") {
+		t.Fatalf("typed %q while the user looks on", got)
+	}
+	h.MustTmux(t, "select-window", "-t", other)
+	h.waitMoved(t)
 }
 
-// An armed pane shows the time left to its handoff, and a turn that
-// arrives while the handoff turn's answer is saved is pointed at.
+// An armed pane shows the time left to its handoff.
 func TestHandoffArmed(t *testing.T) {
-	t.Run("the time left", func(t *testing.T) {
-		h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
-		h.say(t, "turn")
-		tmuxtest.WaitFor(t, 10*time.Second, "@agent_handoff_at", func() bool { return h.opt(t, "@agent_handoff_at") != "" })
-		out, stderr, code := h.tmuxAgent(t, "pick-rows")
-		if code != 0 {
-			t.Fatalf("pick-rows: exit %d, %s", code, stderr)
-		}
-		if !strings.Contains(out, "↻ 58m") && !strings.Contains(out, "↻ 59m") {
-			t.Errorf("pick-rows shows no ↻ 58m or 59m:\n%s", out)
-		}
-	})
-	t.Run("a turn after the answer", func(t *testing.T) {
-		h := newHandoff(t, nil)
-		h.answer(t, goodBlock)
-		h.write(t, "agent.after", "")
-		h.say(t, "turn")
-		want := "Handoff from the previous session of this pane:\n\nGoal: proj-a.\n\nA turn arrived after this handoff; read the last entries of " + filepath.Join(h.dir, "agent.transcript") + "."
-		if got := h.context(t, 1); got != want {
-			t.Errorf("context = %q, want %q", got, want)
-		}
-	})
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
+	h.say(t, "turn")
+	tmuxtest.WaitFor(t, 10*time.Second, "@agent_handoff_at", func() bool { return h.opt(t, "@agent_handoff_at") != "" })
+	out, stderr, code := h.tmuxAgent(t, "pick-rows")
+	if code != 0 {
+		t.Fatalf("pick-rows: exit %d, %s", code, stderr)
+	}
+	if !strings.Contains(out, "↻ 58m") && !strings.Contains(out, "↻ 59m") {
+		t.Errorf("pick-rows shows no ↻ 58m or 59m:\n%s", out)
+	}
 }

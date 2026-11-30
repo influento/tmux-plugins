@@ -94,6 +94,7 @@ type Tmux interface {
 	Run(ctx context.Context, args ...string) (string, error)
 	Output(ctx context.Context, args ...string) (string, error)
 	Option(ctx context.Context, scope, target, name string) (value string, ok bool, err error)
+	LoadBuffer(ctx context.Context, name string, data []byte) error
 }
 
 // Core reads and writes flags on one tmux server.

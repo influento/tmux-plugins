@@ -32,6 +32,8 @@ type UsageRead struct {
 	// OneShot is true for a session that ran one prompt (claude -p), as
 	// the line that names the folder tells.
 	OneShot bool
+	// Interactive is true when a line read is of an interactive process.
+	Interactive bool
 }
 
 // RunOwner names the session a run belongs to from the run's folder: one
@@ -145,6 +147,9 @@ func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur UsageReader, sf Sessi
 	now.Title, now.TitleSure = title, sure
 	if now.Cwd == "" || from == 0 {
 		now.Cwd, now.OneShot = read.Cwd, read.OneShot
+	}
+	if read.Interactive {
+		now.OneShot = false
 	}
 	return true, e.Store.SaveUsage(now)
 }
