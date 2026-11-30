@@ -109,7 +109,8 @@ var agents = []string{"claude", "fakeagent"}
 // transcript: what the start hook gave, and a model's answer unless the
 // prompt hook blocks the prompt. With prep.hold it waits until that file
 // goes, with prep.fail it fails once it wrote, with prep.cut it keeps only
-// the start of the context, with prep.none it writes nothing.
+// the start of the context, with prep.none it writes nothing. prep.over
+// tells that it wrote all.
 //
 // It waits on a FIFO, not with sleep, so the terminal's signals reach no
 // child of its own.
@@ -172,6 +173,7 @@ if [[ ${1-} == -p && ${2-} == --setting-sources= ]]; then
   else
     row "$id" assistant '"message":{"id":"m","stop_reason":"end_turn","content":[{"type":"text","text":"hi"}]}' >> "$t"
   fi
+  : > "$d/prep.over"
   [[ -e $d/prep.fail ]] && { echo "no such thing"; exit 1; }
   exit 0
 fi
