@@ -26,7 +26,7 @@ import (
 // The pane options of moves.
 const (
 	OptArmed = "@agent_handoff_armed" // "1": the pane's next move waits for its time
-	OptMove  = "@agent_move"          // the record of the move under way, or lost
+	OptMove  = attention.OptMove      // the record of the move under way, or lost
 	OptMoved = "@agent_moved"         // the record of the last move made, which undo takes back
 	// optRest tells that a move stopped and no prompt of another came since:
 	// the end of the handoff turn, or of the turn that gets what was held,
@@ -132,6 +132,21 @@ func movingAt(path string, now time.Time) bool {
 	return ok && m.underWay(now)
 }
 
+// MoveStep is the step of the move whose record is at path, in a word for
+// the panel; "" when it is not under way.
+func (e *Env) MoveStep(path string) string {
+	m, ok := readMove(path)
+	switch {
+	case !ok || !m.underWay(e.now()):
+		return ""
+	case m.Step == moveTyped && m.Answered == 0:
+		return "writing"
+	case m.Step == moveSwitching:
+		return "switching"
+	}
+	return "checking"
+}
+
 // moving reports whether the pane's agent is on its way to a new session:
 // it then takes no prompt and no rename from tmux-agent.
 func (e *Env) moving(l live) bool { return movingAt(l.move, e.now()) }
@@ -173,7 +188,7 @@ func (e *Env) stopMove(ctx context.Context, m move, why string) error {
 	if err := e.saveMove(m); err != nil {
 		e.logf("handoff %s: record: %v", e.Pane, err) // the option goes: no move
 	}
-	if err := e.paneOpts(ctx, map[string]string{OptMove: "", OptArmed: "", attention.OptHandoffAt: "", optRest: "1"}); err != nil {
+	if err := e.paneOpts(ctx, map[string]string{OptMove: "", OptArmed: "", attention.OptHandoffAt: "", attention.OptUnread: "", optRest: "1"}); err != nil {
 		return err
 	}
 	if err := e.Core.Report(ctx, e.Pane, e.stopLabel(why)); err != nil {
@@ -257,7 +272,7 @@ func (e *Env) dropMove(ctx context.Context, pane string) error {
 	if err := e.Core.Report(ctx, pane, label); err != nil {
 		return err
 	}
-	return e.optsOf(ctx, pane, map[string]string{OptMove: "", OptMoved: "", OptArmed: "", optRest: "", attention.OptHandoffAt: ""})
+	return e.optsOf(ctx, pane, map[string]string{OptMove: "", OptMoved: "", OptArmed: "", optRest: "", attention.OptHandoffAt: "", attention.OptUnread: ""})
 }
 
 // arm arms the pane at the end of a real turn. The caller holds the lock.
@@ -350,6 +365,7 @@ func (e *Env) moveAnswer(ctx context.Context, a Agent, ev Event, l live, session
 		m.dropPrepared() // made from an earlier answer
 		m.Step, m.New, m.NewTranscript = moveTyped, "", ""
 		m.Answer, m.Answered, m.Jobs = ev.Answer, e.now().UnixMilli(), ev.Jobs
+		defer e.changed(ctx)
 		return e.saveMove(m)
 	}
 	return nil
@@ -385,7 +401,7 @@ func (e *Env) moveStart(ctx context.Context, a Agent, ev Event, l live) error {
 	m, under := readMove(l.move)
 	under = under && m.Step != moveStopped
 	if under && ev.SessionID == m.New && m.New != "" {
-		return e.arrived(ctx, m)
+		return e.arrived(ctx, a, m)
 	}
 	done, moved := readMove(l.moved)
 	if moved && ev.SessionID == done.New {
@@ -394,7 +410,7 @@ func (e *Env) moveStart(ctx context.Context, a Agent, ev Event, l live) error {
 	if !under && !moved && !l.armed {
 		return nil
 	}
-	opts := map[string]string{OptMove: "", OptArmed: "", attention.OptHandoffAt: ""}
+	opts := map[string]string{OptMove: "", OptArmed: "", attention.OptHandoffAt: "", attention.OptUnread: ""}
 	if under {
 		m.dropPrepared()
 		m.Step, m.Why = moveStopped, "the session changed"
@@ -418,15 +434,24 @@ func (e *Env) moveStart(ctx context.Context, a Agent, ev Event, l live) error {
 	return e.Core.Report(ctx, e.Pane, attention.Label{Source: HandoffSource})
 }
 
-// arrived is the pane's agent seen in the session the move goes to. The
-// caller holds the lock.
-func (e *Env) arrived(ctx context.Context, m move) error {
+// arrived is the pane's agent seen in the session the move goes to, which
+// takes over the done flag nobody saw yet. The caller holds the lock.
+func (e *Env) arrived(ctx context.Context, a Agent, m move) error {
 	m.Step, m.Why = moveMoved, ""
 	if err := e.saveMove(m); err != nil {
 		return err
 	}
 	e.takeHeld(m.Old, m.New)
-	if err := e.paneOpts(ctx, map[string]string{OptMove: "", OptMoved: e.movePath(m)}); err != nil {
+	opts := map[string]string{OptMove: "", OptMoved: e.movePath(m)}
+	reason, unread, err := e.Core.RestoreUnread(ctx, e.Pane, CommandName(a))
+	if err != nil {
+		e.logf("handoff %s: unread flag: %v", e.Pane, err)
+	}
+	if unread {
+		opts[optState], opts[optReason] = string(attention.Done), reason
+		e.remember(a, m.New, func(s *store.Session) { s.State, s.Reason = string(attention.Done), reason })
+	}
+	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
 	}
 	e.logf("handoff %s: moved: %s → %s", e.Pane, m.Old, m.New)

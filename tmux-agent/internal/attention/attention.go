@@ -117,6 +117,9 @@ type Core struct {
 	OwnerRuns func(pid int, owner string) bool
 	// Marks are the panel's agent marks, by agent name and by command.
 	Marks map[string]AgentMark
+	// MoveStep, when set, is the step of the move whose record OptMove
+	// names, in a word; "" for a move that no longer goes on.
+	MoveStep func(record string) string
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -137,6 +140,8 @@ type Flag struct {
 	// Failed marks a done flag as a run that failed. It is still done: seen
 	// clears it and it ranks as done; it only looks different.
 	Failed bool
+	// At is when the flag was set; now when zero.
+	At time.Time
 }
 
 // FailedGlyph marks a failed done flag where done shows its own glyph.
@@ -183,6 +188,43 @@ const (
 	OptAfterTurn      = "@attention_after_turn"
 	OptAfterTurnOwner = "@attention_after_turn_owner"
 )
+
+// OptUnread holds, on a pane, the done flag it had, nobody saw yet, before
+// a turn that is not the user's: its time in unix milliseconds, "1" for a
+// failed one, else "0", and its reason. Seen drops it.
+const OptUnread = "@attention_unread"
+
+// KeepUnreadArgs is the tmux command that keeps pane's done flag in
+// OptUnread; it keeps none for a pane with another flag or none.
+func KeepUnreadArgs(pane string) []string {
+	return []string{"set-option", "-pF", "-t", pane, OptUnread,
+		"#{?#{==:#{@attention}," + string(Done) + "},#{" + OptAtMs + "} #{?@attention_failed,1,0} #{@attention_reason},}"}
+}
+
+// RestoreUnread gives an idle pane the done flag kept in OptUnread, with
+// its time and no notification, and drops what was kept. ok is false when
+// it set no flag.
+func (c *Core) RestoreUnread(ctx context.Context, pane, owner string) (reason string, ok bool, err error) {
+	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{@attention}"+sep+"#{"+OptUnread+"}")
+	if err != nil {
+		return "", false, err
+	}
+	f := split(out, 2)
+	if f[1] == "" {
+		return "", false, nil
+	}
+	if _, err := c.Tmux.Run(ctx, "set-option", "-pu", "-t", pane, OptUnread); err != nil {
+		return "", false, err
+	}
+	at, rest, _ := strings.Cut(f[1], " ")
+	failed, reason, _ := strings.Cut(rest, " ")
+	ms, err := strconv.ParseInt(at, 10, 64)
+	if err != nil || State(f[0]) != Idle {
+		return "", false, nil
+	}
+	_, _, err = c.Set(ctx, pane, Flag{State: Done, Reason: reason, Owner: owner, Quiet: true, Failed: failed == "1", At: time.UnixMilli(ms)})
+	return reason, err == nil, err
+}
 
 // afterTurn sets the needs-you flag that waited for the pane's turn to
 // end, if one did.
@@ -319,7 +361,10 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 		c.changed(ctx)
 		return cur, false, c.Status(ctx)
 	}
-	now := c.now()
+	now := f.At
+	if now.IsZero() {
+		now = c.now()
+	}
 	args := []string{
 		"set-option", "-p", "-t", pane, "@attention", string(f.State), ";",
 		"set-option", "-p", "-t", pane, "@attention_reason", f.Reason, ";",
@@ -399,9 +444,18 @@ func (c *Core) Seen(ctx context.Context, pane string) error {
 			return err
 		}
 	}
-	cur, _, err := c.FlagOf(ctx, pane)
-	if err != nil || cur != Done {
+	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{@attention}"+sep+"#{"+OptUnread+"}")
+	if err != nil {
 		return err
+	}
+	f := split(out, 2)
+	if f[1] != "" {
+		if _, err := c.Tmux.Run(ctx, "set-option", "-pu", "-t", pane, OptUnread); err != nil {
+			return err
+		}
+	}
+	if State(f[0]) != Done {
+		return nil
 	}
 	return c.Clear(ctx, pane)
 }
@@ -532,20 +586,22 @@ func isGone(err error) bool {
 type Colours struct {
 	NeedsYou, Done, Failed, Working, Dim string
 	Role, Repo                           string // the panel's role column, its repository rules
+	Move                                 string // the panel's line of a move
 }
 
 // colours reads the theme options, with plain colour names for unset ones.
 func (c *Core) colours(ctx context.Context) Colours {
 	out, err := c.Tmux.Output(ctx, "display-message", "-p",
 		"#{@attention_fg_needs_you}"+sep+"#{@attention_fg_done}"+sep+"#{@attention_fg_working}"+sep+
-			"#{@attention_fg_dim}"+sep+"#{@attention_fg_failed}"+sep+"#{@attention_fg_role}"+sep+"#{@attention_fg_repo}")
+			"#{@attention_fg_dim}"+sep+"#{@attention_fg_failed}"+sep+"#{@attention_fg_role}"+sep+"#{@attention_fg_repo}"+sep+"#{@attention_fg_move}")
 	if err != nil {
 		out = ""
 	}
-	f := split(out, 7)
+	f := split(out, 8)
 	return Colours{
 		NeedsYou: or(f[0], "red"), Done: or(f[1], "green"), Working: or(f[2], "blue"),
 		Dim: or(f[3], "default"), Failed: or(f[4], "red"), Role: or(f[5], "magenta"), Repo: or(f[6], "cyan"),
+		Move: or(f[7], "yellow"),
 	}
 }
 

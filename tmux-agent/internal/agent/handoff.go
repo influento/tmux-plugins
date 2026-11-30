@@ -289,10 +289,10 @@ func (e *Env) fire(ctx context.Context, w *watchState, h Handoffer, l live, o ha
 		}
 		return e.saveMove(m)
 	}
-	why, err := e.typeIn(ctx, w.a, w.process, l, m.Prompt, before,
+	why, err := e.typeIn(ctx, w.a, w.process, l, m.Prompt, before, append(attention.KeepUnreadArgs(e.Pane), ";",
 		"set-option", "-p", "-t", e.Pane, OptMove, path, ";",
 		"set-option", "-pu", "-t", e.Pane, OptArmed, ";",
-		"set-option", "-pu", "-t", e.Pane, attention.OptHandoffAt)
+		"set-option", "-pu", "-t", e.Pane, attention.OptHandoffAt)...)
 	switch {
 	case err != nil:
 		return err
@@ -576,7 +576,7 @@ func (e *Env) switchingStep(ctx context.Context, w *watchState, h Handoffer, l l
 	switch {
 	case ok && now == m.New:
 		if l.session == m.New {
-			return e.arrived(ctx, m)
+			return e.arrived(ctx, w.a, m)
 		}
 		if w.arrivedAt.IsZero() {
 			w.arrivedAt = e.now()
@@ -595,7 +595,7 @@ func (e *Env) switchingStep(ctx context.Context, w *watchState, h Handoffer, l l
 		if err := we.refresh(ctx, w.a, ev, l, m.New); err != nil {
 			return err
 		}
-		return e.arrived(ctx, m)
+		return e.arrived(ctx, w.a, m)
 	case ok && now != m.Old:
 		// Its start hook ends the move; this is for one that failed.
 		e.takeHeld(m.Old, now)

@@ -670,7 +670,8 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 		}
 	}
 	const reason = "turn ended"
-	changed, err := e.flag(ctx, a, attention.Done, reason)
+	// The end of a move's handoff turn is no news for the user.
+	_, changed, err := e.Core.Set(ctx, e.Pane, attention.Flag{State: attention.Done, Reason: reason, Owner: CommandName(a), Quiet: e.moving(l)})
 	if err == nil {
 		err = e.arm(ctx, a, l)
 	}

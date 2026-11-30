@@ -40,6 +40,11 @@ const OptHandoffAt = "@agent_handoff_at"
 // handoffMark marks the time left to a pane's handoff.
 const handoffMark = "↻ "
 
+// OptMove is the pane option that names the record of the move that takes
+// the pane's agent to a new session. The agent layer keeps it; the panel
+// shows the move under the row's name while it goes on (Core.MoveStep).
+const OptMove = "@agent_move"
+
 // OptNested is the pane option that lists, by name and space-separated,
 // the agent processes that run below the pane's agent without being its
 // subagents: a script of claude -p runs it started, say. The agent layer

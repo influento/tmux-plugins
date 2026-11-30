@@ -542,7 +542,7 @@ func itemRow(rows []Row, title string, p Panel, depth int) PickRow {
 	r := itemPane(rows)
 	c := cellOf(r, title, p)
 	c.nest(depth, glyphOf(r, p.Col), markOf(r, p))
-	c.bold = true
+	c.bold = r.Move == ""
 	if State(r.State) == Working && len(r.Runs) > 0 {
 		run := slices.MaxFunc(r.Runs, func(a, b RoleRun) int { return cmp.Compare(a.Start, b.Start) })
 		c.role, c.share, c.shareFg, c.age = run.Role, "–", p.Col.Dim, run.Age
@@ -575,7 +575,7 @@ func itemRow(rows []Row, title string, p Panel, depth int) PickRow {
 // age.
 func cellOf(r Row, name string, p Panel) cell {
 	share, fg := gaugeOf(r, p.Col)
-	return cell{lead: " " + glyphOf(r, p.Col) + " " + markOf(r, p) + " ", leadLen: leadLen,
+	return cell{move: r.Move, window: r.Window, dimName: r.Move != "", lead: " " + glyphOf(r, p.Col) + " " + markOf(r, p) + " ", leadLen: leadLen,
 		name: name, tag: runsTag(r, p), role: r.Role, share: share, shareFg: fg, age: ageOf(r)}
 }
 
@@ -859,6 +859,22 @@ type cell struct {
 	role           string
 	share, shareFg string // the context share and its colour; "" for none
 	age            string
+	// move is the step of the move that takes the agent to a new session,
+	// which shows below as window, the name it takes along; "" for none.
+	move, window string
+}
+
+// moveMark marks the new session of a move.
+const moveMark = "↻"
+
+// moveLine is the line of the new session of the cell's move, under the
+// old one's: its mark under the agent's, its name, and the step at the
+// right edge.
+func (c cell) moveLine(p Panel) string {
+	in := c.leadLen - 2 // under the agent's mark
+	room := max(p.Width-endGap-in-nestStep-2-utf8.RuneCountInString(c.move)-1, 1)
+	return "\n" + strings.Repeat(" ", in) + ansiFg(p.Col.Move) + ownedMark + " " + moveMark + " " +
+		padRight(truncEllipsis(c.window, room), room) + " " + c.move + "\x1b[0m"
 }
 
 // render lays the cell out: the lead, the name and its tag, then in their
@@ -901,6 +917,9 @@ func (c cell) render(p Panel) PickRow {
 		if role != "" || right != "" {
 			row.Text += strings.Repeat(" ", nameArea-nameLen-tagLen) + role + right
 		}
+		if c.move != "" {
+			row.Text += c.moveLine(p)
+		}
 		return row
 	}
 	room := max(p.Width-c.leadLen-1-tagLen, 1)
@@ -913,6 +932,9 @@ func (c cell) render(p Panel) PickRow {
 			below += strings.Repeat(" ", area)
 		}
 		below += right
+	}
+	if c.move != "" {
+		below += c.moveLine(p)
 	}
 	name := truncEllipsis(c.name, room)
 	row.Text = c.lead + " " + shown(name) + tag + below

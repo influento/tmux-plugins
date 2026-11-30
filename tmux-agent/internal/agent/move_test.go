@@ -61,18 +61,20 @@ func TestUnderWay(t *testing.T) {
 		name   string
 		change func(*move)
 		want   bool
+		step   string // what the panel says
 	}{
-		{"typed", func(*move) {}, true},
-		{"preparing", func(m *move) { m.Step = movePreparing }, true},
-		{"switching", func(m *move) { m.Step = moveSwitching }, true},
-		{"moved", func(m *move) { m.Step = moveMoved }, false},
-		{"stopped", func(m *move) { m.Step = moveStopped }, false},
-		{"lost", func(m *move) { m.Step = moveLost }, false},
-		{"an unknown step", func(m *move) { m.Step = "clearing" }, false},
-		{"another version", func(m *move) { m.Version = 2 }, false},
-		{"past its time", func(m *move) { m.Deadline = now.UnixMilli() }, false},
-		{"its process gone", func(m *move) { m.Pid = 1 << 30 }, false},
-		{"another process", func(m *move) { m.Start = "1" }, false},
+		{"typed", func(*move) {}, true, "writing"},
+		{"answered", func(m *move) { m.Answered = 1 }, true, "checking"},
+		{"preparing", func(m *move) { m.Step = movePreparing }, true, "checking"},
+		{"switching", func(m *move) { m.Step = moveSwitching }, true, "switching"},
+		{"moved", func(m *move) { m.Step = moveMoved }, false, ""},
+		{"stopped", func(m *move) { m.Step = moveStopped }, false, ""},
+		{"lost", func(m *move) { m.Step = moveLost }, false, ""},
+		{"an unknown step", func(m *move) { m.Step = "clearing" }, false, ""},
+		{"another version", func(m *move) { m.Version = 2 }, false, ""},
+		{"past its time", func(m *move) { m.Deadline = now.UnixMilli() }, false, ""},
+		{"its process gone", func(m *move) { m.Pid = 1 << 30 }, false, ""},
+		{"another process", func(m *move) { m.Start = "1" }, false, ""},
 	} {
 		m := good
 		tc.change(&m)
@@ -85,6 +87,9 @@ func TestUnderWay(t *testing.T) {
 		}
 		if got := movingAt(path, now); got != tc.want {
 			t.Errorf("%s: under way %v, want %v", tc.name, got, tc.want)
+		}
+		if got := (&Env{}).MoveStep(path); got != tc.step {
+			t.Errorf("%s: step %q, want %q", tc.name, got, tc.step)
 		}
 	}
 	if movingAt(filepath.Join(t.TempDir(), "gone"), now) || movingAt("", now) {
