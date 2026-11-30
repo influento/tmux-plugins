@@ -1541,17 +1541,17 @@ func TestHandoffAfterStop(t *testing.T) {
 	h.wantHandoff(t, h.waitMoved(t), "Goal: proj-a.")
 }
 
-// In a worktree the agent went to, whose project has the transcript, the
-// session is prepared there.
+// In a worktree the agent went to, whose project its transcript moved to,
+// the session is prepared there.
 func TestHandoffWorktree(t *testing.T) {
 	t.Parallel()
 	wt := filepath.Join(t.TempDir(), "wt1")
 	if err := os.Mkdir(wt, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	h := newHandoff(t, nil, "STUB_CWD="+wt)
+	h := newHandoff(t, nil)
 	h.answer(t, goodBlock)
-	h.say(t, "turn")
+	h.say(t, "worktree "+wt)
 	h.waitMoved(t)
 	if cwd := h.file(t, "prep.cwd"); cwd != wt {
 		t.Errorf("prepared in %s, want %s", cwd, wt)
