@@ -507,27 +507,19 @@ func TestTmuxInitOwnsIndex20(t *testing.T) {
 // log alone.
 func TestTmuxHookFailureShowsNothing(t *testing.T) {
 	e := newEnv(t, "")
-	e.mustTmux(t, "new-session", "-d", "-s", "proj-a")
-	e.mustTmux(t, "set-option", "-g", revive.OptReady, "1")
-	// No lock can be taken: every save fails.
-	locks := filepath.Join(e.RuntimeDir, "tmux-revive")
-	if err := revive.WaitIdle(context.Background(), locks); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(locks); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(locks, nil, 0o600); err != nil {
+	// No save can take the queue's lock, from before the first hook: every
+	// save fails.
+	lock := filepath.Join(e.RuntimeDir, "tmux-revive", "queue.lock")
+	if err := os.MkdirAll(lock, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := os.Remove(locks); err != nil {
-			t.Error(err)
-		}
-		if err := os.Mkdir(locks, 0o700); err != nil {
+		if err := os.Remove(lock); err != nil {
 			t.Error(err)
 		}
 	})
+	e.mustTmux(t, "new-session", "-d", "-s", "proj-a")
+	e.mustTmux(t, "set-option", "-g", revive.OptReady, "1")
 	log := filepath.Join(e.store.Dir, "log")
 	e.mustTmux(t, "new-window", "-t", "=proj-a:") // its hooks save
 	deadline := time.Now().Add(10 * time.Second)
