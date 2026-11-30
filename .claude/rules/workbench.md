@@ -158,6 +158,14 @@ These rules also apply:
   an `Old test:` line in that entry. If you add a test to a file of old
   tests, that does not change the old tests. `workbench summary` shows the
   user each old test that the branch changes, with its line.
+- A new test stays within the time limit of its type: 0.5 seconds for a
+  unit test, 7 for an integration test, 15 for an end-to-end test.
+  `.claude/workshop.conf` names the types, and can change the limits. What a
+  test does decides its type, never how long it runs. `workbench merge`
+  refuses a slower test. Make the test faster, or write it at a lower level,
+  for example with a fake clock in the test file. If neither shows the check,
+  ask the user before the review. If the user keeps the test, write
+  `Slow test: <test> — <why>` under the item's title.
 - A test that passes and fails on the same code shows nothing. Never run
   it again to get a pass. Stop. Show the user the output of a pass and of a
   fail.
