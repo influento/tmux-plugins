@@ -489,30 +489,22 @@ func TestSplitKeys(t *testing.T) {
 	}
 }
 
-// The panel takes @sidebar_style, and @sidebar_active_style while it has
-// the focus; with only the first, it serves both.
+// The panel has the theme's base as its background, and its text is dimmer
+// while another pane has the focus.
 func TestPanelStyles(t *testing.T) {
-	for _, c := range []struct {
-		name, active, want string
-	}{
-		{"one style", "", "bg=#181825"},
-		{"a focused style", "bg=#181825,fg=#cdd6f4", "bg=#181825,fg=#cdd6f4"},
+	e := newEnv(t)
+	for name, colour := range map[string]string{"base": "#010101", "subtext0": "#020202", "text": "#030303"} {
+		e.MustTmux(t, "set-option", "-g", "@color_"+name, colour)
+	}
+	must(t, e.side.Toggle(e.ctx(), e.client))
+	p := e.panel(t)
+	for option, want := range map[string]string{
+		"window-style":        "bg=#010101,fg=#020202",
+		"window-active-style": "bg=#010101,fg=#030303",
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			e := newEnv(t)
-			e.MustTmux(t, "set-option", "-g", sidebar.OptStyle, "bg=#181825")
-			if c.active != "" {
-				e.MustTmux(t, "set-option", "-g", sidebar.OptActiveStyle, c.active)
-			}
-			must(t, e.side.Toggle(e.ctx(), e.client))
-			p := e.panel(t)
-			if got := e.MustTmux(t, "show-options", "-pqv", "-t", p, "window-style"); got != "bg=#181825" {
-				t.Errorf("window-style = %q, want bg=#181825", got)
-			}
-			if got := e.MustTmux(t, "show-options", "-pqv", "-t", p, "window-active-style"); got != c.want {
-				t.Errorf("window-active-style = %q, want %q", got, c.want)
-			}
-		})
+		if got := e.MustTmux(t, "show-options", "-pqv", "-t", p, option); got != want {
+			t.Errorf("%s = %q, want %q", option, got, want)
+		}
 	}
 }
 

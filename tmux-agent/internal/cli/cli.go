@@ -33,6 +33,7 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/tally"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/theme"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/ui"
 )
 
@@ -1495,10 +1496,6 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 		}
 		inPanel = p == self
 	}
-	cursor, _, err := a.tmux.Option(ctx, "-g", "", sidebar.OptCursorStyle)
-	if err != nil {
-		return err
-	}
 	listen := ""
 	if inPanel {
 		if listen, err = a.listen(ctx, self); err != nil {
@@ -1531,7 +1528,7 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 	// The picker waits on the user; only the tmux calls are bounded.
 	target, err := ui.Pick(context.WithoutCancel(ctx), rows, ui.PickOptions{
 		Self: shell.Quote(a.self), Client: client, Start: start, State: state, Width: width,
-		Cursor: cursor, Listen: listen, Want: wantIf(listen != "", want), Going: going, Noted: noted, Open: open})
+		Cursor: theme.Read(ctx, a.tmux).Surface0, Listen: listen, Want: wantIf(listen != "", want), Going: going, Noted: noted, Open: open})
 	stopTick()
 	if listen != "" {
 		_ = os.Remove(listen) // fzf is gone; the panel may be too, so no tmux call

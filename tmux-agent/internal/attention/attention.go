@@ -19,8 +19,8 @@
 // list and focus, so a flag whose process died never shows. There is no
 // timer: an agent can be quiet for a long time.
 //
-// Colours come from the global options @attention_fg_needs_you, _done,
-// _working and _dim, so the theme stays in tmux.conf.
+// Colours come from the theme's palette (package theme); what each colour
+// means is decided here (Core.colours).
 package attention
 
 import (
@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/theme"
 )
 
 // State is a pane's flag.
@@ -591,6 +592,7 @@ func isGone(err error) bool {
 type Colours struct {
 	NeedsYou, Done, Failed, Working, Dim string
 	Role, Repo                           string // the panel's role column, its repository rules
+	Agent                                string // the mark of an agent that has none of its own
 	// The panel's line and labels of a move, a label's branch, and its
 	// sessions' names.
 	Move, Branch, Session string
@@ -610,28 +612,16 @@ func (c Colours) effort(level int) string {
 	return c.Effort[level-1]
 }
 
-// colours reads the theme options, with plain colour names for unset ones.
+// colours gives each thing the panel and the status show its colour of the
+// theme's palette.
 func (c *Core) colours(ctx context.Context) Colours {
-	format := "#{@attention_fg_needs_you}" + sep + "#{@attention_fg_done}" + sep + "#{@attention_fg_working}" + sep +
-		"#{@attention_fg_dim}" + sep + "#{@attention_fg_failed}" + sep + "#{@attention_fg_role}" + sep + "#{@attention_fg_repo}" + sep + "#{@attention_fg_move}" + sep + "#{@attention_fg_branch}" + sep + "#{@attention_fg_session}"
-	const fixed = 10
-	for level := range EffortLevels {
-		format += sep + "#{@attention_fg_effort_" + strconv.Itoa(level+1) + "}"
+	p := theme.Read(ctx, c.Tmux)
+	return Colours{
+		NeedsYou: p.Red, Done: p.Green, Failed: p.Peach, Working: p.Blue, Dim: p.Overlay1,
+		Role: p.Mauve, Repo: p.Teal, Agent: p.Mauve,
+		Move: p.Pink, Branch: p.Teal, Session: p.Lavender,
+		Effort: [EffortLevels]string{p.Overlay0, p.Overlay2, p.Yellow, p.Peach, p.Red},
 	}
-	out, err := c.Tmux.Output(ctx, "display-message", "-p", format)
-	if err != nil {
-		out = ""
-	}
-	f := split(out, fixed+EffortLevels)
-	col := Colours{
-		NeedsYou: or(f[0], "red"), Done: or(f[1], "green"), Working: or(f[2], "blue"),
-		Dim: or(f[3], "default"), Failed: or(f[4], "red"), Role: or(f[5], "magenta"), Repo: or(f[6], "cyan"),
-		Move: or(f[7], "yellow"), Branch: or(f[8], or(f[3], "default")), Session: or(f[9], "default"),
-	}
-	for level := range EffortLevels {
-		col.Effort[level] = or(f[fixed+level], col.Dim)
-	}
-	return col
 }
 
 // Counts are the number of panes in each state. Done leaves out the

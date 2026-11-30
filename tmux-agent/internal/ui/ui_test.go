@@ -8,23 +8,6 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/ui"
 )
 
-// The cursor row's tmux style becomes fzf's bg+; what fzf would
-// refuse is left out.
-func TestCursorColor(t *testing.T) {
-	for _, c := range []struct{ style, want string }{
-		{"bg=#45475a,fg=#b4befe", "bg+:#45475a"},
-		{"bg=#45475a fg=#b4befe", "bg+:#45475a"},
-		{"bg=default,fg=default", "bg+:-1"},
-		{"bg=#45475a,bold,fg=red", "bg+:#45475a"},
-		{"bg=#45475a)+abort(", ""},
-		{"", ""},
-	} {
-		if got := ui.CursorColor(c.style); got != c.want {
-			t.Errorf("CursorColor(%q) = %q, want %q", c.style, got, c.want)
-		}
-	}
-}
-
 // Up and down step past the labels next to a row in one move, and do not
 // move at the list's ends; each names the row it lands on by its key.
 func TestPickLinesSteps(t *testing.T) {

@@ -31,8 +31,8 @@ type AgentMark struct {
 	Colour string // #rrggbb
 }
 
-// DefaultMark is the mark of an agent that has none of its own.
-var DefaultMark = AgentMark{Glyph: "◆", Colour: "#cba6f7"}
+// defaultGlyph marks an agent that has no mark of its own.
+const defaultGlyph = "◆"
 
 // Panel is what the panel's rows depend on besides the panes.
 type Panel struct {
@@ -65,11 +65,11 @@ func runsTag(r Row, p Panel) string {
 		count[name]++
 	}
 	for _, name := range kinds {
-		m, ok := p.Marks[name]
-		if !ok {
-			m = DefaultMark
+		glyph := defaultGlyph
+		if m, ok := p.Marks[name]; ok {
+			glyph = m.Glyph
 		}
-		parts = append(parts, m.Glyph+strconv.Itoa(count[name]))
+		parts = append(parts, glyph+strconv.Itoa(count[name]))
 	}
 	return strings.Join(parts, " ")
 }
@@ -919,7 +919,7 @@ func mark(r Row, p Panel) (AgentMark, bool) {
 		}
 	}
 	if r.IsAgent || r.Agent != "" {
-		return DefaultMark, true
+		return AgentMark{Glyph: defaultGlyph, Colour: p.Col.Agent}, true
 	}
 	return AgentMark{}, false
 }

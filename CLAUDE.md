@@ -193,6 +193,7 @@ Packages in `tmux-agent/internal/`:
   deleted), one per subagent in `<id>/subagents/<subagent id>.json`, the
   session's token tally in `<id>/usage.json`, and the lock.
 - `tally`: adds the tallies and subagent records up into `tokens`' rows.
+- `theme`: the colours, from the palette in tmux.conf.
 - `sidebar`: the panel as a pane that follows its client (see below).
 - `ui`: fzf, notify-send, swaymsg. `cli`: the subcommands, wiring the rest.
 - `selftest`: lets a test binary stand in for tmux-agent.
@@ -473,7 +474,7 @@ Rules:
   (its adapter's `Mark`), name, role or model, context share, age; no reasons
   (notifications keep them), no index, no session column. A row with no
   role has its model's short name there, in the colour of its effort
-  (`@attention_fg_effort_1` to `_5`: each adapter's `ModelParts` puts its
+  (five levels: each adapter's `ModelParts` puts its
   efforts on that scale; another effort is dim); a name too long for its
   column takes a line of its own. A task's windows are one bold row, its title, standing for
   the pane that waits for the user, else the one that works; a role run
@@ -491,9 +492,9 @@ Rules:
   flag; with one, the window's row goes to that pane. A row's second line
   is its pane's labels (see below), the branch first, then its agent's
   model and effort, cut to the width; closed, it leaves out a main branch
-  (`main` or `master`, not in a worktree) and a model line one shows. Dim, but a branch in
-  `@attention_fg_branch` and a move's labels in `@attention_fg_move`
-  (a session's line: `@attention_fg_session`). The row under the cursor is open, in the same colours: its whole name and labels,
+  (`main` or `master`, not in a worktree) and a model line one shows. Dim, but a branch, a
+  move's labels and a session's line have colours of their own
+  (`Core.colours`). The row under the cursor is open, in the same colours: its whole name and labels,
   broken after a `-` or a space, its columns on the line below. fzf
   shows a row only as it read it, so each move of the user's reads the
   rows again: the focus event's reload opens the row by its key (fzf's
@@ -685,7 +686,7 @@ Rules:
     (`SweepMoves`). While one is under way the pane takes no rename and no
     `tmux-agent prompt` (exit 3).
   - The panel shows a move as a line under the old session's row, whose name
-    is dim: the new session, in `@attention_fg_move`, and the step in a word
+    is dim: the new session, in the move's colour, and the step in a word
     (`MoveStep`: writing, checking, switching). It is a line of the row, not
     a row: both are one pane. `list --json` has the word as `move`.
   - A done flag nobody saw goes with the move (`@attention_unread`, dropped
@@ -718,13 +719,13 @@ Rules:
   still follows the files; the next change is the next try.
 - tmux-agent draws the flags: every change sets `@attention_mark` on the
   pane and `@attention_win_mark` on its window (the window shows its
-  best-ranked pane), a ready-to-print glyph in its `@attention_fg_*` colour,
+  best-ranked pane), a ready-to-print glyph in its colour,
   or nothing. `tmux-init` redraws every mark and the counts, so prefix r
   applies new colours.
 - A non-zero exit is a done flag with reason `failed: <cause>` and the pane
   option `@attention_failed`; its window gets `@attention_win_failed`. It
   still behaves as done (seen clears it, it ranks as done) but shows a ✗ in
-  `@attention_fg_failed`, counts apart in the status, and notifies as
+  its own colour, counts apart in the status, and notifies as
   "<window> failed". `tmux-agent flag done --failed` sets it by hand.
 - An agent with no adapter gets only what the launcher knows: no flag while
   it runs, nothing on exit 0, failed on any other exit.
@@ -841,8 +842,11 @@ tmux.conf binds: `bind s run-shell '~/.local/bin/tmux-warp.sh'`
 
 tmux.conf places `@attention_status` in the status line and
 `@attention_win_mark` in the window list; tmux-agent draws both. tmux.conf
-sets only the colours, of the flags and of the panel: named Catppuccin
-Mocha colours, never blends. Propose a colour by its name and hex.
+sets the theme's palette by colour name (`@color_red`, `@color_overlay0`:
+dotfiles renders it from its theme; package `theme` reads it). What a colour
+means is tmux-agent's, never an option.
+Colours are named Catppuccin Mocha colours, never blends. Propose a colour
+by its name and hex.
 
 At the cutover, tmux-revive takes over from tmux-resurrect, tmux-continuum
 and tmux-attach. The terminal starts `tmux-revive attach`; tmux.conf runs

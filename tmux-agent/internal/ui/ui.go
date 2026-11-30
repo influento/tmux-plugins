@@ -39,8 +39,8 @@ type PickOptions struct {
 	Start  int    // the row the cursor starts on, from 1
 	State  PanelState
 	Width  int // the columns of a row
-	// Cursor is the cursor row's tmux style (@sidebar_cursor_style): its
-	// bg replaces FZF_DEFAULT_OPTS's bg+ in the panel only.
+	// Cursor is the cursor row's background, #rrggbb: it replaces
+	// FZF_DEFAULT_OPTS's bg+ in the panel only.
 	Cursor string
 	// Listen is the unix socket fzf takes actions on, for Reload; "" for
 	// none. A key would do for fzf, but one that lands just after the
@@ -68,30 +68,6 @@ const moveActions = "up|down|click|mouse|page-up|page-down|half-page-up|half-pag
 // border), from a change of the query until the result event of the
 // rows read for it.
 const queryChanged = "changed"
-
-var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
-
-// CursorColor turns a tmux style into fzf's colour for the cursor row's
-// background: "bg=#45475a,fg=#b4befe" is "bg+:#45475a". Only bg counts, as
-// the row keeps its text's colours, and only as #rrggbb or default; fzf
-// refuses to start on a colour it does not know. "" when nothing is left.
-func CursorColor(style string) string {
-	out := ""
-	for _, f := range strings.FieldsFunc(style, func(r rune) bool { return r == ',' || r == ' ' }) {
-		name, colour, ok := strings.Cut(f, "=")
-		if !ok || name != "bg" {
-			continue
-		}
-		switch {
-		case colour == "default":
-			colour = "-1"
-		case !hexColour.MatchString(colour):
-			continue
-		}
-		out = "bg+:" + colour
-	}
-	return out
-}
 
 // PickLines are the rows as fzf reads them, tab separated: a label's text
 // ("" on the other rows), the switch-client target, what the row shows,
@@ -206,7 +182,7 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		// text and the background are the pane's, not a theme's from
 		// FZF_DEFAULT_OPTS: tmux's styles colour the panel, focused or not.
 		// The cursor's row has the colours and the weight it has without.
-		"--color=header:-1,fg:-1,bg:-1,fg+:-1:regular",
+		"--color=header:-1,fg:-1,bg:-1,fg+:-1:regular,bg+:" + opts.Cursor,
 		// Plain: no borders, labels or footer; one column before the rows.
 		"--margin=0", "--padding=0", "--border=none", "--list-border=none", "--input-border=none",
 		"--info=hidden", "--no-scrollbar", "--no-separator", "--highlight-line",
@@ -258,9 +234,6 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 			"--bind=/:transform:"+toggleSearch("show-input", list),
 			"--bind=esc:transform:"+toggleSearch("abort", list),
 			"--listen="+opts.Listen)
-	}
-	if c := CursorColor(opts.Cursor); c != "" {
-		args = append(args, "--color="+c)
 	}
 	cmd := exec.CommandContext(ctx, "fzf", args...)
 	cmd.Stdin = strings.NewReader(in.String())
