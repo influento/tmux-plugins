@@ -578,8 +578,10 @@ Rules:
   follows the agent into a worktree (EnterWorktree, `claude -w`). At a
   session start, a turn end, or when the folder changes, the agent layer
   reads the branch and sets source `git`: `⎇ <branch>`, plus ` wt` in a
-  linked worktree. It goes when the session ends (the hook, the launcher,
-  the sweep); a folder outside git clears it.
+  linked worktree. The `cwd` follows the agent's shell too: one outside git
+  counts as the folder the agent process runs in (a `cd` to read a file),
+  and the label clears only when that is outside git as well. It goes when
+  the session ends (the hook, the launcher, the sweep).
 - The context share (step 4): the pane option `@agent_context`, a percent
   the panel shows before the age: dim, in the failed colour from 80, the
   needs-you colour from 95. Read by the watcher at each write of the

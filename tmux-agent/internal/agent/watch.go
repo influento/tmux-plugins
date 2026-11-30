@@ -222,7 +222,7 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 		w.handoff.Reset(w.next)
 	}
 	if git && l.cwd != "" {
-		err = errors.Join(err, e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, l.cwd)))
+		err = errors.Join(err, e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, l.cwd, func() string { return w.start })))
 	}
 	unlock()
 	if err != nil {
@@ -246,7 +246,7 @@ func (w *watchState) follow(e *Env, ctx context.Context, transcript, cwd string)
 	if cwd != w.cwd {
 		w.cwd, w.gitDir = cwd, ""
 		if cwd != "" {
-			if h, err := e.headOf(ctx, cwd); err == nil {
+			if h, err := e.checkout(ctx, cwd, func() string { return w.start }); err == nil {
 				w.gitDir = h.Dir
 			}
 		}
@@ -293,14 +293,6 @@ func (e *Env) wentIdle(ctx context.Context, w *watchState, l live) error {
 		return e.endHooksHeld(ctx, e.Pane, w.a, l, idle)
 	}
 	return nil
-}
-
-// gitLabelOf is the git label of folder dir: empty outside a checkout.
-func (e *Env) gitLabelOf(ctx context.Context, dir string) attention.Label {
-	if h, err := e.headOf(ctx, dir); err == nil {
-		return gitLabel(h)
-	}
-	return attention.Label{Source: GitSource}
 }
 
 // endedSubagents takes out of the pane's running subagents those whose

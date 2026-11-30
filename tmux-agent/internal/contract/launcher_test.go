@@ -243,6 +243,7 @@ case ${STUB_MODE:-exit} in
     wait_release
     ;;
   chat)
+    cd "$d" # the folder its hooks name
     t=$d/$tag.transcript
     : > "$t"
     hook() {
