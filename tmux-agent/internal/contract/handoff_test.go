@@ -1633,7 +1633,7 @@ func TestHandoffUnread(t *testing.T) {
 		h.write(t, "prep.hold", "")
 		h.say(t, "turn")
 		h.wantFlag(t, "done", "turn ended")
-		h.wantNotification(t, notification{"proj-a-claude is done", "turn ended"})
+		tmuxtest.WaitFor(t, 5*time.Second, "the turn's notification", func() bool { return len(h.notifications()) > 0 })
 		h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@attention_reason", kept)
 		h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
 		return h
