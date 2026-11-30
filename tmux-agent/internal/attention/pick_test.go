@@ -524,3 +524,41 @@ func TestRenderModel(t *testing.T) {
 		"   ◆  omega                        3h",
 	})
 }
+
+// An agent on its way to a new session shows as both: the old one's name
+// dim, the new one on a line under it in the move's colour, with the step
+// at the right edge; under an owner, and where the name or the columns take
+// lines of their own, too.
+func TestRenderMove(t *testing.T) {
+	agent := func(target, pane, window, owner string) Row {
+		return Row{Target: target, Pane: pane, Session: "proj-a", Window: window, State: "working", Rank: 2, Age: "9s", Context: 91,
+			Command: "agent-a", IsAgent: true, Move: "writing", OwnerPane: owner, Labels: []Label{{Source: "git", Text: "⎇ main"}}}
+	}
+	rows := []Row{
+		agent("proj-a:1.1", "%1", "alpha", ""),
+		agent("proj-a:2.1", "%2", "beta", "%1"),
+		agent("proj-a:3.1", "%3", "a-window-with-a-name-longer-than-the-row", ""),
+	}
+	p := Panel{View: TreeView, Width: 39, Marks: testMarks, Col: Colours{Move: "#010203", Dim: "#040506"}}
+	got := RenderPickRows(rows, []string{"proj-a"}, p)
+	var text []string
+	for _, r := range got[1:] {
+		text = append(text, escape.ReplaceAllString(r.Display(), ""))
+	}
+	check(t, text, []string{
+		" ● ✳  alpha                   91%  9s\n   └ ↻ alpha                  writing\n      ⎇ main",
+		" ● └ ✳  beta                  91%  9s\n     └ ↻ beta                 writing\n        ⎇ main",
+		" ● ✳  a-window-with-a-name-longer-than…\n                              91%  9s\n   └ ↻ a-window-with-a-name-… writing\n      ⎇ main",
+	})
+	for _, want := range []string{"\x1b[38;2;4;5;6malpha", "\x1b[38;2;1;2;3m└ ↻ alpha"} {
+		if !strings.Contains(got[1].Display(), want) {
+			t.Errorf("row %q has no %q", got[1].Display(), want)
+		}
+	}
+	rows[0].Task, rows[0].TaskTitle = "tool/a", "The task"
+	p.View = StateView
+	item := RenderPickRows(rows[:1], nil, p)
+	check(t, []string{escape.ReplaceAllString(item[1].Display(), "")}, []string{
+		" ● ✳  The task                91%  9s\n   └ ↻ alpha                  writing\n      ⎇ main",
+	})
+}

@@ -83,6 +83,9 @@ type Row struct {
 	// (OptHandoffAt); 0 for none. HandoffIn is the time left to it.
 	HandoffAt int64  `json:"handoff_at,omitempty"`
 	HandoffIn string `json:"-"`
+	// Move is the step of the move that takes the pane's agent to a new
+	// session, in a word; "" for none under way.
+	Move string `json:"move,omitempty"`
 	// Runs are the nested runs that run as a role (OptNestedRoles).
 	Runs []RoleRun `json:"runs,omitempty"`
 	// Task is the task the pane is bound to (OptTask), and TaskTitle its
@@ -257,13 +260,14 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		"#{" + OptRole + "}", "#{" + OptNestedRoles + "}", "#{" + OptTask + "}", "#{" + OptTaskTitle + "}",
 		"#{window_id}", "#{session_id}", "#{window_linked}", "#{" + OptModel + "}",
 		"#{" + OptOwner + "}", "#{" + OptOwnerName + "}", "#{" + OptHandoffAt + "}",
+		"#{" + OptMove + "}",
 	}, sep)
 	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, 0, err
 	}
 	now := c.now().Unix()
-	const fields = 29
+	const fields = 30
 	windowOf := map[string]string{}
 	for _, l := range lines(out) {
 		f := split(l, fields)
@@ -293,6 +297,9 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		}
 		if at, err := strconv.ParseInt(f[28], 10, 64); err == nil && r.IsAgent && at > now {
 			r.HandoffAt, r.HandoffIn = at, Humanize(at-now)
+		}
+		if f[29] != "" && c.MoveStep != nil {
+			r.Move = c.MoveStep(f[29])
 		}
 		describe(&r, now, r.IsAgent)
 		if at, err := strconv.ParseInt(f[12], 10, 64); err == nil && r.IsAgent && r.State == "" && at > 0 {

@@ -557,8 +557,14 @@ func TestHandoffUndoHeld(t *testing.T) {
 	h.say(t, "turn")
 	session := h.waitMoved(t)
 	tmuxtest.WaitFor(t, 10*time.Second, "the note given", func() bool {
-		_, err := os.Stat(h.kept(session, "delivering.json"))
-		return err == nil && h.opt(t, "@attention") == "done"
+		b, err := os.ReadFile(h.kept(session, "delivering.json"))
+		var given struct{ At int64 }
+		if err != nil || json.Unmarshal(b, &given) != nil {
+			return false
+		}
+		// The end of the turn that got it, not the flag the move kept.
+		at, err := strconv.ParseInt(h.opt(t, "@attention_at_ms"), 10, 64)
+		return err == nil && at > given.At && h.opt(t, "@attention") == "done"
 	})
 	h.remove(t, "tell.drop")
 	tmuxtest.WaitFor(t, 10*time.Second, "undo", func() bool { // once the turn is over
@@ -1606,4 +1612,92 @@ func TestHandoffArmed(t *testing.T) {
 	if !strings.Contains(out, "↻ 58m") && !strings.Contains(out, "↻ 59m") {
 		t.Errorf("pick-rows shows no ↻ 58m or 59m:\n%s", out)
 	}
+}
+
+// A turn's done flag that nobody saw goes with the move: the new session
+// has it with its time, and the handoff turn sends no notification of its
+// own. Looked at during the move, the pane has none after it.
+func TestHandoffUnread(t *testing.T) {
+	t.Parallel()
+	start := func(t *testing.T, kept string) *handoffEnv {
+		t.Helper()
+		h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
+		h.answer(t, goodBlock)
+		h.write(t, "prep.hold", "")
+		h.say(t, "turn")
+		h.wantFlag(t, "done", "turn ended")
+		h.wantNotification(t, notification{"proj-a-claude is done", "turn ended"})
+		h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@attention_reason", kept)
+		h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
+		return h
+	}
+	fire := func(t *testing.T, h *handoffEnv) {
+		t.Helper()
+		h.look(t)
+		h.file(t, "prep.runs")
+		h.wantFlag(t, "done", "turn ended")
+	}
+	list := func(t *testing.T, h *handoffEnv) (move string) {
+		t.Helper()
+		out, stderr, code := h.tmuxAgent(t, "list", "--json")
+		var rows []struct{ Pane, Move string }
+		if err := json.Unmarshal([]byte(out), &rows); code != 0 || err != nil {
+			t.Fatalf("list --json: exit %d, %v, %s", code, err, stderr)
+		}
+		for _, r := range rows {
+			if r.Pane == h.pane {
+				return r.Move
+			}
+		}
+		t.Fatalf("list has no pane %s: %s", h.pane, out)
+		return ""
+	}
+	t.Run("nobody looks", func(t *testing.T) {
+		t.Parallel()
+		h := start(t, "my #{reason}, with a comma")
+		at := h.opt(t, "@attention_at_ms")
+		fire(t, h)
+		if got := list(t, h); got != "checking" {
+			t.Errorf("list's move = %q, want checking", got)
+		}
+		out, _, _ := h.tmuxAgent(t, "pick-rows")
+		if !strings.Contains(out, "└ ↻ ") || !strings.Contains(out, "checking") {
+			t.Errorf("pick-rows shows no move:\n%s", out)
+		}
+		h.remove(t, "prep.hold")
+		session := h.waitMoved(t)
+		h.wantFlag(t, "done", "my #{reason}, with a comma")
+		if got := h.opt(t, "@attention_at_ms"); got != at {
+			t.Errorf("the flag's time = %s, want the turn's, %s", got, at)
+		}
+		if got := h.record(t, session).State; got != "done" {
+			t.Errorf("the record's state = %q, want done", got)
+		}
+		if got := list(t, h); got != "" {
+			t.Errorf("list's move after it = %q, want none", got)
+		}
+		h.wantOpt(t, "@attention_unread", "")
+		h.wantNotification(t, notification{"proj-a-claude is done", "turn ended"})
+	})
+	t.Run("the user looks", func(t *testing.T) {
+		t.Parallel()
+		h := start(t, "turn ended")
+		fire(t, h)
+		if _, stderr, code := h.tmuxAgent(t, "seen", h.pane); code != 0 {
+			t.Fatalf("seen: exit %d, %s", code, stderr)
+		}
+		h.remove(t, "prep.hold")
+		h.waitMoved(t)
+		h.wantFlag(t, "", "")
+	})
+	t.Run("the move stops", func(t *testing.T) {
+		t.Parallel()
+		h := start(t, "turn ended")
+		fire(t, h)
+		h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_handoff", "off")
+		h.look(t)
+		h.waitLabel(t, "↻ stopped: auto-handoff was turned off")
+		h.wantFlag(t, "done", "turn ended")
+		h.wantOpt(t, "@attention_unread", "")
+	})
 }

@@ -677,6 +677,13 @@ Rules:
     watcher that dies leaves none behind; the sweep ends those
     (`SweepMoves`). While one is under way the pane takes no rename and no
     `tmux-agent prompt` (exit 3).
+  - The panel shows a move as a line under the old session's row, whose name
+    is dim: the new session, in `@attention_fg_move`, and the step in a word
+    (`MoveStep`: writing, checking, switching). It is a line of the row, not
+    a row: both are one pane. `list --json` has the word as `move`.
+  - A done flag nobody saw goes with the move (`@attention_unread`, dropped
+    when the pane is seen): the handoff turn takes it, and its own end sends
+    no notification.
   - Jobs: Claude Code's crons and wakeups live in their session. Their list
     comes with each Stop (`session_crons`); the new session's transcript
     gets Claude Code's own carry row, undocumented, so the first Stop after
