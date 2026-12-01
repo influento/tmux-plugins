@@ -3,7 +3,6 @@
     "ask": [
       "Bash(stack add *)",
       "Bash(stack rm *)",
-      "Bash(stack update *)",
       "Edit(/.claude/settings.json)",
       "Edit(/.claude/settings.local.json)",
       "Edit(/.claude/workshop.conf)",
