@@ -1,13 +1,11 @@
 # shellcheck shell=bash
-# Sourced by each gate's gate.sh, its Stop hook and test-lock.sh, from the
-# project root, as <gate>/scripts/lib.sh: the gate's install copies this file
-# there. What every gate's bash reads the same way. The workbench and
-# workshop CLIs source it from the workshop repository for default_branch,
-# so a change here reaches them at once; it names nothing outside itself.
+# Each gate's install copies this file to <gate>/scripts/lib.sh; sourced from
+# the project root. The workbench and workshop CLIs source it from the workshop
+# repository, so a change here reaches them at once; it names nothing outside
+# itself.
 
-# conf_value <key>: the value of the key in .claude/workshop.conf, trimmed;
-# the last line with the key wins. Nothing when the key or the file is
-# missing. The format: AGENTS.md in the workshop repo, ".claude/workshop.conf".
+# conf_value <key>: its value in .claude/workshop.conf, else nothing. The
+# format: AGENTS.md in the workshop repo, ".claude/workshop.conf".
 conf_value() {
   local line k v=""
   if [ -f .claude/workshop.conf ]; then
@@ -64,9 +62,8 @@ on_default_branch() {
   [ "$d" = HEAD ] || [ "$(git symbolic-ref -q --short HEAD 2>/dev/null)" = "${d#origin/}" ]
 }
 
-# green_commit <gate>: the recorded commit, when --local diffs from it: on the
-# default branch, and in HEAD's history. Nothing for no record, or one that a
-# reset or a rewrite left out of HEAD's history.
+# green_commit <gate>: the recorded commit, on the default branch and in HEAD's
+# history; else nothing.
 green_commit() {
   on_default_branch || return 0
   local f c=""
@@ -76,8 +73,6 @@ green_commit() {
   if git merge-base --is-ancestor "$c" HEAD 2>/dev/null; then echo "$c"; fi
 }
 
-# local_base <gate>: what --local diffs against: the recorded commit, else the
-# merge base.
 local_base() {
   local c
   c=$(green_commit "$1")
@@ -94,9 +89,8 @@ record_green() {
 }
 
 # seed_green <gate>: on the default branch with no record that --local can
-# use, record the merge base, the range --local has without one. The Stop hook
-# calls it at each stop: a session that commits before it stops leaves the
-# hook nothing to run, and no run would ever pass to write the first record.
+# use, record the merge base. Without it, a project whose sessions commit
+# before each stop never gets a record.
 seed_green() {
   git rev-parse -q --verify HEAD >/dev/null 2>&1 && on_default_branch || return 0
   [ -z "$(green_commit "$1")" ] || return 0

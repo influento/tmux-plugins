@@ -2,9 +2,11 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 )
 
@@ -22,7 +24,8 @@ type pkgRun struct {
 	ran, failed, noFiles bool
 	failedBuild          string
 	out                  []string
-	failedTests          map[string]bool
+	failedTests          map[string]bool // by top-level test
+	passed               map[string]bool // passed or skipped
 }
 
 type testLine struct {
@@ -39,7 +42,7 @@ func tests(r io.Reader, w io.Writer) int {
 	get := func(name string) *pkgRun {
 		p := pkgs[name]
 		if p == nil {
-			p = &pkgRun{failedTests: map[string]bool{}}
+			p = &pkgRun{failedTests: map[string]bool{}, passed: map[string]bool{}}
 			pkgs[name] = p
 			order = append(order, name)
 		}
@@ -71,6 +74,8 @@ func tests(r io.Reader, w io.Writer) int {
 			p.noFiles = p.noFiles || strings.Contains(e.Output, "[no test files]")
 		case "run":
 			p.ran = p.ran || e.Test != ""
+		case "pass", "skip":
+			p.passed[e.Test] = true
 		case "fail":
 			if e.Test != "" {
 				p.failedTests[topTest(e.Test)] = true
@@ -93,11 +98,7 @@ func tests(r io.Reader, w io.Writer) int {
 			fmt.Fprint(w, strings.Join(build[p.failedBuild], ""))
 			n++
 		case p.failed && len(p.failedTests) > 0:
-			for _, l := range lines {
-				if l.pkg == name && p.failedTests[topTest(l.test)] && !strings.HasPrefix(l.text, "=== ") {
-					fmt.Fprint(w, l.text)
-				}
-			}
+			printFailed(w, p, name, lines)
 			n += len(p.failedTests)
 		case p.failed:
 			fmt.Fprint(w, strings.Join(p.out, ""))
@@ -109,6 +110,61 @@ func tests(r io.Reader, w io.Writer) int {
 		}
 	}
 	return n
+}
+
+// printFailed prints each failed top-level test's output. The Stop hook cuts the end, so the failure
+// comes first: each failed subtest, its result line before the rest, then the test itself, then what
+// the subtests that passed printed. That stays, without their result lines: Go can file a test's output
+// under another that runs in parallel.
+func printFailed(w io.Writer, p *pkgRun, pkg string, lines []testLine) {
+	result, rest := map[string]string{}, map[string]string{}
+	subtests := map[string][]string{} // by top-level test, in the order they printed
+	var tops []string
+	seen := map[string]bool{}
+	for _, l := range lines {
+		top := topTest(l.test)
+		if l.pkg != pkg || !p.failedTests[top] || strings.HasPrefix(l.text, "=== ") {
+			continue
+		}
+		if !seen[l.test] {
+			seen[l.test] = true
+			if subtests[top] == nil {
+				tops = append(tops, top)
+			}
+			subtests[top] = append(subtests[top], l.test)
+		}
+		switch text := strings.TrimLeft(l.text, " "); {
+		case strings.HasPrefix(text, "--- FAIL: "+l.test+" ("):
+			result[l.test] += l.text
+		case p.passed[l.test] && (strings.HasPrefix(text, "--- PASS: "+l.test+" (") || strings.HasPrefix(text, "--- SKIP: "+l.test+" (")):
+		default:
+			rest[l.test] += l.text
+		}
+	}
+	for _, top := range tops {
+		names := subtests[top]
+		// Failed, then unfinished (a panic or a timeout ended the run), then passed; a subtest before
+		// the test it is in.
+		rank := func(n string) int {
+			switch {
+			case result[n] != "":
+				return 0
+			case !p.passed[n]:
+				return 1
+			}
+			return 2
+		}
+		slices.SortStableFunc(names, func(a, b string) int {
+			return cmp.Or(rank(a)-rank(b), strings.Count(b, "/")-strings.Count(a, "/"))
+		})
+		for _, n := range names {
+			text := result[n] + rest[n]
+			if text != "" && !strings.HasSuffix(text, "\n") {
+				text += "\n"
+			}
+			fmt.Fprint(w, text)
+		}
+	}
 }
 
 func topTest(name string) string {

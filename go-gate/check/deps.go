@@ -275,7 +275,6 @@ func unapproved(m goMod, work []replace, pkgs []listedPkg, ok map[string]bool) [
 				fix("delete the import, require or tool line that brought it in, then run `go mod tidy`", "its path"))})
 		}
 	}
-	// The same message for go.mod and go.work; its command names the file's go subcommand.
 	replaces := func(file string, rs []replace) {
 		for _, r := range rs {
 			if line := replaceLine(r.Old, r.New); !ok[line] {

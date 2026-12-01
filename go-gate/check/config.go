@@ -15,7 +15,7 @@ import (
 const gateConfig = "go-gate/golangci.gate.yml"
 
 // The gate's own rules: go-gate.off.<rule> turns one off in check's output, any other name is a
-// golangci-lint linter. deps, legacy-list and no-test-ran have no off switch: their key does nothing.
+// golangci-lint linter.
 var ownRules = map[string]bool{
 	"no-ignore-comment": true, "no-hidden-file": true, "no-disabled-test": true, "no-any-signature": true,
 	"no-excluded": true, "only-tests-use": true, "deps": true, "legacy-list": true, "no-test-ran": true,
@@ -39,8 +39,7 @@ func jsonLine[T []string | exclusionRule](v T, empty string) string {
 }
 
 // writeConfig writes the config golangci-lint runs with: golangci.gate.yml with each `# go-gate:`
-// line filled. golangci-lint has no config inheritance, so no project file can add to the gate's.
-// JSON is YAML, so each filled value is JSON. With local, no formatter runs: --local format-checks
+// line filled, as JSON, which is YAML. With local, no formatter runs: --local format-checks
 // the changed files alone, with `golangci-lint fmt`.
 func writeConfig(s settings, local bool, w io.Writer) int {
 	data, err := os.ReadFile(gateConfig)

@@ -1,8 +1,6 @@
 # Run by each gate's Stop hook as <gate>/scripts/worked-in.py: the gate's
 # install copies this file there. Reads the hook's input on stdin and prints
-# the checkouts this session worked in, one per line, so the hook checks
-# those and leaves alone the work of another session in the same project.
-# What and why: ecosystems/CLAUDE.md in the workshop repo, "Whose work".
+# the gate folders this session worked in, one per line. What and why: ecosystems/CLAUDE.md in the workshop repo, "Whose work".
 #
 #   python3 -I worked-in.py <gate> [--why]
 #
@@ -178,8 +176,6 @@ def default_base(top, gate):
         if subprocess.run(["git", "-C", top, "show-ref", "-q", "--verify", f"refs/heads/{b}"], check=False).returncode == 0:
             head = b
             break
-    # On the default branch, from the last passing run: a file the session
-    # edited and then committed there is still a change.
     if not head or git(top, "symbolic-ref", "-q", "--short", "HEAD").strip() == head.removeprefix("origin/"):
         commit = green(top, gate)
         if commit:
