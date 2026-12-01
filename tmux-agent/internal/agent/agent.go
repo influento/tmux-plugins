@@ -158,12 +158,14 @@ type ModelSplitter interface {
 // Status is what an agent tells its status line command.
 type Status struct {
 	Session string // the session it is of
-	Window  int64  // the context window the agent counts with, in tokens
+	Window  int64  // the context window the agent counts with, in tokens; 0 for not told
 	Project string // the folder the agent started in
+	// How much of the account's limits is used; nil for not told.
+	FiveHour, SevenDay *store.Limit
 }
 
 // StatusReader reads the input the agent gives its status line command. ok
-// is false for input that names no session or no window.
+// is false for input that names no session, or neither a window nor a limit.
 type StatusReader interface {
 	ReadStatus(input []byte) (s Status, ok bool)
 }

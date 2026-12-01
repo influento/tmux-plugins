@@ -79,7 +79,10 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 	handoff.Stop()
 	defer handoff.Stop()
 	w := &watchState{a: a, agentPid: agentPid, process: agentPid, files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff, prepared: make(chan *prepRun, 1)}
-	defer w.endPrep()
+	defer func() {
+		w.endPrep()
+		e.closedMove(ctx, w.record)
+	}()
 	exits.set(w.pids(nil))
 	if err := e.look(ctx, w, true, false); err != nil {
 		if isGone(err) || ctx.Err() != nil {
@@ -159,6 +162,7 @@ type watchState struct {
 	start      string      // the folder the agent process started in
 	again      *time.Timer // a look asked for another (typeName)
 	handoff    *time.Timer // a move's next step is due
+	record     string      // of the pane's move, as the last look saw it
 	prep       *prepRun    // the run that prepares the session a move goes to
 	prepared   chan *prepRun
 	arrivedAt  time.Time // when a switch was seen to have happened, its hook not yet
@@ -209,6 +213,7 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 		unlock()
 		return err
 	}
+	w.record = l.move
 	w.follow(e, ctx, l.transcript, l.cwd)
 	err = errors.Join(
 		e.cutShort(ctx, e.Pane, w.a, l.session, l.transcript),

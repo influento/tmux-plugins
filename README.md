@@ -53,8 +53,11 @@ Claude Code's `settings.json`:
 "statusLine": { "type": "command", "command": "tmux-agent statusline claude" }
 ```
 
-It prints nothing; Claude Code keeps an empty row for it. Without it
-tmux-agent takes the window from Claude Code's model catalog, which is too
+It prints nothing; Claude Code keeps an empty row for it. It also logs how
+much of your 5-hour and 7-day limits is used, at each change, to
+`usage.jsonl` in `~/.local/state/tmux-agent`. `tmux-agent tokens mark TEXT`
+notes there (`marks.jsonl`) when you began to work in another way. Without
+the status line tmux-agent takes the window from Claude Code's model catalog, which is too
 long for a model whose 1M window is an opt-in.
 
 The panel is a tmux pane at the left edge, full height, 40 columns, that

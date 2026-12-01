@@ -2,11 +2,14 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // optWindow is the pane option that holds the context window the pane's
@@ -33,10 +36,19 @@ func (e *Env) gauge(ctx context.Context, a Agent, ev Event, l live, session stri
 	return e.setShare(ctx, a, or(ev.Transcript, l.transcript), or(ev.Cwd, l.cwd), "", l)
 }
 
+// optUsage is the pane option that holds, for each of the account's limits,
+// the last reading the pane's agent told (Status.usage). An idle agent repeats its
+// last reading at every run of its status line, also after another pane
+// told a newer one, so a reading is news only when its pane did not tell it
+// before. Once a limit's reset time is past, an idle Claude Code tells the
+// other limit alone (2.1.333), so a limit not told keeps its last reading.
+// It is the pane's, not a session's: after a /clear the agent can
+// repeat it for the new session.
+const optUsage = "@agent_usage"
+
 // Status takes the input agent a gave its status line command: the context
-// window of a session, which that session's share counts against. The
-// agent runs the command without waiting for its session-start hook, so a
-// window of a session the pane does not hold yet is kept for its start.
+// window of a session, which that session's share counts against, and a
+// reading of the account's limits, which goes to the usage log.
 func (e *Env) Status(ctx context.Context, a Agent, input []byte) error {
 	sr, ok := a.(StatusReader)
 	if !ok || e.Pane == "" {
@@ -46,16 +58,78 @@ func (e *Env) Status(ctx context.Context, a Agent, input []byte) error {
 	if !ok {
 		return nil
 	}
-	told := s.Session + " " + strconv.FormatInt(s.Window, 10)
 	// Most runs tell what the pane holds: those take no lock.
-	if l, err := e.readLive(ctx); err != nil || l.toldBy(a, told) {
+	if l, err := e.readLive(ctx); err != nil || !l.news(a, s) {
 		return err
 	}
 	defer e.lock(ctx)()
 	l, err := e.readLive(ctx)
-	if err != nil || l.toldBy(a, told) {
+	if err != nil || !l.news(a, s) {
 		return err
 	}
+	return errors.Join(e.keepUsage(ctx, a, s, l), e.keepWindow(ctx, a, s, l))
+}
+
+// news says whether a status of agent a tells what the pane does not hold
+// yet. One of a pane that runs another agent, or is gone (tmux answers for
+// it with empty fields), is none.
+func (l live) news(a Agent, s Status) bool {
+	if l.agent != "" && l.agent != a.Name() || l.panePid == 0 {
+		return false
+	}
+	return l.newWindow(s) || l.newUsage(s)
+}
+
+func (l live) newWindow(s Status) bool { return s.Window > 0 && l.window != s.window() }
+
+func (l live) newUsage(s Status) bool {
+	return (s.FiveHour != nil || s.SevenDay != nil) && l.usage != s.usage(l.usage)
+}
+
+// window is the status's window as optWindow holds it.
+func (s Status) window() string { return s.Session + " " + strconv.FormatInt(s.Window, 10) }
+
+// usage is the status's reading of the limits as optUsage, which holds held
+// now, holds it.
+func (s Status) usage(held string) string {
+	five, seven, _ := strings.Cut(held, " ")
+	text := func(l *store.Limit, held string) string {
+		if l == nil {
+			return or(held, "-")
+		}
+		used := strconv.FormatFloat(l.Used, 'f', -1, 64)
+		if l.Resets == nil {
+			return used
+		}
+		return used + "@" + strconv.FormatInt(l.Resets.Unix(), 10)
+	}
+	return text(s.FiveHour, five) + " " + text(s.SevenDay, seven)
+}
+
+// keepUsage logs a reading that is news. The log comes first: a reading it
+// did not take is news again. The caller holds the lock.
+func (e *Env) keepUsage(ctx context.Context, a Agent, s Status, l live) error {
+	if !l.newUsage(s) || e.Store == nil {
+		return nil
+	}
+	r := store.Reading{At: e.logTime(), Agent: a.Name(), Session: s.Session, FiveHour: s.FiveHour, SevenDay: s.SevenDay}
+	if err := e.Store.AddReading(r); err != nil {
+		return err
+	}
+	return e.paneOpts(ctx, map[string]string{optUsage: s.usage(l.usage)})
+}
+
+// logTime is the time of a line of a log that the store keeps.
+func (e *Env) logTime() time.Time { return e.now().UTC().Truncate(time.Millisecond) }
+
+// keepWindow keeps a window that is news. The agent runs the command
+// without waiting for its session-start hook, so a window of a session the
+// pane does not hold yet is kept for its start. The caller holds the lock.
+func (e *Env) keepWindow(ctx context.Context, a Agent, s Status, l live) error {
+	if !l.newWindow(s) {
+		return nil
+	}
+	told := s.window()
 	if err := e.paneOpts(ctx, map[string]string{optWindow: told}); err != nil {
 		return err
 	}
@@ -65,13 +139,6 @@ func (e *Env) Status(ctx context.Context, a Agent, input []byte) error {
 		return nil // its session's start sets the share
 	}
 	return e.setShare(ctx, a, l.transcript, l.cwd, s.Project, l)
-}
-
-// toldBy says whether a status of agent a that tells told changes nothing:
-// the pane holds it, runs another agent, or is gone (tmux answers for a
-// pane that is gone with empty fields).
-func (l live) toldBy(a Agent, told string) bool {
-	return l.window == told || l.agent != "" && l.agent != a.Name() || l.panePid == 0
 }
 
 // toldWindow is the window the pane's agent told for the pane's session, 0

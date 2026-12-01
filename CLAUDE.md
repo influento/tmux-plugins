@@ -304,7 +304,9 @@ Rules:
   kind's mark and count after ⑂ (`✳6`). A turn that ends while they run
   stays working, held (`@agent_held`); the agent's next turn drops the
   hold, and the watcher ends the held turn when the last run ends.
-- `prompt` and `read`: one agent drives another as the user would.
+- `prompt` and `read`: one agent drives another as the user would. Only
+  agents run `prompt`, never the user: analytics counts it as cross-agent
+  work.
   `prompt` finds the agent by pane, window name in any session, or
   SESSION:WINDOW (two panes match: exit 2; a window in two sessions is
   one), refuses the caller's own pane. Under the lock it refuses a pane
@@ -655,6 +657,13 @@ Rules:
   The read runs without the lock; the write, under it, drops a read when
   another pass moved the tally. `tmux-init` spawns `tokens scan`; one
   pass reads at a time (`tokens.lock`), and a report waits for it.
+- The logs for analytics (`store/log.go`), JSON lines that are never trimmed,
+  hold what no transcript does: `usage.jsonl` (readings of the account's
+  limits, from the status line; a reading the pane told before, in
+  `@agent_usage`, is no news), `handoffs.jsonl` (each move and skip, and the
+  new session's first prompt and turn) and `marks.jsonl` (`tokens mark`).
+  Nothing that a transcript holds is copied there. A new way for a move to
+  end must log its line too.
 - Auto-handoff (`agent/handoff.go` the watcher's steps, `agent/move.go` the
   record, the hook's side and what is held; `Handoffer` the adapter): an
   idle session moves to a new one before its prompt cache goes cold, with

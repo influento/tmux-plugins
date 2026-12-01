@@ -91,20 +91,22 @@ wait_for() {
   exit 1
 }
 flag_is() { [[ $(opt "$1" @attention) == "$2" ]]; }
-# turns_ended SESSION: how many turns have their last row written; there is
-# no transcript before the first prompt.
-turns_ended() { { cat "$(transcript "$1")" 2> /dev/null || true; } | jq -s '[.[] | select(.subtype == "turn_duration")] | length'; }
-more_turns_ended() { (($(turns_ended "$1") > $2)); }
+# answered SESSION TEXT: whether the turn of the last prompt TEXT has its last
+# row written; there is no transcript before the first prompt.
+answered() {
+  { cat "$(transcript "$1")" 2> /dev/null || true; } | jq -se --arg text "$2" '
+    (map(.type == "user" and .message.content == $text) | rindex(true)) as $at
+    | $at != null and any(.[$at:][]; .subtype == "turn_duration")'
+}
 # ask AGENT TEXT: a prompt, to the end of its turn. The flag's end comes
 # before Claude Code writes the answer.
 ask() {
-  local session ended
+  local session
   session=$(opt "$1" @agent_session)
-  ended=$(turns_ended "$session")
   say "$1" "$2"
   wait_for "turn of $1" 20 flag_is "$1" working
   wait_for "end of the turn of $1" 120 flag_is "$1" "done"
-  wait_for "answer of $1" 20 more_turns_ended "$session" "$ended"
+  wait_for "answer of $1" 20 answered "$session" "$2"
 }
 session_is() { [[ $(opt a @agent_session) == "$1" ]]; }
 session_is_not() { [[ -n $(opt a @agent_session) && $(opt a @agent_session) != "$1" ]]; }
@@ -205,6 +207,18 @@ check "the pane is in its old session" session_is "$old"
 ask a "One line, no tools: the shape and the size?"
 check "it knows the peer's message" answer_has "$old" round
 check "it knows the user's prompt" answer_has "$old" '[Nn]ine\|9'
+
+# handoffs FILTER: what the handoff log's lines but the skips say.
+handoffs() { jq -c 'select(.what != "skipped")' "$dir/st/tmux-agent/handoffs.jsonl" | jq -rs "$1"; }
+handoff_log_is_whole() {
+  [[ $(handoffs 'map(.what) | join(" ")') == "moved prompt turn undone stopped" ]] &&
+    [[ $(handoffs '.[0:4] | map(.old + " " + .new) | unique | join(" ")') == "$old $new" ]] &&
+    [[ $(handoffs 'map(.trigger) | unique | join(" ")') == idle ]] &&
+    [[ $(handoffs '.[1].from') == tmux-agent ]] &&
+    [[ $(handoffs '.[0].context_before > 0 and .[2].context_after > 0') == true ]] &&
+    [[ $(handoffs '.[4].why') == "not done in 30s" ]]
+}
+check "the handoff log has the move, its first prompt, the undo and the stop" handoff_log_is_whole
 
 grep handoff "$dir/st/tmux-agent/log" | cut -c1-200
 exit "$failed"

@@ -202,8 +202,34 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   page. Check first by hand: a terminal window with a tmux session of a few
   panes (the panel's command, lazygit, a `watch` over `list --json`), no code.
 - Usage and quota page (idea): what each agent subscription has used and when
-  it resets, beside `tmux-agent tokens`. Offered, not decided. Check first
-  where Claude Code exposes quota use and reset times, if at all.
+  it resets, beside `tmux-agent tokens`. Offered, not decided. The readings
+  are in tmux-agent's `usage.jsonl`.
+- Analytics of techniques and biggest spenders (spike, then features): what a
+  technique (auto-handoff, another model for a role, fewer `claude -p` runs)
+  changed, and why the biggest spenders cost what they do. First a spike:
+  which of session, role, skill, tool result, cache miss reason, context per
+  call and idle gap explain the cost. Then `tokens` reports: the spenders, and
+  before and after a mark. Sources: Claude Code's transcripts, and
+  `usage.jsonl`, `handoffs.jsonl` and `marks.jsonl` in tmux-agent's state
+  folder. In the transcripts, counted on Claude Code 2.1.333 and not verified
+  for their meaning: `message.diagnostics.cache_miss_reason`,
+  `attributionSkill`, rows of type `agent-setting`, `api-request`,
+  `api-request-shape`, `api-request-blob` and `cost-state`, tool results and
+  attachments. The status line's `prompt_cache` object (misses, their causes,
+  `recache_tokens_if_cold`, the ttl) is a possible cross-check, unverified.
+  Method of the hand-made baseline: a call's context is its input, its 5m and
+  1h cache writes and its cache reads. An idle gap is over 3600 s between
+  neighbours of one interactive main transcript, the earlier call's context
+  at 120k or more. Its rewrite is the first call back's cache writes, also as
+  the excess over a warm read. Known limits: a resumed or forked session's
+  calls must count once (by message id over all files); a new prompt, a
+  compaction or a `/clear` in the first call back counts as rewrite; the
+  entrypoint is each call's, as a session that a handoff made starts as
+  `sdk-cli` and goes on as `cli`. A usage reading that a pane tells first, or
+  tells late, can be an old one: within one reset time, a lower percent is an
+  old reading, skip it. A prompt that `tmux-agent prompt` typed
+  is an agent's: `handoffs.jsonl` says so, but the prompted session's
+  transcript shows it as the user's; only the caller's holds the command.
 - A log of what agents did (idea; its place is open): the user runs no
   workbench commands; agents do, so the user wants a log of what they did,
   workbench calls included. Not in tmux-agent for now. Suggested: workbench
@@ -247,3 +273,7 @@ whether the server runs agents or is only a target for remote tmux.
   `host:session:window`. Needs the version field in `list --json`. The panel,
   a pane, already works over SSH. Size M-L.
 
+- A failed contract test's log without the pane's empty rows (idea): `dump` in
+  `tmux-agent/internal/contract/launcher_test.go` prints the pane's blank rows
+  below its text, about half of a short log. Cut the trailing ones. It changes
+  only what a failed test logs. Open: whether that needs a guard.

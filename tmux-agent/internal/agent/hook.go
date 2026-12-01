@@ -128,24 +128,25 @@ func (e *Env) lock(ctx context.Context) func() {
 // The pane options that make up a pane's live record. They go with the
 // server; the store keeps a copy per session for after a restart.
 const (
-	optAgent      = "@agent"            // the agent running in the pane
-	optSession    = "@agent_session"    // its session id
-	optTranscript = "@agent_transcript" // its transcript
-	optCwd        = "@agent_cwd"        // its folder
-	optState      = "@agent_state"      // its last state, kept when a flag is seen
-	optReason     = "@agent_reason"     // the state's reason
-	optWait       = "@agent_wait"       // the tool a needs-you waits on
-	optWaitBy     = "@agent_wait_by"    // the subagent it waits on; unset for the agent
-	optNamed      = "@agent_named"      // the window name this pane's agent gave
-	optRun        = "@agent_run"        // the launcher's pid
-	optOneShot    = "@agent_oneshot"    // "1" for a one-turn run
-	optResume     = "@agent_resume"     // the session the run resumes
-	optStarted    = "@agent_started"    // when the run started, unix seconds
-	optHeld       = "@agent_held"       // the turn ended, but heldRuns or heldHooks still run
-	optPromptGot  = "@agent_prompt_got" // the last prompt the agent took: unix ms, then its PromptKey
-	OptName       = "@agent_name"       // the name the agent runs under, or will once it is typed
-	OptNameGiven  = "@agent_name_given" // the name the agent got: at its start, or typed in last
-	optHolds      = "@agent_holds"      // "1": the window's name is this agent's
+	optAgent      = "@agent"             // the agent running in the pane
+	optSession    = "@agent_session"     // its session id
+	optTranscript = "@agent_transcript"  // its transcript
+	optCwd        = "@agent_cwd"         // its folder
+	optState      = "@agent_state"       // its last state, kept when a flag is seen
+	optReason     = "@agent_reason"      // the state's reason
+	optWait       = "@agent_wait"        // the tool a needs-you waits on
+	optWaitBy     = "@agent_wait_by"     // the subagent it waits on; unset for the agent
+	optNamed      = "@agent_named"       // the window name this pane's agent gave
+	optRun        = "@agent_run"         // the launcher's pid
+	optOneShot    = "@agent_oneshot"     // "1" for a one-turn run
+	optResume     = "@agent_resume"      // the session the run resumes
+	optStarted    = "@agent_started"     // when the run started, unix seconds
+	optHeld       = "@agent_held"        // the turn ended, but heldRuns or heldHooks still run
+	optPromptGot  = "@agent_prompt_got"  // the last prompt the agent took: unix ms, then its PromptKey
+	optPromptSent = "@agent_prompt_sent" // the PromptKey of the prompt that tmux-agent prompt types, until a receipt
+	OptName       = "@agent_name"        // the name the agent runs under, or will once it is typed
+	OptNameGiven  = "@agent_name_given"  // the name the agent got: at its start, or typed in last
+	optHolds      = "@agent_holds"       // "1": the window's name is this agent's
 	// OptTitle is the window option that holds the title an agent gave
 	// the window.
 	OptTitle = "@agent_title"
@@ -162,7 +163,7 @@ type live struct {
 	heldBy                                                              string // heldRuns or heldHooks
 	panePid                                                             int
 	run, oneShot, resume, revive, context                               string
-	window                                                              string // optWindow
+	window, usage                                                       string // optWindow, optUsage
 	model                                                               string // attention.OptModel
 	starting                                                            string // the channel of a start that waits
 	task, role                                                          string // the pane's task binding, its agent's role
@@ -172,6 +173,7 @@ type live struct {
 	name, nameGiven                                                     string
 	move, moved                                                         string    // OptMove, OptMoved
 	armed, handoffOn                                                    bool      // OptArmed; OptHandoff, for the pane
+	promptSent                                                          string    // optPromptSent
 	turnEnded                                                           time.Time // optTurnEnded, zero for none
 }
 
@@ -186,10 +188,10 @@ var liveFormat = strings.Join([]string{
 	"#{" + attention.OptTask + "}", "#{" + attention.OptRole + "}",
 	"#{" + OptName + "}", "#{" + OptNameGiven + "}", "#{pane_in_mode}",
 	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptMove + "}", "#{" + OptMoved + "}",
-	"#{" + OptArmed + "}", "#{" + OptHandoff + "}", "#{" + optTurnEnded + "}",
+	"#{" + OptArmed + "}", "#{" + OptHandoff + "}", "#{" + optTurnEnded + "}", "#{" + optUsage + "}", "#{" + optPromptSent + "}",
 }, "\x1f")
 
-const liveFields = 35
+const liveFields = 37
 
 func (e *Env) readLive(ctx context.Context) (live, error) { return e.liveOf(ctx, e.Pane) }
 
@@ -217,7 +219,7 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 		name: f[25], nameGiven: f[26], inMode: f[27] == "1",
 		window: f[28], model: f[29], move: f[30], moved: f[31],
 		armed: f[32] != "", handoffOn: f[33] == "on",
-		turnEnded: turnEnded,
+		turnEnded: turnEnded, usage: f[35], promptSent: f[36],
 	}, nil
 }
 
@@ -564,7 +566,10 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live) error {
 func (e *Env) working(ctx context.Context, a Agent, ev Event, l live, session string) error {
 	if ev.Submitted && ev.By == "" {
 		// The receipt that prompt waits for.
-		if err := e.paneOpts(ctx, map[string]string{optPromptGot: strconv.FormatInt(e.now().UnixMilli(), 10) + " " + PromptKey(ev.Prompt)}); err != nil {
+		if err := e.paneOpts(ctx, map[string]string{
+			optPromptGot:  strconv.FormatInt(e.now().UnixMilli(), 10) + " " + PromptKey(ev.Prompt),
+			optPromptSent: "",
+		}); err != nil {
 			return err
 		}
 		if err := e.Core.Report(ctx, e.Pane, attention.Label{Source: PromptSource}); err != nil {

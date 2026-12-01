@@ -152,3 +152,47 @@ func TestTokensRefusesBadArguments(t *testing.T) {
 		}
 	}
 }
+
+// Marks come back in order of time, whatever the order they were made in;
+// text with a control character is no mark.
+func TestTokensMark(t *testing.T) {
+	a, stdout, stderr := tokensApp(t)
+	run := func(want int, args ...string) string {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		if code := a.tokenReport(append([]string{"mark"}, args...), tokensNow); code != want {
+			t.Fatalf("tokens mark %q: exit %d, want %d: %s", args, code, want, stderr)
+		}
+		return stdout.String()
+	}
+	run(0, "reviews on model-b")
+	run(0, "auto-handoff on", "--at", "2026-01-05 09:30")
+	for _, text := range []string{"two\nlines", "a\x1b[31mcolour", "", " "} {
+		run(2, text)
+	}
+	run(2, "a", "b")
+	run(2, "a", "--at", "soon")
+	run(2, "--at", "2026-01-05")
+	at := func(ts time.Time) string { return ts.In(time.Local).Format("2006-01-02 15:04") }
+	early := time.Date(2026, 1, 5, 9, 30, 0, 0, time.Local)
+	if got, want := run(0), at(early)+"  auto-handoff on\n"+at(tokensNow)+"  reviews on model-b\n"; got != want {
+		t.Errorf("marks:\n%s\nwant:\n%s", got, want)
+	}
+	var out struct {
+		Marks []struct {
+			At   time.Time
+			Text string
+		}
+	}
+	if err := json.Unmarshal([]byte(run(0, "--json")), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Marks) != 2 || out.Marks[0].Text != "auto-handoff on" || !out.Marks[0].At.Equal(early) || !out.Marks[1].At.Equal(tokensNow) {
+		t.Errorf("marks = %+v", out.Marks)
+	}
+	fi, err := os.Stat(filepath.Join(a.env.Store.Dir, "marks.jsonl"))
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("marks.jsonl: %v, %v; want mode 0600", fi, err)
+	}
+}
