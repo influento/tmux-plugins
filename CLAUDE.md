@@ -95,11 +95,13 @@ window, host or project names, session ids or home paths.
 
 Keep the machine's load low: one test command at a time, no `-count=N`
 loops, stress runs or parallel copies of a test (each session's go-gate
-Stop hook runs `go test` too). Check `uptime` after a run. Ask the user
-before a k-of-N run of an intermittent failure, and keep N small and
-serial. A flaky test gets its cause found and proven, never a tolerance:
-no retry, no longer timeout. A failing test whose cause can't be found
-is removed.
+Stop hook runs `go test` too). Check `uptime` after a run. To find
+the cause of an intermittent failure, you may run the test up to 20 times
+here, one at a time, and 20 times on CI, on a throwaway branch. Do not ask
+before or between the runs. If you find the cause, fix it. If you do not
+find it, ask the user once: search more or remove the test. A flaky test
+gets its cause found and proven, never a tolerance: no retry, no longer
+timeout. A failing test whose cause can't be found is removed.
 
 ## Plugin: tmux-warp
 
