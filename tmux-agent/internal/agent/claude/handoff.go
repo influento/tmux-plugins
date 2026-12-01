@@ -76,6 +76,38 @@ func (Claude) CacheExpiry(transcript string) (last, expiry time.Time, short, ok 
 	return time.Time{}, time.Time{}, false, false
 }
 
+// stopFeedback starts the row of what a Stop hook told the agent.
+const stopFeedback = "Stop hook feedback"
+
+// LastCallWritten: Claude Code runs the Stop hooks before it writes the
+// turn's last call. What a call answers (a prompt, a message, a job, a
+// tool's result, a ! command, which sends no prompt hook) is a user row and
+// comes before it; a Stop hook's feedback can come after the call of a turn
+// it does not take on.
+func (Claude) LastCallWritten(transcript string, ended time.Time) bool {
+	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
+		var e struct {
+			Type      string    `json:"type"`
+			Sidechain bool      `json:"isSidechain"`
+			Timestamp time.Time `json:"timestamp"`
+			Message   struct {
+				Model   string          `json:"model"`
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.Sidechain {
+			continue
+		}
+		switch {
+		case e.Type == "assistant" && e.Message.Model != "<synthetic>":
+			return true
+		case e.Type == "user" && !e.Timestamp.After(ended) && !strings.HasPrefix(firstText(e.Message.Content), stopFeedback):
+			return false
+		}
+	}
+	return true
+}
+
 // HandoffPrompt runs workshop-handoff's skill in its automatic form: it
 // answers with the block and copies nothing.
 func (Claude) HandoffPrompt() string { return "/handoff auto" }
@@ -111,25 +143,76 @@ func (Claude) SameProject(transcript, dir string) bool {
 
 // ScratchFiles are the paths in text that lie in the scratchpad Claude
 // Code gives session: <base>/<project>/<session id>/scratchpad/…
-func (Claude) ScratchFiles(text, session string) []string {
+func (c Claude) ScratchFiles(text, session string) []string {
+	return slices.DeleteFunc(c.ScratchPaths(text), func(p string) bool {
+		m := scratchPath.FindStringSubmatchIndex(p)
+		root := p[:m[3]] + "/scratchpad/"
+		return p[m[2]:m[3]] != session || !strings.HasPrefix(filepath.Clean(p), root)
+	})
+}
+
+// ScratchPaths are the paths in text below the scratchpad of any session.
+func (c Claude) ScratchPaths(text string) []string {
 	var out []string
-	for _, m := range scratchPath.FindAllStringSubmatchIndex(text, -1) {
-		if text[m[2]:m[3]] != session {
-			continue
-		}
-		root := text[m[0]:m[3]] + "/scratchpad"
-		p := strings.TrimRight(text[m[0]:m[1]], ".,:;")
-		if c := filepath.Clean(p); strings.HasPrefix(c, root+"/") && !slices.Contains(out, p) {
+	for _, p := range scratchPath.FindAllString(c.SpellPaths(text), -1) {
+		if p, _ := cutPunctuation(p); !slices.Contains(out, p) {
 			out = append(out, p)
 		}
 	}
 	return out
 }
 
+// SpellPaths spells out the scratchpad paths in text that a shell's braces
+// name at once: models write them so.
+func (Claude) SpellPaths(text string) string {
+	return scratchPath.ReplaceAllStringFunc(text, func(path string) string {
+		p, end := cutPunctuation(path)
+		return strings.Join(expandBraces(p), " ") + end
+	})
+}
+
+// expandBraces are the paths that path names with the commas in its braces;
+// path alone when it names none, or more than bracesMax.
+func expandBraces(path string) []string {
+	out := []string{path}
+	for {
+		m := braces.FindStringSubmatchIndex(out[0])
+		if m == nil {
+			return out
+		}
+		var next []string
+		for _, p := range out {
+			// Every path of out has the same groups still to expand.
+			m := braces.FindStringSubmatchIndex(p)
+			for name := range strings.SplitSeq(p[m[2]:m[3]], ",") {
+				next = append(next, p[:m[0]]+strings.TrimSpace(name)+p[m[1]:])
+			}
+		}
+		if len(next) > bracesMax {
+			return []string{path}
+		}
+		out = next
+	}
+}
+
+// bracesMax is how many paths braces may name: no handoff has as many
+// drafts.
+const bracesMax = 100
+
+// braces is a group of names, each with no white space in it, with a comma
+// between them.
+var braces = regexp.MustCompile(`\{([^{},\s]*(?:,[ \t]*[^{},\s]*)+)\}`)
+
+// cutPunctuation cuts the punctuation of the text around it off a path.
+func cutPunctuation(path string) (p, end string) {
+	p = strings.TrimRight(path, ".,:;")
+	return p, path[len(p):]
+}
+
 // scratchPath is a path below a session's scratchpad, up to the first
 // character that no path in a block's text has: white space, a quote, a
-// bracket.
-var scratchPath = regexp.MustCompile(`/[^\s` + "`" + `'"()<>\[\]{}]*?/-[^/\s]*/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/scratchpad/[^\s` + "`" + `'"()<>\[\]{}]+`)
+// bracket. Braces can stand in it, with white space between their names.
+var scratchPath = regexp.MustCompile(`/[^\s` + "`" + `'"()<>\[\]{}]*?/-[^/\s]*/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/scratchpad/(?:[^\s` + "`" + `'"()<>\[\]{}]|\{[^\n` + "`" + `'"()<>\[\]{}]*\})+`)
 
 // hookOutput is what a hook prints for Claude Code.
 type hookOutput struct {
@@ -202,7 +285,7 @@ const (
 	prepareReason = "Moved here by tmux-agent with the handoff of the previous session."
 )
 
-// The files of the run, in the handoff's folder: what its hooks print.
+// The files of the run: what its hooks print.
 const (
 	contextFile = "context.json"
 	blockFile   = "block.json"

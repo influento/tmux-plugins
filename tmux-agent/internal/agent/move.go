@@ -25,9 +25,10 @@ import (
 
 // The pane options of moves.
 const (
-	OptArmed = "@agent_handoff_armed" // "1": the pane's next move waits for its time
-	OptMove  = attention.OptMove      // the record of the move under way, or lost
-	OptMoved = "@agent_moved"         // the record of the last move made, which undo takes back
+	OptArmed     = "@agent_handoff_armed" // "1": the pane's next move waits for its time
+	OptMove      = attention.OptMove      // the record of the move under way, or lost
+	OptMoved     = "@agent_moved"         // the record of the last move made, which undo takes back
+	optTurnEnded = "@agent_turn_ended"    // when the main agent's last turn ended, unix ms
 	// optRest tells that a move stopped and no prompt of another came since:
 	// the end of the handoff turn, or of the turn that gets what was held,
 	// arms nothing.
@@ -342,13 +343,18 @@ func (e *Env) moveTurn(ctx context.Context, a Agent, ev Event, l live, session s
 	return nil
 }
 
-// moveAnswer is a turn's end for the pane's move. The handoff turn's end
+// moveAnswer is a turn's end for the pane's moves. The handoff turn's end
 // tells its answer, and the newest end counts: a turn-end hook can take the
 // turn on. The end of another turn means that a message got past the hold.
 // The caller holds the lock.
 func (e *Env) moveAnswer(ctx context.Context, a Agent, ev Event, l live, session string) error {
 	if _, ok := a.(Handoffer); !ok || ev.By != "" {
 		return nil
+	}
+	if l.handoffOn {
+		if err := e.paneOpts(ctx, map[string]string{optTurnEnded: strconv.FormatInt(e.now().UnixMilli(), 10)}); err != nil {
+			return err
+		}
 	}
 	if m, ok := readMove(l.move); ok && session == m.Old && m.underWay(e.now()) {
 		switch {

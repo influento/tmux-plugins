@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -95,6 +96,7 @@ const (
 const (
 	deliveryIntro = "Handoff from the previous session of this pane:\n\n"
 	tooLong       = "It is too long to show here. Read all of %s before anything else."
+	notKeptHead   = "## Not kept\n\nThese paths are named above, but no copy of them was made. Each is, if at all, only where it says here:"
 	jobsHead      = "## Scheduled jobs\n\nThese jobs of the previous session moved with you, under the same ids:"
 )
 
@@ -227,8 +229,8 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	_, expiry, short, ok := h.CacheExpiry(l.transcript)
 	now := e.now()
 	switch {
-	case !ok:
-		return nil // the turn's call is not written yet
+	case !ok || !h.LastCallWritten(l.transcript, l.turnEnded):
+		return nil // the turn's call is not written yet; its write looks again
 	case short:
 		return e.disarm(ctx, "the cache lasts 5 minutes")
 	case !now.Before(expiry):
@@ -394,8 +396,12 @@ func (e *Env) typedStep(ctx context.Context, w *watchState, h Handoffer, l live,
 	if err := e.saveMove(m); err != nil {
 		return err
 	}
+	files := filepath.Join(e.dirOf(m.Old), prepareDir)
+	if err := privateDir(files); err != nil {
+		return err
+	}
 	w.runPrep(ctx, h, m, e.movePath(m), Preparation{
-		Session: m.New, Text: m.Text, Name: l.nameGiven, Dir: dir, Files: e.dirOf(m.Old),
+		Session: m.New, Text: m.Text, Name: l.nameGiven, Dir: dir, Files: files,
 		Env: slices.DeleteFunc(os.Environ(), func(kv string) bool {
 			name, _, _ := strings.Cut(kv, "=")
 			return slices.Contains(paneEnv, name)
@@ -649,12 +655,16 @@ func handoffBlock(text string) (string, error) {
 	return strings.Trim(bodies[0], "\n"), nil
 }
 
-// handoffFile is the handoff of a saved one's folder.
-const handoffFile = "handoff.md"
+// What a saved handoff's folder holds beside the copies: the handoff, and a
+// folder for the files of the run that prepares the new session.
+const (
+	handoffFile = "handoff.md"
+	prepareDir  = "prepare"
+)
 
 // saveHandoff writes the block, its paths in the session's own folder
-// rewritten to copies kept beside it, and the jobs that move; it returns
-// the text for the new session. The file starts with a header, one
+// rewritten to copies kept beside it, what was not kept, and the jobs that
+// move; it returns the text for the new session. The file starts with a header, one
 // "key: value" line each, and a blank line.
 func (e *Env) saveHandoff(h Handoffer, m move, body string) (text string, err error) {
 	dir := e.dirOf(m.Old)
@@ -662,11 +672,19 @@ func (e *Env) saveHandoff(h Handoffer, m move, body string) (text string, err er
 		return "", err
 	}
 	var total int64
-	used := map[string]bool{handoffFile: true, moveFile: true, heldFile: true, deliveringFile: true, deliveredFile: true, missedFile: true}
-	srcs := h.ScratchFiles(body, m.Old)
-	slices.SortFunc(srcs, func(a, b string) int { return cmp.Compare(len(b), len(a)) }) // a path before its prefixes
-	kept := map[string]string{}
-	for _, src := range srcs {
+	used := map[string]bool{handoffFile: true, moveFile: true, heldFile: true, deliveringFile: true, deliveredFile: true, missedFile: true, prepareDir: true}
+	body = h.SpellPaths(body)
+	own := h.ScratchFiles(body, m.Old)
+	named := h.ScratchPaths(body)
+	slices.SortFunc(named, func(a, b string) int { return cmp.Compare(len(b), len(a)) }) // a path before its prefixes
+	var names []string                                                                   // each path named, then what names it in the new text
+	var notKept strings.Builder
+	for _, src := range named {
+		if !slices.Contains(own, src) {
+			names = append(names, src, src)
+			fmt.Fprintf(&notKept, "\n- %s: not in this session's own scratchpad", src)
+			continue
+		}
 		name := filepath.Base(src)
 		for n := 2; used[name]; n++ {
 			name = strconv.Itoa(n) + "-" + filepath.Base(src)
@@ -674,10 +692,16 @@ func (e *Env) saveHandoff(h Handoffer, m move, body string) (text string, err er
 		size, err := copyRegular(src, filepath.Join(dir, name), copyTotalMax-total)
 		if err != nil {
 			e.logf("handoff %s: not copied: %s: %v", e.Pane, src, err)
+			names = append(names, src, src)
+			why := err
+			if pe, ok := errors.AsType[*fs.PathError](err); ok {
+				why = pe.Err // without the path
+			}
+			fmt.Fprintf(&notKept, "\n- %s: %v", src, why)
 			continue
 		}
 		used[name], total = true, total+size
-		kept[src] = filepath.Join(dir, name)
+		names = append(names, src, filepath.Join(dir, name))
 	}
 	var b strings.Builder
 	for _, kv := range [][2]string{
@@ -691,10 +715,9 @@ func (e *Env) saveHandoff(h Handoffer, m move, body string) (text string, err er
 		fmt.Fprintf(&b, "%s: %s\n", kv[0], strings.ReplaceAll(kv[1], "\n", " "))
 	}
 	b.WriteString("\n")
-	for _, src := range srcs {
-		if k, ok := kept[src]; ok {
-			body = strings.ReplaceAll(body, src, k)
-		}
+	body = strings.NewReplacer(names...).Replace(body) // the first of names that fits wins
+	if notKept.Len() > 0 {
+		body += "\n\n" + notKeptHead + "\n" + notKept.String()
 	}
 	body += jobsText(m.Jobs)
 	b.WriteString(body + "\n")

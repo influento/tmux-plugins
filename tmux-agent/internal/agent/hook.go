@@ -170,8 +170,9 @@ type live struct {
 	autoRename, inMode                                                  bool
 	windowName, title                                                   string
 	name, nameGiven                                                     string
-	move, moved                                                         string // OptMove, OptMoved
-	armed, handoffOn                                                    bool   // OptArmed; OptHandoff, for the pane
+	move, moved                                                         string    // OptMove, OptMoved
+	armed, handoffOn                                                    bool      // OptArmed; OptHandoff, for the pane
+	turnEnded                                                           time.Time // optTurnEnded, zero for none
 }
 
 var liveFormat = strings.Join([]string{
@@ -185,10 +186,10 @@ var liveFormat = strings.Join([]string{
 	"#{" + attention.OptTask + "}", "#{" + attention.OptRole + "}",
 	"#{" + OptName + "}", "#{" + OptNameGiven + "}", "#{pane_in_mode}",
 	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptMove + "}", "#{" + OptMoved + "}",
-	"#{" + OptArmed + "}", "#{" + OptHandoff + "}",
+	"#{" + OptArmed + "}", "#{" + OptHandoff + "}", "#{" + optTurnEnded + "}",
 }, "\x1f")
 
-const liveFields = 34
+const liveFields = 35
 
 func (e *Env) readLive(ctx context.Context) (live, error) { return e.liveOf(ctx, e.Pane) }
 
@@ -201,6 +202,10 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 	for len(f) < liveFields {
 		f = append(f, "")
 	}
+	var turnEnded time.Time
+	if ms, err := strconv.ParseInt(f[34], 10, 64); err == nil {
+		turnEnded = time.UnixMilli(ms)
+	}
 	return live{
 		agent: f[0], session: f[1], transcript: f[2], cwd: f[3],
 		state: f[4], reason: f[5], wait: f[6], named: f[7],
@@ -212,6 +217,7 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 		name: f[25], nameGiven: f[26], inMode: f[27] == "1",
 		window: f[28], model: f[29], move: f[30], moved: f[31],
 		armed: f[32] != "", handoffOn: f[33] == "on",
+		turnEnded: turnEnded,
 	}, nil
 }
 
@@ -738,7 +744,7 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 
 // sessionOpts are the pane options that name the pane's session; they go
 // when the session ends for good.
-var sessionOpts = []string{optAgent, optSession, optTranscript, optCwd, optState, optReason, optWait, optWaitBy, OptRevive, attention.OptSubagents, attention.OptNested, attention.OptNestedRoles, optHeld, attention.OptContext, attention.OptModel, optWindow, attention.OptRole}
+var sessionOpts = []string{optAgent, optSession, optTranscript, optCwd, optState, optReason, optWait, optWaitBy, OptRevive, attention.OptSubagents, attention.OptNested, attention.OptNestedRoles, optHeld, attention.OptContext, attention.OptModel, optWindow, attention.OptRole, optTurnEnded}
 
 // releaseTitle gives the window of pane back to tmux when its name is
 // still the title the pane's agent set.
