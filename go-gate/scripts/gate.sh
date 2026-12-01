@@ -9,8 +9,7 @@
 # go-gate-legacy.txt). Every check runs even when another fails.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
-# HEAD as this run sees it: a passing run records it, and on the default branch
-# the next --local diffs from it (lib.sh, local_base).
+# HEAD as this run starts, for record_green (lib.sh).
 SEEN=$(git rev-parse -q --verify HEAD 2>/dev/null)
 FAIL=0
 MODE="${1:-}"
@@ -24,7 +23,6 @@ if git ls-files --error-unmatch go.work >/dev/null 2>&1; then export GOWORK="$PW
 # -mod=readonly stops a build from writing go.mod.
 if [ -f vendor/modules.txt ]; then GOFLAGS=-mod=vendor; else GOFLAGS=-mod=readonly; fi
 export GOFLAGS
-# The gate's tools build with the Go that go.mod selects.
 # shellcheck source-path=SCRIPTDIR source=toolchain.sh
 . go-gate/scripts/toolchain.sh
 
@@ -131,8 +129,7 @@ tests() {
   check tests < "$TMP/test.json"; rc=$?
   # go test can fail before any test event: a go.mod it cannot use, a bad flag.
   [ "$rc" -ne 0 ] || [ "$trc" -eq 0 ] || { echo "go test failed (exit $trc)"; rc=1; }
-  # Workbench asks for each test's run time when it runs the project's checks.
-  # Without the report it gets none, which the gate says; the tests judge the run.
+  # A report that fails is only said: the tests judge the run.
   if [ -n "${WORKSHOP_TEST_REPORTS:-}" ]; then
     local sum report="$WORKSHOP_TEST_REPORTS/go-gate.xml"
     { sum=$(tool go-gate gotestsum) && "$sum" --format none --junitfile "$report" --raw-command -- cat "$TMP/test.json" >/dev/null 2>&1; } ||
@@ -146,7 +143,6 @@ run check deps
 run lint
 run fmt
 run check rules
-# only-tests-use: check runs deadcode from each main package, tests not counted.
 run check only-tests "$DEADCODE_BIN"
 run tests
 if [ -z "$MODE" ]; then

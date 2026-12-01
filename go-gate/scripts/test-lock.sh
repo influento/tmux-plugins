@@ -1,8 +1,6 @@
 # shellcheck shell=bash
-# Sourced by each gate's gate.sh, from the project root, as
-# <gate>/scripts/test-lock.sh: the gate's install copies this file there.
-# One gate test run at a time on the machine, and the joint key test_workers.
-# What and why: ecosystems/CLAUDE.md in the workshop repo, "Test load".
+# Each gate's install copies this file to <gate>/scripts/test-lock.sh; its
+# gate.sh sources it from the project root. What and why: ecosystems/CLAUDE.md in the workshop repo, "Test load".
 
 # How long --local, the Stop hook's run, waits for the lock: the hook's own
 # timeout is 600 s, and a hook that the timeout kills cannot block the stop.
@@ -10,12 +8,9 @@ TEST_LOCK_WAIT_LOCAL=240
 # flock's exit code when the wait runs out.
 TEST_LOCK_TIMED_OUT=75
 
-# conf_count: lib.sh, which the install copies beside this file.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# The value of test_workers in .claude/workshop.conf when it is a positive
-# integer; nothing otherwise, and the runner keeps its own default.
 test_workers() { conf_count test_workers; }
 
 # test_locked <gate> <mode> <command> [<arg>...]: runs the command while it

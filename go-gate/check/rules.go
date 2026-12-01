@@ -452,9 +452,7 @@ func disabled(at reporter, fn *ast.FuncDecl) {
 // legacyLine: a line of legacy-list.py, `<list>:<line>: legacy-list: <how to fix>`.
 var legacyLine = regexp.MustCompile(`^(.+?):(\d+): (legacy-list): (.*)$`)
 
-// legacyList: go-gate-legacy.txt only gets shorter. The findings of go-gate/scripts/legacy-list.py,
-// a copy of the workshop's ecosystems/shared/legacy-list.py, which ts-gate and py-gate run too.
-// Without the list there is nothing to check, and python3 is not needed.
+// legacyList: the findings of go-gate/scripts/legacy-list.py. Without the list, python3 is not needed.
 func legacyList() ([]finding, error) {
 	if !fileExists(legacyFile) {
 		return nil, nil

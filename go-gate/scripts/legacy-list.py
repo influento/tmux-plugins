@@ -9,10 +9,7 @@
 # deleted it, also when a later commit adds it again; and it names a file
 # that exists. A list that turns up after <gate>/ was committed fails. It
 # prints one `<list>:<line>: legacy-list: <how to fix>` line per problem and
-# exits 1 when it prints one. Without the list it prints nothing. ts-gate
-# runs it as a check of its own; py-gate's check.py and go-gate's check run
-# it and report its lines with their own, which no off key and no line of
-# the list hides.
+# exits 1 when it prints one. Without the list it prints nothing.
 import os
 import subprocess
 import sys

@@ -18,9 +18,8 @@ const legacyFile = "go-gate-legacy.txt"
 
 const offPrefix = "go-gate.off."
 
-// settings is what .claude/workshop.conf sets for the gate (the key table: AGENTS.md in the workshop
-// repo): `key=value` lines, `#` comments and blank lines skipped, keys and values trimmed, the last
-// occurrence of a key wins.
+// settings is what .claude/workshop.conf sets for the gate (format and key table: AGENTS.md in
+// the workshop repo).
 type settings struct {
 	exclude []*regexp.Regexp
 	globs   []string
@@ -68,8 +67,7 @@ func splitGlobs(v string) []string {
 // globRegexp is a glob as Python's fnmatch reads it, anchored: `*` matches any run of characters, `/`
 // too, `?` one character, `[...]` a class and `[!...]` its complement. Every other character stands for
 // itself, a multi-byte one as a whole: one byte at a time, `é`'s two bytes became `Ã©`. A byte that is
-// not UTF-8 matches a byte that is not UTF-8, as close as Go's regexp gets: it reads such a byte, in
-// the pattern and in the path, as U+FFFD.
+// not UTF-8 matches any such byte: Go's regexp reads both as U+FFFD.
 func globRegexp(g string) string {
 	var b strings.Builder
 	b.WriteString("^")
