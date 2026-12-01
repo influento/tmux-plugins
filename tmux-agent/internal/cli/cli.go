@@ -82,8 +82,8 @@ const usage = `usage:
                                        restore types it; nothing when it is gone
   tmux-agent hook AGENT                handle one hook event (JSON on stdin)
   tmux-agent statusline AGENT          as the agent's status line command: take the
-                                       context window from its input (JSON on stdin);
-                                       prints nothing
+                                       context window and the usage limits from its input
+                                       (JSON on stdin); prints nothing
   tmux-agent flag STATE [--reason TEXT] [--pane ID] [--owner CMD] [--quiet] [--failed]
                                        flag a pane: needs-you, done, working or clear;
                                        --failed marks a done flag as a failure;
@@ -150,6 +150,10 @@ const usage = `usage:
                                        below, --model the models whose name holds NAME,
                                        --effort what ran at LEVEL (? for unknown). It
                                        first reads what the transcripts gained
+  tmux-agent tokens mark [TEXT [--at TIME]] [--json]
+                                       note that from now, or from TIME (YYYY-MM-DD
+                                       [HH:MM] or RFC 3339), you do TEXT; without TEXT,
+                                       list the marks
   tmux-agent tokens scan               only that read; tmux-init runs it
   tmux-agent watch AGENT PANE PID     keep the pane's flags, title, labels and context
                                        share live while process PID runs; the hooks
@@ -474,6 +478,7 @@ func (a *app) subagents(args []string) int {
 
 // tokenReport brings the token tallies up to date and, unless it runs as
 // `tokens scan`, prints what agents spent since a time, by a grouping.
+// `tokens mark` only notes or lists marks.
 func (a *app) tokenReport(args []string, now time.Time) int {
 	fs := flag.NewFlagSet("tokens", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -486,6 +491,9 @@ func (a *app) tokenReport(args []string, now time.Time) int {
 	model := fs.String("model", "", "")
 	effort := fs.String("effort", "", "")
 	asJSON := fs.Bool("json", false, "")
+	if len(args) > 0 && args[0] == "mark" {
+		return a.runCode("tokens mark", func() error { return a.mark(args[1:], now) })
+	}
 	if len(args) == 1 && args[0] == "scan" {
 		_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, 10) // best effort
 		return a.scanTokens(false)

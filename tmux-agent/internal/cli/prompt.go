@@ -163,7 +163,7 @@ func (a *app) promptCommand(args []string, stdin io.Reader) (err error) {
 		return exitWith(exitSignal, "interrupted")
 	}
 	claimedAt := time.Now()
-	now, claimed, err := a.env.ClaimForPrompt(ctx, p.Pane)
+	now, claimed, err := a.env.ClaimForPrompt(ctx, p.Pane, text)
 	switch {
 	case errors.Is(err, agent.ErrNoAgentRuns):
 		return exitWith(exitNoAgent, "no agent runs in %s", fs.Arg(0))

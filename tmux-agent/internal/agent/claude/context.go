@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // contextTail is how much of a transcript's end Context reads: the last
@@ -59,6 +61,7 @@ func (Claude) Context(transcript, cwd, start string, window int64, getenv func(s
 // ReadStatus reads the input Claude Code gives its status line command:
 // context_window_size is the window it counts the session's model with, an
 // opt-in to the long window and what it holds the account to included.
+// rate_limits is absent or null before the session's first answer (2.1.333).
 func (Claude) ReadStatus(input []byte) (agent.Status, bool) {
 	var in struct {
 		Session string `json:"session_id"`
@@ -68,11 +71,40 @@ func (Claude) ReadStatus(input []byte) (agent.Status, bool) {
 		Workspace struct {
 			Project string `json:"project_dir"`
 		} `json:"workspace"`
+		Limits struct {
+			FiveHour statusLimit `json:"five_hour"`
+			SevenDay statusLimit `json:"seven_day"`
+		} `json:"rate_limits"`
 	}
-	if json.Unmarshal(input, &in) != nil || in.Session == "" || in.Context.Size <= 0 {
+	if json.Unmarshal(input, &in) != nil {
 		return agent.Status{}, false
 	}
-	return agent.Status{Session: in.Session, Window: in.Context.Size, Project: in.Workspace.Project}, true
+	s := agent.Status{
+		Session: in.Session, Window: max(in.Context.Size, 0), Project: in.Workspace.Project,
+		FiveHour: in.Limits.FiveHour.limit(), SevenDay: in.Limits.SevenDay.limit(),
+	}
+	if s.Session == "" || (s.Window == 0 && s.FiveHour == nil && s.SevenDay == nil) {
+		return agent.Status{}, false
+	}
+	return s, true
+}
+
+// statusLimit is one of the account's limits as the status line tells it.
+type statusLimit struct {
+	Used   *float64 `json:"used_percentage"`
+	Resets int64    `json:"resets_at"` // unix seconds
+}
+
+func (l statusLimit) limit() *store.Limit {
+	if l.Used == nil {
+		return nil
+	}
+	out := &store.Limit{Used: *l.Used}
+	if l.Resets > 0 {
+		at := time.Unix(l.Resets, 0).UTC()
+		out.Resets = &at
+	}
+	return out
 }
 
 // projectOf is the folder Claude Code started in, which it gives its hooks

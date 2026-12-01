@@ -90,7 +90,8 @@ var agents = []string{"claude", "fakeagent"}
 //	        come, with sw.hold it waits, busy, until that file goes. The
 //	        session it went to is in sw.done once its box is drawn.
 //	        Any other line is a prompt: its hook, and a turn whose one model
-//	        call, at $STUB_CALL_AT (now), wrote $STUB_TOKENS (200000) to the
+//	        call, at $STUB_CALL_AT (now), wrote $STUB_TOKENS (200000; the file
+//	        tokens wins) to the
 //	        cache for $STUB_TTL (1h, or 5m); "turn-draft" leaves a draft, "turn-late" has no
 //	        call yet. It leaves the status $STUB_IDLE (idle). "! COMMAND" is
 //	        a shell command the model answers later: no prompt hook, a Stop. A prompt its hook blocks
@@ -100,7 +101,7 @@ var agents = []string{"claude", "fakeagent"}
 //	        "/handoff auto" runs the handoff turn, with the steps in
 //	        $tag.turn, one a line: "ask" asks for a permission, "tool NAME"
 //	        calls a tool, "comes TEXT" is a message that joins the turn, "types TEXT" the user's,
-//	        "esc" cuts the turn short, "shell" ends it with a background
+//	        "esc" cuts the turn short, "tokens N" writes the file tokens, "shell" ends it with a background
 //	        shell, "wait FILE" waits until FILE goes, "stop [PROMPT ID]" is a Stop that says $tag.answer, or
 //	        $tag.answer2 the second time; with "hooks" for the id, other
 //	        hooks of it run until that file goes. Without the file it is one stop.
@@ -351,6 +352,7 @@ case ${STUB_MODE:-exit} in
     }
     # call TEXT: a model call that answers.
     call() {
+      [[ -e $d/tokens ]] && STUB_TOKENS=$(< "$d/tokens")
       printf '{"type":"assistant","uuid":"a%s","sessionId":"%s","entrypoint":"cli","timestamp":"%s","message":{"model":"claude-opus-5-5","id":"msg_%s","stop_reason":"end_turn","usage":{"input_tokens":%s,"cache_creation_input_tokens":10,"cache_read_input_tokens":0,"output_tokens":1,"cache_creation":{"ephemeral_%s_input_tokens":10}},"content":[{"type":"text","text":%s}]}}\n' \
         "$RANDOM" "$session" "${STUB_CALL_AT:-$(now)}" "$RANDOM" "${STUB_TOKENS:-200000}" "${STUB_TTL:-1h}" "$(json_str "$1")" >> "$t"
     }
@@ -396,6 +398,7 @@ case ${STUB_MODE:-exit} in
           comes) prompt "$rest" joined || true ;;
           types) prompt "$rest" joined || { left=$rest; box "$left"; } ;;
           esc) row "$session" user '"message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}' >> "$t"; status; box ""; return ;;
+          tokens) printf '%s' "$rest" > "$d/tokens" ;;
           wait) while [[ -e $d/$rest ]]; do read -r -t 0.02 -u "$nap" _ || true; done ;;
           stop | shell)
             answers=$((answers + 1))

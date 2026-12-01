@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // Auto-handoff moves an idle session to a new one before its prompt cache
@@ -197,6 +198,11 @@ func (e *Env) moveStep(ctx context.Context, w *watchState, l live) error {
 	if l.agent == "" {
 		return nil
 	}
+	if done, ok := readMove(l.moved); ok {
+		if err := e.firstTurnOver(w.a, l, done, false); err != nil {
+			return err
+		}
+	}
 	if waits, err := e.wakeStep(ctx, w, h, l); err != nil || waits || !l.armed {
 		return err
 	}
@@ -224,17 +230,36 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		return err
 	}
 	if !o.on {
-		return e.disarm(ctx, "")
+		return e.disarm(ctx)
+	}
+	// Asked before what the call tells is read: it can be written meanwhile.
+	if !h.LastCallWritten(l.transcript, l.turnEnded) {
+		return nil // its write looks again
 	}
 	_, expiry, short, ok := h.CacheExpiry(l.transcript)
+	if !ok {
+		return nil
+	}
 	now := e.now()
+	m := move{Version: moveVersion, Agent: w.a.Name(), Pane: e.Pane, Old: l.session, Trigger: triggerIdle}
+	if share, err := strconv.Atoi(l.context); err == nil && share >= o.full {
+		watched, err := e.watched(ctx)
+		if err != nil {
+			return err
+		}
+		if !watched {
+			m.Trigger = triggerFull
+		}
+	}
+	skip := func(why string) error {
+		m.Before = e.contextOf(w.a, l)
+		return e.skip(ctx, m, why)
+	}
 	switch {
-	case !ok || !h.LastCallWritten(l.transcript, l.turnEnded):
-		return nil // the turn's call is not written yet; its write looks again
 	case short:
-		return e.disarm(ctx, "the cache lasts 5 minutes")
+		return skip("the cache lasts 5 minutes")
 	case !now.Before(expiry):
-		return e.disarm(ctx, "the cache is cold already")
+		return skip("the cache is cold already")
 	}
 	fire := expiry.Add(-o.lead)
 	if at := strconv.FormatInt(fire.Unix(), 10); at != o.at {
@@ -243,15 +268,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		}
 		e.changed(ctx)
 	}
-	full := false
-	if share, err := strconv.Atoi(l.context); err == nil && share >= o.full {
-		watched, err := e.watched(ctx)
-		if err != nil {
-			return err
-		}
-		full = !watched
-	}
-	if now.Before(fire) && !full {
+	if now.Before(fire) && m.Trigger != triggerFull {
 		w.in(fire.Sub(now))
 		return nil
 	}
@@ -259,53 +276,57 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		return nil // its other turn-end hooks run; its status file looks again
 	}
 	if why, _ := e.hindrance(w, h, l); why != "" {
-		return e.disarm(ctx, why)
+		return skip(why)
 	}
-	if g, ok := w.a.(ContextGauge); ok {
-		used, _, ok := g.Context(l.transcript, l.cwd, w.start, 0, e.getenv)
-		if !ok || used < o.min {
-			return e.disarm(ctx, fmt.Sprintf("context %d under %d tokens", used, o.min))
-		}
+	m.Before = e.contextOf(w.a, l)
+	if _, ok := w.a.(ContextGauge); ok && m.Before < max(o.min, 1) {
+		return skip(fmt.Sprintf("context %d under %d tokens", m.Before, o.min))
 	}
-	return e.fire(ctx, w, h, l, o)
+	why, err := e.fire(ctx, w, h, l, o, m)
+	if err != nil || why == "" {
+		return err
+	}
+	return skip(why)
 }
 
-// fire starts a move: its record is there before the prompt is, so that
-// the hook holds what comes from then on.
-func (e *Env) fire(ctx context.Context, w *watchState, h Handoffer, l live, o handoffOpts) error {
+// skip ends the wait for the time of m, which does not begin, and logs why.
+func (e *Env) skip(ctx context.Context, m move, why string) error {
+	e.logf("handoff %s: skipped: %s", e.Pane, why)
+	e.logEnd(m, store.HandoffSkipped, why)
+	return e.disarm(ctx)
+}
+
+// fire starts the move m: its record is there before the prompt is, so that
+// the hook holds what comes from then on. why is why none started.
+func (e *Env) fire(ctx context.Context, w *watchState, h Handoffer, l live, o handoffOpts, m move) (why string, err error) {
 	p, err := readProc(w.process)
 	if err != nil {
-		return e.disarm(ctx, "the agent is gone")
+		return "the agent is gone", nil
 	}
 	now := e.now()
-	m := move{
-		Version: moveVersion, Step: moveTyped, Deadline: now.Add(o.timeout).UnixMilli(),
-		Pane: e.Pane, Pid: w.process, Start: p.start,
-		Old: l.session, OldTranscript: l.transcript, Cwd: l.cwd,
-		Prompt: cmp.Or(o.prompt, h.HandoffPrompt()), Typed: now.UnixMilli(),
-	}
+	m.Step, m.Deadline = moveTyped, now.Add(o.timeout).UnixMilli()
+	m.Pid, m.Start = w.process, p.start
+	m.OldTranscript, m.Cwd = l.transcript, l.cwd
+	m.Prompt, m.Typed = cmp.Or(o.prompt, h.HandoffPrompt()), now.UnixMilli()
 	path := e.movePath(m)
-	before := func() error {
+	record := func() error {
 		if old, ok := readMove(path); ok {
 			old.dropPrepared() // a move that a crash cut short
 		}
 		return e.saveMove(m)
 	}
-	why, err := e.typeIn(ctx, w.a, w.process, l, m.Prompt, before, append(attention.KeepUnreadArgs(e.Pane), ";",
+	why, err = e.typeIn(ctx, w.a, w.process, l, m.Prompt, record, append(attention.KeepUnreadArgs(e.Pane), ";",
 		"set-option", "-p", "-t", e.Pane, OptMove, path, ";",
 		"set-option", "-pu", "-t", e.Pane, OptArmed, ";",
 		"set-option", "-pu", "-t", e.Pane, attention.OptHandoffAt)...)
-	switch {
-	case err != nil:
-		return err
-	case why != "":
-		return e.disarm(ctx, why)
+	if err != nil || why != "" {
+		return why, err
 	}
 	e.logf("handoff %s: typed %q (session %s, context %s%%)", e.Pane, m.Prompt, l.session, l.context)
 	e.changed(ctx)
 	w.idleAt = time.Time{}
 	w.in(o.timeout)
-	return nil
+	return "", nil
 }
 
 // idle reports whether the agent says that it idles. The flag can tell a
@@ -605,7 +626,7 @@ func (e *Env) switchingStep(ctx context.Context, w *watchState, h Handoffer, l l
 	case ok && now != m.Old:
 		// Its start hook ends the move; this is for one that failed.
 		e.takeHeld(m.Old, now)
-		return e.stopMove(ctx, m, "the session changed")
+		return e.stopMove(ctx, m, whyChanged)
 	case left > 0:
 		w.in(left)
 		return nil

@@ -102,13 +102,12 @@ const PromptSource = "prompt"
 // stopped: the pane's shell would read the prompt as a command.
 var ErrNoAgentRuns = errors.New("no agent runs in the pane")
 
-// ClaimForPrompt takes the pane for one prompt, under the lock, so that
-// two prompts never both find it free. It reads the pane again; a pane
+// ClaimForPrompt takes the pane for one prompt, text, under the lock, so
+// that two prompts never both find it free. It reads the pane again; a pane
 // whose agent works, waits on the user or moves to a new session it
-// returns unclaimed. Else it
-// answers a done flag (seen) and flags the pane working, as the agent's
+// returns unclaimed. Else it answers a done flag (seen) and flags the pane working, as the agent's
 // prompt hook does, before the text is typed.
-func (e *Env) ClaimForPrompt(ctx context.Context, pane string) (p AgentPane, claimed bool, err error) {
+func (e *Env) ClaimForPrompt(ctx context.Context, pane, text string) (p AgentPane, claimed bool, err error) {
 	defer e.lock(ctx)()
 	p, ok, err := e.PaneNow(ctx, pane)
 	if err != nil {
@@ -122,6 +121,9 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane string) (p AgentPane, cla
 		return p, false, nil
 	}
 	if err := e.Core.Seen(ctx, pane); err != nil {
+		return p, false, err
+	}
+	if err := e.optsOf(ctx, pane, map[string]string{optPromptSent: PromptKey(text)}); err != nil {
 		return p, false, err
 	}
 	pe := *e
@@ -150,6 +152,9 @@ func (e *Env) ReleasePrompt(ctx context.Context, pane string, claimed time.Time,
 	p, ok, err := e.PaneNow(ctx, pane)
 	if err != nil || !ok || !p.PromptGot.Before(claimed) {
 		return false, err
+	}
+	if err := e.optsOf(ctx, pane, map[string]string{optPromptSent: ""}); err != nil {
+		return true, err
 	}
 	now := e.now()
 	if err := e.endTurnAt(ctx, pane, e.Registry.Get(p.Agent), p.Session, func() (time.Time, bool) { return now, true }, attention.Working); err != nil {
