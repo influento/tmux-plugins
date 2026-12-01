@@ -58,7 +58,7 @@ func TestCallWrittenDuringALook(t *testing.T) {
 			Tmux: s.Client, Pane: pane, Store: &store.Store{Dir: filepath.Join(dir, "state")},
 			Core:   &attention.Core{Tmux: s.Client},
 			Now:    func() time.Time { return called },
-			Getenv: func(k string) string { return map[string]string{"XDG_STATE_HOME": dir}[k] },
+			Getenv: func(k string) string { return map[string]string{"HOME": dir}[k] },
 		}, lateCall{Generic: "fakeagent", reads: new(int), called: called}
 	}
 	logged := func(t *testing.T, e *Env) []store.Handoff {
