@@ -91,8 +91,9 @@ var agents = []string{"claude", "fakeagent"}
 //	        session it went to is in sw.done once its box is drawn.
 //	        Any other line is a prompt: its hook, and a turn whose one model
 //	        call, at $STUB_CALL_AT (now), wrote $STUB_TOKENS (200000) to the
-//	        cache for $STUB_TTL (1h, or 5m); "turn-draft" leaves a draft. It
-//	        leaves the status $STUB_IDLE (idle). A prompt its hook blocks
+//	        cache for $STUB_TTL (1h, or 5m); "turn-draft" leaves a draft, "turn-late" has no
+//	        call yet. It leaves the status $STUB_IDLE (idle). "! COMMAND" is
+//	        a shell command the model answers later: no prompt hook, a Stop. A prompt its hook blocks
 //	        leaves no turn, and comes back into the box if it was typed in.
 //	        What the hook tells the model goes into the transcript as
 //	        Claude Code puts it there, but with tell.drop.
@@ -363,7 +364,7 @@ case ${STUB_MODE:-exit} in
     turn() {
       status busy
       if prompt "$1"; then
-        call "done: $1"
+        [[ $1 == turn-late ]] || call "done: $1"
         if [[ $1 == "worktree "* ]]; then
           cwd=${1#* }
           project=$HOME/.claude/projects/$(sed 's/[^a-zA-Z0-9]/-/g' <<< "$cwd")
@@ -462,6 +463,14 @@ case ${STUB_MODE:-exit} in
         "comes "*) turn "${line#comes }" ;;
         *"draft "*) box "${line##*draft }" ;;
         *clear) box "" ;;
+        "! "*)
+          status busy
+          row "$session" user "\"promptId\":\"b1\",\"message\":{\"role\":\"user\",\"content\":$(json_str "<bash-input>${line#! }</bash-input>")}" >> "$t"
+          row "$session" user '"promptId":"b1","message":{"role":"user","content":"<bash-stdout>ok</bash-stdout><bash-stderr></bash-stderr>"}' >> "$t"
+          stop "done" b1
+          box ""
+          status
+          ;;
         *) turn "$line" typed ;;
       esac
       : > "$d/$tag.drawn"

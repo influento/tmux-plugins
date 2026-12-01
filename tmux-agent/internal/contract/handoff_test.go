@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -421,7 +422,9 @@ func TestHandoffCycle(t *testing.T) {
 		t.Errorf("typed %q, want %q", got, want)
 	}
 	// The longer path is copied first, under its own name.
-	h.wantHandoff(t, session, body(kept("2-plan.md"), kept("plan.md")))
+	h.wantHandoff(t, session, body(kept("2-plan.md"), kept("plan.md"))+"\n\n## Not kept\n\n"+
+		"These paths are named above, but no copy of them was made. Each is, if at all, only where it says here:\n"+
+		"\n- "+link+": too many levels of symbolic links\n- "+big+": 1048577 bytes, over 1048576")
 	for name, want := range map[string]string{"plan.md": "another\n", "2-plan.md": "the plan\n"} {
 		if b, err := os.ReadFile(kept(name)); err != nil || string(b) != want {
 			t.Errorf("kept %s = %q, %v; want %q", name, b, err, want)
@@ -499,6 +502,88 @@ func TestHandoffCycle(t *testing.T) {
 			t.Errorf("a second undo: exit %d, %s; want an error", code, stderr)
 		}
 	})
+}
+
+// Drafts named with braces are kept, each under its own name.
+func TestHandoffBraces(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	names := []string{"a.sh", "b.sh", "x1.sh", "x2.sh"}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(h.pad, name), []byte(name+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.answer(t, "~~~handoff\nDrafts: "+h.pad+"/{a.sh,b.sh} and "+h.pad+"/x{1,2}.sh.\n~~~")
+	h.say(t, "turn")
+	session := h.waitMoved(t)
+	cs := h.contexts(t, session)
+	if len(cs) == 0 {
+		t.Fatal("the new session has no context")
+	}
+	for _, name := range names {
+		if b, err := os.ReadFile(h.kept(sessionA, name)); err != nil || string(b) != name+"\n" {
+			t.Errorf("kept %s = %q, %v", name, b, err)
+		}
+		if !strings.Contains(cs[0], h.kept(sessionA, name)) {
+			t.Errorf("the handoff does not name the kept %s:\n%s", name, cs[0])
+		}
+	}
+}
+
+// A draft that is not kept is named by the path where it is, and the new
+// session is told so; what the run that prepares it writes takes no
+// draft's place.
+func TestHandoffNotKept(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	otherPad := filepath.Join(filepath.Dir(filepath.Dir(h.pad)), sessionB, "scratchpad")
+	for _, dir := range []string{filepath.Join(h.pad, "deck"), otherPad} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, size := range map[string]int{
+		filepath.Join(h.pad, "out.json"):       10,
+		filepath.Join(h.pad, "out.jsonl"):      1<<20 + 1,
+		filepath.Join(h.pad, "context.json"):   10,
+		filepath.Join(h.pad, "prepare"):        10,
+		filepath.Join(otherPad, "baseline.py"): 10,
+	} {
+		if err := os.WriteFile(path, []byte(strings.Repeat("x", size)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.answer(t, "~~~handoff\nDrafts: "+h.pad+"/{out.json,out.jsonl}, "+h.pad+"/gone.py; "+h.pad+"/deck "+h.pad+"/r{1..3}.sh "+
+		h.pad+"/context.json "+h.pad+"/prepare "+otherPad+"/baseline.py → "+h.kept(sessionA, "baseline.py")+"\n~~~")
+	h.say(t, "turn")
+	cs := h.contexts(t, h.waitMoved(t))
+	if len(cs) == 0 {
+		t.Fatal("the new session has no context")
+	}
+	text, list, ok := strings.Cut(cs[0], "\n\n## Not kept\n\n")
+	if !ok {
+		t.Fatalf("the handoff does not say what was not kept:\n%s", cs[0])
+	}
+	for _, path := range []string{h.pad + "/out.jsonl", h.pad + "/gone.py", h.pad + "/deck", h.pad + "/r{1..3}.sh", otherPad + "/baseline.py"} {
+		if !strings.Contains(text, path) {
+			t.Errorf("the text lost the path %s:\n%s", path, text)
+		}
+		if !strings.Contains(list, "\n- "+path+": ") {
+			t.Errorf("%s is not listed as not kept:\n%s", path, list)
+		}
+	}
+	if strings.Contains(text, h.kept(sessionA, "out.jsonl")) {
+		t.Errorf("the text names a kept out.jsonl:\n%s", text)
+	}
+	for _, name := range []string{"out.json", "context.json"} {
+		if b, err := os.ReadFile(h.kept(sessionA, name)); err != nil || string(b) != strings.Repeat("x", 10) {
+			t.Errorf("kept %s = %q, %v", name, b, err)
+		}
+		if !strings.Contains(text, h.kept(sessionA, name)) || strings.Contains(list, "/"+name+": ") {
+			t.Errorf("%s is not named as kept:\n%s", name, cs[0])
+		}
+	}
 }
 
 // What a handoff copies from the scratchpad ends at 8 MiB.
@@ -1126,6 +1211,77 @@ func TestHandoffSkips(t *testing.T) {
 			h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
 			h.look(t)
 			h.waitLog(t, "handoff "+h.pane+": skipped: "+tc.why)
+		})
+	}
+}
+
+// appendRow writes a row at the end of session A's transcript.
+func (h *handoffEnv) appendRow(t *testing.T, at time.Time, kind, message string) {
+	t.Helper()
+	f, err := os.OpenFile(h.transcript(sessionA), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = fmt.Fprintf(f, `{"type":%q,"sessionId":%q,"timestamp":%q,"message":%s}`+"\n", kind, sessionA, at.UTC().Format("2006-01-02T15:04:05.000Z"), message)
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// looked waits until a look of the pane's watcher is over: the name it
+// types is of one look, the next name of a later one.
+func (h *handoffEnv) looked(t *testing.T, name string) {
+	t.Helper()
+	for _, n := range []string{name, name + "-2"} {
+		h.rename(t, n)
+		h.waitLine(t, "/rename "+n)
+	}
+}
+
+// Claude Code ends a turn before it writes the turn's last model call: until
+// then the last call in the transcript is an earlier one, which does not
+// tell when the cache goes cold.
+func TestHandoffLateCall(t *testing.T) {
+	t.Parallel()
+	const (
+		call = `{"model":"claude-opus-5-5","id":"m%d","usage":{"input_tokens":200000,"cache_creation":{"ephemeral_1h_input_tokens":10}},"content":[]}`
+		lead = 10 * time.Minute
+	)
+	result := `{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}`
+	for _, tc := range []struct {
+		name, line string
+		age        time.Duration // of the call before
+		tool       bool          // it is the turn's own, and a tool ran since
+	}{
+		{name: "cold", line: "turn-late", age: 2 * time.Hour},
+		{name: "warm", line: "turn-late", age: 55 * time.Minute},
+		{name: "tool", line: "turn-late", age: 2 * time.Hour, tool: true},
+		{name: "bash", line: "! echo hello", age: 2 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHandoff(t, map[string]string{"@agent_handoff_lead": lead.String()})
+			before := time.Now().Add(-tc.age)
+			if !tc.tool {
+				h.appendRow(t, before, "assistant", fmt.Sprintf(call, 1))
+			}
+			h.say(t, tc.line)
+			if tc.tool {
+				h.appendRow(t, before, "assistant", fmt.Sprintf(call, 1))
+				h.appendRow(t, before.Add(time.Minute), "user", result)
+			}
+			h.looked(t, "proj-a-win")
+			h.wantOpt(t, "@agent_handoff_armed", "1")
+			at := time.Now()
+			h.appendRow(t, at, "assistant", fmt.Sprintf(call, 2))
+			want := strconv.FormatInt(at.Add(time.Hour-lead).Unix(), 10)
+			tmuxtest.WaitFor(t, 5*time.Second, "@agent_handoff_at "+want, func() bool { return h.opt(t, "@agent_handoff_at") == want })
+			if strings.Contains(h.log(), "skipped") {
+				t.Errorf("the log says skipped:\n%s", h.log())
+			}
+			if slices.Contains(h.lines(), "/handoff auto") {
+				t.Errorf("typed %q, want no handoff prompt", h.lines())
+			}
 		})
 	}
 }

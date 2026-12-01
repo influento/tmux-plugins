@@ -240,14 +240,21 @@ type Handoffer interface {
 	// call (last) and when the cache it used goes cold; short is a cache
 	// kept for minutes, not an hour. ok is false when no call tells.
 	CacheExpiry(transcript string) (last, expiry time.Time, short, ok bool)
+	// LastCallWritten reports whether the transcript has the last model
+	// call of the main agent's turn that ended at ended.
+	LastCallWritten(transcript string, ended time.Time) bool
 	// HandoffPrompt is the text typed in to start the handoff turn.
 	HandoffPrompt() string
 	// BackgroundWork reports whether work the agent process pid started
 	// in session runs on in the background (a shell).
 	BackgroundWork(pid int, session string, getenv func(string) string) bool
 	// ScratchFiles are the paths in text that lie in the folder the agent
-	// gives session for its own files.
+	// gives session for its own files, ScratchPaths those in any session's.
+	// SpellPaths is text with those that it names several of at once
+	// spelled out, each in full.
 	ScratchFiles(text, session string) []string
+	ScratchPaths(text string) []string
+	SpellPaths(text string) string
 	// HoldReply is what a prompt's hook prints so that the agent drops the
 	// prompt, with no model asked; why is shown to the user. TellReply is
 	// what it prints to give the agent text beside the prompt, at most

@@ -62,6 +62,41 @@ func TestCacheExpiry(t *testing.T) {
 	}
 }
 
+// The turn's last call is written once a call comes after all that came to
+// the agent by the turn's end.
+func TestLastCallWritten(t *testing.T) {
+	user := func(ts, more, content string) string {
+		return `{"type":"user",` + more + `"timestamp":"2026-01-01T` + ts + `Z","message":{"content":` + content + `}}`
+	}
+	call := cacheCall("2026-01-01T10:00:00Z", 5, 0)
+	prompt := user("11:00:00", "", `"hi"`)
+	result := user("11:00:00", "", `[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]`)
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"a call last", []string{prompt, call}, true},
+		{"a prompt", []string{call, prompt}, false},
+		{"a job's prompt", []string{call, user("11:00:00", `"isMeta":true,`, `"go on"`)}, false},
+		{"a tool's result", []string{call, result}, false},
+		{"a shell command", []string{call, user("11:00:00", "", `"<bash-input>ls</bash-input>"`)}, false},
+		{"at the turn's end", []string{call, user("12:00:00", "", `"hi"`)}, false},
+		{"after the turn's end", []string{call, user("12:00:01", "", `"<command-name>/model</command-name>"`)}, true},
+		{"a Stop hook's feedback", []string{call, user("11:00:00", `"isMeta":true,`, `"Stop hook feedback:\nok"`)}, true},
+		{"a subagent's row", []string{call, user("11:00:00", `"isSidechain":true,`, `"hi"`)}, true},
+		{"a subagent's call", []string{call, prompt, strings.Replace(call, `"type":"assistant"`, `"type":"assistant","isSidechain":true`, 1)}, false},
+		{"no model's answer", []string{call, prompt, strings.Replace(call, "claude-opus-5-5", "<synthetic>", 1)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ended := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+			if got := (Claude{}).LastCallWritten(handoffTranscript(t, tc.lines...), ended); got != tc.want {
+				t.Errorf("LastCallWritten = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // A message that the running turn took joined it, the main agent's alone,
 // since the time asked.
 func TestJoined(t *testing.T) {
@@ -278,5 +313,23 @@ func TestScratchFiles(t *testing.T) {
 	want := []string{pad + "/plan.md", pad + "/sub/x.txt"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ScratchFiles = %q, want %q", got, want)
+	}
+	for _, tc := range []struct {
+		name, text string
+		want       []string
+	}{
+		{"names in braces", "Drafts: " + pad + "/{a.sh,b.sh} → x", []string{pad + "/a.sh", pad + "/b.sh"}},
+		{"a part in braces", "Drafts: `" + pad + "/x{1,2}.sh`.", []string{pad + "/x1.sh", pad + "/x2.sh"}},
+		{"a space after the comma", pad + "/sub/{a.sh, b.sh}, and", []string{pad + "/sub/a.sh", pad + "/sub/b.sh"}},
+		{"two groups", pad + "/{a,b}{1,2}.", []string{pad + "/a1", pad + "/a2", pad + "/b1", pad + "/b2"}},
+		{"names with white space", pad + "/{a b,c}", []string{pad + "/{a b,c}"}},
+		{"out of the scratchpad", pad + "/{a.sh,../../../etc/z}", []string{pad + "/a.sh"}},
+		{"another session's", strings.ReplaceAll(pad, a, b) + "/{a.sh,b.sh}", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := (Claude{}).ScratchFiles(tc.text, a); !slices.Equal(got, tc.want) {
+				t.Errorf("ScratchFiles(%q) = %q, want %q", tc.text, got, tc.want)
+			}
+		})
 	}
 }
