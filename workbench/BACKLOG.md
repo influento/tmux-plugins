@@ -273,7 +273,9 @@ whether the server runs agents or is only a target for remote tmux.
   `host:session:window`. Needs the version field in `list --json`. The panel,
   a pane, already works over SSH. Size M-L.
 
-- A failed contract test's log without the pane's empty rows (idea): `dump` in
-  `tmux-agent/internal/contract/launcher_test.go` prints the pane's blank rows
-  below its text, about half of a short log. Cut the trailing ones. It changes
-  only what a failed test logs. Open: whether that needs a guard.
+- `tmux-agent prompt` joins a draft in the input box and sends it (bug): the
+  text is pasted after what the user was typing, and Enter sends both; the
+  user's half sentence is gone as a prompt of theirs, and prompt exits 6 only
+  then. Seen 2026-12-01 on v0.3.51. The rename's `Ready` already waits for an
+  empty input box. Proposed: prompt refuses before it pastes while the box
+  holds a draft, or the user had a key in the pane in the last seconds.

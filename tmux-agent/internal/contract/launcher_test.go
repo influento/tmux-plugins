@@ -530,7 +530,7 @@ func newEnv(t *testing.T) *env {
 // in it.
 func (e *env) dump(t *testing.T) {
 	screen, _ := e.Tmux("capture-pane", "-p", "-t", e.pane)
-	t.Logf("pane:\n%s", screen)
+	t.Logf("pane:\n%s", strings.TrimRight(screen, "\n")) // not the empty rows below its text
 	shell, _ := e.Tmux("display-message", "-p", "-t", e.pane, "#{pane_pid}")
 	out, _ := exec.Command("ps", "-o", "pid,ppid,pgid,tpgid,stat,args", "--ppid", shell, "-g", shell).CombinedOutput()
 	t.Logf("processes:\n%s", out)
