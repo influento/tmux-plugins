@@ -617,10 +617,11 @@ func (e *Env) markWorking(ctx context.Context, a Agent, session string) error {
 }
 
 func (e *Env) needsInput(ctx context.Context, a Agent, ev Event, session string) error {
-	if _, err := e.flag(ctx, a, attention.NeedsYou, ev.Reason); err != nil {
+	// Before the flag, which wakes a prompt that waits: it reads them.
+	if err := e.paneOpts(ctx, map[string]string{optState: string(attention.NeedsYou), optReason: ev.Reason, optWait: ev.Tool, optWaitBy: ev.By, optAsks: ""}); err != nil {
 		return err
 	}
-	if err := e.paneOpts(ctx, map[string]string{optState: string(attention.NeedsYou), optReason: ev.Reason, optWait: ev.Tool, optWaitBy: ev.By, optAsks: ""}); err != nil {
+	if _, err := e.flag(ctx, a, attention.NeedsYou, ev.Reason); err != nil {
 		return err
 	}
 	e.remember(a, session, func(s *store.Session) { s.State, s.Reason = string(attention.NeedsYou), ev.Reason })
