@@ -16,21 +16,30 @@ What was wrong: after `/`, a query, and Esc or `/`, the panel shows all
 rows for a moment, then no rows (or only the matches) at the next reload:
 an age's tick, a flag, a move.
 
-Root cause: the query stays because `toggleSearch` clears it after
-`hide-input`, and fzf 0.75 undoes every query change made while the input
-is hidden (`src/terminal.go`, `doAction`'s `currentInput`). Only the hide's
-own reload got an empty query, through its forced `FZF_QUERY=`.
+Root cause: fzf 0.75 puts back the query an action started with when the
+action ends with the input hidden (`src/terminal.go`, `doAction`'s
+`currentInput`). The key's `transform` is one action, and it ended with
+`hide-input`, so its `clear-query` was undone, before or after the hide.
+Only the hide's own reload got an empty query, through its forced
+`FZF_QUERY=`. The fix clears the query as its own action before the
+transform; the change event's reload then lists every row.
 
 Checks:
 
 1. `go test -race -run 'TestPanelSearchHideClearsQuery' ./tmux-agent/internal/cli/`
    prints `ok`: the search `two`, hidden with Esc and with `/`, then one
    reload: every row shows.
+   pass, 2026-12-02, at 155e606
 2. A person, in the real panel: `/`, type a query, Esc (and again with `/`
    to hide): every row shows, and still shows after a few seconds.
+   User: "merge it" (no word on this check), 2026-12-02
 
-Failed before: `zz_repro_test.go:28: after Escape and a reload, w-one filtered out again:` (and the same for `/`), a scratch copy of check 1's test, 2026-12-02, at 694c77b
+Failed before: `sidebar_test.go:640: Escape, then a reload: w-one filtered out again:` (check 1), 2026-12-02, at 305a233
 
 ## Review
 
+Review 1: no findings.
+
 ## Notes
+
+User: "Backlog it, merge" (an intermittent panel test, `TestPanelOpensCursorRow` by its log, failed once in the merge's checks; not this item's code), 2026-12-02

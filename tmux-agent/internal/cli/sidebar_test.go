@@ -618,6 +618,30 @@ func TestPanelSearchToggles(t *testing.T) {
 	})
 }
 
+// A search hidden with / or Esc stays cleared: the next reload lists
+// every row. fzf undid a clear of the query after the hide, so the next
+// reload filtered by the old query again.
+func TestPanelSearchHideClearsQuery(t *testing.T) {
+	s, _, panel := openPanel(t)
+	two := s.MustTmux(t, "new-window", "-d", "-n", "w-two", "-P", "-F", "#{window_id}")
+	s.WaitForContent(t, panel, "w-two")
+	screen := func() string { return s.MustTmux(t, "capture-pane", "-p", "-t", panel) }
+	for i, hide := range []string{"Escape", "/"} {
+		s.MustTmux(t, "send-keys", "-t", panel, "/")
+		s.MustTmux(t, "send-keys", "-t", panel, "-l", "two")
+		tmuxtest.WaitFor(t, 5*time.Second, "w-one filtered out", func() bool { return !strings.Contains(screen(), "w-one") })
+		s.MustTmux(t, "send-keys", "-t", panel, hide)
+		tmuxtest.WaitFor(t, 5*time.Second, hide+": every row", func() bool { return strings.Contains(screen(), "w-one") })
+		// A rename reloads the panel; the query "two" still matches it.
+		name := fmt.Sprintf("w-two-%d", i)
+		s.MustTmux(t, "rename-window", "-t", two, name)
+		s.WaitForContent(t, panel, name)
+		if sc := screen(); !strings.Contains(sc, "w-one") {
+			t.Fatalf("%s, then a reload: w-one filtered out again:\n%s", hide, sc)
+		}
+	}
+}
+
 // After a row chosen in the panel, a switch some other way (a key of
 // tmux's, a click on the status line) moves the cursor to the client's
 // window. The chosen row used to keep it: the panel took it for a move
