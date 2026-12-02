@@ -231,8 +231,8 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		// hides it again and clears the query, and Esc with it hidden
 		// leaves.
 		args = append(args, "--no-input",
-			"--bind=/:transform:"+toggleSearch("show-input", list),
-			"--bind=esc:transform:"+toggleSearch("abort", list),
+			"--bind=/:clear-query+transform:"+toggleSearch("show-input"),
+			"--bind=esc:clear-query+transform:"+toggleSearch("abort"),
 			"--listen="+opts.Listen)
 	}
 	cmd := exec.CommandContext(ctx, "fzf", args...)
@@ -254,13 +254,13 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 }
 
 // toggleSearch is the shell command, in a transform, of a key that runs
-// the actions hidden while the search is hidden, and else hides the
-// search, clears its query and reads the rows again with list: a cleared
-// query fires no change event, and fzf 0.75 gives a reload in the same
-// chain the old $FZF_QUERY.
-func toggleSearch(hidden, list string) string {
-	return `if [ "$FZF_INPUT_STATE" = hidden ]; then echo ` + shell.Quote(hidden) + `; else echo ` +
-		shell.Quote("hide-input+clear-query+reload-sync(FZF_QUERY= "+list+")") + `; fi`
+// the action hidden while the search is hidden, and else hides the
+// search. The key clears the query before its transform: fzf 0.75 puts
+// back the query an action started with when the input ends it hidden,
+// a transform that hides it included. The cleared query's change event
+// reads the rows again.
+func toggleSearch(hidden string) string {
+	return `if [ "$FZF_INPUT_STATE" = hidden ]; then echo ` + shell.Quote(hidden) + `; else echo hide-input; fi`
 }
 
 // noteAndGo is the shell command that notes the row's key (an fzf
