@@ -4,14 +4,6 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
 
 ## tmux-agent: bugs
 
-- A restart of an agent onto a new launcher drops its armed handoff (bug):
-  `/exit`, then `claude --resume` of the same session, clears the pane's
-  arm and its time to fire, and the pane arms again only at its next real
-  turn end, so its cache goes cold with no move. The resumed session's
-  cache is still warm. Seen 2026-12-03 after the v0.3.56 restarts: detector,
-  judge, research, workshop and cinderella lost their times (00:06 to
-  00:40). A launcher that starts a session it resumes could arm it again
-  from the session's last turn end (`@agent_turn_ended`, the transcript).
 - A panel test fails now and then (bug): in `workbench merge`'s checks, at
   a load of 12 to 14, with the log of `TestPanelOpensCursorRow` (Up to
   `short-one`, Up to the split window); its failure line was not kept. It
