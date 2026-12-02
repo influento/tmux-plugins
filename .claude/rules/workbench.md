@@ -13,14 +13,11 @@
 3. **Agree what done means before you work.** Before you change code for
    an entry, propose two things to the user. The first is what the entry is
    for, seen from the project's domain. The second is the checks that show
-   that the entry works. The user approves them. You run each check that a
-   command can judge. The user does the other checks.
+   that the entry works. The user approves them.
 4. **The user decides, and the agent proposes.** A question that only the
    user can answer is parked, never assumed.
 
 ## Processes and files
-
-The user and other sessions run processes on this machine too.
 
 - Stop a process only by the id of a process that you started. Never stop
   a process by a name or a pattern. `pkill -f` also stops the processes of
@@ -52,34 +49,32 @@ The user and other sessions run processes on this machine too.
 - Work in progress lives in its open item until the item is archived.
 
 Read history only to answer one question, for example why something is the
-way it is. A fact from history can be false. Verify it before you use it.
-When history disagrees with the code, the code wins.
+way it is. When history disagrees with the code, the code wins.
 
 ## Items
 
-An item is one piece of work, at the size that the user picks. It can be
-one fix, or a large part of a new project. The user decides if work gets an
-item. Work without an item goes straight to main.
+An item is one piece of work, at the size that the user picks. The user
+decides if work gets an item. Work without an item goes straight to main.
 
 The item's Why says what the work is for. Under Entries, the item holds
 one entry for each thing that the work does. Each entry has a kind:
 
-| Kind | When | Lines |
-|---|---|---|
-| bug | the project does something wrong today | What was wrong, Root cause, Checks |
-| feature | the project needs to do something new or different | What changes, Checks |
-| spike | an area that is not understood well enough to write its checks | Questions, Findings |
+| Kind    | When                                                           | Lines                              |
+| ------- | -------------------------------------------------------------- | ---------------------------------- |
+| bug     | the project does something wrong today                         | What was wrong, Root cause, Checks |
+| feature | the project needs to do something new or different             | What changes, Checks               |
+| spike   | an area that is not understood well enough to write its checks | Questions, Findings                |
 
-The table below has more lines of an entry. Write each of these lines for
-which there is something to say. Leave out the others:
+An entry can also have these lines. Write one only when it has something
+in it:
 
-| Line | What it holds |
-|---|---|
-| `Failed before:` | for each check and each test that you saw fail before the change: the one line of output that shows the failure |
+| Line                       | What it holds                                                                                                                    |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `Failed before:`           | for each check and each test that you saw fail before the change: the one line of output that shows the failure                  |
 | `Old test: <file> — <why>` | what an old test expected, what it expects now or that it is deleted, and what in the entry changes that. One line for each file |
-| `Decision:` | a case that no check covers, and what the project does in that case |
-| `User:` | what the user said, in the user's words, with the date |
-| `Outside:` | what must change outside this repository |
+| `Decision:`                | a case that no check covers, and what the project does in that case                                                              |
+| `User:`                    | what the user said, in the user's words, with the date                                                                           |
+| `Outside:`                 | what must change outside this repository                                                                                         |
 
 Never write passing output or a script in the item.
 
@@ -118,8 +113,8 @@ Each check is one of these two kinds:
   command can judge it, for example how something looks or feels
 
 Before you change the code for an entry, run each command check that can
-run then. Each one must fail. A check that passes before the change shows
-nothing. Propose another one to the user.
+run then. Each one must fail. If one passes, propose another one to the
+user.
 
 Before you say that an entry is done, run each command check yourself.
 Under the check, write `pass` or `fail`, the date, and the commit you ran
@@ -147,8 +142,6 @@ In one of these two cases, write no test, and say why in the entry:
 - The test needs something that no other test of the project uses, such as
   a database, a service or a browser.
 
-These rules also apply:
-
 - Take the expected result from the check, never from a run of the code or
   a snapshot.
 - Never add code that only tests use to the project's code. Put a fake, a
@@ -156,47 +149,40 @@ These rules also apply:
 - An old test is one that main had when the item started. Change or delete
   an old test only if an entry changes the behaviour that it checks. Write
   an `Old test:` line in that entry. If you add a test to a file of old
-  tests, that does not change the old tests. `workbench summary` shows the
-  user each old test that the branch changes, with its line.
+  tests, that does not change the old tests.
 - A new test stays within the time limit of its type: 0.5 seconds for a
   unit test, 7 for an integration test, 15 for an end-to-end test.
   `.claude/workshop.conf` names the types, and can change the limits. What a
-  test does decides its type, never how long it runs. `workbench merge`
-  refuses a slower test. Make the test faster, or write it at a lower level,
+  test does decides its type, never how long it runs. Make a slower test
+  faster, or write it at a lower level,
   for example with a fake clock in the test file. If neither shows the check,
   ask the user before the review. If the user keeps the test, write
   `Slow test: <test> — <why>` under the item's title.
-- A test that passes and fails on the same code shows nothing. Never run
-  it again to get a pass. Stop. Show the user the output of a pass and of a
+- If a test passes and fails on the same code, never run it again to get a
+  pass. Stop. Show the user the output of a pass and of a
   fail.
 
 ## Review
 
 Each item gets one review. When the work is complete and committed, and
-each command check passes, ask the user to open the review. Use the
-question prompt of your environment, when it has one. The first option
-opens the review. The second option skips it. In one line, say what the
-change puts at risk.
+each command check passes, run `workbench review <id>`.
 
-- If the user opens it, run `workbench review <id>`. It opens
-  `wb-reviewer` in a window of its own, for the user. The user reads its
-  report and talks with it. Then end your turn. Change nothing in the
-  worktree until the result arrives.
-- If the user skips it, write `Review skipped: <the user's words>, <date>`
-  under the item's Review.
+The result arrives as a message from wb-reviewer. Its findings are claims.
+Then do these steps:
 
-The review ends when the user approves its result. Workbench then sends
-the result to you. The message starts with "From wb-reviewer, sent by the
-user:". When it arrives, do these steps:
+1. For each finding marked real, run its command on the branch's code.
+   - If the command shows the bug, fix it with the `bugfix` skill.
+   - If the command does not show the bug, or an approved entry asks for
+     exactly this behaviour, do not fix it. Write the reason.
+   - If you think that it is not a bug for another reason, ask the user.
+2. Think and report if findings marked edge worth to be fixed.
+3. Under the item's Review, write each finding in one or two lines: fixed
+   and how, not a bug and why, or edge. If the review found nothing, write
+   that.
+4. Run each command check again.
 
-1. Fix each finding in it.
-2. Under the item's Review, write each finding and its fix, in one or two
-   lines each. If the user decides to leave a finding, write the user's
-   reason. If the review found nothing, write that.
-3. Run each command check again.
-
-Do not propose another review after the fixes. The user can ask for one.
-Never start `wb-reviewer` yourself.
+Put each finding for the user in the final message. Start `wb-reviewer`
+only with `workbench review`.
 
 ## The final message
 
@@ -215,7 +201,8 @@ lines. Use only the parts below that have something in them:
 - each `Decision:` line
 - each entry that the branch adds to `workbench/BACKLOG.md`
 - each old test that the branch changes, with its reason
-- each finding of the review and its fix, or that the user skipped the
+- each finding of the review, one line each: fixed, not a bug with the
+  reviewer's claim and your reason, or edge; or that the user skipped the
   review
 - each `Outside:` line
 
@@ -224,11 +211,7 @@ and the approval of each entry that is not approved yet. Ask also if the
 item merges. Write in the item what the user said on each line, and commit
 it.
 
-If the user found a problem, do these steps:
-
-1. Fix the problem.
-2. Run each command check again.
-3. Give the user a new message with what changed.
+If the user found a problem, fix it, and run each command check again.
 
 If the user says that the item merges, run
 `workbench merge --yes <id> "<subject>"`.
@@ -253,22 +236,15 @@ answer. Never look for another way to do what was refused.
 
 ## The life of an item
 
-1. `workbench new "<title>"` writes the item on main and picks its id.
-   Propose its Why, entries and checks, as "Approval" says.
-2. `workbench start <id>` commits the item and creates the branch `<id>`.
-   It makes the worktree `.worktrees/<id>` from the branch, and opens a
-   session for the item there. From then on, the item changes only on its
-   branch.
+1. `workbench new "<title>"` writes the item on main.
+2. `workbench start <id>` makes the branch `<id>`, its worktree
+   `.worktrees/<id>` and a session there. From then on, the item changes
+   only on its branch.
 3. In the item's session, commit the item together with the code after
    each step that works.
-4. When the work is complete, run the checks. Then the review, its fixes,
-   and the final message follow, in this order.
-5. `workbench merge --yes <id> "<subject>"` runs `workbench/checks`, if that
-   file exists. It squashes the branch onto main as one commit with the
-   trailer `Item: <id>`. It archives the item, and removes the branch and
-   the worktree.
-6. `workbench drop <id> "<why>"` writes `Dropped: <why>` under the item's
-   title. It archives the item, and removes its branch and worktree.
+4. `workbench merge --yes <id> "<subject>"` squashes the branch onto main
+   and archives the item.
+5. `workbench drop <id> "<why>"` archives the item without a merge.
 
 ## Code
 
