@@ -642,8 +642,46 @@ func TestModelColumn(t *testing.T) {
 	}
 }
 
+// The cursor's row shows the tokens in context in the model column, in
+// the share's colour, beside the share and the age; without the cursor it
+// shows the model there. A row with no count shows nothing there open.
+func TestOpenRowTokens(t *testing.T) {
+	const failed = "\x1b[38;2;3;3;3m"
+	p := Panel{View: TreeView, Width: 39, Marks: testMarks, Col: Colours{Failed: "#030303"}}
+	r := modelRow("short", "opus 5.5 high", "opus", 3)
+	r.Context, r.ContextTokens = 88, 142_000
+	row := RenderPickRows([]Row{r}, []string{"proj-a"}, p)[1]
+	first := func(r PickRow) string { l, _, _ := strings.Cut(r.Display(), "\n"); return l }
+	gap := strings.Repeat(" ", 13)
+	if got, want := escape.ReplaceAllString(first(row), ""), " ● ✳  short"+gap+" opus 88%  3m"; got != want {
+		t.Errorf("closed row = %q, want %q", got, want)
+	}
+	row.Open = true
+	if got, want := escape.ReplaceAllString(first(row), ""), " ● ✳  short"+gap+" 142k 88%  3m"; got != want {
+		t.Errorf("open row = %q, want %q", got, want)
+	}
+	if !strings.Contains(first(row), failed+"142k") {
+		t.Errorf("open row = %q, want the count in the share's colour", first(row))
+	}
+	if _, labels, _ := strings.Cut(escape.ReplaceAllString(row.Display(), ""), "\n"); !strings.Contains(labels, "opus 5.5 high") {
+		t.Errorf("open row's labels = %q, want the model", labels)
+	}
+	r.ContextTokens = 0
+	row = RenderPickRows([]Row{r}, []string{"proj-a"}, p)[1]
+	row.Open = true
+	if got, want := escape.ReplaceAllString(first(row), ""), " ● ✳  short"+gap+"      88%  3m"; got != want {
+		t.Errorf("open row with no count = %q, want %q", got, want)
+	}
+	for n, want := range map[int64]string{980: "980", 142_000: "142k", 1_200_000: "1.2M"} {
+		if got := tokenCount(n); got != want {
+			t.Errorf("tokenCount(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
 // The cursor's row has the whole branch and model below what it shows
-// without the cursor, in the same colours.
+// without the cursor, in the same colours; with no count of tokens, its
+// model column is blank.
 func TestModelColumnOpen(t *testing.T) {
 	p := Panel{View: TreeView, Width: 39, Marks: testMarks, Col: Colours{Dim: "#010101", Branch: "#010101", Effort: [EffortLevels]string{2: "#020202"}}}
 	row := RenderPickRows([]Row{modelRow("short", "opus 5.5 high", "opus", 3)}, []string{"proj-a"}, p)[1]
@@ -653,7 +691,8 @@ func TestModelColumnOpen(t *testing.T) {
 		t.Errorf("closed row = %q", closed)
 	}
 	row.Open = true
-	if got, want := row.Display(), closed+"\n      "+dim+"⎇ main · "+off+effort+"opus 5.5 high"+off; got != want {
+	blank := strings.Replace(closed, effort+"opus"+off, "    ", 1)
+	if got, want := row.Display(), blank+"\n      "+dim+"⎇ main · "+off+effort+"opus 5.5 high"+off; got != want {
 		t.Errorf("open row = %q, want %q", got, want)
 	}
 }
