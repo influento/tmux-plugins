@@ -209,6 +209,14 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
 - Usage and quota page (idea): what each agent subscription has used and when
   it resets, beside `tmux-agent tokens`. Offered, not decided. The readings
   are in tmux-agent's `usage.jsonl`.
+- Before and after a mark (idea): a `tokens` view that takes a mark and
+  shows, for each side, the idle returns and their rewrites, and from
+  `handoffs.jsonl` the moves, the stops and skips by reason, and what the
+  handoff turns cost. Today the comparison is by hand: `tokens idle` and
+  `tokens spenders` with `--since`. A day's cost varies by about 81 % of its
+  mean, so a week on each side shows only a large change in the total; idle
+  rewrites show a smaller one. The user: build it once a few days of moves
+  on v0.3.53 are logged (2026-12-02).
 - A log of what agents did (idea; its place is open): the user runs no
   workbench commands; agents do, so the user wants a log of what they did,
   workbench calls included. Not in tmux-agent for now. Suggested: workbench
