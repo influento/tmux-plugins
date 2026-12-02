@@ -246,7 +246,7 @@ func (e *Env) endTurnAt(ctx context.Context, pane string, a Agent, session strin
 	if err := e.Core.Clear(ctx, pane); err != nil {
 		return err
 	}
-	if err := e.optsOf(ctx, pane, map[string]string{optState: "", optReason: "", optWait: "", optWaitBy: ""}); err != nil {
+	if err := e.optsOf(ctx, pane, map[string]string{optState: "", optReason: "", optWait: "", optWaitBy: "", optAsks: ""}); err != nil {
 		return err
 	}
 	e.remember(a, session, func(s *store.Session) { s.State, s.Reason = "", "" })

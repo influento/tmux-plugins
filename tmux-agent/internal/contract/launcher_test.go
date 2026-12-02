@@ -288,6 +288,10 @@ case ${STUB_MODE:-exit} in
         ask) hook PermissionRequest ',"tool_name":"Bash","tool_input":{"command":"ls"}' ;;
         bye) break ;;
         mute) hook Stop ;;
+        asks\ *)
+          answer "$n"
+          hook Stop ",\"last_assistant_message\":$(json_str "Written."$'\n\n'"## 🔴 Needs you"$'\n\n'"- **${p#asks }**")"
+          ;;
         late)
           hook Stop
           wait_file "$d/$tag.answer$n"
@@ -384,7 +388,9 @@ case ${STUB_MODE:-exit} in
     turn() {
       status busy
       if prompt "$1"; then
-        [[ $1 == turn-late ]] || call "done: $1"
+        local said="done: $1"
+        [[ -e $d/$tag.said ]] && said=$(cat "$d/$tag.said")
+        [[ $1 == turn-late ]] || call "$said"
         if [[ $1 == "worktree "* ]]; then
           cwd=${1#* }
           project=$HOME/.claude/projects/$(sed 's/[^a-zA-Z0-9]/-/g' <<< "$cwd")
@@ -398,7 +404,7 @@ case ${STUB_MODE:-exit} in
           until [[ -e $d/inner.pid ]]; do read -r -t 0.02 -u "$nap" _ || true; done
           read -r -t 0.05 -u "$nap" _ || true # no hook of the Stop: it started before
         fi
-        stop "done: $1"
+        stop "$said"
         if [[ $1 == turn-draft ]]; then box "a draft"; else box ""; fi
         status "${STUB_IDLE:-idle}"
       else

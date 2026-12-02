@@ -262,6 +262,50 @@ func TestPromptNoRunningAgent(t *testing.T) {
 	}
 }
 
+// A needs-you that leaves the agent idle, the asks its last turn ended
+// with or the notice that its owner ended, takes another agent's prompt;
+// the flag comes back after that turn, unless the turn asks on its own.
+func TestPromptIdleNeedsYou(t *testing.T) {
+	e := newEnv(t)
+	prompt := func(t *testing.T, args ...string) (string, string, int) {
+		t.Helper()
+		return e.tmuxAgentIn(t, e.pane, "", append([]string{"prompt", "--wait", "--timeout", "20s"}, args...)...)
+	}
+	waitFlag := func(t *testing.T, pane, reason string) {
+		t.Helper()
+		tmuxtest.WaitFor(t, 10*time.Second, "needs-you "+reason, func() bool {
+			return e.paneOpt(t, pane, "@attention") == "needs-you" && e.paneOpt(t, pane, "@attention_reason") == reason
+		})
+	}
+	t.Run("asks", func(t *testing.T) {
+		pane := e.startChat(t, "agent-a", sessionA)
+		if _, stderr, code := prompt(t, "agent-a", "asks Approve the entry"); code != 3 || !strings.Contains(stderr, "waits on the user: 1 ask: Approve the entry") {
+			t.Fatalf("the turn that asks: exit %d, %q; want 3", code, stderr)
+		}
+		if out, stderr, code := prompt(t, "agent-a", "review done"); code != 0 || out != "answer 2" {
+			t.Fatalf("a prompt to the idle agent: exit %d, %q, %q; want 0 and \"answer 2\"", code, out, stderr)
+		}
+		waitFlag(t, pane, "1 ask: Approve the entry")
+		if _, stderr, code := prompt(t, "agent-a", "asks Pick a colour"); code != 3 {
+			t.Fatalf("a turn with asks of its own: exit %d, %q; want 3", code, stderr)
+		}
+		if out, stderr, code := prompt(t, "agent-a", "more"); code != 0 || out != "answer 4" {
+			t.Fatalf("a prompt after the new asks: exit %d, %q, %q", code, out, stderr)
+		}
+		waitFlag(t, pane, "1 ask: Pick a colour")
+	})
+	t.Run("orphan", func(t *testing.T) {
+		owner := e.startChat(t, "own-a", sessionC)
+		kid := e.startFrom(t, owner, "kid-a", sessionB)
+		e.MustTmux(t, "kill-pane", "-t", owner)
+		waitFlag(t, kid, "orphaned: own-a ended")
+		if out, stderr, code := prompt(t, "kid-a", "hello"); code != 0 || out != "answer 1" {
+			t.Fatalf("a prompt to the orphan: exit %d, %q, %q; want 0 and \"answer 1\"", code, out, stderr)
+		}
+		waitFlag(t, kid, "orphaned: own-a ended")
+	})
+}
+
 // A second prompt that comes before the agent took the first one in sees
 // it working (exit 3); the first prompt gets its own answer.
 func TestPromptTwoAtOnce(t *testing.T) {

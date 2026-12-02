@@ -356,6 +356,7 @@ type block struct {
 	Name  string `json:"name"`
 	Input struct {
 		Message string `json:"message"`
+		Command string `json:"command"` // Bash's
 	} `json:"input"`
 }
 

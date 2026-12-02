@@ -83,6 +83,35 @@ func TestHandoffHeldTurn(t *testing.T) {
 	})
 }
 
+// A turn that asks the user, whose end other hooks of the Stop or a run it
+// started hold, flags needs-you when the hold ends.
+func TestHeldTurnAsks(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, file, held, release string }{
+		{name: "hooks", file: "beside", held: "hook"},
+		{name: "runs", file: "runs", held: "1", release: "inner.release"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
+			h.write(t, "agent.said", "## 🔴 Needs you\n\n- **Approve** the entry\n")
+			h.write(t, tc.file, "")
+			h.typeLine(t, "turn")
+			h.waitOpt(t, "@agent_held", tc.held)
+			h.settle(t)
+			h.wantFlag(t, "working", "")
+			if tc.release != "" {
+				h.write(t, tc.release, "")
+			} else {
+				h.remove(t, tc.file)
+			}
+			h.waitOpt(t, "@attention", "needs-you")
+			h.wantFlag(t, "needs-you", "1 ask: Approve the entry")
+			h.wantOpt(t, "@agent_held", "")
+		})
+	}
+}
+
 // A handoff turn that meets the usage limit stops and says so; a move
 // does not fire near the 5-hour limit.
 func TestHandoffLimit(t *testing.T) {
