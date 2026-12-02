@@ -676,7 +676,10 @@ Rules:
   - Fire: a real turn's end arms the pane; a prompt disarms it. The
     watcher fires `@agent_handoff_lead` (10m) before the cache goes cold,
     or at once at a context share of `@agent_handoff_full` (90) when no
-    focused client shows the pane. `armed` and `hindrance` hold the skips.
+    focused client shows the pane. `armed` and `hindrance` hold the skips;
+    one is the pane's last reading of the 5-hour limit (`limitFull`). A
+    turn end the watcher sees (a turn held by other Stop hooks or by runs)
+    is taken on in the same look or the next one, as a hook's is.
   - Freeze: from the handoff prompt to the switch the hook blocks every
     other prompt of the session, a peer's, a job's or the user's alike, and
     keeps it in `held.jsonl` (`hold`). The user decided that their own

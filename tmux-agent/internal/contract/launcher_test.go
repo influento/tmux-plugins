@@ -93,7 +93,12 @@ var agents = []string{"claude", "fakeagent"}
 //	        call, at $STUB_CALL_AT (now), wrote $STUB_TOKENS (200000; the file
 //	        tokens wins) to the
 //	        cache for $STUB_TTL (1h, or 5m); "turn-draft" leaves a draft, "turn-late" has no
-//	        call yet. It leaves the status $STUB_IDLE (idle). "! COMMAND" is
+//	        call yet. It leaves the status $STUB_IDLE (idle). With the file
+//	        runs, the turn starts a run of its own (tag inner, mode wait)
+//	        before its end, which runs on until inner.release. With the
+//	        file beside, a Stop runs another hook beside its own until that
+//	        file goes, and the status is idle only after it. $tag.stopped
+//	        tells that the hook of a Stop is over. "! COMMAND" is
 //	        a shell command the model answers later: no prompt hook, a Stop. A prompt its hook blocks
 //	        leaves no turn, and comes back into the box if it was typed in.
 //	        What the hook tells the model goes into the transcript as
@@ -101,7 +106,7 @@ var agents = []string{"claude", "fakeagent"}
 //	        "/handoff auto" runs the handoff turn, with the steps in
 //	        $tag.turn, one a line: "ask" asks for a permission, "tool NAME"
 //	        calls a tool, "comes TEXT" is a message that joins the turn, "types TEXT" the user's,
-//	        "esc" cuts the turn short, "tokens N" writes the file tokens, "shell" ends it with a background
+//	        "esc" cuts the turn short, "limit" ends it on the 5-hour limit's line, "tokens N" writes the file tokens, "shell" ends it with a background
 //	        shell, "wait FILE" waits until FILE goes, "stop [PROMPT ID]" is a Stop that says $tag.answer, or
 //	        $tag.answer2 the second time; with "hooks" for the id, other
 //	        hooks of it run until that file goes. Without the file it is one stop.
@@ -308,8 +313,15 @@ case ${STUB_MODE:-exit} in
     goto "$STUB_SESSION"
     [[ -e $t ]] || : > "$t"
     ln -sf "$t" "$d/$tag.transcript"
+    # hk EVENT FIELDS; with $via, through a shell, as Claude Code runs a
+    # hook: the hooks of one event are that shell's siblings.
     hk() {
-      tmux-agent hook claude <<< "{\"hook_event_name\":\"$1\",\"session_id\":\"$session\",\"transcript_path\":\"$t\",\"cwd\":\"$cwd\"${2-}}"
+      local ev="{\"hook_event_name\":\"$1\",\"session_id\":\"$session\",\"transcript_path\":\"$t\",\"cwd\":\"$cwd\"${2-}}"
+      if [[ -n ${via-} ]]; then
+        bash -c 'tmux-agent hook claude || true' <<< "$ev"
+      else
+        tmux-agent hook claude <<< "$ev"
+      fi
     }
     hk SessionStart ',"source":"startup"'
     name=
@@ -358,9 +370,15 @@ case ${STUB_MODE:-exit} in
     }
     # stop TEXT [PROMPT ID]: the end of a turn.
     stop() {
-      local jobs=[]
+      local jobs=[] beside=
       [[ -s $d/jobs.$session ]] && jobs=$(cat "$d/jobs.$session")
-      hk Stop ",\"prompt_id\":\"${2:-$id}\",\"last_assistant_message\":$(json_str "$1"),\"session_crons\":$jobs,\"background_tasks\":[]"
+      if [[ -e $d/beside ]]; then
+        bash -c 'while [[ -e $1 ]]; do sleep 0.02; done' beside "$d/beside" &
+        beside=$!
+      fi
+      via=$beside hk Stop ",\"prompt_id\":\"${2:-$id}\",\"last_assistant_message\":$(json_str "$1"),\"session_crons\":$jobs,\"background_tasks\":[]"
+      : > "$d/$tag.stopped"
+      [[ -z $beside ]] || wait "$beside"
     }
     # turn TEXT TYPED: a prompt and its turn.
     turn() {
@@ -374,6 +392,11 @@ case ${STUB_MODE:-exit} in
           mv "$t" "$project/"
           t=$project/$session.jsonl
           ln -sf "$t" "$d/$tag.transcript"
+        fi
+        if [[ -e $d/runs ]]; then
+          STUB_TAG=inner STUB_MODE=wait claude &
+          until [[ -e $d/inner.pid ]]; do read -r -t 0.02 -u "$nap" _ || true; done
+          read -r -t 0.05 -u "$nap" _ || true # no hook of the Stop: it started before
         fi
         stop "done: $1"
         if [[ $1 == turn-draft ]]; then box "a draft"; else box ""; fi
@@ -397,6 +420,10 @@ case ${STUB_MODE:-exit} in
             ;;
           comes) prompt "$rest" joined || true ;;
           types) prompt "$rest" joined || { left=$rest; box "$left"; } ;;
+          limit)
+            row "$session" assistant '"message":{"model":"<synthetic>","id":"l","stop_reason":"stop_sequence","usage":{"input_tokens":0,"output_tokens":0},"content":[{"type":"text","text":"You have hit your 5-hour limit"}]},"error":"rate_limit","isApiErrorMessage":true' >> "$t"
+            status; box ""; return
+            ;;
           esc) row "$session" user '"message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}' >> "$t"; status; box ""; return ;;
           tokens) printf '%s' "$rest" > "$d/tokens" ;;
           wait) while [[ -e $d/$rest ]]; do read -r -t 0.02 -u "$nap" _ || true; done ;;

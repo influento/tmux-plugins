@@ -266,6 +266,9 @@ type Handoffer interface {
 	ContextMax() int
 	// Joined reports whether a message joined a running turn since.
 	Joined(transcript string, since time.Time) bool
+	// UsageLimited reports whether the main agent's last answer, at or
+	// after since, says that the account's usage limit was reached.
+	UsageLimited(transcript string, since time.Time) bool
 	// SessionHint is what a prepared session must know of the agent's own
 	// ways: how to answer a message, and what a move loses.
 	SessionHint() string

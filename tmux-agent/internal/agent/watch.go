@@ -160,7 +160,7 @@ type watchState struct {
 	gitDir     string
 	runs       []int       // the nested runs' pids
 	start      string      // the folder the agent process started in
-	again      *time.Timer // a look asked for another (typeName)
+	again      *time.Timer // a look asked for another
 	handoff    *time.Timer // a move's next step is due
 	record     string      // of the pane's move, as the last look saw it
 	prep       *prepRun    // the run that prepares the session a move goes to
@@ -222,6 +222,12 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 		e.setShare(ctx, w.a, l.transcript, l.cwd, w.start, l),
 		e.endedSubagents(ctx, w.a, l),
 	)
+	// A step above can end the turn, which a move goes on from.
+	if now, rerr := e.readLive(ctx); rerr != nil {
+		err = errors.Join(err, rerr)
+	} else {
+		l = now
+	}
 	err = errors.Join(err, e.moveStep(ctx, w, l))
 	if w.next > 0 {
 		w.handoff.Reset(w.next)
@@ -234,11 +240,14 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 		return err
 	}
 	if scan {
-		runs, err := e.nestedFor(ctx, e.Pane, l)
+		runs, ended, err := e.nestedFor(ctx, e.Pane, l)
 		if err != nil {
 			return err
 		}
 		w.exits.set(w.pids(runs))
+		if ended {
+			w.again.Reset(time.Millisecond) // a move goes on from the turn's end
+		}
 	}
 	return nil
 }
@@ -325,29 +334,29 @@ func (e *Env) endedSubagents(ctx context.Context, a Agent, l live) error {
 
 // nestedFor brings the pane's list of nested runs up to date, ends its
 // held turn when they all ended, and returns their pids.
-func (e *Env) nestedFor(ctx context.Context, pane string, l live) ([]int, error) {
+func (e *Env) nestedFor(ctx context.Context, pane string, l live) (pids []int, ended bool, err error) {
 	tree := processTree()
 	if tree == nil {
-		return nil, nil
+		return nil, false, nil
 	}
 	procs := nestedProcs(l.panePid, e.Registry.ProcessNames(), tree)
-	var pids []int
 	for _, p := range procs {
 		pids = append(pids, p.pid)
 	}
 	runs, roles := e.runsOf(procs)
 	if !slices.Equal(runs, l.nested) {
 		if err := e.optsOf(ctx, pane, map[string]string{attention.OptNested: strings.Join(runs, " "), attention.OptNestedRoles: roles}); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		e.changed(ctx)
 	}
 	if l.heldBy == heldRuns && len(runs) == 0 {
 		if err := e.endHeld(ctx, pane); err != nil {
-			return nil, err
+			return nil, false, err
 		}
+		ended = true
 	}
-	return pids, nil
+	return pids, ended, nil
 }
 
 // WatchAll starts a watcher for each agent pane that has none: agents
