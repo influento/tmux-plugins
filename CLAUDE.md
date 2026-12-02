@@ -297,8 +297,9 @@ Rules:
   session that started it, and its files, split at the `/clear` between
   the two sessions' folders, are read as one from the first (oldest
   write); the later part's session keeps no record of it. A complete record
-  is read again only by a newer reader (see token analytics), and only
-  once. A subagent's own events never move the git label.
+  is read again when its history grew (a subagent goes on after its end at
+  a message from its agent), and once by a newer reader (see token
+  analytics). A subagent's own events never move the git label.
 - Nested runs: agents an agent starts outside its subagents (a script of
   `claude -p` runs in a background shell) send hooks tmux-agent drops, so
   the process tree tells: the agent processes below the pane's agent with
@@ -642,7 +643,8 @@ Rules:
   from before efforts (a release beside a dev build) drops the rest when
   it writes a tally back, and the tally then loads as version 0. A subagent
   counts at its start, from its record. Compactions and Claude Code's
-  side calls are in no transcript.
+  side calls are in no transcript. A report reads the subagents' files
+  first: no hook tells of a `claude -p` run's.
   Most sessions are `claude -p` runs other sessions start. A run's
   parent is, first, what its hook read from the process tree: every hook
   notes its agent process (pid and start time) → session in
@@ -659,6 +661,15 @@ Rules:
   The read runs without the lock; the write, under it, drops a read when
   another pass moved the tally. `tmux-init` spawns `tokens scan`; one
   pass reads at a time (`tokens.lock`), and a report waits for it.
+- What sessions cost (`tally/spend.go`): `tokens spenders` and `tokens
+  idle` price the tallies when they report, at the adapter's list prices
+  (`Pricer`); a tally holds no dollars. For that it keeps apart the cache
+  writes that last an hour and the tokens of calls with a long context
+  (`Tokens.Long`, its own price), each call's context by hour, and the idle
+  returns, found as it reads (`agent/usage.go`): a call's gap, and what it
+  wrote again, need the call before. A tally from before `store.UsageCalls`
+  whose transcript is gone has no contexts (`?`) and counts its writes as an
+  hour's.
 - The logs for analytics (`store/log.go`), JSON lines that are never trimmed,
   hold what no transcript does: `usage.jsonl` (readings of the account's
   limits, from the status line; a reading the pane told before, in

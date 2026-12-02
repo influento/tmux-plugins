@@ -53,8 +53,34 @@ type Call struct {
 
 // UsageVersion is the version of what a read of a transcript keeps. A
 // tally an older version read is read again from its start: version 1
-// keeps each call's effort.
-const UsageVersion = 1
+// keeps each call's effort, version 2 what store.UsageCalls says.
+const UsageVersion = store.UsageCalls
+
+// A call is an idle return when it came over idleGap after the one before,
+// and wrote again at least idleShare and idleTokens of the context that one
+// had. A context below compactedShare of it was compacted, or cleared.
+const (
+	idleGap        = time.Hour
+	idleShare      = 0.1
+	idleTokens     = 5000
+	compactedShare = 0.7
+)
+
+// idleReturn tells whether c came back to a cold cache after last.
+func idleReturn(last *store.LastCall, c Call) (store.IdleReturn, bool) {
+	if last == nil || c.At.Sub(last.At) <= idleGap {
+		return store.IdleReturn{}, false
+	}
+	had, now := float64(last.Context), c.Tokens.Context()
+	again := min(last.Context-c.Tokens.CacheRead, c.Tokens.CacheWrite)
+	if float64(now) < compactedShare*had || float64(again) < idleShare*had || again < idleTokens {
+		return store.IdleReturn{}, false
+	}
+	return store.IdleReturn{
+		At: c.At, Gap: int64(c.At.Sub(last.At).Seconds()), Context: last.Context, Tokens: again, Model: c.Model,
+		Hour: 2*c.Tokens.CacheWrite1h >= c.Tokens.CacheWrite, Long: c.Tokens.Long != store.LongTokens{},
+	}, true
+}
 
 // ScanUsage brings the tally of every session in the agent's files up to
 // date. It returns how many tallies changed.
@@ -137,10 +163,15 @@ func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur UsageReader, sf Sessi
 		return false, nil // another pass moved it: its read stands
 	}
 	if from == 0 {
-		now.Hours = nil
+		now.Hours, now.Contexts, now.Returns, now.Last = nil, nil, nil, nil
 	}
 	for _, c := range read.Calls {
 		now.Add(c.At, c.Model, c.Effort, c.Tokens)
+		now.AddContext(c.At, c.Tokens.Context())
+		if r, ok := idleReturn(now.Last, c); ok {
+			now.Returns = append(now.Returns, r)
+		}
+		now.Last = &store.LastCall{At: c.At, Context: c.Tokens.Context()}
 	}
 	now.Version = UsageVersion
 	now.Transcript, now.Offset, now.Recent = sf.Transcript, read.To, read.Recent

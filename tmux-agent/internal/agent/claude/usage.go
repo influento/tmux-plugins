@@ -60,15 +60,30 @@ type usageLine struct {
 	Effort     loose  `json:"effort"`
 	TurnEffort loose  `json:"perTurnEffort"`
 	Message    struct {
-		ID    string `json:"id"`
-		Model string `json:"model"`
-		Usage *struct {
-			Input      int64 `json:"input_tokens"`
-			CacheWrite int64 `json:"cache_creation_input_tokens"`
-			CacheRead  int64 `json:"cache_read_input_tokens"`
-			Output     int64 `json:"output_tokens"`
-		} `json:"usage"`
+		ID    string     `json:"id"`
+		Model string     `json:"model"`
+		Usage *callUsage `json:"usage"`
 	} `json:"message"`
+}
+
+// callUsage is what a model call used, as its lines tell.
+type callUsage struct {
+	Input      int64 `json:"input_tokens"`
+	CacheWrite int64 `json:"cache_creation_input_tokens"`
+	CacheRead  int64 `json:"cache_read_input_tokens"`
+	Output     int64 `json:"output_tokens"`
+	Writes     struct {
+		Hour int64 `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+}
+
+// tokens are the tokens of a call of the model.
+func (u callUsage) tokens(model string) agent.Tokens {
+	t := agent.Tokens{Input: u.Input, CacheWrite: u.CacheWrite, CacheRead: u.CacheRead, Output: u.Output, CacheWrite1h: u.Writes.Hour}
+	if longContext(model, t.Context()) {
+		t = t.AsLong()
+	}
+	return t
 }
 
 var (
@@ -149,9 +164,7 @@ func (Claude) ReadUsage(transcript string, from int64, recent []string) (agent.U
 		if err != nil {
 			return
 		}
-		read.Calls = append(read.Calls, agent.Call{At: at, Model: l.Message.Model, Effort: string(cmp.Or(l.TurnEffort, l.Effort)), Tokens: agent.Tokens{
-			Input: u.Input, CacheWrite: u.CacheWrite, CacheRead: u.CacheRead, Output: u.Output,
-		}})
+		read.Calls = append(read.Calls, agent.Call{At: at, Model: l.Message.Model, Effort: string(cmp.Or(l.TurnEffort, l.Effort)), Tokens: u.tokens(l.Message.Model)})
 	})
 	if err != nil {
 		return agent.UsageRead{To: from, Recent: recent}, err

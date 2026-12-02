@@ -5,7 +5,6 @@ package tally
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -39,6 +38,24 @@ type Entry struct {
 	At                    time.Time
 	Tokens                store.Tokens
 	Subagent              bool
+	// Unsplit says that the tokens do not tell which cache writes last an
+	// hour.
+	Unsplit bool
+}
+
+// Calls are the main agent's calls of a session, which Session, the entry
+// without tokens, names.
+type Calls struct {
+	Session  Entry
+	Contexts map[time.Time][]int64 // by hour
+	Returns  []store.IdleReturn
+	Known    bool // false for a tally that does not have them
+}
+
+// Data is what the store knows of what agents spent.
+type Data struct {
+	Entries []Entry
+	Calls   []Calls
 }
 
 // IsRun reports whether another session started the entry's.
@@ -47,11 +64,18 @@ func (e Entry) IsRun() bool { return e.Parent != e.Session }
 // Entries reads the store's tallies and subagent records of the agents. A
 // subagent is counted at its start.
 func Entries(st *store.Store, agents []string, at Attribution) ([]Entry, error) {
+	d, err := Load(st, agents, at)
+	return d.Entries, err
+}
+
+// Load reads the same and each session's calls.
+func Load(st *store.Store, agents []string, at Attribution) (Data, error) {
 	var out []Entry
+	var calls []Calls
 	for _, ag := range agents {
 		tallies, err := st.AllUsage(ag)
 		if err != nil {
-			return nil, err
+			return Data{}, err
 		}
 		r := newResolver(ag, tallies, at)
 		entry := func(session string) Entry {
@@ -65,6 +89,14 @@ func Entries(st *store.Store, agents []string, at Attribution) ([]Entry, error) 
 				Parent: top, PPath: ppath, PWhere: r.short(ppath), PTitle: r.tallies[top].Title}
 		}
 		for _, u := range tallies {
+			known := u.Version >= store.UsageCalls
+			c := Calls{Session: entry(u.Session), Contexts: map[time.Time][]int64{}, Returns: u.Returns, Known: known}
+			for hour, contexts := range u.Contexts {
+				if t, err := time.Parse(store.HourLayout, hour); err == nil {
+					c.Contexts[t] = contexts
+				}
+			}
+			calls = append(calls, c)
 			for hour, models := range u.Hours {
 				t, err := time.Parse(store.HourLayout, hour)
 				if err != nil {
@@ -74,6 +106,7 @@ func Entries(st *store.Store, agents []string, at Attribution) ([]Entry, error) 
 					for effort, tok := range efforts {
 						e := entry(u.Session)
 						e.Model, e.Effort, e.Type, e.At, e.Tokens = model, effort, Main, t, tok
+						e.Unsplit = !known
 						out = append(out, e)
 					}
 				}
@@ -81,7 +114,7 @@ func Entries(st *store.Store, agents []string, at Attribution) ([]Entry, error) 
 		}
 		subs, err := st.AllSubagents(ag)
 		if err != nil {
-			return nil, err
+			return Data{}, err
 		}
 		for _, s := range subs {
 			if s.Tokens == nil {
@@ -93,7 +126,7 @@ func Entries(st *store.Store, agents []string, at Attribution) ([]Entry, error) 
 			out = append(out, e)
 		}
 	}
-	return out, nil
+	return Data{Entries: out, Calls: calls}, nil
 }
 
 // shortID is the start of a session id, enough to tell sessions apart.
@@ -476,9 +509,7 @@ type Report struct {
 
 // WriteJSON prints the report as JSON.
 func (r Report) WriteJSON(w io.Writer) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(r)
+	return writeIndented(w, r)
 }
 
 // maxKey bounds the first column's width.

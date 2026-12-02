@@ -150,6 +150,16 @@ const usage = `usage:
                                        below, --model the models whose name holds NAME,
                                        --effort what ran at LEVEL (? for unknown). It
                                        first reads what the transcripts gained
+  tmux-agent tokens spenders [--since ...] [--path FOLDER] [--top N] [--json]
+                                       the sessions that cost most, with their subagents
+                                       and runs, and why: dollars at list price (not what
+                                       a subscription pays; ? for a model without one),
+                                       calls, the main agent's context, the hit rate,
+                                       the shares of reads, writes, output, subagents and
+                                       runs, and the idle returns
+  tmux-agent tokens idle [--since ...] [--by day|session] [--top N] [--json]
+                                       the calls that came back to a session after over
+                                       an hour and wrote its context to the cache again
   tmux-agent tokens mark [TEXT [--at TIME]] [--json]
                                        note that from now, or from TIME (YYYY-MM-DD
                                        [HH:MM] or RFC 3339), you do TEXT; without TEXT,
@@ -498,6 +508,9 @@ func (a *app) tokenReport(args []string, now time.Time) int {
 		_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, 10) // best effort
 		return a.scanTokens(false)
 	}
+	if len(args) > 0 && (args[0] == "spenders" || args[0] == "idle") {
+		return a.spendReport(args[0], args[1:], now)
+	}
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *top < 0 || !slices.Contains(tally.Bys, *by) || tally.Sorts[*sortBy] == nil {
 		fmt.Fprint(a.stderr, usage)
 		return 2
@@ -508,11 +521,7 @@ func (a *app) tokenReport(args []string, now time.Time) int {
 		return 2
 	}
 	code := a.scanTokens(true) // a failed read leaves the tallies as they were
-	var names []string
-	for _, ag := range a.reg.Agents() {
-		names = append(names, ag.Name())
-	}
-	entries, err := tally.Entries(a.env.Store, names, tally.Attribution{Owner: a.runOwner, Home: a.getenv("HOME")})
+	d, err := a.tokenData()
 	if err == nil {
 		var r tally.Report
 		o := tally.Options{Since: since, By: *by, Sort: *sortBy, Loc: time.Local, Flat: *flat, Path: *path, Model: *model, Effort: *effort}
@@ -522,7 +531,7 @@ func (a *app) tokenReport(args []string, now time.Time) int {
 				return 2
 			}
 		}
-		if r, err = tally.Group(entries, o); err == nil {
+		if r, err = tally.Group(d.Entries, o); err == nil {
 			if *asJSON {
 				err = r.WriteJSON(a.stdout)
 			} else {
@@ -535,6 +544,79 @@ func (a *app) tokenReport(args []string, now time.Time) int {
 		return 1
 	}
 	return code
+}
+
+// tokenData reads what the store knows of what the agents spent.
+func (a *app) tokenData() (tally.Data, error) {
+	var names []string
+	for _, ag := range a.reg.Agents() {
+		names = append(names, ag.Name())
+	}
+	return tally.Load(a.env.Store, names, tally.Attribution{Owner: a.runOwner, Home: a.getenv("HOME")})
+}
+
+// spendReport prints `tokens spenders` or `tokens idle`: what sessions cost
+// at list price, and the returns to a cold cache.
+func (a *app) spendReport(name string, args []string, now time.Time) int {
+	fs := flag.NewFlagSet("tokens "+name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	since := fs.String("since", "7d", "")
+	top := fs.Int("top", 20, "")
+	asJSON := fs.Bool("json", false, "")
+	o := tally.Options{Loc: time.Local}
+	if name == "idle" {
+		fs.StringVar(&o.By, "by", "day", "")
+	} else {
+		fs.StringVar(&o.Path, "path", "", "")
+	}
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *top < 0 || name == "idle" && !slices.Contains(tally.IdleBys, o.By) {
+		fmt.Fprint(a.stderr, usage)
+		return 2
+	}
+	fail := func(code int, err error) int {
+		fmt.Fprintf(a.stderr, "tmux-agent tokens %s: %v\n", name, err)
+		return code
+	}
+	var err error
+	if o.Since, err = tally.Since(*since, now, time.Local); err != nil {
+		return fail(2, err)
+	}
+	if o.Path != "" {
+		if o.Path, err = filepath.Abs(expandHome(o.Path, a.getenv("HOME"))); err != nil {
+			return fail(2, err)
+		}
+	}
+	code := a.scanTokens(true) // a failed read leaves the tallies as they were
+	d, err := a.tokenData()
+	if err != nil {
+		return fail(1, err)
+	}
+	var r interface {
+		WriteJSON(w io.Writer) error
+		WriteTable(w io.Writer, top int) error
+	}
+	if name == "idle" {
+		r = tally.IdleReturns(d, o, a.price)
+	} else {
+		r = tally.Spenders(d, o, a.price)
+	}
+	if *asJSON {
+		err = r.WriteJSON(a.stdout)
+	} else {
+		err = r.WriteTable(a.stdout, *top)
+	}
+	if err != nil {
+		return fail(1, err)
+	}
+	return code
+}
+
+// price tells the list price of an agent's model, for the agents that tell.
+func (a *app) price(name, model string) (tally.Price, bool) {
+	if p, ok := a.reg.Get(name).(agent.Pricer); ok {
+		return p.Price(model)
+	}
+	return tally.Price{}, false
 }
 
 // expandHome reads a leading ~ as the home folder.
@@ -584,6 +666,12 @@ func (a *app) scanTokens(wait bool) int {
 		a.logf("prune notes: %v", err)
 	}
 	for _, ag := range a.reg.Agents() {
+		if wait { // tmux-init starts a subagents scan beside this one
+			if _, err := a.env.ScanAllSubagents(ctx, ag, a.getenv); err != nil {
+				fmt.Fprintf(a.stderr, "tmux-agent tokens: subagents of %s: %v\n", ag.Name(), err)
+				code = 1
+			}
+		}
 		n, err := a.env.ScanUsage(ctx, ag, a.getenv)
 		if err != nil {
 			fmt.Fprintf(a.stderr, "tmux-agent tokens scan %s: %v\n", ag.Name(), err)

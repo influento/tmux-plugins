@@ -177,6 +177,9 @@ func fillFrom(r *store.Subagent, f Subagent) {
 		t := *f.Tokens
 		r.Tokens = &t
 	}
+	if f.Size != 0 {
+		r.Size = f.Size
+	}
 	r.Outcome = string(f.Outcome)
 	r.Complete = f.Outcome != ""
 	r.Version = SubagentVersion
@@ -184,8 +187,10 @@ func fillFrom(r *store.Subagent, f Subagent) {
 
 // SubagentVersion is the version of what a fill keeps. A complete record
 // an older version filled is filled again while its files last: version 1
-// keeps the effort.
-const SubagentVersion = 1
+// keeps the effort, version 2 the size, the hour-long
+// cache writes and the long contexts, and leaves out of a fork the call of
+// its parent.
+const SubagentVersion = 2
 
 // ScanSubagents fills the records of a session's subagents from the
 // agent's files: each whose record is not complete and whose files say it
@@ -216,14 +221,14 @@ func (e *Env) ScanSubagents(ctx context.Context, a Agent, sf SessionFiles, ids [
 			errs = append(errs, err)
 			continue
 		}
-		if ok && rec.Complete && rec.Version == SubagentVersion {
-			continue // read once, and again only by a newer version
+		if ok && rec.Complete && rec.Version == SubagentVersion && !grew(sr, sf.Transcript, rec) {
+			continue
 		}
 		f, err := readEnded(ctx, sr, sf.Transcript, id, deadline, e.now)
 		if err == nil && f.Elsewhere != "" {
 			continue // its record is in the session where it started
 		}
-		if ok && rec.Complete && (err != nil || f.Outcome == "") {
+		if ok && rec.Complete && rec.Version != SubagentVersion && (err != nil || f.Outcome == "") {
 			// An older version's record that its files cannot fill again
 			// stays as it is: one try, not one each pass.
 			unlock := e.lock(ctx)
@@ -251,6 +256,17 @@ func (e *Env) ScanSubagents(ctx context.Context, a Agent, sf SessionFiles, ids [
 		filled++
 	}
 	return filled, errors.Join(errs...)
+}
+
+// grew reports whether a complete record's files hold more than it was
+// filled from. Files that are gone hold nothing more.
+func grew(sr SubagentReader, transcript string, rec store.Subagent) bool {
+	sizer, ok := sr.(SubagentSizer)
+	if !ok {
+		return false
+	}
+	n, err := sizer.SubagentSize(transcript, rec.ID)
+	return err == nil && n != 0 && n != rec.Size
 }
 
 // readEnded reads a subagent from the agent's files, again every so often
