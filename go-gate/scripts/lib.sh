@@ -6,18 +6,35 @@
 
 # conf_value <key>: its value in .claude/workshop.conf, else nothing. The
 # format: AGENTS.md in the workshop repo, ".claude/workshop.conf".
-conf_value() {
-  local line k v=""
+conf_value() { conf_lookup "$1" || true; }
+
+# conf_lookup <key>: as conf_value, and fails when no line sets the key: a key
+# set to nothing is not a key left out.
+conf_lookup() {
+  local line k v="" found=1
   if [ -f .claude/workshop.conf ]; then
     while IFS= read -r line || [ -n "$line" ]; do
       line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
       case "$line" in '#'*) continue ;; *=*) ;; *) continue ;; esac
       k=${line%%=*}; k="${k%"${k##*[![:space:]]}"}"
       [ "$k" = "$1" ] || continue
-      v=${line#*=}; v="${v#"${v%%[![:space:]]*}"}"
+      v=${line#*=}; v="${v#"${v%%[![:space:]]*}"}"; found=0
     done < .claude/workshop.conf
   fi
   printf '%s' "$v"
+  return "$found"
+}
+
+# conf_list <key>: the key's comma-separated items, trimmed, one per line; no
+# empty one.
+conf_list() {
+  local item
+  local -a items=()
+  IFS=, read -r -a items <<< "$(conf_value "$1")"
+  for item in "${items[@]}"; do
+    item="${item#"${item%%[![:space:]]*}"}"; item="${item%"${item##*[![:space:]]}"}"
+    [ -z "$item" ] || printf '%s\n' "$item"
+  done
 }
 
 # conf_count <key> [<default>]: the key's value when it is a positive integer,
@@ -165,4 +182,92 @@ legacy_reminder() {
   local gate="$1"
   shift
   [ $# -eq 0 ] || echo "$gate-legacy.txt: $# files the gate does not check yet. To bring one in, delete its line, then fix what the gate reports in it. The first line is the one to take next: $1"
+}
+
+# The light run, --local, which the Stop hook runs, leaves out the test types
+# that light_skip names; the full run runs every test. A test is e2e when its
+# file or classname, as the runner's JUnit report names them, matches a glob
+# of test_type.e2e; else integration when one matches a glob of
+# test_type.integration; else unit. The keys and why: ecosystems/CLAUDE.md in
+# the workshop repo, "Light and full runs". A gate gives its tests to
+# light_left_out by the names its runner reports, and leaves out what it
+# prints.
+
+# light_skip_types: the types that --local leaves out, one per line,
+# integration before e2e. light_skip not set, or set with an item that is not
+# integration or e2e: both. Set to nothing: none.
+light_skip_types() {
+  local item integration=0 e2e=0
+  conf_lookup light_skip >/dev/null || { printf '%s\n' integration e2e; return 0; }
+  while IFS= read -r item; do
+    case "$item" in
+      integration) integration=1 ;;
+      e2e) e2e=1 ;;
+      *) printf '%s\n' integration e2e; return 0 ;;
+    esac
+  done < <(conf_list light_skip)
+  [ "$integration" -eq 0 ] || echo integration
+  [ "$e2e" -eq 0 ] || echo e2e
+}
+
+# light_skipping: --local leaves out a type that test_type.<type> gives a
+# glob, so the gate has names to look up. A project with no test_type key has
+# unit tests only, and its --local runs them all.
+light_skipping() {
+  local t
+  while IFS= read -r t; do
+    [ -z "$(conf_list "test_type.$t")" ] || return 0
+  done < <(light_skip_types)
+  return 1
+}
+
+# glob_match <name> <glob>: the name matches the glob as Python's fnmatch reads
+# it, as workbench does: * matches any run of characters, / and . too; ? one
+# character; [...] a class, [!...] its complement. A backslash and ( stand for
+# themselves, and [^ is a class that holds ^: bash would read an escape, an
+# extglob and a complement.
+glob_match() {
+  local g="$2"
+  g=${g//"\\"/"\\\\"}; g=${g//"("/"\\("}; g=${g//"[^"/"[\\^"}
+  # shellcheck disable=SC2053  # the glob is a pattern
+  [[ "$1" == $g ]]
+}
+
+# light_left_out: reads one test per line, its names separated by tabs (a file
+# path, a module or package path); prints "<type><tab><line>" for each test
+# whose type --local leaves out.
+light_left_out() {
+  local line name g type skip
+  local -a e2e=() integration=() names=()
+  skip=" $(light_skip_types | tr '\n' ' ')"
+  mapfile -t e2e < <(conf_list test_type.e2e)
+  mapfile -t integration < <(conf_list test_type.integration)
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    IFS=$'\t' read -r -a names <<< "$line"
+    type=unit
+    for name in "${names[@]}"; do
+      for g in "${e2e[@]}"; do glob_match "$name" "$g" && { type=e2e; break 2; }; done
+    done
+    if [ "$type" = unit ]; then
+      for name in "${names[@]}"; do
+        for g in "${integration[@]}"; do glob_match "$name" "$g" && { type=integration; break 2; }; done
+      done
+    fi
+    [[ "$skip" != *" $type "* ]] || printf '%s\t%s\n' "$type" "$line"
+  done
+}
+
+# light_note <gate> [<line>...]: given light_left_out's lines, the one line that
+# --local prints, naming the types it left out; nothing for no line. No count
+# and no name in it: the Stop hook's repeat count compares the output.
+light_note() {
+  local gate="$1" t line types=""
+  shift
+  for t in integration e2e; do
+    for line in "$@"; do
+      [ "${line%%$'\t'*}" = "$t" ] && { types+="${types:+ and }$t"; break; }
+    done
+  done
+  [ -z "$types" ] || echo "$gate: --local left out the $types tests (light_skip); the full run runs them, as workbench merge does."
 }
