@@ -299,9 +299,10 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 
 // skip ends the wait for the time of m, which does not begin, and logs why.
 func (e *Env) skip(ctx context.Context, m move, why string) error {
+	err := e.disarm(ctx) // first: who reads the log finds the pane disarmed
 	e.logf("handoff %s: skipped: %s", e.Pane, why)
 	e.logEnd(m, store.HandoffSkipped, why)
-	return e.disarm(ctx)
+	return err
 }
 
 // fire starts the move m: its record is there before the prompt is, so that
