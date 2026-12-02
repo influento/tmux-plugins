@@ -333,3 +333,28 @@ func TestScratchFiles(t *testing.T) {
 		})
 	}
 }
+
+// Over a usage limit Claude Code answers with a line of its own (shape of
+// 2.1.332's, the fields that matter).
+func TestUsageLimited(t *testing.T) {
+	since := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	limit := func(ts, more string) string {
+		return `{"type":"assistant",` + more + `"timestamp":"` + ts + `","message":{"model":"<synthetic>","id":"x","stop_reason":"stop_sequence","content":[{"type":"text","text":"You've hit your 5-hour limit"}]},"error":"rate_limit","isApiErrorMessage":true,"apiErrorStatus":429}`
+	}
+	answer := `{"type":"assistant","timestamp":"2026-01-01T10:00:02Z","message":{"model":"claude-opus-5-5","id":"m","content":[{"type":"text","text":"hi"}]}}`
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"the limit", []string{limit("2026-01-01T10:00:01Z", "")}, true},
+		{"before the turn", []string{limit("2026-01-01T09:59:59Z", "")}, false},
+		{"an answer after it", []string{limit("2026-01-01T10:00:01Z", ""), answer}, false},
+		{"a subagent's", []string{answer, limit("2026-01-01T10:00:03Z", `"isSidechain":true,`)}, false},
+		{"an answer", []string{answer}, false},
+	} {
+		if got := (Claude{}).UsageLimited(handoffTranscript(t, tc.lines...), since); got != tc.want {
+			t.Errorf("%s: UsageLimited = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

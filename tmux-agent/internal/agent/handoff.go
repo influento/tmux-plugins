@@ -59,6 +59,11 @@ const (
 	defaultTimeout = 5 * time.Minute
 )
 
+// limitFull is the use of the 5-hour limit, in percent, at which no move
+// fires: its turn would likely meet the limit, and the agent would go on
+// with it, cold, once the limit resets.
+const limitFull = 95
+
 // HandoffSource is the label source of a move made or stopped; a stop's
 // label goes after handoffLabelTTL, a move's at the new session's first
 // prompt.
@@ -278,6 +283,9 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	if why, _ := e.hindrance(w, h, l); why != "" {
 		return skip(why)
 	}
+	if used, ok := l.fiveHour(now); ok && used >= limitFull {
+		return skip(fmt.Sprintf("the 5-hour limit is at %g%%", used))
+	}
 	m.Before = e.contextOf(w.a, l)
 	if _, ok := w.a.(ContextGauge); ok && m.Before < max(o.min, 1) {
 		return skip(fmt.Sprintf("context %d under %d tokens", m.Before, o.min))
@@ -377,7 +385,7 @@ func (e *Env) watched(ctx context.Context) (bool, error) {
 // prepared.
 func (e *Env) typedStep(ctx context.Context, w *watchState, h Handoffer, l live, m move) error {
 	if m.Answered == 0 {
-		return e.turnOver(ctx, w, l, m)
+		return e.turnOver(ctx, w, h, l, m)
 	}
 	w.idleAt = time.Time{}
 	if w.prep != nil {
@@ -435,8 +443,8 @@ func (e *Env) typedStep(ctx context.Context, w *watchState, h Handoffer, l live,
 var paneEnv = []string{"TMUX", "TMUX_PANE", "TMUX_AGENT_RUN", StartEnv}
 
 // turnOver stops a move whose handoff turn is over with no end: the user
-// cut it short.
-func (e *Env) turnOver(ctx context.Context, w *watchState, l live, m move) error {
+// cut it short, or the usage limit did.
+func (e *Env) turnOver(ctx context.Context, w *watchState, h Handoffer, l live, m move) error {
 	id, ok := w.a.(Idler)
 	if !ok || m.PromptID == "" {
 		return nil
@@ -454,6 +462,9 @@ func (e *Env) turnOver(ctx context.Context, w *watchState, l live, m move) error
 		return nil
 	}
 	w.idleAt = time.Time{}
+	if h.UsageLimited(m.OldTranscript, time.UnixMilli(m.Typed)) {
+		return e.stopMove(ctx, m, "the usage limit was reached")
+	}
 	return e.stopMove(ctx, m, "the handoff turn was cut short")
 }
 

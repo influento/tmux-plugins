@@ -277,6 +277,31 @@ func (Claude) Joined(transcript string, since time.Time) bool {
 	return false
 }
 
+// rateLimit is the error of the line Claude Code answers with itself
+// (model <synthetic>) over a usage limit.
+const rateLimit = "rate_limit"
+
+// UsageLimited: the main agent's last answer is Claude Code's line of a
+// usage limit.
+func (Claude) UsageLimited(transcript string, since time.Time) bool {
+	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
+		if !bytes.Contains(line, []byte(`"assistant"`)) {
+			continue
+		}
+		var e struct {
+			Type      string    `json:"type"`
+			Sidechain bool      `json:"isSidechain"`
+			Timestamp time.Time `json:"timestamp"`
+			Error     string    `json:"error"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.Type != "assistant" || e.Sidechain {
+			continue
+		}
+		return e.Error == rateLimit && !e.Timestamp.Before(since)
+	}
+	return false
+}
+
 // The run that prepares a session: claude -p with a prompt that its own
 // hook blocks. It asks no model, and writes the session's transcript with
 // the start hook's context in it (2.1.332). The reason shows in the session.
