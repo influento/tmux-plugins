@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/tally"
 )
 
 // Agent is the one required part of an integration: with only a name and a
@@ -200,6 +201,19 @@ type SubagentReader interface {
 	SubagentSessions(getenv func(string) string) ([]SessionFiles, error)
 }
 
+// SubagentSizer tells how large a subagent's history is, without a read: a
+// subagent that goes on after its end, at a message its agent sends it,
+// gets a larger one.
+type SubagentSizer interface {
+	// SubagentSize is the history's bytes, 0 when it is gone.
+	SubagentSize(transcript, id string) (int64, error)
+}
+
+// Pricer tells what a model's tokens cost at list price.
+type Pricer interface {
+	Price(model string) (tally.Price, bool)
+}
+
 // SessionFiles names a session and its transcript.
 type SessionFiles struct {
 	Session, Transcript string
@@ -212,6 +226,7 @@ type Subagent struct {
 	Started, Ended                                                   time.Time
 	Outcome                                                          Outcome
 	Tokens                                                           *Tokens
+	Size                                                             int64 // of the history read
 	// Elsewhere is the session whose files hold the subagent's start,
 	// when that is not the session read: the files of a subagent that ran
 	// across a /clear are split.

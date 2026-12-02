@@ -32,11 +32,38 @@ type Usage struct {
 	// Hours maps an hour (UTC, HourKey) to each model's tokens, by the
 	// effort it ran at ("" when the agent did not say).
 	Hours map[string]map[string]map[string]Tokens `json:"by_hour,omitempty"`
+	// Contexts maps an hour to the context of each call in it; Returns are
+	// the idle returns; Last is the last call read.
+	Contexts map[string][]int64 `json:"contexts,omitempty"`
+	Returns  []IdleReturn       `json:"idle_returns,omitempty"`
+	Last     *LastCall          `json:"last_call,omitempty"`
 	// Version is the reader's version that read the tally; a pass reads an
 	// older one's transcript again from its start.
 	Version int   `json:"version,omitempty"`
 	Updated int64 `json:"updated,omitempty"`
 }
+
+// LastCall is when a call began and its context.
+type LastCall struct {
+	At      time.Time `json:"at"`
+	Context int64     `json:"context"`
+}
+
+// IdleReturn is a call that came back to a session whose cache had gone
+// cold, and wrote again what the session had.
+type IdleReturn struct {
+	At      time.Time `json:"at"`
+	Gap     int64     `json:"gap_seconds"`
+	Context int64     `json:"context"` // of the call before
+	Tokens  int64     `json:"tokens"`  // written again
+	Model   string    `json:"model"`
+	Hour    bool      `json:"hour,omitempty"` // written for an hour
+	Long    bool      `json:"long,omitempty"` // see Tokens.Long
+}
+
+// UsageCalls is the first version of a tally that has the calls' contexts,
+// the idle returns and which cache writes last an hour.
+const UsageCalls = 2
 
 // usageFile is a tally as written: Hours, and the same without efforts
 // as hours, the shape a tmux-agent before efforts reads and writes. Such
@@ -112,6 +139,15 @@ func (u *Usage) Add(t time.Time, model, effort string, tok Tokens) {
 	u.Hours[h][model][effort] = u.Hours[h][model][effort].Plus(tok)
 }
 
+// AddContext notes the context of a call at time t.
+func (u *Usage) AddContext(t time.Time, tokens int64) {
+	if u.Contexts == nil {
+		u.Contexts = map[string][]int64{}
+	}
+	h := HourKey(t)
+	u.Contexts[h] = append(u.Contexts[h], tokens)
+}
+
 // Plus is the sum of two counts.
 func (t Tokens) Plus(o Tokens) Tokens {
 	return Tokens{
@@ -119,6 +155,15 @@ func (t Tokens) Plus(o Tokens) Tokens {
 		CacheWrite: t.CacheWrite + o.CacheWrite,
 		CacheRead:  t.CacheRead + o.CacheRead,
 		Output:     t.Output + o.Output,
+
+		CacheWrite1h: t.CacheWrite1h + o.CacheWrite1h,
+		Long: LongTokens{
+			Input:        t.Long.Input + o.Long.Input,
+			CacheWrite:   t.Long.CacheWrite + o.Long.CacheWrite,
+			CacheWrite1h: t.Long.CacheWrite1h + o.Long.CacheWrite1h,
+			CacheRead:    t.Long.CacheRead + o.Long.CacheRead,
+			Output:       t.Long.Output + o.Long.Output,
+		},
 	}
 }
 
