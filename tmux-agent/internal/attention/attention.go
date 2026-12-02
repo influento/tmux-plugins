@@ -195,41 +195,53 @@ const (
 	OptAfterTurnOwner = "@attention_after_turn_owner"
 )
 
-// OptUnread holds, on a pane, the done flag it had, nobody saw yet, before
-// a turn that is not the user's: its time in unix milliseconds, "1" for a
-// failed one, else "0", and its reason. Seen drops it.
+// OptUnread holds, on a pane, the flag it had before a turn that is not
+// the user's, when the user still has to look: a done flag nobody saw yet,
+// or a needs-you nobody answered yet. Its time in unix milliseconds, then
+// unreadNeedsYou, "1" for a failed done, else "0", then its reason. Seen
+// drops a done.
 const OptUnread = "@attention_unread"
 
-// KeepUnreadArgs is the tmux command that keeps pane's done flag in
-// OptUnread; it keeps none for a pane with another flag or none.
+// unreadNeedsYou marks a needs-you flag in OptUnread.
+const unreadNeedsYou = "n"
+
+// KeepUnreadArgs is the tmux command that keeps pane's done or needs-you
+// flag in OptUnread; it keeps none for a pane with another flag or none.
 func KeepUnreadArgs(pane string) []string {
 	return []string{"set-option", "-pF", "-t", pane, OptUnread,
-		"#{?#{==:#{@attention}," + string(Done) + "},#{" + OptAtMs + "} #{?@attention_failed,1,0} #{@attention_reason},}"}
+		"#{?#{==:#{@attention}," + string(Done) + "},#{" + OptAtMs + "} #{?@attention_failed,1,0} #{@attention_reason}," +
+			"#{?#{==:#{@attention}," + string(NeedsYou) + "},#{" + OptAtMs + "} " + unreadNeedsYou + " #{@attention_reason},}}"}
 }
 
-// RestoreUnread gives an idle pane the done flag kept in OptUnread, with
-// its time and no notification, and drops what was kept. ok is false when
-// it set no flag.
-func (c *Core) RestoreUnread(ctx context.Context, pane, owner string) (reason string, ok bool, err error) {
+// RestoreUnread gives an idle pane the flag kept in OptUnread, with its time
+// and no notification, and drops what was kept. A needs-you also replaces a
+// done: the end of the turn that was not the user's. ok is false when it
+// set no flag.
+func (c *Core) RestoreUnread(ctx context.Context, pane, owner string) (state State, reason string, ok bool, err error) {
 	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{@attention}"+sep+"#{"+OptUnread+"}")
 	if err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
 	f := split(out, 2)
 	if f[1] == "" {
-		return "", false, nil
+		return "", "", false, nil
 	}
 	if _, err := c.Tmux.Run(ctx, "set-option", "-pu", "-t", pane, OptUnread); err != nil {
-		return "", false, err
+		return "", "", false, err
 	}
 	at, rest, _ := strings.Cut(f[1], " ")
-	failed, reason, _ := strings.Cut(rest, " ")
+	mark, reason, _ := strings.Cut(rest, " ")
 	ms, err := strconv.ParseInt(at, 10, 64)
-	if err != nil || State(f[0]) != Idle {
-		return "", false, nil
+	cur := State(f[0])
+	if err != nil || cur != Idle && (mark != unreadNeedsYou || cur != Done) {
+		return "", "", false, nil
 	}
-	_, _, err = c.Set(ctx, pane, Flag{State: Done, Reason: reason, Owner: owner, Quiet: true, Failed: failed == "1", At: time.UnixMilli(ms)})
-	return reason, err == nil, err
+	flag := Flag{State: Done, Reason: reason, Owner: owner, Quiet: true, Failed: mark == "1", At: time.UnixMilli(ms)}
+	if mark == unreadNeedsYou {
+		flag.State = NeedsYou
+	}
+	_, _, err = c.Set(ctx, pane, flag)
+	return flag.State, reason, err == nil, err
 }
 
 // afterTurn sets the needs-you flag that waited for the pane's turn to
@@ -455,7 +467,8 @@ func (c *Core) Seen(ctx context.Context, pane string) error {
 		return err
 	}
 	f := split(out, 2)
-	if f[1] != "" {
+	if _, rest, _ := strings.Cut(f[1], " "); f[1] != "" && !strings.HasPrefix(rest, unreadNeedsYou+" ") {
+		// Seen answers no needs-you.
 		if _, err := c.Tmux.Run(ctx, "set-option", "-pu", "-t", pane, OptUnread); err != nil {
 			return err
 		}

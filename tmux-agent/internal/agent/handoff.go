@@ -355,7 +355,7 @@ func (e *Env) idle(w *watchState, l live) bool {
 // itself.
 func (e *Env) hindrance(w *watchState, h Handoffer, l live) (why string, passes bool) {
 	switch {
-	case l.flag == attention.Working || l.flag == attention.NeedsYou:
+	case l.inTurn():
 		return "the agent is " + string(l.flag), true
 	case len(l.subagents) > 0:
 		return "subagents run", true

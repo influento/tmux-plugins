@@ -243,7 +243,9 @@ func (e *Env) endMove(m move, why string) {
 // messages held go to that session. The caller holds the lock.
 func (e *Env) stopMove(ctx context.Context, m move, why string) error {
 	e.endMove(m, why)
-	if err := e.paneOpts(ctx, map[string]string{OptMove: "", OptArmed: "", attention.OptHandoffAt: "", attention.OptUnread: "", optRest: "1"}); err != nil {
+	opts := map[string]string{OptMove: "", OptArmed: "", attention.OptHandoffAt: "", attention.OptUnread: "", optRest: "1"}
+	e.restoreUnread(ctx, e.Registry.Get(m.Agent), m.Old, opts)
+	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
 	}
 	if err := e.Core.Report(ctx, e.Pane, e.stopLabel(why)); err != nil {
@@ -466,11 +468,15 @@ func (e *Env) firstTurnOver(a Agent, l live, m move, last bool) error {
 }
 
 // inTurn reports whether the pane's agent works on a turn or waits in one
-// on the user. A needs-you flag that tmux-agent set itself at a turn's end
-// (an alarm, an orphan's) leaves the agent's own state done.
-func (l live) inTurn() bool {
-	waits := l.flag == attention.NeedsYou && l.state != "" && l.state != string(attention.Done)
-	return l.flag == attention.Working || waits
+// on the user.
+func (l live) inTurn() bool { return l.flag == attention.Working || l.waits() }
+
+// waits reports whether the pane's agent waits in a turn on the user. A
+// needs-you flag that tmux-agent set itself (an alarm, an orphan's) leaves
+// the agent's own state as it was; one of the turn's asks leaves its agent
+// idle.
+func (l live) waits() bool {
+	return l.flag == attention.NeedsYou && l.state == string(attention.NeedsYou) && l.asks == ""
 }
 
 // contextOf is the context of the pane's session in tokens; 0 when nothing
@@ -580,8 +586,26 @@ func (e *Env) moveStart(ctx context.Context, a Agent, ev Event, l live) error {
 	return e.Core.Report(ctx, e.Pane, attention.Label{Source: HandoffSource})
 }
 
+// restoreUnread gives the pane back the flag kept before the handoff
+// turn, and adds what the pane's live record then says to opts.
+func (e *Env) restoreUnread(ctx context.Context, a Agent, session string, opts map[string]string) {
+	state, reason, ok, err := e.Core.RestoreUnread(ctx, e.Pane, CommandName(a))
+	if err != nil {
+		e.logf("handoff %s: unread flag: %v", e.Pane, err)
+	}
+	if !ok {
+		return
+	}
+	opts[optState], opts[optReason] = string(state), reason
+	if state == attention.NeedsYou {
+		opts[optAsks] = reason
+	}
+	e.remember(a, session, func(s *store.Session) { s.State, s.Reason = string(state), reason })
+}
+
 // arrived is the pane's agent seen in the session the move goes to, which
-// takes over the done flag nobody saw yet. The caller holds the lock.
+// takes over the done flag nobody saw yet, or the needs-you of the turn's
+// asks nobody answered. The caller holds the lock.
 func (e *Env) arrived(ctx context.Context, a Agent, m move) error {
 	m.Step, m.Why = moveMoved, ""
 	if err := e.saveMove(m); err != nil {
@@ -590,14 +614,7 @@ func (e *Env) arrived(ctx context.Context, a Agent, m move) error {
 	e.logHandoff(m.handoff(store.HandoffMoved))
 	e.takeHeld(m.Old, m.New)
 	opts := map[string]string{OptMove: "", OptMoved: e.movePath(m)}
-	reason, unread, err := e.Core.RestoreUnread(ctx, e.Pane, CommandName(a))
-	if err != nil {
-		e.logf("handoff %s: unread flag: %v", e.Pane, err)
-	}
-	if unread {
-		opts[optState], opts[optReason] = string(attention.Done), reason
-		e.remember(a, m.New, func(s *store.Session) { s.State, s.Reason = string(attention.Done), reason })
-	}
+	e.restoreUnread(ctx, a, m.New, opts)
 	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
 	}

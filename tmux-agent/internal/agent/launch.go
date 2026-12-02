@@ -227,7 +227,7 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	opts := map[string]string{
 		optAgent: a.Name(), optRun: strconv.Itoa(os.Getpid()), optOneShot: shot, optResume: resume,
 		optStarted: strconv.FormatInt(e.now().Unix(), 10),
-		optSession: "", optTranscript: "", optCwd: "", optState: "", optReason: "", optWait: "", optWaitBy: "", OptRevive: "",
+		optSession: "", optTranscript: "", optCwd: "", optState: "", optReason: "", optWait: "", optWaitBy: "", optAsks: "", OptRevive: "",
 		attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: "",
 		attention.OptAfterTurn: "", attention.OptAfterTurnOwner: "",
 	}

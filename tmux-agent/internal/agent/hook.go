@@ -147,6 +147,10 @@ const (
 	OptName       = "@agent_name"        // the name the agent runs under, or will once it is typed
 	OptNameGiven  = "@agent_name_given"  // the name the agent got: at its start, or typed in last
 	optHolds      = "@agent_holds"       // "1": the window's name is this agent's
+	// optAsks is the reason of the needs-you flag that the turn's end
+	// set from what the turn asks the user (asks.go): the agent idles, as
+	// at a done. While the turn is held, the reason its end will set.
+	optAsks = "@agent_asks"
 	// OptTitle is the window option that holds the title an agent gave
 	// the window.
 	OptTitle = "@agent_title"
@@ -176,6 +180,7 @@ type live struct {
 	armed, handoffOn                                                    bool      // OptArmed; OptHandoff, for the pane
 	promptSent                                                          string    // optPromptSent
 	turnEnded                                                           time.Time // optTurnEnded, zero for none
+	asks                                                                string    // optAsks
 }
 
 var liveFormat = strings.Join([]string{
@@ -190,10 +195,10 @@ var liveFormat = strings.Join([]string{
 	"#{" + OptName + "}", "#{" + OptNameGiven + "}", "#{pane_in_mode}",
 	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptMove + "}", "#{" + OptMoved + "}",
 	"#{" + OptArmed + "}", "#{" + OptHandoff + "}", "#{" + optTurnEnded + "}", "#{" + optUsage + "}", "#{" + optPromptSent + "}",
-	"#{" + attention.OptContextTokens + "}",
+	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}",
 }, "\x1f")
 
-const liveFields = 38
+const liveFields = 39
 
 func (e *Env) readLive(ctx context.Context) (live, error) { return e.liveOf(ctx, e.Pane) }
 
@@ -221,7 +226,7 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 		name: f[25], nameGiven: f[26], inMode: f[27] == "1",
 		window: f[28], model: f[29], move: f[30], moved: f[31],
 		armed: f[32] != "", handoffOn: f[33] == "on",
-		turnEnded: turnEnded, usage: f[35], promptSent: f[36], contextTokens: f[37],
+		turnEnded: turnEnded, usage: f[35], promptSent: f[36], contextTokens: f[37], asks: f[38],
 	}, nil
 }
 
@@ -512,7 +517,7 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live) error {
 	}
 	opts := map[string]string{
 		optAgent: a.Name(), optSession: ev.SessionID, optTranscript: ev.Transcript, optCwd: ev.Cwd,
-		optState: string(state), optReason: reason, optWait: "", optWaitBy: "", optResume: "",
+		optState: string(state), optReason: reason, optWait: "", optWaitBy: "", optAsks: "", optResume: "",
 		attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "",
 	}
 	if ev.Clear {
@@ -604,7 +609,7 @@ func (e *Env) markWorking(ctx context.Context, a Agent, session string) error {
 	if err != nil || !changed {
 		return err
 	}
-	if err := e.paneOpts(ctx, map[string]string{optState: string(attention.Working), optReason: "", optWait: "", optWaitBy: ""}); err != nil {
+	if err := e.paneOpts(ctx, map[string]string{optState: string(attention.Working), optReason: "", optWait: "", optWaitBy: "", optAsks: ""}); err != nil {
 		return err
 	}
 	e.remember(a, session, func(s *store.Session) { s.State, s.Reason = string(attention.Working), "" })
@@ -615,7 +620,7 @@ func (e *Env) needsInput(ctx context.Context, a Agent, ev Event, session string)
 	if _, err := e.flag(ctx, a, attention.NeedsYou, ev.Reason); err != nil {
 		return err
 	}
-	if err := e.paneOpts(ctx, map[string]string{optState: string(attention.NeedsYou), optReason: ev.Reason, optWait: ev.Tool, optWaitBy: ev.By}); err != nil {
+	if err := e.paneOpts(ctx, map[string]string{optState: string(attention.NeedsYou), optReason: ev.Reason, optWait: ev.Tool, optWaitBy: ev.By, optAsks: ""}); err != nil {
 		return err
 	}
 	e.remember(a, session, func(s *store.Session) { s.State, s.Reason = string(attention.NeedsYou), ev.Reason })
@@ -631,6 +636,11 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 	if err := e.syncSubagents(ctx, a, ev, l, session); err != nil {
 		return err
 	}
+	l.asks = ""
+	if !e.moving(l) {
+		// The handoff turn's end is no news for the user.
+		l.asks = e.asksOf(a, ev, l)
+	}
 	if len(ev.Subagents) == 0 && e.otherHooks(a) {
 		// The agent's other turn-end hooks still run (a review that
 		// runs an agent of its own, say), and one can take the turn on:
@@ -638,7 +648,7 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 		if err := e.markWorking(ctx, a, session); err != nil {
 			return err
 		}
-		return e.paneOpts(ctx, map[string]string{optHeld: heldHooks})
+		return e.paneOpts(ctx, map[string]string{optHeld: heldHooks, optAsks: l.asks})
 	}
 	return e.markTurnEnd(ctx, a, ev, l, session)
 }
@@ -663,6 +673,16 @@ func (e *Env) otherHooks(a Agent) bool {
 	return other(e.Registry.ProcessNames(), e.server())
 }
 
+// dropKeptAsks drops a needs-you that waits for the turn's end, unless it
+// is an orphan's: the turn's own asks replace the asks of an earlier one.
+func (e *Env) dropKeptAsks(ctx context.Context) error {
+	kept, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+attention.OptAfterTurn+"}")
+	if err != nil || kept == "" || strings.HasPrefix(kept, OrphanPrefix) {
+		return err
+	}
+	return e.dropAfterTurn(ctx, e.Pane)
+}
+
 // markTurnEnd sets the flag a turn end leaves.
 func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, session string) error {
 	if len(ev.Subagents) > 0 {
@@ -675,6 +695,9 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 		if err := e.markWorking(ctx, a, session); err != nil {
 			return err
 		}
+		if err := e.paneOpts(ctx, map[string]string{optAsks: l.asks}); err != nil {
+			return err
+		}
 		return e.holdFor(ctx, e.Pane, l, runs)
 	}
 	if l.held || len(l.nested) > 0 {
@@ -682,19 +705,26 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 			return err
 		}
 	}
-	const reason = "turn ended"
+	state, reason := attention.Done, "turn ended"
+	if l.asks != "" {
+		state, reason = attention.NeedsYou, l.asks
+		if err := e.dropKeptAsks(ctx); err != nil {
+			return err
+		}
+	}
+	// Before the flag, which wakes a prompt that waits: it reads them.
+	if err := e.paneOpts(ctx, map[string]string{optState: string(state), optReason: reason, optWait: "", optWaitBy: "", optAsks: l.asks}); err != nil {
+		return err
+	}
 	// The end of a move's handoff turn is no news for the user.
-	_, changed, err := e.Core.Set(ctx, e.Pane, attention.Flag{State: attention.Done, Reason: reason, Owner: CommandName(a), Quiet: e.moving(l)})
+	_, changed, err := e.Core.Set(ctx, e.Pane, attention.Flag{State: state, Reason: reason, Owner: CommandName(a), Quiet: e.moving(l)})
 	if err == nil {
 		err = e.arm(ctx, a, l)
 	}
-	if err != nil || !changed {
+	if err != nil || !changed && state == attention.Done {
 		return err
 	}
-	if err := e.paneOpts(ctx, map[string]string{optState: string(attention.Done), optReason: reason, optWait: "", optWaitBy: ""}); err != nil {
-		return err
-	}
-	e.remember(a, session, func(s *store.Session) { s.State, s.Reason = string(attention.Done), reason })
+	e.remember(a, session, func(s *store.Session) { s.State, s.Reason = string(state), reason })
 	return nil
 }
 
@@ -751,7 +781,7 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 
 // sessionOpts are the pane options that name the pane's session; they go
 // when the session ends for good.
-var sessionOpts = []string{optAgent, optSession, optTranscript, optCwd, optState, optReason, optWait, optWaitBy, OptRevive, attention.OptSubagents, attention.OptNested, attention.OptNestedRoles, optHeld, attention.OptContext, attention.OptContextTokens, attention.OptModel, optWindow, attention.OptRole, optTurnEnded}
+var sessionOpts = []string{optAgent, optSession, optTranscript, optCwd, optState, optReason, optWait, optWaitBy, OptRevive, attention.OptSubagents, attention.OptNested, attention.OptNestedRoles, optHeld, attention.OptContext, attention.OptContextTokens, attention.OptModel, optWindow, attention.OptRole, optTurnEnded, optAsks}
 
 // releaseTitle gives the window of pane back to tmux when its name is
 // still the title the pane's agent set.

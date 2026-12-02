@@ -214,7 +214,11 @@ func (a *app) promptCommand(args []string, stdin io.Reader) (err error) {
 			return err
 		}
 		out.State, out.Reason = end.Flag.String(), end.Reason
-		if end.Flag == attention.NeedsYou {
+		if end.Flag == attention.NeedsYou && end.State != string(attention.NeedsYou) {
+			// A notice that came back after the turn: the turn is done.
+			out.State, out.Reason = end.State, end.StateReason
+		}
+		if out.State == string(attention.NeedsYou) {
 			if *asJSON {
 				if err := json.NewEncoder(a.stdout).Encode(out); err != nil {
 					return err

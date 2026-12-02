@@ -187,7 +187,8 @@ Packages in `tmux-agent/internal/`:
   `/resume ID`), the session's name (`--name`, `/rename`, its input box), the
   session's title for the token report (Claude Code's own `ai-title` from
   the transcript, cut at a word to 24 characters; the first prompt until
-  then), the interrupt line of a turn cut short, the context used.
+  then), the interrupt line of a turn cut short, the context used, the
+  turn's last shell command.
 - `git`: the one place that runs git: a folder's branch and whether it is
   a linked worktree, in one `rev-parse` (a second for a detached HEAD).
 - `store`: one JSON record per session in
@@ -315,9 +316,13 @@ Rules:
   one), refuses the caller's own pane. Under the lock it refuses a pane
   where no agent process runs, gone or stopped, though the session stays
   for a resume (exit 4: the shell would run the text), and one that works
-  or waits on the user (exit 3); else it sees a done flag and flags the
-  pane working as the agent's prompt hook does, so a second prompt before
-  that hook sees it working. Text the adapter's input box takes as a
+  or waits on the user (exit 3: the agent's own state, `@agent_state`, is
+  needs-you, and not for a turn's asks); else it sees a done flag and flags
+  the pane working as the agent's prompt hook does, so a second prompt
+  before that hook sees it working. A needs-you that leaves the agent idle
+  (a turn's asks, an orphan's notice) waits in `@attention_after_turn` and
+  comes back at that turn's end, after the end's own flag; a wait that
+  sees it gets the answer, as at a done. Text the adapter's input box takes as a
   command (`InputCommander`: `/`, `!`) needs `--raw`. Then it takes the
   pane out of copy mode or any mode (a mode takes the keys), pastes the
   text (`load-buffer` from stdin, `paste-buffer -p`: a newline does not
@@ -720,7 +725,9 @@ Rules:
     a row: both are one pane. `list --json` has the word as `move`.
   - A done flag nobody saw goes with the move (`@attention_unread`, dropped
     when the pane is seen): the handoff turn takes it, and its own end sends
-    no notification.
+    no notification. So does a needs-you of a turn's asks (see below), which
+    seeing the pane does not drop and a move that stops gives back; it
+    holds no move up, as it leaves the agent idle.
   - Jobs: Claude Code's crons and wakeups live in their session. Their list
     comes with each Stop (`session_crons`); the new session's transcript
     gets Claude Code's own carry row, undocumented, so the first Stop after
@@ -751,6 +758,20 @@ Rules:
   best-ranked pane), a ready-to-print glyph in its colour,
   or nothing. `tmux-init` redraws every mark and the counts, so prefix r
   applies new colours.
+- A turn's asks: a response ends with the free answer, an optional
+  `## ✅ Done` section, then an optional `## 🔴 Needs you` section, last
+  (workshop's rule `response-ending.md`; dotfiles' mod `needs-you-card`
+  draws them). At a turn's end the agent layer (`agent/asks.go`) reads the
+  turn's last message (`Event.Answer`): a last heading outside a code
+  fence that names "Needs you", with content under it, flags the pane
+  needs-you, not done, with `<n> asks: <first point>` or the section's
+  first line as the reason. A turn whose last tool call ran `workbench
+  summary` (the adapter's `LastCommander`) flags `item summary waits for
+  you`. The reason is in `@agent_asks` while the flag shows, and while a
+  held turn waits for its end, which sets it then. The user's next prompt
+  clears it as any needs-you; seeing the pane does not, nor another
+  agent's prompt (see `prompt`), unless that turn asks on its own. The handoff turn's
+  own section counts for nothing.
 - A non-zero exit is a done flag with reason `failed: <cause>` and the pane
   option `@attention_failed`; its window gets `@attention_win_failed`. It
   still behaves as done (seen clears it, it ranks as done) but shows a ✗ in

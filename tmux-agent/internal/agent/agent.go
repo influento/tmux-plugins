@@ -125,6 +125,13 @@ type Answerer interface {
 	Answers(transcript string, n int) []Answer
 }
 
+// LastCommander reads from the agent's transcript the shell command of the
+// last turn's last tool call: "" when that call ran no shell, or the turn
+// made none.
+type LastCommander interface {
+	LastCommand(transcript string) string
+}
+
 // Answer is the text an agent ended a turn with, and when it wrote it.
 type Answer struct {
 	Text string

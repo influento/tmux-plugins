@@ -20,6 +20,10 @@ type AgentPane struct {
 	Agent, Session, Transcript            string
 	Flag                                  attention.State
 	Reason                                string
+	// State and StateReason are the agent's own: a needs-you flag of a
+	// notice (an orphan's, a turn's asks back after a prompt's turn) leaves
+	// them as the turn's end set them.
+	State, StateReason string
 	// Wait is the channel of a prompt that waits on the pane, or "".
 	Wait string
 	Pid  int // the pane's first process
@@ -36,10 +40,10 @@ var agentPaneFormat = strings.Join([]string{
 	"#{pane_id}", "#{window_id}", "#{window_name}", "#{session_name}",
 	"#{" + optAgent + "}", "#{" + optSession + "}", "#{" + optTranscript + "}",
 	"#{@attention}", "#{@attention_reason}", "#{" + attention.OptWait + "}", "#{pane_pid}",
-	"#{" + optPromptGot + "}", "#{" + OptMove + "}",
+	"#{" + optPromptGot + "}", "#{" + OptMove + "}", "#{" + optState + "}", "#{" + optReason + "}",
 }, "\x1f")
 
-const agentPaneFields = 13
+const agentPaneFields = 15
 
 func parseAgentPane(line string) AgentPane {
 	f := strings.SplitN(line, "\x1f", agentPaneFields)
@@ -51,6 +55,7 @@ func parseAgentPane(line string) AgentPane {
 		Pane: f[0], Window: f[1], WindowName: f[2], TmuxSession: f[3],
 		Agent: f[4], Session: f[5], Transcript: f[6],
 		Flag: attention.State(f[7]), Reason: f[8], Wait: f[9], Pid: pid, Moving: movingAt(f[12], time.Now()),
+		State: f[13], StateReason: f[14],
 	}
 	if ms, key, ok := strings.Cut(f[11], " "); ok {
 		if n, err := strconv.ParseInt(ms, 10, 64); err == nil {
@@ -117,13 +122,23 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane, text string) (p AgentPan
 	if !ok || p.Session == "" || p.Pid == 0 || tree == nil || !runsAgentBelow(p.Pid, e.Registry.ProcessNames(), tree) {
 		return p, false, ErrNoAgentRuns
 	}
-	if p.Flag == attention.Working || p.Flag == attention.NeedsYou || p.Moving {
+	l, err := e.liveOf(ctx, pane)
+	if err != nil {
+		return p, false, err
+	}
+	if p.Flag == attention.Working || l.waits() || p.Moving {
 		return p, false, nil
 	}
 	if err := e.Core.Seen(ctx, pane); err != nil {
 		return p, false, err
 	}
-	if err := e.optsOf(ctx, pane, map[string]string{optPromptSent: PromptKey(text)}); err != nil {
+	opts := map[string]string{optPromptSent: PromptKey(text)}
+	if l.flag == attention.NeedsYou {
+		// The agent idles, and the user still has to look: the flag
+		// comes back when the prompt's turn ends.
+		opts[attention.OptAfterTurn], opts[attention.OptAfterTurnOwner] = p.Reason, CommandName(e.Registry.Get(p.Agent))
+	}
+	if err := e.optsOf(ctx, pane, opts); err != nil {
 		return p, false, err
 	}
 	pe := *e

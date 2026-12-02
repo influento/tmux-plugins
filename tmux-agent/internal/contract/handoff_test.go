@@ -1204,7 +1204,10 @@ func TestHandoffSkips(t *testing.T) {
 			case "nested":
 				h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_held", "nested")
 			default:
+				// The agent's own state too: a needs-you of a notice (an
+				// orphan's) leaves the agent idle.
 				h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@attention", tc.event, ";",
+					"set-option", "-p", "-t", h.pane, "@agent_state", tc.event, ";",
 					"set-option", "-p", "-t", h.pane, "@attention_at", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10), ";",
 					"set-option", "-p", "-t", h.pane, "@attention_at_ms", strconv.FormatInt(time.Now().Add(time.Hour).UnixMilli(), 10))
 			}
@@ -1775,6 +1778,66 @@ func TestHandoffArmed(t *testing.T) {
 	if !strings.Contains(out, "↻ 58m") && !strings.Contains(out, "↻ 59m") {
 		t.Errorf("pick-rows shows no ↻ 58m or 59m:\n%s", out)
 	}
+}
+
+// A turn that ends with what it asks the user flags needs-you, and the pane
+// moves as at a done: the new session has the flag with its time, and the
+// handoff turn sends no notification of its own. Looking at the pane answers
+// nothing, and a move that stops leaves the flag too.
+func TestHandoffAsks(t *testing.T) {
+	t.Parallel()
+	const asks = "2 asks: Approve the entry"
+	start := func(t *testing.T) *handoffEnv {
+		t.Helper()
+		h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
+		h.answer(t, goodBlock)
+		h.write(t, "prep.hold", "")
+		h.write(t, "agent.said", "The entry is written.\n\n## 🔴 Needs you\n\n1. **Approve** the entry\n2. **Merge?**\n")
+		h.say(t, "turn")
+		h.remove(t, "agent.said")
+		h.wantFlag(t, "needs-you", asks)
+		tmuxtest.WaitFor(t, 5*time.Second, "the turn's notification", func() bool { return len(h.notifications()) > 0 })
+		h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
+		h.look(t)
+		h.file(t, "prep.runs")
+		h.wantFlag(t, "done", "turn ended")
+		return h
+	}
+	t.Run("nobody answers", func(t *testing.T) {
+		t.Parallel()
+		h := start(t)
+		at := h.opt(t, "@attention_unread")
+		h.remove(t, "prep.hold")
+		session := h.waitMoved(t)
+		h.wantFlag(t, "needs-you", asks)
+		if got := h.opt(t, "@attention_at_ms"); !strings.HasPrefix(at, got+" ") {
+			t.Errorf("the flag's time = %s, want the turn's, from %q", got, at)
+		}
+		if got := h.record(t, session).State; got != "needs-you" {
+			t.Errorf("the record's state = %q, want needs-you", got)
+		}
+		h.wantOpt(t, "@attention_unread", "")
+		h.wantNotification(t, notification{"proj-a-claude needs you", asks})
+	})
+	t.Run("the user looks", func(t *testing.T) {
+		t.Parallel()
+		h := start(t)
+		if _, stderr, code := h.tmuxAgent(t, "seen", h.pane); code != 0 {
+			t.Fatalf("seen: exit %d, %s", code, stderr)
+		}
+		h.remove(t, "prep.hold")
+		h.waitMoved(t)
+		h.wantFlag(t, "needs-you", asks)
+	})
+	t.Run("the move stops", func(t *testing.T) {
+		t.Parallel()
+		h := start(t)
+		h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_handoff", "off")
+		h.look(t)
+		h.waitLabel(t, "↻ stopped: auto-handoff was turned off")
+		h.wantFlag(t, "needs-you", asks)
+		h.wantOpt(t, "@attention_unread", "")
+	})
 }
 
 // A turn's done flag that nobody saw goes with the move: the new session
