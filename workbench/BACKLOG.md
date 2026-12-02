@@ -96,6 +96,14 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
 
 ## tmux-agent: contract
 
+- A moved session's first line starts with Claude Code's own "UserPromptSubmit
+  operation blocked by hook:" before tmux-agent's header and the handoff. The
+  user would rather not see it ("ofc would be better to not see that
+  userpromptsubmit operation blocked by hook but I can live with that",
+  2026-12-02). It is the way the preparing run puts the handoff in the
+  session without a model call; another way needs one that Claude Code shows
+  without the prefix.
+
 - Version field in `list --json` (feature; waits for a second reader of
   `list`): the JSON of `start`, `close` and `task` carries `version`;
   `list --json` does not. The integration rules say every JSON of the contract

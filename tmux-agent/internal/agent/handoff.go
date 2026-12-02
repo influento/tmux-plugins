@@ -417,7 +417,7 @@ func (e *Env) typedStep(ctx context.Context, w *watchState, h Handoffer, l live,
 	if dir == "" || !h.SameProject(m.OldTranscript, dir) {
 		return e.stopMove(ctx, m, "the session's project folder is not known")
 	}
-	if m.Text, err = e.saveHandoff(h, m, body); err != nil {
+	if m.Text, body, err = e.saveHandoff(h, m, body); err != nil {
 		e.logf("handoff %s: save: %v", e.Pane, err)
 		return e.stopMove(ctx, m, "the handoff could not be saved")
 	}
@@ -431,7 +431,7 @@ func (e *Env) typedStep(ctx context.Context, w *watchState, h Handoffer, l live,
 		return err
 	}
 	w.runPrep(ctx, h, m, e.movePath(m), Preparation{
-		Session: m.New, Text: m.Text, Name: l.nameGiven, Dir: dir, Files: files,
+		Session: m.New, Text: m.Text, Handoff: body, Name: l.nameGiven, Dir: dir, Files: files,
 		Env: slices.DeleteFunc(os.Environ(), func(kv string) bool {
 			name, _, _ := strings.Cut(kv, "=")
 			return slices.Contains(paneEnv, name)
@@ -699,10 +699,10 @@ const (
 // rewritten to copies kept beside it, what was not kept, and the jobs that
 // move; it returns the text for the new session. The file starts with a header, one
 // "key: value" line each, and a blank line.
-func (e *Env) saveHandoff(h Handoffer, m move, body string) (text string, err error) {
+func (e *Env) saveHandoff(h Handoffer, m move, body string) (text, shown string, err error) {
 	dir := e.dirOf(m.Old)
 	if err := privateDir(dir); err != nil {
-		return "", err
+		return "", "", err
 	}
 	var total int64
 	used := map[string]bool{handoffFile: true, moveFile: true, heldFile: true, deliveringFile: true, deliveredFile: true, missedFile: true, prepareDir: true}
@@ -763,7 +763,7 @@ func (e *Env) saveHandoff(h Handoffer, m move, body string) (text string, err er
 	if len(text) > h.ContextMax() {
 		text = deliveryIntro + fmt.Sprintf(tooLong, path) + hint
 	}
-	return text, writeFile(path, []byte(b.String()))
+	return text, body, writeFile(path, []byte(b.String()))
 }
 
 // jobsText is the section about the jobs that move: the new session did

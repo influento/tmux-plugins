@@ -58,7 +58,7 @@ for ev in SessionStart SessionEnd UserPromptSubmit PreToolUse PostToolUse Permis
   events+=${events:+,}"\"$ev\":[$groups]"
 done
 cat > "$dir/settings.json" << JSON
-{"permissions":{"allow":["Read","Bash","SendMessage","ToolSearch","CronCreate","CronList","CronDelete"]},
+{"tui":"fullscreen","permissions":{"allow":["Read","Bash","SendMessage","ToolSearch","CronCreate","CronList","CronDelete"]},
  "statusLine":{"type":"command","command":"$dir/bin/tmux-agent statusline claude"},"hooks":{$events}}
 JSON
 
@@ -87,7 +87,13 @@ wait_for() {
   done
   echo "FAILED: no $1 in $2 s"
   tail -n 40 "$dir/st/tmux-agent/log" | grep handoff || true
-  tm capture-pane -p -t "mv:$tag-a" | grep -v '^\s*$' | tail -n 20 || true
+  local n
+  for n in a b; do
+    echo "-- pane $n:"
+    tm capture-pane -p -t "mv:$tag-$n" | grep -v '^\s*$' | tail -n 20 || true
+  done
+  echo "-- b's transcript, its last rows:"
+  tail -n 12 "$(printf '%s-b/%s.jsonl' "$projects" "$(opt b @agent_session)")" 2> /dev/null | cut -c1-400 || true
   exit 1
 }
 flag_is() { [[ $(opt "$1" @attention) == "$2" ]]; }
@@ -128,6 +134,32 @@ held_has() { grep -q "$2" "$HOME/.local/state/handoff/$1/held.jsonl"; }
 waits_in() { jq -r 'select(.type == "queue-operation") | .content // empty' "$(transcript "$1")" | grep -q "$2"; }
 delivered_has() { grep -q "$2" "$HOME/.local/state/handoff/$1/delivered.jsonl"; }
 label_has() { opt a @labels | grep -q "$1"; }
+# one_line: the text with every run of white space one space: Claude Code
+# wraps a line wider than the pane, with an indent.
+one_line() { tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'; }
+# screen_shows_handoff: the session, scrolled up to its start, holds the
+# first and the last line of the handoff after the header of the line the
+# move shows. The fullscreen TUI (the user's) keeps the session itself, on
+# the alternate screen: PageUp scrolls it, tmux's history stays empty.
+max_pages=30 # the 60-line handoff takes 3
+screen_shows_handoff() {
+  local body first last shown
+  body=$(sed '1,/^$/d' "$HOME/.local/state/handoff/$old/handoff.md" | grep -v '^\s*$')
+  first=$(head -n 1 <<< "$body" | sed 's/^[-#* ]*//' | one_line)
+  last=$(tail -n 1 <<< "$body" | sed 's/^[-#* ]*//' | one_line)
+  local all=
+  for _ in $(seq 1 "$max_pages"); do
+    all=$(tm capture-pane -p -J -t "mv:$tag-a")$'\n'$all
+    grep -q 'Claude Code v' <<< "$all" && break
+    tm send-keys -t "mv:$tag-a" PPage
+    sleep 0.5
+  done
+  tm send-keys -t "mv:$tag-a" C-End
+  shown=$(sed -n '/tmux-agent auto-handoff/,$p' <<< "$all" | one_line)
+  [[ $shown == *"$first"* && $shown == *"$last"* ]] && return
+  printf 'first: %s\nlast: %s\nshown: %s\n' "$first" "$last" "${shown:0:3000}"
+  return 1
+}
 job_count() { jq -r '.new_jobs | length' "$HOME/.local/state/handoff/$old/move.json"; }
 # in_session AGENT: whether it runs; answers its question on a new folder.
 in_session() {
@@ -174,6 +206,7 @@ tm set -p -t "mv:$tag-a" @agent_handoff off
 wait_for "end of the first turn" 120 flag_is a "done"
 check "the old session saw no held prompt" no_prompt "$old" teal
 check "the new session holds the handoff" context_has "$new" 'Handoff from the previous session'
+check "screen shows the handoff" screen_shows_handoff
 check "it got the user's prompt" context_has "$new" 'colour is teal'
 check "its job came" test "$(job_count)" = 1
 ask a "One line, no tools: the owner, the limit, the colour?"
