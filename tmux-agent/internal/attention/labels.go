@@ -27,6 +27,11 @@ const OptSubagents = "@agent_subagents"
 // panel shows it before the age.
 const OptContext = "@agent_context"
 
+// OptContextTokens is the pane option that holds how many tokens the
+// context of the pane's agent holds: the share's numerator. The agent layer
+// keeps it with OptContext; the open row shows it in the model column.
+const OptContextTokens = "@agent_context_tokens"
+
 // OptModel is the pane option that holds the model of the pane's agent's
 // last model call and its effort, as the agent's adapter names them. The
 // agent layer keeps it; the panel shows its short name in the model column

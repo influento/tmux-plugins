@@ -75,6 +75,9 @@ type Row struct {
 	// Context is how much of its context the pane's agent used, in
 	// percent; 0 for unknown.
 	Context int `json:"context,omitempty"`
+	// ContextTokens is how many tokens that context holds
+	// (OptContextTokens); 0 for unknown.
+	ContextTokens int64 `json:"context_tokens,omitempty"`
 	// Role is the role the pane's agent runs as (OptRole).
 	Role string `json:"role,omitempty"`
 	// Model is the pane's agent's model and effort (OptModel).
@@ -264,14 +267,14 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		"#{" + OptRole + "}", "#{" + OptNestedRoles + "}", "#{" + OptTask + "}", "#{" + OptTaskTitle + "}",
 		"#{window_id}", "#{session_id}", "#{window_linked}", "#{" + OptModel + "}",
 		"#{" + OptOwner + "}", "#{" + OptOwnerName + "}", "#{" + OptHandoffAt + "}",
-		"#{" + OptMove + "}",
+		"#{" + OptMove + "}", "#{" + OptContextTokens + "}",
 	}, sep)
 	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, 0, err
 	}
 	now := c.now().Unix()
-	const fields = 30
+	const fields = 31
 	windowOf := map[string]string{}
 	for _, l := range lines(out) {
 		f := split(l, fields)
@@ -295,6 +298,7 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		}
 		r.At, _ = strconv.ParseInt(f[6], 10, 64) // unset or garbled: no age
 		r.Context, _ = strconv.Atoi(f[17])       // unset or garbled: unknown
+		r.ContextTokens, _ = strconv.ParseInt(f[30], 10, 64)
 		r.IsAgent = c.isAgent(r.Command, r.Agent)
 		if r.IsAgent && f[26] != "" { // a pane where no agent runs has none yet, or none now
 			r.OwnerPane, r.Owner = f[26], cmp.Or(windowOf[f[26]], f[27])

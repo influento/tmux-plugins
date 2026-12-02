@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -119,9 +120,12 @@ type PickRow struct {
 	// as the pane it stands for changes with the flags; on a window's row
 	// that stands for one pane, the window's id.
 	Keys []string
-	// Open is the cursor's row: it shows its whole name and labels.
-	Open    bool
-	whole   string // Text with the whole name, when Text cuts it; else ""
+	// Open is the cursor's row: it shows its whole name and labels, and
+	// its tokens in context for its model.
+	Open bool
+	// opened is line one as the open row shows it: the whole name where
+	// Text cuts it, the tokens in context in the model column; "" for Text.
+	opened  string
 	indent  int    // the column line two starts at
 	width   int    // the columns of a row
 	dimText string // the dim colour escape, for line two
@@ -161,7 +165,7 @@ const labelsIndent = 2
 func (r PickRow) Display() string {
 	text := r.Text
 	if r.Open {
-		text = or(r.whole, text)
+		text = or(r.opened, text)
 	}
 	labels, colours := r.joined()
 	if labels == "" {
@@ -306,13 +310,39 @@ func modelCell(r Row, p Panel) string {
 	return r.ModelName
 }
 
-// modelWidth is the width of the model column: the longest name it shows.
+// tokensW is the widest count tokenCount gives.
+const tokensW = 4
+
+// tokenCount is a count of tokens as the model column shows it, at most
+// tokensW characters: 980, 9.5k, 142k, 1.2M; "" for none.
+func tokenCount(n int64) string {
+	switch {
+	case n <= 0:
+		return ""
+	case n < 1000:
+		return strconv.FormatInt(n, 10)
+	}
+	v, unit := float64(n)/1e3, "k"
+	if math.Round(v) >= 1000 {
+		v, unit = float64(n)/1e6, "M"
+	}
+	if v < 9.95 { // one decimal, as long as it rounds below 10
+		return strings.TrimSuffix(strconv.FormatFloat(v, 'f', 1, 64), ".0") + unit
+	}
+	return strconv.FormatFloat(math.Round(v), 'f', 0, 64) + unit
+}
+
+// modelWidth is the width of the model column: the longest name it shows,
+// and room for an open row's count of tokens (tokensW).
 func modelWidth(rows []Row, p Panel) int {
 	w := 0
 	for _, r := range rows {
 		if n := utf8.RuneCountInString(r.ModelName); r.Role == "" && n <= maxModel {
 			w = max(w, n)
 		}
+	}
+	if w > 0 {
+		w = max(w, tokensW)
 	}
 	if p.Width-endGap-ageW-1-shareW-leadLen-1-w-1 < minName {
 		return 0
@@ -679,7 +709,8 @@ func itemRow(rows []Row, title string, p Panel, depth int) PickRow {
 func cellOf(r Row, name string, p Panel) cell {
 	share, fg := gaugeOf(r, p.Col)
 	return cell{move: r.Move, window: r.Window, dimName: r.Move != "", lead: " " + glyphOf(r, p.Col) + " " + markOf(r, p) + " ", leadLen: leadLen,
-		name: name, tag: runsTag(r, p), role: r.Role, model: modelCell(r, p), modelFg: p.Col.effort(r.Effort), share: share, shareFg: fg, age: ageOf(r)}
+		name: name, tag: runsTag(r, p), role: r.Role, model: modelCell(r, p), modelFg: p.Col.effort(r.Effort), share: share, shareFg: fg, age: ageOf(r),
+		tokens: tokenCount(r.ContextTokens)}
 }
 
 // ownedMark leads the mark of an agent shown under its owner.
@@ -962,6 +993,7 @@ type cell struct {
 	role           string
 	model, modelFg string // the model's short name and its effort's colour; "" for none
 	share, shareFg string // the context share and its colour; "" for none
+	tokens         string // the tokens in context, which the open row shows for the model; "" for none
 	age            string
 	// move is the step of the move that takes the agent to a new session,
 	// which shows below as window, the name it takes along; "" for none.
@@ -981,11 +1013,26 @@ func (c cell) moveLine(p Panel) string {
 		padRight(truncEllipsis(c.window, room), room) + " " + c.move + "\x1b[0m"
 }
 
-// render lays the cell out: the lead, the name and its tag, then in their
+// render lays the cell out, and the open row in the model column has its
+// tokens in context, in the share's colour, for the model: line two shows
+// the model then.
+func (c cell) render(p Panel) PickRow {
+	row := c.layout(p)
+	if p.modelW == 0 || c.role != "" {
+		return row
+	}
+	open := c
+	open.model, open.modelFg = c.tokens, c.shareFg
+	opened := open.layout(p)
+	row.opened = or(opened.opened, opened.Text)
+	return row
+}
+
+// layout lays the cell out: the lead, the name and its tag, then in their
 // columns the role or the model (blank for neither), the share and the age.
 // A name too long for its column takes a line of its own, its columns
 // below it.
-func (c cell) render(p Panel) PickRow {
+func (c cell) layout(p Panel) PickRow {
 	start := max(p.Width-endGap-ageW-1-shareW, c.leadLen+4) // where the share starts
 	modelArea := 0
 	if p.modelW > 0 && c.role == "" {
@@ -1054,7 +1101,7 @@ func (c cell) render(p Panel) PickRow {
 	name := truncEllipsis(c.name, room)
 	row.Text = c.lead + " " + shown(name) + tag + below
 	if name != c.name {
-		row.whole = c.lead + " " + wrapped(c.name, room, row.indent, p.Words, colour) + tag + below
+		row.opened = c.lead + " " + wrapped(c.name, room, row.indent, p.Words, colour) + tag + below
 	}
 	return row
 }
@@ -1150,7 +1197,7 @@ func line(lead string, leadLen int, name, nameFg, right, tag string, gauge Row, 
 	}
 	// Open, the share and the right part go on a line below the name, at
 	// the row's right edge.
-	row.whole = lead + " " + wrapped(name, nameRoom, row.indent, p.Words, colour) + tagText
+	row.opened = lead + " " + wrapped(name, nameRoom, row.indent, p.Words, colour) + tagText
 	if share != "" || wholeRight != "" {
 		avail := p.Width - row.indent
 		if share != "" {
@@ -1164,7 +1211,7 @@ func line(lead string, leadLen int, name, nameFg, right, tag string, gauge Row, 
 				tailLen++
 			}
 		}
-		row.whole += "\n" + strings.Repeat(" ", max(p.Width-tailLen, row.indent)) + tail(right)
+		row.opened += "\n" + strings.Repeat(" ", max(p.Width-tailLen, row.indent)) + tail(right)
 	}
 	return row
 }

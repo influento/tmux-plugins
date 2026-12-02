@@ -170,20 +170,24 @@ func (l live) toldWindow() int64 {
 	return window
 }
 
-// setShare sets the pane's context share (attention.OptContext) and its
-// model (attention.OptModel) from its agent's transcript; l holds what the
-// pane shows and the window its agent told. A transcript with no model
-// call yet clears them. Only a change writes, and tells the panels. The
-// caller holds the lock.
+// setShare sets the pane's context share (attention.OptContext), the tokens
+// behind it (attention.OptContextTokens) and its model (attention.OptModel)
+// from its agent's transcript; l holds what the pane shows and the window
+// its agent told. A transcript with no model call yet clears them. Only a
+// change writes, and tells the panels. The caller holds the lock.
 func (e *Env) setShare(ctx context.Context, a Agent, transcript, cwd, start string, l live) error {
 	opts := map[string]string{}
 	if g, ok := a.(ContextGauge); ok {
-		share := ""
+		share, tokens := "", ""
 		if used, limit, ok := g.Context(transcript, cwd, start, l.toldWindow(), e.getenv); ok && limit > 0 {
 			share = strconv.FormatInt(max((used*100+limit/2)/limit, 1), 10)
+			tokens = strconv.FormatInt(used, 10)
 		}
 		if share != l.context {
 			opts[attention.OptContext] = share
+		}
+		if tokens != l.contextTokens {
+			opts[attention.OptContextTokens] = tokens
 		}
 	}
 	if m, ok := a.(ModelTeller); ok {
@@ -204,15 +208,17 @@ func (e *Env) setShare(ctx context.Context, a Agent, transcript, cwd, start stri
 	return nil
 }
 
-// FillModels sets the model (attention.OptModel) of each agent pane that
-// has none from its transcript, so an agent started before a release that
-// keeps it shows its last turn's without waiting for the next. Only while
-// an agent process runs below the pane: a run killed and kept for a resume
-// has its model cleared. A pane gone or changed meanwhile is left as it is.
+// FillModels sets the model (attention.OptModel) and the tokens in context
+// (attention.OptContextTokens) of each agent pane that has none from its
+// transcript, so an agent started before a release that keeps them shows
+// its last turn's without waiting for the next. Only while an agent
+// process runs below the pane: a run killed and kept for a resume has them
+// cleared. A pane gone or changed meanwhile is left as it is.
 func (e *Env) FillModels(ctx context.Context) error {
 	format := strings.Join([]string{
 		"#{pane_id}", "#{" + optAgent + "}", "#{" + optOneShot + "}",
 		"#{" + attention.OptModel + "}", "#{" + optTranscript + "}", "#{pane_pid}",
+		"#{" + attention.OptContextTokens + "}",
 	}, "\x1f")
 	out, err := e.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
 	if err != nil {
@@ -222,8 +228,8 @@ func (e *Env) FillModels(ctx context.Context) error {
 	var tree map[int][]proc
 	names := e.Registry.ProcessNames()
 	for line := range strings.SplitSeq(out, "\n") {
-		f := strings.SplitN(line, "\x1f", 6)
-		if len(f) < 6 || f[1] == "" || f[2] == "1" || f[3] != "" || f[4] == "" {
+		f := strings.SplitN(line, "\x1f", 7)
+		if len(f) < 7 || f[1] == "" || f[2] == "1" || f[3] != "" && f[6] != "" || f[4] == "" {
 			continue
 		}
 		panePid, err := strconv.Atoi(f[5])
@@ -242,15 +248,7 @@ func (e *Env) FillModels(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		m, ok := a.(ModelTeller)
-		if !ok {
-			continue
-		}
-		model := m.Model(f[4])
-		if model == "" {
-			continue
-		}
-		if e.fillModel(ctx, f[0], f[4], model) {
+		if e.fillPane(ctx, a, f[0], f[4]) {
 			filled = true
 		}
 	}
@@ -260,13 +258,24 @@ func (e *Env) FillModels(ctx context.Context) error {
 	return nil
 }
 
-// fillModel writes model to pane under the lock, while the pane still has
-// none and reads the same transcript.
-func (e *Env) fillModel(ctx context.Context, pane, transcript, model string) bool {
+// fillPane writes the model and the tokens in context of pane that it has
+// none of, under the lock, while it reads the same transcript.
+func (e *Env) fillPane(ctx context.Context, a Agent, pane, transcript string) bool {
 	defer e.lock(ctx)()
 	l, err := e.liveOf(ctx, pane)
-	if err != nil || l.model != "" || l.transcript != transcript {
+	if err != nil || l.transcript != transcript {
 		return false
 	}
-	return e.optsOf(ctx, pane, map[string]string{attention.OptModel: model}) == nil
+	opts := map[string]string{}
+	if m, ok := a.(ModelTeller); ok && l.model == "" {
+		if model := m.Model(transcript); model != "" {
+			opts[attention.OptModel] = model
+		}
+	}
+	if g, ok := a.(ContextGauge); ok && l.contextTokens == "" {
+		if used, limit, ok := g.Context(transcript, l.cwd, "", l.toldWindow(), e.getenv); ok && limit > 0 {
+			opts[attention.OptContextTokens] = strconv.FormatInt(used, 10)
+		}
+	}
+	return len(opts) > 0 && e.optsOf(ctx, pane, opts) == nil
 }

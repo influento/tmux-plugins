@@ -165,6 +165,7 @@ type live struct {
 	run, oneShot, resume, revive, context                               string
 	window, usage                                                       string // optWindow, optUsage
 	model                                                               string // attention.OptModel
+	contextTokens                                                       string // attention.OptContextTokens
 	starting                                                            string // the channel of a start that waits
 	task, role                                                          string // the pane's task binding, its agent's role
 	flag                                                                attention.State
@@ -189,9 +190,10 @@ var liveFormat = strings.Join([]string{
 	"#{" + OptName + "}", "#{" + OptNameGiven + "}", "#{pane_in_mode}",
 	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptMove + "}", "#{" + OptMoved + "}",
 	"#{" + OptArmed + "}", "#{" + OptHandoff + "}", "#{" + optTurnEnded + "}", "#{" + optUsage + "}", "#{" + optPromptSent + "}",
+	"#{" + attention.OptContextTokens + "}",
 }, "\x1f")
 
-const liveFields = 37
+const liveFields = 38
 
 func (e *Env) readLive(ctx context.Context) (live, error) { return e.liveOf(ctx, e.Pane) }
 
@@ -219,7 +221,7 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 		name: f[25], nameGiven: f[26], inMode: f[27] == "1",
 		window: f[28], model: f[29], move: f[30], moved: f[31],
 		armed: f[32] != "", handoffOn: f[33] == "on",
-		turnEnded: turnEnded, usage: f[35], promptSent: f[36],
+		turnEnded: turnEnded, usage: f[35], promptSent: f[36], contextTokens: f[37],
 	}, nil
 }
 
@@ -722,7 +724,7 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 	if err := e.Core.Clear(ctx, e.Pane); err != nil {
 		return err
 	}
-	opts := map[string]string{attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptModel: ""}
+	opts := map[string]string{attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: ""}
 	if l.name == "" {
 		if err := e.releaseTitle(ctx, e.Pane, l); err != nil {
 			return err
@@ -749,7 +751,7 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 
 // sessionOpts are the pane options that name the pane's session; they go
 // when the session ends for good.
-var sessionOpts = []string{optAgent, optSession, optTranscript, optCwd, optState, optReason, optWait, optWaitBy, OptRevive, attention.OptSubagents, attention.OptNested, attention.OptNestedRoles, optHeld, attention.OptContext, attention.OptModel, optWindow, attention.OptRole, optTurnEnded}
+var sessionOpts = []string{optAgent, optSession, optTranscript, optCwd, optState, optReason, optWait, optWaitBy, OptRevive, attention.OptSubagents, attention.OptNested, attention.OptNestedRoles, optHeld, attention.OptContext, attention.OptContextTokens, attention.OptModel, optWindow, attention.OptRole, optTurnEnded}
 
 // releaseTitle gives the window of pane back to tmux when its name is
 // still the title the pane's agent set.

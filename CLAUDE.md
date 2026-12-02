@@ -500,7 +500,9 @@ Rules:
   (`main` or `master`, not in a worktree) and a model line one shows. Dim, but a branch, a
   move's labels and a session's line have colours of their own
   (`Core.colours`). The row under the cursor is open, in the same colours: its whole name and labels,
-  broken after a `-` or a space, its columns on the line below. fzf
+  broken after a `-` or a space, its columns on the line below, and in
+  the model column the tokens in context (`142k`) in the share's colour,
+  as line two shows the model. fzf
   shows a row only as it read it, so each move of the user's reads the
   rows again: the focus event's reload opens the row by its key (fzf's
   field 10: a pane's or window's id, which the panel's join
@@ -593,7 +595,8 @@ Rules:
   the session ends (the hook, the launcher, the sweep).
 - The context share (step 4): the pane option `@agent_context`, a percent
   the panel shows before the age: dim, in the failed colour from 80, the
-  needs-you colour from 95. Read by the watcher at each write of the
+  needs-you colour from 95; the tokens behind it, its numerator, in
+  `@agent_context_tokens`, kept and cleared with it. Read by the watcher at each write of the
   transcript, by the hook at a session start, a compaction and the
   main agent's turn end, and by `statusline` when the window it tells
   changes; written only when it changes. The tokens of the transcript's last main-agent model
@@ -623,8 +626,9 @@ Rules:
   adapter names them (`ModelTeller`; Claude Code's `claude-opus-5-5` at
   `perTurnEffort`, else `effort`, high is `opus 5.5 high`). Read and
   written where the share is, and gone with it; a `/model` or `/effort`
-  shows after the next call. `tmux-init` fills it for each agent pane that
-  has none (one started before a release that keeps it) while an agent
+  shows after the next call. `tmux-init` fills it, and the tokens in
+  context, for each agent pane that has none (one started before a release
+  that keeps them) while an agent
   process runs below it, from its transcript, so an idle agent shows its
   last turn's.
 - Token analytics (step 4b): `tokens` reads every transcript in the
