@@ -3,7 +3,8 @@
 # go-gate: go.mod against the imports, the approved modules, golangci-lint (lint
 # and format), the gate's own rules, the code no program reaches (deadcode), the
 # tests with -race. Modes: none (the whole project), --local (what the Stop hook
-# runs: format on the branch's changed files, the tests from Go's test cache),
+# runs: format on the branch's changed files, the tests from Go's test cache,
+# less the packages of the test types light_skip names),
 # --fix (the linters' fixes and the formatters, nothing else), --legacy (the
 # files that fail lint, format or the gate's own rules, for install's
 # go-gate-legacy.txt). Every check runs even when another fails.
@@ -83,6 +84,21 @@ if [ "$MODE" = "--local" ]; then
   # The format check runs on the changed files alone, so the lint runs without the formatters.
   check config --local > "$TMP/golangci-local.yml" || exit 1
 fi
+# The packages to test. The light run leaves out those of the test types that
+# light_skip names, by import path, the classname of Go's JUnit report (lib.sh,
+# light_left_out); the full run tests them all.
+TEST_PKGS=("${PKGS[@]}") LEFT_OUT=()
+if [ "$MODE" = "--local" ] && [ ${#PKGS[@]} -gt 0 ] && light_skipping; then
+  ALL_PKGS=("${PKGS[@]}")
+  [ "${PKGS[*]}" != ./... ] || mapfile -t ALL_PKGS < <(go list -e ./... 2>/dev/null)
+  # A go list that prints nothing must not leave no test to run.
+  [ ${#ALL_PKGS[@]} -gt 0 ] || ALL_PKGS=("${PKGS[@]}")
+  mapfile -t LEFT_OUT < <(printf '%s\n' "${ALL_PKGS[@]}" | light_left_out)
+  TEST_PKGS=()
+  for p in "${ALL_PKGS[@]}"; do
+    printf '%s\n' "${LEFT_OUT[@]}" | cut -f2 | grep -qxF -- "$p" || TEST_PKGS+=("$p")
+  done
+fi
 
 tidy() {
   local out
@@ -111,6 +127,9 @@ fmt() {
 }
 tests() {
   [ ${#PKGS[@]} -gt 0 ] || { echo "no Go packages: no tests ran"; return 0; }
+  light_note go-gate "${LEFT_OUT[@]}"
+  # Every package left out: no go test, so no-test-ran has nothing to count.
+  [ ${#TEST_PKGS[@]} -gt 0 ] || return 0
   local args=(-race) rc
   # -race needs cgo, which is off without a C compiler.
   if [ "$(go env CGO_ENABLED)" != 1 ]; then
@@ -124,7 +143,7 @@ tests() {
   workers=$(test_workers)
   [ -z "$workers" ] || args+=(-p "$workers" -parallel "$workers")
   # shellcheck disable=SC2016  # the inner shell's $0 and $@: go test's output into the file
-  test_locked go-gate "$MODE" sh -c 'exec "$@" > "$0" 2>&1' "$TMP/test.json" go test "${args[@]}" -json "${PKGS[@]}"; trc=$?
+  test_locked go-gate "$MODE" sh -c 'exec "$@" > "$0" 2>&1' "$TMP/test.json" go test "${args[@]}" -json "${TEST_PKGS[@]}"; trc=$?
   [ "$trc" -ne "$TEST_LOCK_TIMED_OUT" ] || return 1
   check tests < "$TMP/test.json"; rc=$?
   # go test can fail before any test event: a go.mod it cannot use, a bad flag.
