@@ -1,5 +1,7 @@
 # w-auto-handoff-the-move-starts-a-new-interactive-ses-261202-1933 — auto-handoff: the move starts a new interactive session with the handoff as its first prompt
 
+Dropped: the user builds it in w-auto-handoff-a-moved-session-shows-its-handoff-to-261202-1740
+
 ## Why
 
 A user who comes back to a pane that auto-handoff moved must see what goes
