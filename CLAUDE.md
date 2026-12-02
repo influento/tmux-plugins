@@ -895,6 +895,8 @@ and tmux-attach. The terminal starts `tmux-revive attach`; tmux.conf runs
   tmux-revive never saves it) in a ghostty window opened with `swaymsg
   exec`. Iterate from the user's screenshots. Take a screenshot only when
   swaymsg shows the demo window focused.
+- While a demo runs, ask the user every question it can answer, all at once.
+  Stop it only after the user answered them all.
 - A demo's `XDG_RUNTIME_DIR` needs a short path: the watcher's socket goes
   there, and a unix socket path must fit in 108 bytes (a scratchpad path
   does not; the watcher then fails to bind).

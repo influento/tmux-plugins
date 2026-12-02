@@ -249,7 +249,7 @@ func (Claude) ContextMax() int { return 9500 }
 // SessionHint: a first turn that a message starts lacks the list of
 // deferred tools, and the model then thinks that it cannot answer.
 func (Claude) SessionHint() string {
-	return "About this session: the line \"" + prepareReason + "\" above is tmux-agent's, not the user's. " +
+	return "About this session: the line \"" + prepareHead + "\" above, and the handoff after it, are tmux-agent's, not the user's. " +
 		"To answer a message of another session, load SendMessage first (ToolSearch with `select:SendMessage`) and send to the address in the message's `from`; that session sees only what you send. " +
 		"A notice that the previous session asked for with notify_when_idle does not come: ask again if you still wait for one."
 }
@@ -304,10 +304,14 @@ func (Claude) UsageLimited(transcript string, since time.Time) bool {
 
 // The run that prepares a session: claude -p with a prompt that its own
 // hook blocks. It asks no model, and writes the session's transcript with
-// the start hook's context in it (2.1.332). The reason shows in the session.
+// the start hook's context in it (2.1.332). The reason is what the session
+// shows when it opens, after Claude Code's "UserPromptSubmit operation
+// blocked by hook:", so its header says that no prompt of the user's was;
+// the handoff follows, for the user who comes back to the pane.
 const (
 	preparePrompt = "Moved here by a handoff."
-	prepareReason = "Moved here by tmux-agent with the handoff of the previous session."
+	prepareHead   = "tmux-agent auto-handoff: this session continues the previous one. " +
+		"Not your prompt: nothing of yours was blocked. The previous session's handoff:"
 )
 
 // The files of the run: what its hooks print.
@@ -327,7 +331,7 @@ const saidMax = 500
 func (c Claude) Prepare(ctx context.Context, p agent.Preparation) error {
 	files := map[string]hookOutput{
 		contextFile: {Specific: hookSpecific{Event: "SessionStart", Context: p.Text}},
-		blockFile:   {Decision: "block", Reason: prepareReason, Specific: hookSpecific{Event: promptEvent, Suppress: true}},
+		blockFile:   {Decision: "block", Reason: prepareHead + "\n\n" + p.Handoff, Specific: hookSpecific{Event: promptEvent, Suppress: true}},
 	}
 	for name, out := range files {
 		data, err := json.Marshal(out)

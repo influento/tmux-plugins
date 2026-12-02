@@ -358,3 +358,42 @@ func TestUsageLimited(t *testing.T) {
 		}
 	}
 }
+
+// The preparing run's blocked prompt is the line the moved session shows
+// the user: a header that says what it is, then the whole handoff.
+func TestPrepareShowsHandoff(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	files := t.TempDir()
+	handoff := "## Doing\n\nproj-a: the fix of the parser.\n\n## Next\n\nRun the tests."
+	p := agent.Preparation{Session: "s-new", Text: "the context", Handoff: handoff, Dir: t.TempDir(), Files: files}
+	if err := (Claude{}).Prepare(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(files, "block.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	head, body, ok := strings.Cut(out.Reason, "\n\n")
+	if out.Decision != "block" || !ok || body != handoff {
+		t.Fatalf("block = %q, %q; want a header, a blank line and the whole handoff", out.Decision, out.Reason)
+	}
+	for _, want := range []string{"auto-handoff", "Not your prompt", "nothing of yours was blocked"} {
+		if !strings.Contains(head, want) {
+			t.Errorf("header %q lacks %q", head, want)
+		}
+	}
+	if hint := (Claude{}).SessionHint(); !strings.Contains(hint, head) || strings.Contains(hint, "Run the tests") {
+		t.Errorf("SessionHint = %q; want it to name the line by its header alone", hint)
+	}
+}
