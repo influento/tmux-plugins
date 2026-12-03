@@ -50,6 +50,48 @@ Checks:
 - 2b: the next release (at the user's go) goes from the push to main to
   published in ≤ 5 min 15 s, and the tag's job has no test step.
 
+No test: the script asks GitHub's API, a service no other test uses.
+
+Failed before:
+- 2a: `scripts/ci-passed.sh` does not exist at 8a5166e
+
+### bug: tests made parallel fail under the load of parallel runs
+
+What was wrong: with the serial tests parallel, full local runs failed
+intermittently, each time another test.
+
+Root cause:
+- revive `TestProgramAndShell` swaps the package variable `procRoot`
+  (fakeProc), which the code under test of other tests reads: the race
+  detector reported it. It stays serial.
+- revive `TestTmuxHookDeathShowsNothing` swaps tmux-revive for a stub that
+  exits 3 right after the session starts, while tmux-init's own
+  `run-shell -b` jobs (`scrollback-loop`, `shutdown-guard`) can still be
+  starting: under load they ran the stub, and tmux showed their exit
+  (the pane's text named exactly those two jobs). The stub now passes
+  every command but the save to the real program.
+- cli `TestPanelMoveWhileReloading` and `TestPanelHeldKey` pressed keys
+  once the last window's name showed on the panel, while that window's
+  flag reload, which moves its row above w-one, could still be on its
+  way: the log shows that place moving the cursor (row 5 → 6) after the
+  test's first key. They wait for the settled rows (`waitPanelRows`).
+- cli `TestPanelKeyBackDuringGo` (1 of 6 runs) and contract
+  `TestPromptIdleNeedsYou/orphan` (1 of 1 probe run): cause not found yet.
+
+User: "Hunt them now" (the panel races, rather than keep the panel tests
+serial; 2026-12-03)
+
+Checks:
+- 3a: the 1b CI runs, and the full local runs after the fixes, show
+  none of these failures.
+
+Failed before:
+- `TestProgramAndShell`: WARNING: DATA RACE ... fakeProc() helpers_test.go:36
+- `TestTmuxHookDeathShowsNothing`: pane %0 shows the hook's end: "'tmux-revive --tmux-hook scrollback-loop' returned 3\n'tmux-revive --tmux-hook shutdown-guard' returned 3..."
+- `TestPanelMoveWhileReloading`: cursor moved from =proj-a:4 to =proj-a:0, then to =proj-a:4 (client on =proj-a:0)
+- `TestPanelKeyBackDuringGo`: timed out after 5s waiting for the client and the cursor on w-two
+- `TestPromptIdleNeedsYou/orphan`: timed out after 10s waiting for needs-you orphaned: own-a ended
+
 ## Review
 
 <each finding and its fix, or 'Review skipped: <the user's words>, <date>'>
