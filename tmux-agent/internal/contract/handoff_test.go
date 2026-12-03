@@ -1249,14 +1249,24 @@ func TestHandoffSkips(t *testing.T) {
 	}
 }
 
-// appendRow writes a row at the end of session A's transcript.
-func (h *handoffEnv) appendRow(t *testing.T, at time.Time, kind, message string) {
+type transcriptRow struct {
+	at            time.Time
+	kind, message string
+}
+
+// appendRows writes rows at the end of session A's transcript in one write:
+// a watcher's look between two writes sees only the first rows.
+func (h *handoffEnv) appendRows(t *testing.T, rows ...transcriptRow) {
 	t.Helper()
+	var b []byte
+	for _, r := range rows {
+		b = fmt.Appendf(b, `{"type":%q,"sessionId":%q,"timestamp":%q,"message":%s}`+"\n", r.kind, sessionA, r.at.UTC().Format("2006-01-02T15:04:05.000Z"), r.message)
+	}
 	f, err := os.OpenFile(h.transcript(sessionA), os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = fmt.Fprintf(f, `{"type":%q,"sessionId":%q,"timestamp":%q,"message":%s}`+"\n", kind, sessionA, at.UTC().Format("2006-01-02T15:04:05.000Z"), message)
+	_, err = f.Write(b)
 	if err := errors.Join(err, f.Close()); err != nil {
 		t.Fatal(err)
 	}
@@ -1297,17 +1307,18 @@ func TestHandoffLateCall(t *testing.T) {
 			h := newHandoff(t, map[string]string{"@agent_handoff_lead": lead.String()})
 			before := time.Now().Add(-tc.age)
 			if !tc.tool {
-				h.appendRow(t, before, "assistant", fmt.Sprintf(call, 1))
+				h.appendRows(t, transcriptRow{before, "assistant", fmt.Sprintf(call, 1)})
 			}
 			h.say(t, tc.line)
 			if tc.tool {
-				h.appendRow(t, before, "assistant", fmt.Sprintf(call, 1))
-				h.appendRow(t, before.Add(time.Minute), "user", result)
+				h.appendRows(t,
+					transcriptRow{before, "assistant", fmt.Sprintf(call, 1)},
+					transcriptRow{before.Add(time.Minute), "user", result})
 			}
 			h.looked(t, "proj-a-win")
 			h.wantOpt(t, "@agent_handoff_armed", "1")
 			at := time.Now()
-			h.appendRow(t, at, "assistant", fmt.Sprintf(call, 2))
+			h.appendRows(t, transcriptRow{at, "assistant", fmt.Sprintf(call, 2)})
 			want := strconv.FormatInt(at.Add(time.Hour-lead).Unix(), 10)
 			tmuxtest.WaitFor(t, 5*time.Second, "@agent_handoff_at "+want, func() bool { return h.opt(t, "@agent_handoff_at") == want })
 			if strings.Contains(h.log(), "skipped") {

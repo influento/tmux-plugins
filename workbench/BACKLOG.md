@@ -4,13 +4,6 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
 
 ## tmux-agent: bugs
 
-- `TestHandoffLateCall/tool` fails now and then (bug, in the test): it
-  appends the turn's call and its tool result in two writes, and a
-  watcher look between them (100 ms after the first, at a load of 17)
-  sees a call 2 h old with no tool after it, and skips the handoff as
-  cold (`@agent_handoff_armed = ""`). A 300 ms pause between the two
-  writes fails it every time. Write both rows in one write. Seen
-  2026-12-03 in a full `make test`.
 - A panel test fails now and then (bug): in `workbench merge`'s checks, at
   a load of 12 to 14, with the log of `TestPanelOpensCursorRow` (Up to
   `short-one`, Up to the split window); its failure line was not kept. It
@@ -145,12 +138,10 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   `passed|failed`. It knows no agent and needs nothing else; about two hours.
   Useful for scripts and agents that start a server or a test run in a pane
   they can see.
-- Orchestration skill (idea): `tmux-agent prompt` and `read` exist. A skill
-  that teaches agents to use them, here and over ssh on another machine
-  (`ssh HOST tmux-agent prompt --wait NAME`), is not written. tmux-peers
-  and Claude Code's own messages stay for Claude-to-Claude messages; what
-  only prompt gives: scripts and other agents can drive a pane, by window
-  name, and it refuses while the agent waits on the user.
+- Orchestration skill (idea): `tmux-agent send` and `read` exist, and the
+  tmux-peers skill uses them on this machine. A skill that teaches agents
+  to use them over ssh on another machine (`ssh HOST tmux-agent send
+  --wait NAME`) is not written.
 - Process tracker (feature; optional, waits for the user to want it): a list
   of every process an agent started (shells, background jobs, dev servers,
   apps), under its session; what an ended session left shows as "no session",
@@ -274,10 +265,3 @@ whether the server runs agents or is only a target for remote tmux.
   line counts per machine, and a flag on another machine shows as
   `host:session:window`. Needs the version field in `list --json`. The panel,
   a pane, already works over SSH. Size M-L.
-
-- `tmux-agent prompt` joins a draft in the input box and sends it (bug): the
-  text is pasted after what the user was typing, and Enter sends both; the
-  user's half sentence is gone as a prompt of theirs, and prompt exits 6 only
-  then. Seen 2026-12-01 on v0.3.51. The rename's `Ready` already waits for an
-  empty input box. Proposed: prompt refuses before it pastes while the box
-  holds a draft, or the user had a key in the pane in the last seconds.
