@@ -22,6 +22,7 @@ import (
 // a window that took the agent's name back to tmux. An agent with no name
 // of its own gets none, and its window keeps tmux's name.
 func TestRunNamesTheAgent(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.MustTmux(t, "set-option", "-g", "focus-events", "on")
 	if _, stderr, code := e.tmuxAgent(t, "tmux-init"); code != 0 {

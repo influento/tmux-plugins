@@ -63,6 +63,7 @@ func (e *env) windowNames(t *testing.T) []string {
 // returns once the agent's session started, with the agent's arguments
 // passed on.
 func TestStartReady(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	hooks := e.hooks(t, "start.jsonl", hookEvent("SessionStart", sessionA, "source", "startup", "cwd", e.Home))
 	e.stubEnv(t, "STUB_MODE", "wait", "STUB_HOOK", hooks)
@@ -112,6 +113,7 @@ func TestStartReady(t *testing.T) {
 
 // An agent with no hooks is ready once the launcher started it.
 func TestStartWithoutHooks(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.stubEnv(t, "STUB_MODE", "wait")
 	out, stderr, code := e.start(t, "fakeagent")
@@ -125,6 +127,7 @@ func TestStartWithoutHooks(t *testing.T) {
 // An agent that ends before its session starts ends the wait at once, and
 // start says how it ended.
 func TestStartEndsBeforeReady(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.stubEnv(t, "STUB_MODE", "exit", "STUB_CODE", "4")
 	began := time.Now()
@@ -139,6 +142,7 @@ func TestStartEndsBeforeReady(t *testing.T) {
 
 // A missing program ends the wait too.
 func TestStartMissingProgram(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	path, err := e.LookPath("claude")
 	if err != nil {
@@ -155,6 +159,7 @@ func TestStartMissingProgram(t *testing.T) {
 
 // A session that never starts runs into the timeout; the window stays.
 func TestStartTimeout(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.stubEnv(t, "STUB_MODE", "wait")
 	_, stderr, code := e.start(t, "--name", "rev-t", "--timeout", "1s", "claude")
@@ -174,6 +179,7 @@ func TestStartTimeout(t *testing.T) {
 // close closes every window with a name, in every session, and the
 // caller's own window last; other windows stay.
 func TestClose(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.MustTmux(t, "rename-window", "-t", e.pane, "rev-c")
 	e.MustTmux(t, "new-window", "-d", "-t", "proj-a:", "-n", "rev-b")
@@ -197,6 +203,7 @@ func TestClose(t *testing.T) {
 // start --repo opens the window in the repository of that name one level
 // below a group folder of @agent_repo_root; none, two, or no root is exit 4.
 func TestStartRepo(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.stubEnv(t, "STUB_MODE", "wait")
 	t.Cleanup(func() { e.release(t) })

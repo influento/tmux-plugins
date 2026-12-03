@@ -13,6 +13,7 @@ import (
 // the file Claude Code keeps for the agent process. A pane whose file is
 // missing, or of another session, has none; nor has a pane with no agent.
 func TestListNative(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	paneA := e.startChat(t, "agent-a", sessionA)
 	paneB := e.startChat(t, "agent-b", sessionB)

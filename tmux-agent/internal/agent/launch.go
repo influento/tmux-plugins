@@ -205,14 +205,19 @@ func dieBy(sig syscall.Signal) {
 	os.Exit(128 + int(sig))
 }
 
+// launchWorkTimeout bounds what the launcher records at its run's start and
+// end, after the lock: a lock another process keeps for its whole wait
+// must not leave the work no time.
+const launchWorkTimeout = 2 * time.Second
+
 // register marks the pane as running this launcher's run, before the agent
 // starts, so its first hook finds the run. A run replaces whatever the
 // pane's last agent left. It returns the name to start an interactive
 // agent under; "" for none.
 func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer e.lock(context.Background())()
+	ctx, cancel := context.WithTimeout(context.Background(), launchWorkTimeout)
 	defer cancel()
-	defer e.lock(ctx)()
 	resume := ""
 	if r, ok := a.(Resumer); ok {
 		resume = r.ResumedSession(args)
@@ -265,9 +270,9 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 // done or failed, and an interactive one that failed is flagged; these
 // flags have no owner, since the run they report on is over.
 func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer e.lock(context.Background())()
+	ctx, cancel := context.WithTimeout(context.Background(), launchWorkTimeout)
 	defer cancel()
-	defer e.lock(ctx)()
 	// The agents this one owns lose their owner now, not at the next
 	// sweep: also when the pane is gone (its window closed, which no hook
 	// sweeps after).

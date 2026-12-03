@@ -180,6 +180,7 @@ func TestPickEscGoesBack(t *testing.T) {
 // for a session's name lists all its windows; Enter stays on the chosen
 // one.
 func TestPanelSkipsSessionLines(t *testing.T) {
+	t.Parallel()
 	tmuxtest.Require(t, "tmux", "fzf")
 	sb := tmuxtest.NewSandbox(t)
 	panelSkipsSessionLines(t, sb)
@@ -188,6 +189,7 @@ func TestPanelSkipsSessionLines(t *testing.T) {
 // On a busy machine a move's rows come one at a time: the cursor still
 // steps over the session lines.
 func TestPanelSkipsSessionLinesWithSlowRows(t *testing.T) {
+	t.Parallel()
 	tmuxtest.Require(t, "tmux", "fzf")
 	sb := tmuxtest.NewSandbox(t)
 	sb.Setenv(slowRowsEnv, "1")
@@ -275,6 +277,7 @@ func TestPickCursorStyle(t *testing.T) {
 // up then moves the cursor, with the client, from row to row, over the
 // windows without an agent too.
 func TestPickMovesFromPlainWindow(t *testing.T) {
+	t.Parallel()
 	tmuxtest.Require(t, "tmux", "fzf")
 	sb := tmuxtest.NewSandbox(t)
 	selftest.Install(t, sb)
@@ -354,6 +357,7 @@ func moveTo(t *testing.T, s *tmuxtest.Server, picker, key, row string) {
 // Outside the panel the cursor stays on a window without an agent, and
 // Enter takes the client there.
 func TestPickStaysOnPlainWindow(t *testing.T) {
+	t.Parallel()
 	s, picker := pickIn(t, func(s *tmuxtest.Server, origin string) {
 		for _, name := range []string{"agent-one", "agent-two"} {
 			p := s.MustTmux(t, "new-window", "-d", "-t", "=proj-a:", "-n", name, "-P", "-F", "#{pane_id}")
@@ -373,6 +377,7 @@ func TestPickStaysOnPlainWindow(t *testing.T) {
 // Outside the panel the cursor reaches a split window's pane rows, and
 // Enter takes the client to that pane.
 func TestPickReachesPaneRow(t *testing.T) {
+	t.Parallel()
 	var first string
 	s, picker := pickIn(t, func(s *tmuxtest.Server, origin string) {
 		s.MustTmux(t, "rename-window", "-t", "=proj-a:0", "w-zero")
