@@ -72,6 +72,7 @@ func (e *env) treeLines(t *testing.T) []string {
 // An agent that start opens from an agent's pane is an agent row, owned
 // by that pane.
 func TestStartOwnedRow(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	owner := e.startChat(t, "own-a", sessionA)
 	e.startFrom(t, owner, "kid-a", sessionB)
@@ -84,6 +85,7 @@ func TestStartOwnedRow(t *testing.T) {
 // The tree shows an owned agent right after its owner's rows, with └
 // before its mark.
 func TestStartOwnedTree(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	owner := e.startChat(t, "own-a", sessionA)
 	e.startChat(t, "mid-a", sessionC) // between the two by index
@@ -108,6 +110,7 @@ func TestStartOwnedTree(t *testing.T) {
 // When the owner's pane closes, the owned agent needs the user: orphaned,
 // with a notification.
 func TestStartOwnerEnds(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	owner := e.startChat(t, "own-a", sessionA)
 	e.startFrom(t, owner, "kid-a", sessionB)
@@ -122,6 +125,7 @@ func TestStartOwnerEnds(t *testing.T) {
 // adopt from another agent's pane makes it the owner, and clears the
 // orphaned flag.
 func TestAdopt(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	owner := e.startChat(t, "own-a", sessionA)
 	other := e.startChat(t, "own-b", sessionC)
@@ -142,6 +146,7 @@ func TestAdopt(t *testing.T) {
 // An agent handed over to another owner stays unflagged when the first
 // owner ends.
 func TestAdoptHandsOver(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	first := e.startChat(t, "own-a", sessionA)
 	kid := e.startFrom(t, first, "kid-a", sessionB)
@@ -158,6 +163,7 @@ func TestAdoptHandsOver(t *testing.T) {
 
 // start from a pane where no agent runs gives no owner.
 func TestStartFromShellUnowned(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.startFrom(t, e.pane, "kid-a", sessionB)
 	want := ownedRow{Window: "kid-a", Command: "claude", Rank: 3}
@@ -169,6 +175,7 @@ func TestStartFromShellUnowned(t *testing.T) {
 // In a session with repository groups, plain windows go under a rule line
 // with no name.
 func TestTreePlainRule(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, w := range []struct{ name, session, repo string }{{"rep-a", sessionA, "repo-a"}, {"rep-b", sessionB, "repo-b"}} {
 		pane := e.startChat(t, w.name, w.session)
@@ -192,6 +199,7 @@ func TestTreePlainRule(t *testing.T) {
 // start --no-owner from an agent's pane gives the new agent no owner: no
 // owner on its row or in its record, and nothing when the caller ends.
 func TestStartNoOwner(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	caller := e.startChat(t, "own-a", sessionA)
 	e.stubEnv(t, "STUB_MODE", "chat", "STUB_TAG", "kid-a", "STUB_SESSION", sessionB)

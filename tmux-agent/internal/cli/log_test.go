@@ -14,6 +14,7 @@ import (
 // The hook logs each event it gets, a dropped one too, only with
 // TMUX_AGENT_DEBUG set; its errors always.
 func TestHookLog(t *testing.T) {
+	t.Parallel()
 	sb := tmuxtest.NewSandbox(t)
 	selftest.Install(t, sb)
 	s := tmuxtest.StartIn(t, sb, tmuxtest.Options{Session: "proj-a"})
@@ -68,6 +69,7 @@ func TestHookLog(t *testing.T) {
 // crashes when that client's session has no window): its error goes to the
 // log alone.
 func TestTmuxHookFailureShowsNothing(t *testing.T) {
+	t.Parallel()
 	sb := tmuxtest.NewSandbox(t)
 	selftest.Install(t, sb)
 	s := tmuxtest.StartIn(t, sb, tmuxtest.Options{Session: "proj-a"})
@@ -108,6 +110,7 @@ func TestTmuxHookFailureShowsNothing(t *testing.T) {
 // runtime's fatal errors, a shell that cannot run it) shows nothing in
 // tmux either.
 func TestTmuxHookDeathShowsNothing(t *testing.T) {
+	t.Parallel()
 	sb := tmuxtest.NewSandbox(t)
 	selftest.Install(t, sb)
 	s := tmuxtest.StartIn(t, sb, tmuxtest.Options{Session: "proj-a"})

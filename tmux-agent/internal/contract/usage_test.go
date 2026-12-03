@@ -96,6 +96,7 @@ func (e *env) wantUsage(t *testing.T, want ...string) {
 // limits that is news: one its pane did not tell before and that is not
 // the last line's. An idle session repeats its last reading at every run.
 func TestUsageLog(t *testing.T) {
+	t.Parallel()
 	line := func(session string, five int, fiveResets int64, seven int) string {
 		return fmt.Sprintf("claude %s %d@%d %d@%d", session, five, fiveResets, seven, resets7d)
 	}

@@ -6,9 +6,49 @@ A release takes about 15 minutes from `make release` to installed agents,
 and every merge runs the full suite. The user wants that cut by at least
 half; a change that saves less is not worth building.
 
+User: approved both entries and their checks; the 50% bar is the time
+from the push to main to the published release (6.5-10.5 min over the
+last 6 releases); `make release` waits for CI on main instead of running
+the tests locally; this item makes the tests parallel, the item
+w-the-contract-e2e-tests-take-104-s-make-the-slowest-261202-1857 keeps
+the slow single tests (2026-12-03)
+
 ## Entries
 
-<proposed by the item's session; see Notes>
+### feature: the serial tests run in parallel
+
+What changes: every top-level test in `tmux-agent/internal/contract` and
+`tmux-revive/internal/revive`, and every test in `tmux-agent/internal/cli`
+that sets no process-wide state (no `InPane`, no `t.Setenv`), runs with
+`t.Parallel`. What breaks under parallel runs gets its cause found and
+fixed, with no longer timeout.
+
+Checks:
+- 1a: `go test -race -count=1 ./...` with the dotfiles scripts (as
+  `make test`) passes on this machine, wall time ≤ 78 s.
+- 1b: 5 CI runs of the branch all pass, each "Vet and test" step ≤ 3 min.
+
+No test: the checks are runs of the suite; no test judges the suite's own
+wall time.
+
+Failed before:
+- 1a: wall 157s (load ~25, 2026-12-03, 31b8a7b)
+- 1b: "Vet and test" 14:07:00 to 14:12:58, 5 min 58 s (run 47122934388, a61454f)
+
+### feature: a tag publishes without testing again
+
+What changes: on a `v*` tag CI runs no tests: it waits for the CI run of
+the push to main for the same commit, then builds and publishes if that
+run passed, and fails without publishing if it failed or there is none.
+`make release` waits for that same run instead of running the tests
+locally, and tags only after it passed.
+
+Checks:
+- 2a: the script that asks GitHub for a commit's main run exits 0 for
+  `a61454f` (passed), 1 for `1c75de6` (failed), and 1 after its timeout
+  for a commit with no main run.
+- 2b: the next release (at the user's go) goes from the push to main to
+  published in ≤ 5 min 15 s, and the tag's job has no test step.
 
 ## Review
 

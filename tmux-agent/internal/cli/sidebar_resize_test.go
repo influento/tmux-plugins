@@ -13,6 +13,7 @@ import (
 // window's full width) are read again when it is back at its own. A
 // panel alone in its window, which a closed window leaves, is as wide.
 func TestPanelRowsFollowItsWidth(t *testing.T) {
+	t.Parallel()
 	s, origin, panel := openPanel(t)
 	if out, err := s.Command(t, origin, "tmux-agent", "flag", "done", "--pane", origin).CombinedOutput(); err != nil {
 		t.Fatalf("flag: %v: %s", err, out)

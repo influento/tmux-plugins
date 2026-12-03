@@ -72,6 +72,7 @@ func wantTokens(t *testing.T, a *app, stdout, stderr interface {
 // A report counts the subagents whose files no hook and no earlier pass
 // read: those of a claude -p run.
 func TestTokensReadsSubagents(t *testing.T) {
+	t.Parallel()
 	a, stdout, stderr := tokensApp(t)
 	subagentHistory(t, a, "subagents", "a1", `{"agentType":"Explore","finished":true}`, subPrompt, subCall)
 	wantTokens(t, a, stdout, stderr, mainFresh+11, mainRead+100, mainOut+5)
@@ -80,6 +81,7 @@ func TestTokensReadsSubagents(t *testing.T) {
 // A subagent that its agent sends a message to once it ended goes on in the
 // same files: its later calls count too.
 func TestTokensSubagentResumed(t *testing.T) {
+	t.Parallel()
 	a, stdout, stderr := tokensApp(t)
 	const done = `{"agentType":"Explore","finished":true}`
 	subagentHistory(t, a, "subagents", "a1", done, subPrompt, subCall)
@@ -91,6 +93,7 @@ func TestTokensSubagentResumed(t *testing.T) {
 // A fork's history starts with the call of its parent that made it, which
 // counts for the parent alone.
 func TestTokensFork(t *testing.T) {
+	t.Parallel()
 	a, stdout, stderr := tokensApp(t)
 	subagentHistory(t, a, "subagents", "a1", `{"agentType":"fork","finished":true}`,
 		`{"type":"fork-context-ref","agentId":"a1"}`, parentM2, subPrompt, subCall)
@@ -100,6 +103,7 @@ func TestTokensFork(t *testing.T) {
 // A workflow's subagents have their files in a folder of their own, and a
 // meta file that never says they finished.
 func TestTokensWorkflowSubagent(t *testing.T) {
+	t.Parallel()
 	a, stdout, stderr := tokensApp(t)
 	subagentHistory(t, a, "subagents/workflows/wf_1", "a1", `{"agentType":"workflow-subagent"}`, subPrompt, subCall)
 	wantTokens(t, a, stdout, stderr, mainFresh+11, mainRead+100, mainOut+5)
