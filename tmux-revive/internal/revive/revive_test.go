@@ -211,6 +211,7 @@ func comparable(snap *snapshot.Snapshot) string {
 // names, layouts, folders, the active window and pane, zoom, programs,
 // @revive_cmd, window and pane ids, and scrollback.
 func TestSaveKillRestore(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "set -g @revive_programs 'watchprog'\n")
 	sleepPath, err := exec.LookPath("sleep")
 	if err != nil {
@@ -280,6 +281,7 @@ func TestSaveKillRestore(t *testing.T) {
 // A save after kill-server or SIGTERM finds no server and writes nothing,
 // whatever hooks tmux runs on the way down.
 func TestServerStopKeepsTheSnapshot(t *testing.T) {
+	t.Parallel()
 	for _, stop := range []string{"kill-server", "SIGTERM"} {
 		t.Run(stop, func(t *testing.T) {
 			t.Parallel()
@@ -322,6 +324,7 @@ func TestServerStopKeepsTheSnapshot(t *testing.T) {
 // A save that would lose panes while systemd is stopping writes nothing:
 // at shutdown, panes may die before tmux does.
 func TestShutdownGuard(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	state := filepath.Join(e.Home, "systemd-state")
 	e.Stub(t, "systemctl", "#!/bin/sh\ncat \"$HOME/systemd-state\" 2>/dev/null\n")
@@ -355,6 +358,7 @@ func TestShutdownGuard(t *testing.T) {
 // nothing either: an agent can die before tmux does, and its pane would
 // come back without it.
 func TestShutdownGuardKeepsCommands(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	state := filepath.Join(e.Home, "systemd-state")
 	e.Stub(t, "systemctl", "#!/bin/sh\ncat \"$HOME/systemd-state\" 2>/dev/null\n")
@@ -385,6 +389,7 @@ func TestShutdownGuardKeepsCommands(t *testing.T) {
 // A server attach or restore has not marked never saves, so it cannot
 // replace the snapshot a restore still needs.
 func TestUnreadyServerSavesNothing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.mustTmux(t, "new-session", "-d", "-s", "proj-a")
 	e.mustTmux(t, "new-window", "-t", "=proj-a:")
@@ -399,6 +404,7 @@ func TestUnreadyServerSavesNothing(t *testing.T) {
 // Sessions in @skip_sessions are not saved, and a server with only those
 // saves nothing, so the last real state stays.
 func TestSaveLeavesOutSkippedSessions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.start(t, "proj-a", e.mkdir(t, "proj-a"))
 	e.mustTmux(t, "new-session", "-d", "-s", "ov-nvim-proj-a")
@@ -424,6 +430,7 @@ func TestSaveLeavesOutSkippedSessions(t *testing.T) {
 // A pane marked @revive_skip (tmux-agent's sidebar) is not saved, and its
 // window's layout is saved without it, scaled to the whole window.
 func TestSaveLeavesOutSkippedPanes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.start(t, "proj-a", e.Home)
 	e.mustTmux(t, "split-window", "-h", "-t", "=proj-a:")
@@ -456,6 +463,7 @@ func TestSaveLeavesOutSkippedPanes(t *testing.T) {
 // The hooks tmux-init sets save after structural changes and after
 // @revive_cmd changes, without anyone running save.
 func TestHooksSave(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.start(t, "proj-a", e.Home)
 	e.waitSnapshot(t, "the first save", func(s *snapshot.Snapshot) bool { return s.Panes() == 1 })
@@ -480,6 +488,7 @@ func TestHooksSave(t *testing.T) {
 // tmux-init sets its hooks at [20] only: running it again leaves no
 // duplicates, and tmux-agent's [10] and tmux.conf's own [0] stay.
 func TestTmuxInitOwnsIndex20(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.mustTmux(t, "new-session", "-d", "-s", "proj-a")
 	e.mustTmux(t, "set-hook", "-g", "session-created[10]", "display-message agent")
@@ -506,6 +515,7 @@ func TestTmuxInitOwnsIndex20(t *testing.T) {
 // crashes when that client's session has no window): its error goes to the
 // log alone.
 func TestTmuxHookFailureShowsNothing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	// No save can take the queue's lock, from before the first hook: every
 	// save fails.
@@ -544,13 +554,21 @@ func TestTmuxHookFailureShowsNothing(t *testing.T) {
 // runtime's fatal errors, a shell that cannot run it) shows nothing in
 // tmux either.
 func TestTmuxHookDeathShowsNothing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.mustTmux(t, "new-session", "-d", "-s", "proj-a")
 	ran := filepath.Join(e.Home, "ran")
-	if err := os.Remove(filepath.Join(e.Bin, "tmux-revive")); err != nil {
+	// tmux-init's own jobs can start after the swap: they get the real
+	// program.
+	realDir := filepath.Join(e.Dir, "real")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	e.Stub(t, "tmux-revive", "#!/bin/sh\necho fatal error >&2\n: > "+ran+"\nexit 3\n")
+	if err := os.Rename(filepath.Join(e.Bin, "tmux-revive"), filepath.Join(realDir, "tmux-revive")); err != nil {
+		t.Fatal(err)
+	}
+	e.Stub(t, "tmux-revive", "#!/bin/sh\ncase \"$*\" in *save*) ;; *) exec "+realDir+"/tmux-revive \"$@\" ;; esac\n"+
+		"echo fatal error >&2\n: > "+ran+"\nexit 3\n")
 	e.mustTmux(t, "new-window", "-t", "=proj-a:") // its hooks save
 	tmuxtest.WaitFor(t, 10*time.Second, "the hook's job to run", func() bool {
 		_, err := os.Stat(ran)
@@ -572,6 +590,7 @@ func TestTmuxHookDeathShowsNothing(t *testing.T) {
 // non-zero with the reason instead of hanging, so the terminal's script
 // can give the user a shell.
 func TestAttachFailsWhenServerDoesNotAnswer(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.mustTmux(t, "new-session", "-d", "-s", "proj-a")
 	var pid int
@@ -624,6 +643,7 @@ exec /bin/sh
 
 // A restore into a slow shell runs each resume command exactly once.
 func TestSlowShellGetsTheCommandOnce(t *testing.T) {
+	t.Parallel()
 	tmuxtest.Require(t, "bash")
 	e := newEnv(t, "")
 	shell := filepath.Join(e.Bin, "slowsh")
@@ -658,6 +678,7 @@ func TestSlowShellGetsTheCommandOnce(t *testing.T) {
 // A pane the user scrolls (copy mode) while restore waits for its shell
 // still gets its command, once.
 func TestScrolledPaneGetsTheCommand(t *testing.T) {
+	t.Parallel()
 	tmuxtest.Require(t, "bash")
 	e := newEnv(t, "")
 	gate := filepath.Join(e.Home, "gate")
@@ -699,6 +720,7 @@ func TestScrolledPaneGetsTheCommand(t *testing.T) {
 // prefix X on the last session: forget-session, then kill-session ends
 // the server, and the session does not come back.
 func TestForgottenLastSessionStaysClosed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.start(t, "proj-a", e.Home)
 	e.waitSnapshot(t, "the first save", func(s *snapshot.Snapshot) bool { return len(s.Sessions) == 1 })
@@ -719,6 +741,7 @@ func TestForgottenLastSessionStaysClosed(t *testing.T) {
 // prefix X with other sessions left: the session stays closed, the others
 // come back after kill-server.
 func TestForgottenSessionStaysClosed(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.start(t, "proj-a", e.Home)
 	e.mustTmux(t, "new-session", "-d", "-s", "proj-b")
@@ -734,6 +757,7 @@ func TestForgottenSessionStaysClosed(t *testing.T) {
 
 // Detaching the last client changes nothing in the snapshot.
 func TestDetachKeepsEverything(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.start(t, "proj-a", e.Home)
 	e.mustTmux(t, "new-session", "-d", "-s", "proj-b")
@@ -757,6 +781,7 @@ func TestDetachKeepsEverything(t *testing.T) {
 // restore adds back only what the server lacks: a window closed since
 // comes back from an older snapshot, windows the server has are left.
 func TestRestoreAddsOnlyWhatIsMissing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.start(t, "proj-a", e.Home)
 	e.mustTmux(t, "new-window", "-t", "=proj-a:")
@@ -785,6 +810,7 @@ func TestRestoreAddsOnlyWhatIsMissing(t *testing.T) {
 }
 
 func TestWaitIdleReturns(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err := revive.WaitIdle(ctx, t.TempDir()); err != nil {
@@ -796,6 +822,7 @@ func TestWaitIdleReturns(t *testing.T) {
 // first line at once, before the check that the text arrived whole, and
 // each retry would run it again.
 func TestCommandWithNewlineIsNotTyped(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.writeSnapshot(t, []snapshot.Session{oneShell("proj-a", "1", e.Home, "claude one\nclaude two")})
 	out := e.revive(t, "restore")
@@ -811,6 +838,7 @@ func TestCommandWithNewlineIsNotTyped(t *testing.T) {
 // One window tmux refuses costs only that window: the windows after it
 // and every split are still made.
 func TestRestoreGoesOnPastARefusedWindow(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	two := func(index int, id string) snapshot.Window {
 		return snapshot.Window{Index: index, ID: "w" + id, AutoRename: true, Width: 100, Height: 30, Panes: []snapshot.Pane{
@@ -834,6 +862,7 @@ func TestRestoreGoesOnPastARefusedWindow(t *testing.T) {
 // A restore whose typing runs past its deadline still marks the server
 // ready: a server left unmarked never saves again.
 func TestRestorePastItsDeadlineMarksReady(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	sleeper := filepath.Join(e.Bin, "noprompt")
 	if err := os.WriteFile(sleeper, []byte("#!/bin/sh\nexec sleep 1000\n"), 0o755); err != nil {
@@ -862,6 +891,7 @@ func TestRestorePastItsDeadlineMarksReady(t *testing.T) {
 // another window since) gets no id of its own: two panes with one id
 // would write one scrollback file.
 func TestRestoreKeepsPaneIDsUnique(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.start(t, "proj-a", e.Home)
 	e.mustTmux(t, "set-option", "-p", "-t", "=proj-a:0.0", "@revive_pane", "pdup")
@@ -883,6 +913,7 @@ func TestRestoreKeepsPaneIDsUnique(t *testing.T) {
 // A pane with nothing above its prompt has no scrollback: the prompt line
 // is not saved, or a restore would show it twice.
 func TestCaptureOfAFreshPaneIsEmpty(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.start(t, "proj-a", e.Home)
 	e.saveNow(t)
@@ -905,6 +936,7 @@ func TestCaptureOfAFreshPaneIsEmpty(t *testing.T) {
 // comes back with what its shell showed before the program: the history
 // and the screen the program covers, not the program's own screen.
 func TestCaptureOfAFullScreenProgram(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	e.start(t, "proj-a", e.Home)
 	e.mustTmux(t, "send-keys", "-t", "=proj-a:0.0", "echo marker-$((6*7))", "Enter")
@@ -934,6 +966,7 @@ func TestCaptureOfAFullScreenProgram(t *testing.T) {
 
 // @revive_snapshots sets how many snapshots a save keeps.
 func TestSnapshotsOption(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "set -g @revive_snapshots 3\n")
 	e.start(t, "proj-a", e.Home)
 	for i := range 5 {
@@ -950,6 +983,7 @@ func TestSnapshotsOption(t *testing.T) {
 // comes after the window's layout), so the shell it starts reads the pane's
 // final width. A split restore makes changes size right after it starts.
 func TestPaintWaitsForItsPane(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	dir := e.mkdir(t, "proj-a")
 	// Not ready, as a server mid-restore: no save gives the pane its id.
@@ -986,6 +1020,7 @@ exec /bin/sh "$@"
 // the pane's final size. tmux sets a pane's terminal size a moment after
 // its layout: zsh, started at the old width, marks its prompt with "%".
 func TestRestoredShellReadsItsPaneSize(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	logDir := e.mkdir(t, "sizes")
 	sh := filepath.Join(e.Bin, "sizesh")

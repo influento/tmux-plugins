@@ -47,6 +47,7 @@ func (e *env) paneOpt(t *testing.T, pane, name string) string {
 // gives them; task end forgets the task and, with --close, closes them,
 // the caller's own last. An unknown task closes nothing and exits 4.
 func TestTask(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	hooks := e.hooks(t, "start.jsonl", hookEvent("SessionStart", sessionA, "source", "startup", "cwd", e.Home))
 	e.stubEnv(t, "STUB_MODE", "wait", "STUB_HOOK", hooks)
@@ -174,6 +175,7 @@ func TestTask(t *testing.T) {
 // task end without --close forgets the task and takes its windows out of
 // it; they stay open.
 func TestTaskEndKeepsWindows(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.stubEnv(t, "STUB_MODE", "wait")
 	pane, stderr, code := e.start(t, "--name", "item-2", "--task", "item-2", "--source", "tool-a", "fakeagent")

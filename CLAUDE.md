@@ -34,9 +34,9 @@ root `internal/`.
 
 - `make build`: the three binaries in `bin/`. `make vet`: go vet, gofmt, and
   a check that every action in `.github/workflows` is pinned by commit SHA.
-- `make test`: vet, then `go test -race ./...`. The characterization tests
-  run the bash scripts of the dotfiles checkout in `DOTFILES` (default
-  `../dotfiles`) at the commit `DOTFILES_REF` in `ci.yml`, not at its HEAD:
+- `make test`: vet, then `go test -race ./...` (`make test-run`: the tests
+  of `PKGS` alone). The characterization tests run the bash scripts of
+  the dotfiles checkout in `DOTFILES` (default `../dotfiles`) at the commit `DOTFILES_REF` in `ci.yml`, not at its HEAD:
   dotfiles deletes them at the cutover. The Makefile extracts them to a
   temporary folder, exported to the tests as `TMUX_PLUGINS_DOTFILES`; without
   a checkout that has the commit they skip.
@@ -44,15 +44,23 @@ root `internal/`.
   remove the links. An installed release is kept as `<name>.release` and comes
   back on undev. Dotfiles' install skips symlinks.
 - `make release V=vX.Y.Z`: on a clean `main` that matches `origin/main`, with
-  a version after the last tag, runs the tests, then tags and pushes. There is
+  a version after the last tag, waits until CI on the push to main for that
+  commit passed (`scripts/ci-passed.sh`; it runs no tests itself), then tags
+  and pushes. There is
   no tag hook: every release is an explicit command. The first release with
   three plugins is v0.2.0. An agent runs it, at the user's go; ask before
   every push to `main` and every tag.
 - CI (`ci.yml`) runs in an `archlinux:base-devel` container on amd64, as a
   non-root user, with `TMUXTEST_REQUIRE=1` so a missing tmux fails instead of
   skipping. It checks out dotfiles at the pinned `DOTFILES_REF` for the
-  characterization tests. On a `v*` tag the same job runs `make dist` and
+  characterization tests. Its tests run in two jobs on two runners: the
+  contract tests (`make test-run PKGS=...`), and vet with the rest. On a
+  `v*` tag only the release job runs, with no tests: it waits for the run
+  of main's push for the same commit to pass, then runs `make dist` and
   publishes the release.
+  Neither the tag's job nor `make release` runs tests: testing the same
+  commit again was half of a release's time.
+- Tests run in parallel: `.claude/rules/tests.md` (loaded with a test file).
 - Release assets: `<plugin>-linux-{amd64,arm64}` for all three plugins,
   `tmux-warp.sh`, and `SHA256SUMS` over all of them. Dotfiles pins
   `TMUX_PLUGINS_VERSION` and the sha256 of `SHA256SUMS`. The asset names

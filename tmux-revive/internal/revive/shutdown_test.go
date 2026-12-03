@@ -105,6 +105,7 @@ func (e *env) printAfterCapture(t *testing.T, session string) string {
 // While a shutdown is under way no new lock is taken; once it is
 // cancelled, one is.
 func TestShutdownSavesTheScrollback(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	stubLogind(t, e)
 	e.start(t, "proj-a", e.mkdir(t, "proj-a"))
@@ -146,6 +147,7 @@ func TestShutdownSavesTheScrollback(t *testing.T) {
 // run-shell jobs SIGTERM as it exits. A guard that died of it left its
 // lock, shutdown-wait and the waits running, the lock held for no server.
 func TestShutdownGuardEndsWithItsServer(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, "")
 	stubLogind(t, e)
 	e.start(t, "proj-a", e.mkdir(t, "proj-a"))

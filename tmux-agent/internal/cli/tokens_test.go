@@ -40,6 +40,7 @@ func tokensApp(t *testing.T) (*app, *bytes.Buffer, *bytes.Buffer) {
 var tokensNow = time.Date(2026, 1, 6, 12, 0, 0, 0, time.UTC)
 
 func TestTokens(t *testing.T) {
+	t.Parallel()
 	a, stdout, stderr := tokensApp(t)
 	if code := a.tokenReport([]string{"--by", "path", "--since", "7d"}, tokensNow); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
@@ -53,6 +54,7 @@ func TestTokens(t *testing.T) {
 }
 
 func TestTokensPath(t *testing.T) {
+	t.Parallel()
 	for path, want := range map[string]string{"/work/proj-a": "500", "/work/proj-b": "0"} {
 		a, stdout, stderr := tokensApp(t)
 		if code := a.tokenReport([]string{"--by", "model", "--since", "all", "--path", path}, tokensNow); code != 0 {
@@ -66,6 +68,7 @@ func TestTokensPath(t *testing.T) {
 }
 
 func TestTokensJSON(t *testing.T) {
+	t.Parallel()
 	a, stdout, stderr := tokensApp(t)
 	if code := a.tokenReport([]string{"--by", "session", "--since", "all", "--json"}, tokensNow); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
@@ -86,6 +89,7 @@ func TestTokensJSON(t *testing.T) {
 
 // --model and --effort keep what they name.
 func TestTokensModelAndEffort(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		args []string
 		want string
@@ -107,6 +111,7 @@ func TestTokensModelAndEffort(t *testing.T) {
 }
 
 func TestTokensScanPrintsNothing(t *testing.T) {
+	t.Parallel()
 	a, stdout, stderr := tokensApp(t)
 	if code := a.tokenReport([]string{"scan"}, tokensNow); code != 0 || stdout.Len() != 0 {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
@@ -120,6 +125,7 @@ func TestTokensScanPrintsNothing(t *testing.T) {
 // One pass reads at a time: a background scan leaves the work to the pass
 // that runs, a report waits for it.
 func TestTokensOnePassAtATime(t *testing.T) {
+	t.Parallel()
 	a, stdout, stderr := tokensApp(t)
 	unlock, err := lockfile.Lock(t.Context(), filepath.Join(store.RuntimeDir(a.getenv), "tokens.lock"))
 	if err != nil {
@@ -145,6 +151,7 @@ func TestTokensOnePassAtATime(t *testing.T) {
 }
 
 func TestTokensRefusesBadArguments(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"--by", "project"}, {"--since", "soon"}, {"--sort", "price"}, {"extra"}, {"--top", "-1"}} {
 		a, _, _ := tokensApp(t)
 		if code := a.tokenReport(args, tokensNow); code == 0 {
@@ -156,6 +163,7 @@ func TestTokensRefusesBadArguments(t *testing.T) {
 // Marks come back in order of time, whatever the order they were made in;
 // text with a control character is no mark.
 func TestTokensMark(t *testing.T) {
+	t.Parallel()
 	a, stdout, stderr := tokensApp(t)
 	run := func(want int, args ...string) string {
 		t.Helper()
