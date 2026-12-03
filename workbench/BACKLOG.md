@@ -6,9 +6,13 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
 
 - A panel test fails now and then (bug): in `workbench merge`'s checks, at
   a load of 12 to 14, with the log of `TestPanelOpensCursorRow` (Up to
-  `short-one`, Up to the split window); its failure line was not kept. It
-  passed 10 runs alone and 3 full gate runs after. Find the cause, as
-  CLAUDE.md says for an intermittent failure. Seen 2026-12-02.
+  `short-one`, Up to the split window). It passed 10 runs alone and 3
+  full gate runs after. Seen 2026-12-02, and again 2026-12-03 in 1 of 16
+  full `go test ./...` runs at a load of 27: `sidebar_test.go:1047: the
+  open row closed after 216ms`, with the panel's screen all blank, just
+  after the go joined the panel to the split window (`=proj-a:2.0`). Likely
+  fzf's full redraw after the join, read between its clear and its draw.
+  Find the cause, as CLAUDE.md says for an intermittent failure.
 - The context share misses some of what sets Claude Code's compaction
   point (bug): `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which wins over every
   settings file; `modelSettings.<model>.autoCompactWindow`, which wins over

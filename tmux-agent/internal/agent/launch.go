@@ -114,27 +114,34 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 	}
 	pid := proc.Pid
 	started <- pid
-	var killed, hangup atomic.Bool
+	var killed, hangup, ended atomic.Bool
+	// A closed pane can end the agent (its terminal gone) before the
+	// hangup reaches the launcher. A kill that comes after the agent ended
+	// is the launcher's own: it dies by it once its end work is done.
+	var late atomic.Int32
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for s := range sigs {
-			if s == syscall.SIGTERM || s == syscall.SIGHUP {
-				killed.Store(true)
-				hangup.Store(s == syscall.SIGHUP)
-				_ = syscall.Kill(pid, s.(syscall.Signal)) // gone already: nothing to pass on
+			if s != syscall.SIGTERM && s != syscall.SIGHUP {
+				continue
 			}
+			sig := s.(syscall.Signal)
+			if ended.Load() {
+				late.Store(int32(sig))
+				continue
+			}
+			killed.Store(true)
+			hangup.Store(sig == syscall.SIGHUP)
+			_ = syscall.Kill(pid, sig) // gone already: nothing to pass on
 		}
 	}()
 
 	ws, err := waitAgent(pid)
+	ended.Store(true)
 	stopWatch()
 	<-watching
 	_ = proc.Release()
-	signal.Stop(sigs)
-	close(sigs)
-	<-done
-	hungUp = hangup.Load()
 	code, desc := 0, "exit 0"
 	switch {
 	case err != nil:
@@ -146,6 +153,13 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 		code, desc = ws.ExitStatus(), "exit "+strconv.Itoa(ws.ExitStatus())
 	}
 	e.finish(a, oneShot, killed.Load(), code, desc)
+	signal.Stop(sigs)
+	close(sigs)
+	<-done
+	if sig := syscall.Signal(late.Load()); sig != 0 {
+		dieBy(sig)
+	}
+	hungUp = hangup.Load()
 	if err == nil && ws.Signaled() && (e.ThenShell == "" || hungUp) {
 		dieBy(ws.Signal())
 	}
