@@ -14,10 +14,12 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
-// A prompt (tmux-agent prompt) to an idle agent whose input box holds the
-// user's draft, or whose user just typed, would join the draft and send
-// both. It is held instead: kept in a file per pane, oldest first, with
-// the pane flagged needs-you. The pane's watcher types the oldest once
+// A prompt (tmux-agent send) to an agent that works, waits on the user or
+// moves would cut into its turn; one to an idle agent whose input box
+// holds the user's draft, or whose user just typed, would join the draft
+// and send both. It is held instead: kept in a file per pane, oldest
+// first; the pane is flagged needs-you while the user's draft or keys are
+// in its way, not while the agent is busy. The pane's watcher types the oldest once
 // readyFor sees nothing in the way, as for a rename, and the next one
 // after that turn's end. It looks at each event it gets anyway (a turn's
 // end, the user leaving the pane); a draft cleared sends none, so while a
@@ -56,9 +58,9 @@ type heldPrompt struct {
 type PromptClaim int
 
 const (
-	PromptBusy    PromptClaim = iota // the agent works, waits on the user or moves
+	promptNone    PromptClaim = iota // an error: nothing was claimed
 	PromptClaimed                    // the pane is the prompt's: type it now
-	PromptHeld                       // held behind the user's draft
+	PromptHeld                       // held until the agent idles at an empty box
 )
 
 const (
@@ -156,10 +158,10 @@ func (e *Env) holdsPrompt(ctx context.Context, pane string, a Agent, l live) (bo
 	return e.typing(ctx, pane)
 }
 
-// holdPrompt holds text, from from, on pane, flags the pane, and has its
-// watcher look; it returns the prompt's id. wait is the channel of a
-// `prompt --wait`. The caller holds the lock.
-func (e *Env) holdPrompt(ctx context.Context, pane string, a Agent, text, from, wait string) (string, error) {
+// holdPrompt holds text, from from, on pane, flags the pane when user (a
+// draft holds it), and has its watcher look; it returns the prompt's id.
+// wait is the channel of a `send --wait`. The caller holds the lock.
+func (e *Env) holdPrompt(ctx context.Context, pane string, a Agent, text, from, wait string, user bool) (string, error) {
 	path, err := e.heldPath(ctx, pane)
 	if err != nil {
 		return "", err
@@ -169,8 +171,10 @@ func (e *Env) holdPrompt(ctx context.Context, pane string, a Agent, text, from, 
 	if err := e.writeHeld(ctx, pane, path, ps); err != nil {
 		return "", err
 	}
-	if err := e.flagHeld(ctx, pane, a, waitingOf(ps)[0].From); err != nil {
-		return "", err
+	if user {
+		if err := e.flagHeld(ctx, pane, a, waitingOf(ps)[0].From); err != nil {
+			return "", err
+		}
 	}
 	if !e.wake(pane, wakeLook) {
 		if err := e.WatchAll(ctx); err != nil {
@@ -259,8 +263,8 @@ func (e *Env) claimPrompt(ctx context.Context, pane string, a Agent, session str
 
 // heldStep goes on with the prompts held on the pane: it drops those held
 // too long, and types the oldest once the agent idles at an empty box with
-// no key just now; else it flags the pane and says when to look again
-// (w.heldNext). typed tells that it typed one. The caller holds the lock.
+// no key just now; else it says when to look again (w.heldNext), and flags
+// the pane when the user's draft or keys are in the way. typed tells that it typed one. The caller holds the lock.
 func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, err error) {
 	w.heldNext = 0
 	if l.promptsHeld == 0 {
@@ -275,7 +279,7 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	var ps []heldPrompt
 	for _, p := range keepTyped(readHeldPrompts(path), now) {
 		if p.Typed == 0 && now.Sub(time.UnixMilli(p.At)) >= hold {
-			e.logf("prompt %s: dropped a prompt from %s, held %s behind the user's draft", e.Pane, p.From, hold)
+			e.logf("prompt %s: dropped a prompt from %s, held %s", e.Pane, p.From, hold)
 			continue
 		}
 		ps = append(ps, p)
@@ -307,6 +311,9 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 		}
 		w.heldNext = min(next, expires)
 		e.debugf("prompt %s: held, %s; looks again in %v", e.Pane, why, w.heldNext.Round(time.Millisecond))
+		if user, err := e.userInWay(ctx, w.a, why); err != nil || !user {
+			return false, err // the agent is not idle yet
+		}
 		return false, e.flagHeld(ctx, e.Pane, w.a, first.From)
 	}
 	_, reason, err := e.Core.FlagOf(ctx, e.Pane)
@@ -334,6 +341,25 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	}
 	e.logf("prompt %s: typed the prompt from %s held since %s", e.Pane, first.From, time.UnixMilli(first.At).Format(time.TimeOnly))
 	return true, nil
+}
+
+// userInWay reports whether what keeps a held prompt from being typed,
+// why (readyFor's), is the user's: keys just now, a mode, or a draft in the
+// input box.
+func (e *Env) userInWay(ctx context.Context, a Agent, why string) (bool, error) {
+	if why == whyKeys || why == whyMode {
+		return true, nil
+	}
+	dr, ok := a.(DraftReader)
+	if !ok {
+		return false, nil
+	}
+	screen, err := e.screen(ctx, e.Pane)
+	if err != nil {
+		return false, err
+	}
+	draft, readable := dr.Draft(screen)
+	return draft && readable, nil
 }
 
 // globalOpt is a global option's value, "" when unset.
@@ -390,7 +416,7 @@ func (e *Env) dropHeldPrompts(ctx context.Context, pane, why string) error {
 	}
 	ps := readHeldPrompts(path)
 	if n := len(waitingOf(ps)); n > 0 {
-		e.logf("prompt %s: dropped %d held behind the user's draft: %s", pane, n, why)
+		e.logf("prompt %s: dropped %d held: %s", pane, n, why)
 	}
 	if err := removeFile(path); err != nil {
 		return err

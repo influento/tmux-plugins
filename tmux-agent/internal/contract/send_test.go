@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,7 +70,7 @@ func TestPrompt(t *testing.T) {
 	paneB := e.startChat(t, "agent-b", sessionB)
 	prompt := func(t *testing.T, stdin string, args ...string) (string, string, int) {
 		t.Helper()
-		return e.tmuxAgentIn(t, e.pane, stdin, append([]string{"prompt"}, args...)...)
+		return e.tmuxAgentIn(t, e.pane, stdin, append([]string{"send"}, args...)...)
 	}
 
 	t.Run("wait prints the answer", func(t *testing.T) {
@@ -123,8 +124,8 @@ func TestPrompt(t *testing.T) {
 			t.Errorf("exit %d, %q; want 3", code, stderr)
 		}
 		_, stderr, code = prompt(t, "", "agent-b", "more")
-		if code != 3 || !strings.Contains(stderr, "waits on the user") {
-			t.Errorf("a second prompt: exit %d, %q; want 3", code, stderr)
+		if code != 0 || !strings.Contains(stderr, "held") {
+			t.Errorf("a second prompt: exit %d, %q; want 0 and held", code, stderr)
 		}
 		if _, err := os.Stat(filepath.Join(e.dir, "agent-b.prompt2")); err == nil {
 			t.Error("the second prompt reached the agent")
@@ -144,7 +145,7 @@ func TestPrompt(t *testing.T) {
 		}
 	})
 	t.Run("the caller's own pane", func(t *testing.T) {
-		_, stderr, code := e.tmuxAgentIn(t, paneA, "", "prompt", "agent-a", "hi")
+		_, stderr, code := e.tmuxAgentIn(t, paneA, "", "send", "agent-a", "hi")
 		if code != 2 || !strings.Contains(stderr, "own pane") {
 			t.Errorf("exit %d, %q; want 2", code, stderr)
 		}
@@ -188,7 +189,7 @@ func (e *env) promptBackground(t *testing.T, args ...string) <-chan promptRun {
 	t.Helper()
 	ch := make(chan promptRun, 1)
 	go func() {
-		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", append([]string{"prompt"}, args...)...)
+		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", append([]string{"send"}, args...)...)
 		ch <- promptRun{out, stderr, code}
 	}()
 	return ch
@@ -202,7 +203,7 @@ func TestPromptGroupedSessions(t *testing.T) {
 	paneA := e.startChat(t, "agent-a", sessionA)
 	e.MustTmux(t, "new-session", "-d", "-t", "proj-a", "-s", "proj-b")
 	for i, target := range []string{paneA, "agent-a", "proj-a:agent-a", "proj-b:agent-a"} {
-		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "--wait", "--timeout", "20s", target, "hello")
+		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", target, "hello")
 		if want := fmt.Sprintf("answer %d", i+1); code != 0 || out != want {
 			t.Errorf("prompt %s: exit %d, %q, %q; want 0 and %q", target, code, out, stderr, want)
 		}
@@ -250,7 +251,7 @@ func TestPromptNoRunningAgent(t *testing.T) {
 			if s := e.paneOpt(t, pane, "@agent_session"); s != c.session {
 				t.Fatalf("@agent_session = %q, want the session kept", s)
 			}
-			_, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", c.name, `touch "$STUB_DIR/`+c.name+`.typed"`)
+			_, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", c.name, `touch "$STUB_DIR/`+c.name+`.typed"`)
 			if code != 4 {
 				t.Errorf("prompt: exit %d, %q; want 4", code, stderr)
 			}
@@ -273,7 +274,7 @@ func TestPromptIdleNeedsYou(t *testing.T) {
 	e := newEnv(t)
 	prompt := func(t *testing.T, args ...string) (string, string, int) {
 		t.Helper()
-		return e.tmuxAgentIn(t, e.pane, "", append([]string{"prompt", "--wait", "--timeout", "20s"}, args...)...)
+		return e.tmuxAgentIn(t, e.pane, "", append([]string{"send", "--wait", "--timeout", "20s"}, args...)...)
 	}
 	waitFlag := func(t *testing.T, pane, reason string) {
 		t.Helper()
@@ -311,15 +312,15 @@ func TestPromptIdleNeedsYou(t *testing.T) {
 }
 
 // A second prompt that comes before the agent took the first one in sees
-// it working (exit 3); the first prompt gets its own answer.
+// it working, and is held; the first prompt gets its own answer.
 func TestPromptTwoAtOnce(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.startChat(t, "agent-a", sessionA)
 	first := e.promptBackground(t, "--wait", "--timeout", "20s", "agent-a", "gate")
 	e.waitExists(t, "agent-a.prompt1")
-	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "--wait", "--timeout", "5s", "agent-a", "second"); code != 3 {
-		t.Errorf("the second prompt: exit %d, %q; want 3", code, stderr)
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "second"); code != 0 || !strings.Contains(stderr, "held") {
+		t.Errorf("the second prompt: exit %d, %q; want 0 and held", code, stderr)
 	}
 	e.touch(t, "agent-a.submit1")
 	if r := <-first; r.code != 0 || r.out != "answer 1" {
@@ -335,7 +336,7 @@ func TestPromptCopyMode(t *testing.T) {
 	for i, keys := range []string{"emacs", "vi"} {
 		e.MustTmux(t, "set-option", "-g", "mode-keys", keys)
 		e.MustTmux(t, "copy-mode", "-t", pane)
-		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "--wait", "--timeout", "10s", "agent-a", "hello")
+		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "10s", "agent-a", "hello")
 		if want := fmt.Sprintf("answer %d", i+1); code != 0 || out != want {
 			t.Errorf("mode-keys %s: exit %d, %q, %q; want 0 and %q", keys, code, out, stderr, want)
 		}
@@ -343,8 +344,8 @@ func TestPromptCopyMode(t *testing.T) {
 }
 
 // In a window start opens, the pane's command is sh, the launcher's
-// parent: a sweep keeps the agent's flag, a second prompt sees it working,
-// and the first gets its answer.
+// parent: a sweep keeps the agent's flag, a second prompt sees it working
+// and is held, and the first gets its answer.
 func TestPromptInStartWindow(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -361,8 +362,8 @@ func TestPromptInStartWindow(t *testing.T) {
 	if flag := e.paneOpt(t, pane, "@attention"); flag != "working" {
 		t.Errorf("after a sweep the flag is %q, want working", flag)
 	}
-	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "w-a", "second"); code != 3 {
-		t.Errorf("a second prompt: exit %d, %q; want 3", code, stderr)
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "w-a", "second"); code != 0 || !strings.Contains(stderr, "held") {
+		t.Errorf("a second prompt: exit %d, %q; want 0 and held", code, stderr)
 	}
 	e.touch(t, "w-a.answer1")
 	if r := <-first; r.code != 0 || r.out != "answer 1" {
@@ -393,10 +394,10 @@ func TestPromptCommandText(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	e.startChat(t, "agent-a", sessionA)
-	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "/clear"); code != 2 || !strings.Contains(stderr, "--raw") {
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "/clear"); code != 2 || !strings.Contains(stderr, "--raw") {
 		t.Errorf("exit %d, %q; want 2 and a word on --raw", code, stderr)
 	}
-	if out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "--wait", "--timeout", "20s", "agent-a", "first"); code != 0 || out != "answer 1" {
+	if out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "agent-a", "first"); code != 0 || out != "answer 1" {
 		t.Errorf("the next prompt: exit %d, %q, %q; want the first answer", code, out, stderr)
 	}
 }
@@ -409,7 +410,7 @@ func TestPromptNotSubmitted(t *testing.T) {
 	pane := e.startChat(t, "agent-a", sessionA)
 	for _, args := range [][]string{{"--raw", "agent-a", "/clear"}, {"--raw", "--wait", "--timeout", "30s", "agent-a", "/compact"}} {
 		t.Run(args[len(args)-1], func(t *testing.T) {
-			_, stderr, code := e.tmuxAgentIn(t, e.pane, "", append([]string{"prompt"}, args...)...)
+			_, stderr, code := e.tmuxAgentIn(t, e.pane, "", append([]string{"send"}, args...)...)
 			if code != 6 || !strings.Contains(stderr, "no turn") {
 				t.Errorf("exit %d, %q; want 6", code, stderr)
 			}
@@ -421,7 +422,7 @@ func TestPromptNotSubmitted(t *testing.T) {
 			}
 		})
 	}
-	if out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "--wait", "--timeout", "20s", "agent-a", "hello"); code != 0 || out != "answer 3" {
+	if out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "agent-a", "hello"); code != 0 || out != "answer 3" {
 		t.Errorf("a prompt after: exit %d, %q, %q; want answer 3", code, out, stderr)
 	}
 	if l := e.promptLabel(t, pane); l != "" {
@@ -450,14 +451,14 @@ func TestPromptEndedBeforeReceipt(t *testing.T) {
 		}
 	}
 	t.Run("timeout", func(t *testing.T) {
-		_, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "--raw", "--wait", "--timeout", "2s", "agent-a", "/clear")
+		_, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--raw", "--wait", "--timeout", "2s", "agent-a", "/clear")
 		if code != 1 || !strings.Contains(stderr, "no receipt") {
 			t.Errorf("exit %d, %q; want 1 and no receipt", code, stderr)
 		}
 		want(t, paneA)
 	})
 	t.Run("signal", func(t *testing.T) {
-		cmd := e.Command(t, e.pane, "tmux-agent", "prompt", "--raw", "--wait", "agent-b", "/compact")
+		cmd := e.Command(t, e.pane, "tmux-agent", "send", "--raw", "--wait", "agent-b", "/compact")
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -484,7 +485,7 @@ func TestPromptSignalWhileTyping(t *testing.T) {
 	typing, release := filepath.Join(e.dir, "typing"), filepath.Join(e.dir, "release")
 	e.MustTmux(t, "set-hook", "-g", "after-load-buffer",
 		"run-shell 'touch "+typing+"; until [ -e "+release+" ]; do sleep 0.02; done'")
-	cmd := e.Command(t, e.pane, "tmux-agent", "prompt", "--wait", "agent-a", "hello")
+	cmd := e.Command(t, e.pane, "tmux-agent", "send", "--wait", "agent-a", "hello")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +515,7 @@ func TestPromptLateReceipt(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
-	_, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "--timeout", "2s", "agent-a", "gate one")
+	_, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--timeout", "2s", "agent-a", "gate one")
 	if code != 1 || !strings.Contains(e.promptLabel(t, pane), "not submitted") {
 		t.Fatalf("exit %d, %q, label %q; want 1 and the label", code, stderr, e.promptLabel(t, pane))
 	}
@@ -532,7 +533,7 @@ func TestPromptMergedWithDraft(t *testing.T) {
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
 	e.MustTmux(t, "send-keys", "-t", pane, "-l", "a draft ")
-	_, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "--wait", "--timeout", "20s", "agent-a", "hello")
+	_, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "agent-a", "hello")
 	if code != 6 || !strings.Contains(stderr, "other text") {
 		t.Errorf("exit %d, %q; want 6", code, stderr)
 	}
@@ -547,7 +548,7 @@ func TestPromptAnswerOfItsOwnTurn(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
-	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "late"); code != 0 {
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "late"); code != 0 {
 		t.Fatalf("the first prompt: exit %d, %q", code, stderr)
 	}
 	tmuxtest.WaitFor(t, 10*time.Second, "the first turn's end", func() bool { return e.paneOpt(t, pane, "@attention") == "done" })
@@ -564,7 +565,7 @@ func TestPromptInterruptedWait(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
-	cmd := e.Command(t, e.pane, "tmux-agent", "prompt", "--wait", "agent-a", "hold")
+	cmd := e.Command(t, e.pane, "tmux-agent", "send", "--wait", "agent-a", "hold")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -580,4 +581,130 @@ func TestPromptInterruptedWait(t *testing.T) {
 		t.Errorf("@attention_wait = %q after the interrupt, want none", w)
 	}
 	e.touch(t, "agent-a.answer1")
+}
+
+// sendTurn writes the steps of the boxed stub's next "steps" turn.
+func (h *heldPane) sendTurn(t *testing.T, steps string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(h.dir, h.tag+".turn"), []byte(steps), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A text to an agent that works is held: send returns at once, the pane
+// stays working, and the text goes in when the turn ends; a second one
+// after that one's turn. --wait gives the answer of its text's turn.
+func TestSendBusy(t *testing.T) {
+	e := newEnv(t)
+	h := startBoxed(t, e, "agent-a")
+	h.sendTurn(t, "wait go\nstop\n")
+	e.touch(t, "go")
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "steps"); code != 0 {
+		t.Fatalf("the turn's prompt: exit %d, %q", code, stderr)
+	}
+	tmuxtest.WaitFor(t, 10*time.Second, "the turn", func() bool { return h.got("steps") })
+	out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--json", "agent-a", "first")
+	var got struct {
+		Held bool `json:"held"`
+	}
+	if code != 0 || json.Unmarshal([]byte(out), &got) != nil || !got.Held {
+		t.Fatalf("a text to the working agent: exit %d, %q, %q; want 0 and held", code, out, stderr)
+	}
+	if flag := h.flag(t); flag != "working " {
+		t.Errorf("flag = %q, want working", flag)
+	}
+	second := e.promptBackground(t, "--wait", "--timeout", "20s", "agent-a", "second")
+	if err := os.Remove(filepath.Join(e.dir, "go")); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-second; r.code != 0 || r.out != "done: second" {
+		t.Errorf("the second text: exit %d, %q, %q; want 0 and its turn's answer", r.code, r.out, r.stderr)
+	}
+	if lines := h.lines(); !slices.Equal(lines, []string{"steps", "first", "second"}) {
+		t.Errorf("the agent got %q, want steps, first, second", lines)
+	}
+}
+
+// A text to an agent that waits on the user is held: nothing is typed, and
+// the pane keeps the agent's own question, until the agent idles.
+func TestSendWaitsOnUser(t *testing.T) {
+	e := newEnv(t)
+	h := startBoxed(t, e, "agent-a")
+	h.sendTurn(t, "ask\n")
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "steps"); code != 0 {
+		t.Fatalf("the turn's prompt: exit %d, %q", code, stderr)
+	}
+	tmuxtest.WaitFor(t, 10*time.Second, "the question", func() bool { return strings.HasPrefix(h.flag(t), "needs-you Bash") })
+	before := h.flag(t)
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "later"); code != 0 || !strings.Contains(stderr, "held") {
+		t.Fatalf("a text to the agent that waits: exit %d, %q; want 0 and held", code, stderr)
+	}
+	if h.got("later") || h.flag(t) != before {
+		t.Errorf("while the agent waits: it got %q, flag %q; want nothing and %q", h.lines(), h.flag(t), before)
+	}
+	h.typeLine(t, "answered")
+	tmuxtest.WaitFor(t, 12*time.Second, "the held text", func() bool { return h.got("later") })
+	if lines := h.lines(); !slices.Equal(lines, []string{"steps", "answered", "later"}) {
+		t.Errorf("the agent got %q, want steps, answered, later", lines)
+	}
+}
+
+// send --start starts the caller's own agent under a name no agent has,
+// with no owner, in the folder of the caller's agent (or in a repository),
+// and gives it the text; without --start that name is no agent.
+func TestSendStart(t *testing.T) {
+	e := newEnv(t)
+	caller := e.startChat(t, "own-a", sessionA)
+	t.Run("no agent without --start", func(t *testing.T) {
+		if _, stderr, code := e.tmuxAgentIn(t, caller, "", "send", "kid-x", "hello"); code != 4 {
+			t.Errorf("exit %d, %q; want 4", code, stderr)
+		}
+		if w, _ := e.Tmux("display-message", "-p", "-t", "kid-x", "#{window_id}"); w != "" {
+			t.Errorf("a window kid-x opened: %s", w)
+		}
+	})
+	t.Run("start", func(t *testing.T) {
+		e.stubEnv(t, "STUB_MODE", "chat", "STUB_TAG", "kid-x", "STUB_SESSION", sessionB)
+		out, stderr, code := e.tmuxAgentIn(t, caller, "", "send", "--start", "--json", "--wait", "--timeout", "20s", "kid-x", "hello")
+		var got promptResult
+		if code != 0 || json.Unmarshal([]byte(out), &got) != nil {
+			t.Fatalf("exit %d, %q, %q", code, out, stderr)
+		}
+		if got.Name != "kid-x" || got.Answer == nil || got.Answer.Text != "answer 1" || !strings.Contains(out, `"started":true`) {
+			t.Errorf("send = %s", out)
+		}
+		if b, err := os.ReadFile(filepath.Join(e.dir, "kid-x.prompt1")); err != nil || string(b) != "hello" {
+			t.Errorf("the agent got %q, %v", b, err)
+		}
+		if dir := e.Display(t, got.Pane, "#{pane_start_path}"); dir != e.dir {
+			t.Errorf("the window started in %q, want the caller's agent's %q", dir, e.dir)
+		}
+		if owner := e.paneOpt(t, got.Pane, "@agent_owner"); owner != "" {
+			t.Errorf("owner = %q, want none", owner)
+		}
+	})
+	t.Run("in a repository", func(t *testing.T) {
+		dir := filepath.Join(e.Home, "dev", "grp-a", "proj-r")
+		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		e.MustTmux(t, "set-option", "-g", "@agent_repo_root", "~/dev")
+		e.stubEnv(t, "STUB_MODE", "chat", "STUB_TAG", "kid-y", "STUB_SESSION", sessionC)
+		out, stderr, code := e.tmuxAgentIn(t, caller, "", "send", "--start", "--repo", "proj-r", "--json", "kid-y", "hello")
+		var got promptResult
+		if code != 0 || json.Unmarshal([]byte(out), &got) != nil {
+			t.Fatalf("exit %d, %q, %q", code, out, stderr)
+		}
+		if start := e.Display(t, got.Pane, "#{pane_start_path}"); start != dir {
+			t.Errorf("the window started in %q, want %q", start, dir)
+		}
+	})
+}
+
+// prompt is gone: send is the one way.
+func TestPromptGone(t *testing.T) {
+	e := newEnv(t)
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "hi"); code != 2 {
+		t.Errorf("exit %d, %q; want 2", code, stderr)
+	}
 }

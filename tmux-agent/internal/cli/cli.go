@@ -59,22 +59,26 @@ const usage = `usage:
                    [--task ID --source S [--title T]]
                                        bind the window to a task, opened if new (a
                                        window NAME open already joins it too)
-  tmux-agent prompt [--wait] [--timeout D] [--json] [--raw] TARGET [TEXT]
+  tmux-agent send [--wait] [--timeout D] [--json] [--raw] [--start [--repo R]] TARGET [TEXT]
                                        type TEXT (else stdin) into the agent in TARGET (a
                                        pane, a window name, or SESSION:WINDOW), press
                                        Enter and wait for the agent to take it as its
                                        prompt; --wait prints its answer, the text of the
                                        turn's last message, once the turn ends. Text the
                                        input box takes as a command (/, !) needs --raw.
-                                       A draft in the agent's input box holds the
-                                       prompt: it goes in once the user sent or cleared
-                                       the draft; without --wait prompt returns at once.
-                                       Exit 3: the agent works or waits on the user; 4: no
+                                       An agent that works or waits on the user, or a
+                                       draft in its input box, holds the text: it goes
+                                       in once the agent idles at an empty box; without
+                                       --wait send returns at once. --start starts the
+                                       caller's own agent under the name TARGET when no
+                                       agent has it, with no owner, in the caller's
+                                       project folder or in repository R (as start's).
+                                       Exit 3: the agent waits on the user (--wait); 4: no
                                        agent runs in TARGET; 5: the turn ended without an
                                        answer; 6: the agent took no prompt, or other
-                                       text; 130: interrupted
+                                       text, or the held text was dropped; 130: interrupted
   tmux-agent adopt TARGET              make the caller's pane, where an agent runs, the
-                                       owner of the agent in TARGET (as prompt names
+                                       owner of the agent in TARGET (as send names
                                        it), and clear its orphaned flag. Exit 4: no
                                        agent runs in TARGET
   tmux-agent read [--last N] [--json] TARGET
@@ -132,7 +136,7 @@ const usage = `usage:
                                        window-renamed and pane-focus-out hooks); with
                                        PANE, the pane the user left: its armed handoff
                                        looks again
-  tmux-agent handoff undo [PANE]       take the pane (as prompt names it; the caller's
+  tmux-agent handoff undo [PANE]       take the pane (as send names it; the caller's
                                        by default) back to the session its last
                                        handoff left
   tmux-agent shell-init SHELL [NAME...]  shell functions that start agents through run
@@ -259,8 +263,8 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return a.env.Launch(a.reg.Get(rest[0]), rest[1:], self, stderr)
 	case "start":
 		return a.start(rest)
-	case "prompt":
-		return a.runCode(cmd, func() error { return a.promptCommand(rest, stdin) })
+	case "send":
+		return a.runCode(cmd, func() error { return a.sendCommand(rest, stdin) })
 	case "read":
 		return a.runCode(cmd, func() error { return a.readCommand(rest) })
 	case "adopt":

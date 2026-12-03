@@ -984,7 +984,8 @@ func TestHandoffLongNote(t *testing.T) {
 	}
 }
 
-// While a pane moves, it takes no prompt from another agent and no rename.
+// While a pane moves, it takes no rename, and a prompt from another agent
+// is held until the move is over.
 func TestHandoffRefuses(t *testing.T) {
 	t.Parallel()
 	h := newHandoff(t, nil)
@@ -993,9 +994,9 @@ func TestHandoffRefuses(t *testing.T) {
 	h.say(t, "turn")
 	h.file(t, "prep.runs")
 	other := h.MustTmux(t, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", h.pane)
-	_, stderr, code := h.tmuxAgentIn(t, other, "", "prompt", h.pane, "hello")
-	if code != 3 || !strings.Contains(stderr, "is moving to a new session") {
-		t.Errorf("prompt: exit %d, %q; want 3, moving", code, stderr)
+	_, stderr, code := h.tmuxAgentIn(t, other, "", "send", h.pane, "hello")
+	if code != 0 || !strings.Contains(stderr, "held") {
+		t.Errorf("send: exit %d, %q; want 0, held", code, stderr)
 	}
 	h.rename(t, "proj-b")
 	tmuxtest.WaitFor(t, 10*time.Second, "the pane's new name", func() bool { return h.opt(t, "@agent_name") == "proj-b" })
@@ -1004,8 +1005,10 @@ func TestHandoffRefuses(t *testing.T) {
 	h.remove(t, "prep.hold")
 	session := h.waitMoved(t)
 	h.waitLine(t, "/rename proj-b")
-	if lines := h.lines(); slices.Index(lines, "/rename proj-b") < slices.Index(lines, "/resume "+session) {
-		t.Errorf("typed %q, want the rename after the switch", lines)
+	h.waitLine(t, "hello")
+	if lines := h.lines(); slices.Index(lines, "/rename proj-b") < slices.Index(lines, "/resume "+session) ||
+		slices.Index(lines, "hello") < slices.Index(lines, "/resume "+session) {
+		t.Errorf("typed %q, want the rename and the held prompt after the switch", lines)
 	}
 }
 

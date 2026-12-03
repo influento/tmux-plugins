@@ -182,7 +182,7 @@ func lines(out string) []string {
 const OptAtMs = "@attention_at_ms"
 
 // OptWait holds, on a pane, the tmux wait-for channel of a program that
-// waits for the pane's turn to end (tmux-agent prompt --wait). The flag's
+// waits for the pane's turn to end (tmux-agent send --wait). The flag's
 // next change to anything but working signals it, once.
 const OptWait = "@attention_wait"
 
