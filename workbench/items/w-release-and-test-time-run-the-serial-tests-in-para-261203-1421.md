@@ -33,7 +33,10 @@ measure yourself what does work" (2026-12-03): one CI job measured 3 min
 Checks:
 - 1a: `go test -race -count=1 ./...` with the dotfiles scripts (as
   `make test`) passes on this machine, wall time ≤ 78 s.
+  pass, 2026-12-03, 00bff11: wall 59s
 - 1b: 5 CI runs of the branch all pass, each "Vet and test" step ≤ 3 min.
+  pass, 2026-12-03, 00bff11: run 47153987563, attempts 1-5 all success,
+  slowest step 1 min 54 s, whole runs 2:10 to 2:33
 
 No test: the checks are runs of the suite; no test judges the suite's own
 wall time.
@@ -54,8 +57,11 @@ Checks:
 - 2a: the script that asks GitHub for a commit's main run exits 0 for
   `a61454f` (passed), 1 for `1c75de6` (failed), and 1 after its timeout
   for a commit with no main run.
+  pass, 2026-12-03, 87dcb23: a61454f exit 0, 1c75de6 exit 1 (failure),
+  8a5166e exit 1 (none, after 15 s)
 - 2b: the next release (at the user's go) goes from the push to main to
   published in ≤ 5 min 15 s, and the tag's job has no test step.
+  not run yet: needs the next release, at the user's go
 
 No test: the script asks GitHub's API, a service no other test uses.
 
@@ -115,6 +121,7 @@ runs, 4 and 6 tests failed on their time limits.
 Checks:
 - 3a: the 1b CI runs, and the full local runs after the fixes, show
   none of these failures.
+  pass, 2026-12-03, 00bff11: the 5 runs of 1b and full local runs 14-15
 
 Failed before:
 - `TestProgramAndShell`: WARNING: DATA RACE ... fakeProc() helpers_test.go:36
@@ -142,6 +149,7 @@ Checks:
 - 4a: `go test -race -count=1 -run 'TestRunRegistersWhileLockBusy|TestOwnerEndsWhileLockBusy' ./tmux-agent/internal/contract`
   prints `ok` (each test keeps the lock until the launcher logged that it
   waited in vain, then lets it go).
+  pass, 2026-12-03, 00bff11
 
 Failed before:
 - 4a: `owner_test.go:137: timed out after 10s waiting for kid-a orphaned`; `launcher_test.go:1187: timed out after 10s waiting for the run's record`
