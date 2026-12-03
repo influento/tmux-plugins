@@ -90,12 +90,9 @@ func (h *heldPane) flag(t *testing.T) string {
 	return h.paneOpt(t, h.pane, "@attention") + " " + h.paneOpt(t, h.pane, "@attention_reason")
 }
 
-// heldReason is the reason of the needs-you flag of a prompt that waits
-// behind a draft, from the test's own pane.
-func heldReason(t *testing.T, e *env) string {
-	t.Helper()
-	return "prompt from " + e.Display(t, e.pane, "#{window_name}") + " waits behind your draft"
-}
+// callerWindow is the name of the window prompt runs from. A fixed name:
+// the window starts as sh, and tmux renames it bash a moment later.
+const callerWindow = "proj-a-caller"
 
 // A prompt to an agent whose input box holds the user's draft, or whose
 // user just typed, is held: it types nothing, and the pane is needs-you
@@ -108,6 +105,7 @@ func TestPromptHeld(t *testing.T) {
 		e := newEnv(t)
 		h := startBoxed(t, e, "agent-a")
 		h.typeLine(t, "draft hello")
+		e.MustTmux(t, "rename-window", "-t", e.pane, callerWindow)
 		start := time.Now()
 		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "peer says hi")
 		if code != 0 || !strings.Contains(out+stderr, "held") {
@@ -122,7 +120,7 @@ func TestPromptHeld(t *testing.T) {
 		if screen := e.MustTmux(t, "capture-pane", "-p", "-t", h.pane); !strings.Contains(screen, "❯ hello") {
 			t.Errorf("the box lost the draft:\n%s", screen)
 		}
-		if got, want := h.flag(t), "needs-you "+heldReason(t, e); got != want {
+		if got, want := h.flag(t), "needs-you prompt from "+callerWindow+" waits behind your draft"; got != want {
 			t.Errorf("flag = %q, want %q", got, want)
 		}
 	})
