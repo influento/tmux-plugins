@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -395,5 +396,101 @@ func TestPrepareShowsHandoff(t *testing.T) {
 	}
 	if hint := (Claude{}).SessionHint(); !strings.Contains(hint, head) || strings.Contains(hint, "Run the tests") {
 		t.Errorf("SessionHint = %q; want it to name the line by its header alone", hint)
+	}
+}
+
+// preparedRows is a session as the preparing run of Claude Code 2.1.335
+// leaves it: the start hook's rows, the context, the blocked prompt's line,
+// and rows of its own with no uuid.
+var preparedRows = []string{
+	`{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-03T10:00:00.100Z","sessionId":"s-new","content":"Moved here by a handoff."}`,
+	`{"parentUuid":null,"isSidechain":false,"attachment":{"type":"hook_success","hookName":"SessionStart:startup","hookEvent":"SessionStart","content":"","exitCode":0},"type":"attachment","uuid":"u-hook","timestamp":"2026-12-03T10:00:00.200Z","userType":"external","entrypoint":"sdk-cli","cwd":"/src/proj-a","sessionId":"s-new","version":"2.1.335","gitBranch":"main"}`,
+	`{"parentUuid":"u-hook","isSidechain":false,"attachment":{"type":"hook_additional_context","content":["the context"],"hookName":"SessionStart","toolUseID":"SessionStart","hookEvent":"SessionStart"},"type":"attachment","uuid":"u-context","timestamp":"2026-12-03T10:00:00.210Z","userType":"external","entrypoint":"sdk-cli","cwd":"/src/proj-a","sessionId":"s-new","version":"2.1.335","gitBranch":"main"}`,
+	`{"parentUuid":"u-context","isSidechain":false,"type":"system","subtype":"informational","content":"UserPromptSubmit operation blocked by hook:\n` + prepareHead + `\n\n## Next\n\nRun the tests.","isMeta":false,"timestamp":"2026-12-03T10:00:00.300Z","uuid":"u-line","level":"warning","preventContinuation":true,"userType":"external","entrypoint":"sdk-cli","cwd":"/src/proj-a","sessionId":"s-new","version":"2.1.335","gitBranch":"main"}`,
+	`{"type":"last-prompt","leafUuid":"u-line","sessionId":"s-new"}`,
+	`{"type":"cost-state","sessionId":"s-new","totalCostUSD":0}`,
+}
+
+// switchTo does to a transcript what Claude Code 2.1.335's /resume does, as
+// six moved sessions show: a turn left open, its last row not an
+// assistant's, gets a synthetic answer after its last row that is not the
+// system's.
+func switchTo(t *testing.T, transcript string) {
+	t.Helper()
+	var lastType, lastOther string
+	for _, line := range tailLines(transcript, handoffTail) {
+		var e struct {
+			UUID string `json:"uuid"`
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.UUID == "" {
+			continue
+		}
+		lastType = e.Type
+		if e.Type != "system" {
+			lastOther = e.UUID
+		}
+	}
+	if lastType == "assistant" {
+		return
+	}
+	row := `{"parentUuid":"` + lastOther + `","isSidechain":false,"type":"assistant","uuid":"u-switch","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"No response requested."}]},"entrypoint":"cli","sessionId":"s-new"}`
+	f, err := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(row + "\n")
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A resume shows the rows on the parentUuid chain that ends at the
+// transcript's last row: the moved session's must pass the blocked
+// prompt's line, so that a resume shows the handoff, and the context.
+func TestPrepareKeepsLineOnChain(t *testing.T) {
+	bin := t.TempDir()
+	stub := "#!/bin/sh\ncat \"$ROWS\" > \"$TRANSCRIPT\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(stub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rows := handoffTranscript(t, preparedRows...)
+	transcript := filepath.Join(t.TempDir(), "s-new.jsonl")
+	p := agent.Preparation{
+		Session: "s-new", Text: "the context", Handoff: "## Next\n\nRun the tests.", Dir: t.TempDir(), Files: t.TempDir(), Transcript: transcript,
+		Env: []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "ROWS=" + rows, "TRANSCRIPT=" + transcript},
+	}
+	t.Setenv("PATH", p.Env[0][len("PATH="):])
+	if err := (Claude{}).Prepare(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	if !(Claude{}).Prepared(transcript, "the context") {
+		t.Error("Prepared = false; want the session prepared, no model asked")
+	}
+	switchTo(t, transcript)
+	data, err := os.ReadFile(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := map[string]string{}
+	last := ""
+	for line := range strings.Lines(string(data)) {
+		var e struct {
+			UUID   string `json:"uuid"`
+			Parent string `json:"parentUuid"`
+		}
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("row %q: %v", line, err)
+		}
+		if e.UUID != "" {
+			parent[e.UUID], last = e.Parent, e.UUID
+		}
+	}
+	var chain []string
+	for id := last; id != "" && len(chain) <= len(parent); id = parent[id] {
+		chain = append(chain, id)
+	}
+	if !slices.Contains(chain, "u-line") || !slices.Contains(chain, "u-context") {
+		t.Errorf("chain from the last row = %v; want it to pass u-line and u-context", chain)
 	}
 }

@@ -431,7 +431,7 @@ func (e *Env) typedStep(ctx context.Context, w *watchState, h Handoffer, l live,
 		return err
 	}
 	w.runPrep(ctx, h, m, e.movePath(m), Preparation{
-		Session: m.New, Text: m.Text, Handoff: body, Name: l.nameGiven, Dir: dir, Files: files,
+		Session: m.New, Transcript: m.NewTranscript, Text: m.Text, Handoff: body, Name: l.nameGiven, Dir: dir, Files: files,
 		Env: slices.DeleteFunc(os.Environ(), func(kv string) bool {
 			name, _, _ := strings.Cut(kv, "=")
 			return slices.Contains(paneEnv, name)

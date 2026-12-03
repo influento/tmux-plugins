@@ -329,13 +329,14 @@ type Handoffer interface {
 
 // Preparation is the session a Handoffer prepares.
 type Preparation struct {
-	Session string
-	Text    string   // what the new session's agent gets
-	Handoff string   // the handoff as the previous session wrote it, for the user
-	Name    string   // the name it runs under; "" for none
-	Dir     string   // the folder the run starts in
-	Files   string   // a folder for the run's own files
-	Env     []string // the run's environment
+	Session    string
+	Transcript string   // where the agent keeps the session (TranscriptOf)
+	Text       string   // what the new session's agent gets
+	Handoff    string   // the handoff as the previous session wrote it, for the user
+	Name       string   // the name it runs under; "" for none
+	Dir        string   // the folder the run starts in
+	Files      string   // a folder for the run's own files
+	Env        []string // the run's environment
 }
 
 // Job is a prompt an agent is to get at a set time, which lives in its
