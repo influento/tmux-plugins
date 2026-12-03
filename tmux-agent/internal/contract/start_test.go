@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -191,4 +192,57 @@ func TestClose(t *testing.T) {
 	if names := e.windowNames(t); !slices.Equal(names, []string{"keep", "keep"}) {
 		t.Errorf("windows left: %q", names)
 	}
+}
+
+// start --repo opens the window in the repository of that name one level
+// below a group folder of @agent_repo_root; none, two, or no root is exit 4.
+func TestStartRepo(t *testing.T) {
+	e := newEnv(t)
+	e.stubEnv(t, "STUB_MODE", "wait")
+	t.Cleanup(func() { e.release(t) })
+	repo := func(group, name string) string {
+		dir := filepath.Join(e.Home, "dev", group, name)
+		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	projA := repo("grp-a", "proj-a")
+	if err := os.MkdirAll(filepath.Join(e.Home, "dev", "grp-b", "proj-c"), 0o700); err != nil { // no .git
+		t.Fatal(err)
+	}
+
+	t.Run("no root", func(t *testing.T) {
+		if _, stderr, code := e.start(t, "--repo", "proj-a", "fakeagent"); code != 4 || !strings.Contains(stderr, "@agent_repo_root") {
+			t.Errorf("exit %d, %q; want 4 and the option", code, stderr)
+		}
+	})
+	e.MustTmux(t, "set-option", "-g", "@agent_repo_root", "~/dev")
+	t.Run("one match", func(t *testing.T) {
+		out, stderr, code := e.start(t, "--repo", "proj-a", "--name", "kid-a", "fakeagent")
+		if code != 0 {
+			t.Fatalf("exit %d, %q", code, stderr)
+		}
+		if dir := e.Display(t, out, "#{pane_current_path}"); dir != projA {
+			t.Errorf("pane_current_path = %q, want %q", dir, projA)
+		}
+	})
+	t.Run("no match", func(t *testing.T) {
+		for _, name := range []string{"proj-x", "proj-c"} {
+			if _, stderr, code := e.start(t, "--repo", name, "fakeagent"); code != 4 {
+				t.Errorf("%s: exit %d, %q; want 4", name, code, stderr)
+			}
+		}
+	})
+	t.Run("two matches", func(t *testing.T) {
+		projB := repo("grp-b", "proj-a")
+		if _, stderr, code := e.start(t, "--repo", "proj-a", "fakeagent"); code != 4 || !strings.Contains(stderr, projA) || !strings.Contains(stderr, projB) {
+			t.Errorf("exit %d, %q; want 4 and both paths", code, stderr)
+		}
+	})
+	t.Run("with --cwd", func(t *testing.T) {
+		if _, stderr, code := e.start(t, "--repo", "proj-a", "--cwd", e.Home, "fakeagent"); code != 2 {
+			t.Errorf("exit %d, %q; want 2", code, stderr)
+		}
+	})
 }

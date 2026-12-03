@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ownedRow is what list --json says of an agent that start opened.
@@ -185,5 +186,31 @@ func TestTreePlainRule(t *testing.T) {
 	rule := regexp.MustCompile(`^ *─+$`)
 	if !slices.ContainsFunc(lines[last+1:at], rule.MatchString) {
 		t.Errorf("no line of only ─ between rep-b's row and %s's in\n%s", plain, strings.Join(lines, "\n"))
+	}
+}
+
+// start --no-owner from an agent's pane gives the new agent no owner: no
+// owner on its row or in its record, and nothing when the caller ends.
+func TestStartNoOwner(t *testing.T) {
+	e := newEnv(t)
+	caller := e.startChat(t, "own-a", sessionA)
+	e.stubEnv(t, "STUB_MODE", "chat", "STUB_TAG", "kid-a", "STUB_SESSION", sessionB)
+	if out, stderr, code := e.tmuxAgentIn(t, caller, "", "start", "--no-owner", "--name", "kid-a", "claude"); code != 0 {
+		t.Fatalf("start: exit %d, %q, %q", code, out, stderr)
+	}
+	want := ownedRow{Window: "kid-a", Command: "claude", Rank: 3}
+	if got := e.listRow(t, "kid-a"); got != want {
+		t.Errorf("row = %+v, want %+v", got, want)
+	}
+	if owner := e.record(t, sessionB).Owner; owner != "" {
+		t.Errorf("record's owner = %q, want none", owner)
+	}
+	e.MustTmux(t, "kill-pane", "-t", caller)
+	if got := e.listRow(t, "kid-a"); got != want {
+		t.Errorf("row after the caller ended = %+v, want %+v", got, want)
+	}
+	time.Sleep(2500 * time.Millisecond) // a notifier waits a moment before it sends
+	if ns := e.notifications(); len(ns) != 0 {
+		t.Errorf("notifications = %+v, want none", ns)
 	}
 }

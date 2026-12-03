@@ -41,17 +41,21 @@ const usage = `usage:
   tmux-agent run [--then-shell SHELL] AGENT [ARGS...]
                                        start an agent through the launcher; then become
                                        SHELL, as a login shell
-  tmux-agent start [--name NAME] [--cwd DIR] [--session NAME] [--focus] [--timeout 30s]
-                   [--json] [--] AGENT [ARGS...]
+  tmux-agent start [--name NAME] [--cwd DIR | --repo NAME] [--session NAME] [--focus]
+                   [--no-owner] [--timeout 30s] [--json] [--] AGENT [ARGS...]
                                        open a window (in the caller's session, in the
                                        background unless --focus) that runs the agent
                                        through the launcher, then a login shell; return
                                        once the agent's session started. Prints the
                                        pane, or with --json the pane, window, session
                                        and the agent's session. Run from an agent's
-                                       pane, that pane owns the new agent: when its
-                                       agent ends, the new one is flagged orphaned.
-                                       Exit 3: a window NAME is open already
+                                       pane, that pane owns the new agent (not with
+                                       --no-owner): when its agent ends, the new one is
+                                       flagged orphaned. --repo opens it in the git
+                                       repository NAME in a group folder of the tmux
+                                       option @agent_repo_root (ROOT/GROUP/NAME).
+                                       Exit 3: a window NAME is open already; exit 4:
+                                       --repo found no repository, or two
                    [--task ID --source S [--title T]]
                                        bind the window to a task, opened if new (a
                                        window NAME open already joins it too)
