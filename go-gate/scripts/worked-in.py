@@ -45,8 +45,8 @@ CODE = {
     "ts-gate": (
         {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"},
         None,
-        r"package(-lock)?\.json|tsconfig[^/]*\.json|biome\.jsonc?|eslint\.config\.[a-z]+|vite(st)?\.[a-z.]+"
-        r"|ts-gate-legacy\.txt|ts-gate/.*|\.claude/eslint/.*|\.claude/workshop\.conf",
+        r"package(-lock)?\.json|tsconfig[^/]*\.json|biome\.jsonc?|oxlint\.config\.[a-z]+|vite(st)?\.[a-z.]+"
+        r"|ts-gate-legacy\.txt|ts-gate/.*|\.claude/oxlint/.*|\.claude/workshop\.conf",
     ),
     "py-gate": (
         {".py", ".pyi"},
@@ -65,9 +65,9 @@ SLACK = 2.0
 PATH_IN_COMMAND = re.compile(r"""(?:^|[\s'"=:(])((?:/|~/)[^\s'";|&<>()`$]+)""")
 LEADING_CD = re.compile(r"""^\s*cd\s+(?:'([^']+)'|"([^"]+)"|([^\s;&|]+))\s*(?:&&|;|$)""")
 # .claude/ holds the agent's settings and memory, never the project's code:
-# the gates read only workshop.conf there, and ts-gate the rules in eslint/.
+# the gates read only workshop.conf there, and ts-gate the rules in oxlint/.
 # In a project in a subfolder of its repository, it is under that folder.
-AGENT_FILE = re.compile(r"(?:^|/)\.claude/(?!workshop\.conf$|eslint/)")
+AGENT_FILE = re.compile(r"(?:^|/)\.claude/(?!workshop\.conf$|oxlint/)")
 
 
 def stamp(text):
