@@ -25,6 +25,13 @@ const contractVersion = 1
 // exitNameInUse is start's exit code when a window has the name already.
 const exitNameInUse = 3
 
+// exitNoRepo is start's exit code when --repo names no repository, or two.
+const exitNoRepo = 4
+
+// optRepoRoot is the folder whose group folders hold the repositories
+// that start --repo names.
+const optRepoRoot = "@agent_repo_root"
+
 // startedJSON is what `start --json` prints.
 type startedJSON struct {
 	Version      int    `json:"version"`
@@ -46,12 +53,16 @@ func (a *app) start(args []string) int {
 	fs.SetOutput(io.Discard)
 	name := fs.String("name", "", "")
 	cwd := fs.String("cwd", "", "")
+	repo := fs.String("repo", "", "")
+	noOwner := fs.Bool("no-owner", false, "")
 	session := fs.String("session", "", "")
 	focus := fs.Bool("focus", false, "")
 	timeout := fs.Duration("timeout", 30*time.Second, "")
 	asJSON := fs.Bool("json", false, "")
 	tf := addTaskFlags(fs)
-	if err := fs.Parse(args); err != nil || fs.NArg() == 0 || *timeout <= 0 {
+	err := fs.Parse(args)
+	badRepo := *repo != "" && (*cwd != "" || !validRepoName(*repo))
+	if err != nil || fs.NArg() == 0 || *timeout <= 0 || badRepo {
 		fmt.Fprint(a.stderr, usage)
 		return 2
 	}
@@ -100,13 +111,20 @@ func (a *app) start(args []string) int {
 			return fail(exitNameInUse, "an agent named %s runs in %s", *name, p)
 		}
 	}
-	dir, err := a.startDir(*cwd)
-	if err != nil {
+	var dir string
+	if *repo != "" {
+		if dir, err = a.repoDir(ctx, *repo); err != nil {
+			return fail(exitNoRepo, "%v", err)
+		}
+	} else if dir, err = a.startDir(*cwd); err != nil {
 		return fail(1, "%v", err)
 	}
-	owner, owned, err := a.env.OwnerFor(ctx, a.getenv("TMUX_PANE"))
-	if err != nil {
-		return fail(1, "%v", err)
+	var owner map[string]string
+	owned := false
+	if !*noOwner {
+		if owner, owned, err = a.env.OwnerFor(ctx, a.getenv("TMUX_PANE")); err != nil {
+			return fail(1, "%v", err)
+		}
 	}
 	sh, _, err := a.tmux.Option(ctx, "-g", "", "default-shell")
 	if err != nil {
@@ -227,6 +245,43 @@ func (a *app) startDir(dir string) (string, error) {
 		return "", fmt.Errorf("no folder %s", dir)
 	}
 	return dir, nil
+}
+
+// validRepoName is a name --repo takes: one folder's name.
+func validRepoName(name string) bool {
+	return name != "." && name != ".." && !strings.ContainsRune(name, '/')
+}
+
+// repoDir is the git repository name in a group folder of the repo root:
+// <root>/<group>/<name>. None, or two, is an error that says where it
+// looked.
+func (a *app) repoDir(ctx context.Context, name string) (string, error) {
+	root, _, err := a.tmux.Option(ctx, "-g", "", optRepoRoot)
+	if err != nil {
+		return "", err
+	}
+	if root == "" {
+		return "", fmt.Errorf("--repo needs the tmux option %s, the folder of the group folders", optRepoRoot)
+	}
+	root = expandHome(root, a.getenv("HOME"))
+	groups, err := os.ReadDir(root)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", optRepoRoot, err)
+	}
+	var found []string
+	for _, g := range groups {
+		dir := filepath.Join(root, g.Name(), name)
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			found = append(found, dir)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("no repository %s in a group folder of %s", name, root)
+	case 1:
+		return found[0], nil
+	}
+	return "", fmt.Errorf("%d repositories %s: %s", len(found), name, strings.Join(found, ", "))
 }
 
 // window is one window of the server.

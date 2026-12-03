@@ -415,7 +415,10 @@ Rules:
   leaves it out of the agent's environment; the hook of the session's
   start signals it, the launcher itself for an agent with no hooks, and
   the run's end or a missing program too, so start never waits out its
-  timeout for an agent that is gone. A name in use is exit 3. The
+  timeout for an agent that is gone. A name in use is exit 3. `--repo
+  NAME` opens the window in the git repository `<root>/<group>/NAME`,
+  `<root>` the tmux option `@agent_repo_root` (dotfiles sets it); none,
+  two, or no root is exit 4. The
   window's PATH is the caller's (tmux takes it from a client with no
   session); its other variables come from tmux's environment. `close`
   matches window names in every session and closes the caller's own
@@ -426,7 +429,9 @@ Rules:
   pane the new agent's owner (`@agent_owner`, and `@agent_owner_name`,
   its window's name, for when the pane is gone: the window-renamed hook
   and each sweep keep it current while the owner's agent runs, as its
-  launcher's end gives the window an automatic name back); `adopt TARGET` (as
+  launcher's end gives the window an automatic name back); `--no-owner`
+  starts an agent with none, one the user and other agents reach by name
+  that outlives its starter; `adopt TARGET` (as
   `prompt` names it) moves an agent to the caller's pane, refusing a
   loop of owners. When no agent process is left below the owner's pane,
   or the pane is gone, the owned agent gets a needs-you flag
