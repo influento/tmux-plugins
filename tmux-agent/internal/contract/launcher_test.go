@@ -78,7 +78,8 @@ var agents = []string{"claude", "fakeagent"}
 //	        "/rename NAME" renames
 //	        the session, appended to $STUB_DIR/$tag.renames (its time in
 //	        ms in $tag.renamed_at); "draft TEXT"
-//	        draws TEXT in the box as a draft, "clear" an empty box again;
+//	        draws TEXT in the box as a draft, "clear" an empty box again,
+//	        "placeholder" an empty box with Claude Code's faint placeholder;
 //	        "comes TEXT" is a message that comes by itself, not typed in.
 //	        "/clear" starts session $STUB_SESSION2.
 //	        "/resume ID" goes to session ID, when it has a transcript;
@@ -498,6 +499,10 @@ case ${STUB_MODE:-exit} in
           ;;
         "comes "*) turn "${line#comes }" ;;
         *"draft "*) box "${line##*draft }" ;;
+        *placeholder)
+          in=
+          printf '\e[2J\e[H%s\n%s\n%s\n%s\n' "──────── $name ─" $'❯ \e[2mTry "fix typecheck errors"\e[0m' "──────────" "  -- INSERT --"
+          ;;
         *clear) box "" ;;
         "! "*)
           status busy

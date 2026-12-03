@@ -322,7 +322,27 @@ Rules:
   before that hook sees it working. A needs-you that leaves the agent idle
   (a turn's asks, an orphan's notice) waits in `@attention_after_turn` and
   comes back at that turn's end, after the end's own flag; a wait that
-  sees it gets the answer, as at a done. Text the adapter's input box takes as a
+  sees it gets the answer, as at a done. An idle agent whose input box
+  holds a draft (`DraftReader`; the faint placeholder is none), or whose
+  pane had a client's key in the last 2 s, gets nothing typed: the prompt
+  is held (`agent/promptheld.go`: a file per pane in the runtime folder,
+  the count in `@agent_prompt_held`), the pane flagged needs-you `prompt
+  from <window> waits behind your draft` (a notice it replaces comes back
+  after the held prompt's turn), and prompt exits 0, or with `--wait`
+  waits on. The pane's watcher types the oldest held prompt with the
+  rename's readiness (`readyFor`), claimed as prompt claims, at a turn's
+  end, a `pane-focus-out`, and while one is held 5 s after the hold, then
+  every 10 s; a held prompt's own flag never comes back after its turn.
+  One held longer than `@agent_prompt_hold` (1h) is dropped and logged,
+  all at the end of the agent's run. A `--wait` that ends while its
+  prompt is held exits 1 (or 130) and leaves it held, its answer for
+  `read`; a dropped one exits 6. A box the adapter cannot read holds
+  nothing: the prompt is typed as before, and a draft joins it (exit 6
+  below). Claude Code 2.1.334 shows no `-- NORMAL --` in vim mode, and
+  pastes a prompt there too. `tmux-agent/scripts/check-prompt-held.sh`
+  (after `make build`) runs a hold on the real Claude Code (Haiku, about
+  60 s, with the user's settings): run it after a Claude Code update.
+  Text the adapter's input box takes as a
   command (`InputCommander`: `/`, `!`) needs `--raw`. Then it takes the
   pane out of copy mode or any mode (a mode takes the keys), pastes the
   text (`load-buffer` from stdin, `paste-buffer -p`: a newline does not

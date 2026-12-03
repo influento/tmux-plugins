@@ -74,8 +74,11 @@ type promptedJSON struct {
 	AgentSession string `json:"agent_session"`
 	// State is the pane's flag when the wait ended: done or idle with an
 	// answer; needs-you when the agent asks the user. Empty without --wait.
-	State  string      `json:"state,omitempty"`
-	Reason string      `json:"reason,omitempty"`
+	State  string `json:"state,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	// Held tells that the prompt waits behind the user's draft; without
+	// --wait prompt then returns at once.
+	Held   bool        `json:"held,omitempty"`
 	Answer *answerJSON `json:"answer,omitempty"`
 }
 
@@ -162,37 +165,52 @@ func (a *app) promptCommand(args []string, stdin io.Reader) (err error) {
 	if sigCtx.Err() != nil {
 		return exitWith(exitSignal, "interrupted")
 	}
-	claimedAt := time.Now()
-	now, claimed, err := a.env.ClaimForPrompt(ctx, p.Pane, text)
-	switch {
-	case errors.Is(err, agent.ErrNoAgentRuns):
-		return exitWith(exitNoAgent, "no agent runs in %s", fs.Arg(0))
-	case err != nil:
-		return err
-	case !claimed && now.Flag == attention.NeedsYou:
-		return exitWith(exitBusy, "%s waits on the user: %s", fs.Arg(0), now.Reason)
-	case !claimed && now.Moving:
-		return exitWith(exitBusy, "%s is moving to a new session", fs.Arg(0))
-	case !claimed:
-		return exitWith(exitBusy, "%s is working", fs.Arg(0))
-	}
 	channel := ""
 	if *wait {
 		channel = agent.NewPromptChannel()
-	}
-	deadline, _ := ctx.Deadline()
-	typeCtx, cancelType := context.WithDeadline(sigCtx, deadline)
-	defer cancelType()
-	// A signal stops the typing; the receipt's wait then sees it end, and
-	// gives the claim back.
-	if err := a.typePrompt(typeCtx, p.Pane, text, channel); err != nil && sigCtx.Err() == nil {
-		return err
 	}
 	waitCtx := sigCtx
 	if *timeout > 0 {
 		var cancelWait context.CancelFunc
 		waitCtx, cancelWait = context.WithTimeout(waitCtx, *timeout)
 		defer cancelWait()
+	}
+	claimedAt := time.Now()
+	now, claim, heldID, err := a.env.ClaimForPrompt(ctx, p.Pane, text, a.callerName(ctx), channel)
+	switch {
+	case errors.Is(err, agent.ErrNoAgentRuns):
+		return exitWith(exitNoAgent, "no agent runs in %s", fs.Arg(0))
+	case err != nil:
+		return err
+	case claim == agent.PromptBusy && now.Flag == attention.NeedsYou:
+		return exitWith(exitBusy, "%s waits on the user: %s", fs.Arg(0), now.Reason)
+	case claim == agent.PromptBusy && now.Moving:
+		return exitWith(exitBusy, "%s is moving to a new session", fs.Arg(0))
+	case claim == agent.PromptBusy:
+		return exitWith(exitBusy, "%s is working", fs.Arg(0))
+	case claim == agent.PromptHeld && !*wait:
+		a.logf("prompt %s (%s): held behind the user's draft", p.Pane, p.WindowName)
+		if *asJSON {
+			return json.NewEncoder(a.stdout).Encode(promptedJSON{
+				Version: contractVersion, Pane: p.Pane, Window: p.Window, Session: p.TmuxSession,
+				Name: p.WindowName, AgentSession: p.Session, Held: true,
+			})
+		}
+		fmt.Fprintf(a.stderr, "tmux-agent prompt: %s: held behind the user's draft; it goes in once the user sent or cleared it\n", p.WindowName)
+		return nil
+	case claim == agent.PromptHeld:
+		if claimedAt, err = a.awaitHeld(waitCtx, sigCtx, p, heldID, channel); err != nil {
+			return err
+		}
+	default:
+		deadline, _ := ctx.Deadline()
+		typeCtx, cancelType := context.WithDeadline(sigCtx, deadline)
+		defer cancelType()
+		// A signal stops the typing; the receipt's wait then sees it end,
+		// and gives the claim back.
+		if err := a.typePrompt(typeCtx, p.Pane, text, channel); err != nil && sigCtx.Err() == nil {
+			return err
+		}
 	}
 	took, err := a.receipt(waitCtx, p, text, claimedAt, channel)
 	if err != nil {
@@ -240,6 +258,57 @@ func (a *app) promptCommand(args []string, stdin io.Reader) (err error) {
 		return json.NewEncoder(a.stdout).Encode(out)
 	}
 	return nil
+}
+
+// awaitHeld waits until the watcher types prompt id held on the pane, and
+// returns when. A wait that ends first, by ctx or sig, leaves it held,
+// and signals nothing at its turn's end. A dropped prompt ends with
+// exitNoTurn.
+func (a *app) awaitHeld(ctx, sig context.Context, p agent.AgentPane, id, channel string) (time.Time, error) {
+	for {
+		sliceCtx, cancel := context.WithTimeout(ctx, waitSlice)
+		_ = a.tmux.WaitFor(sliceCtx, channel) // the watcher signals the typing; a slice looks anyway
+		cancel()
+		readCtx, cancelRead := context.WithTimeout(context.WithoutCancel(ctx), readTimeout)
+		typed, waits, err := a.env.HeldPrompt(readCtx, p.Pane, id)
+		_, ok, perr := a.env.PaneNow(readCtx, p.Pane)
+		cancelRead()
+		switch {
+		case err != nil:
+			return time.Time{}, err
+		case !typed.IsZero():
+			a.logf("prompt %s (%s): the held prompt was typed", p.Pane, p.WindowName)
+			return typed, nil
+		case perr != nil:
+			return time.Time{}, perr
+		case !ok:
+			return time.Time{}, exitWith(exitNoAnswer, "%s closed", p.Pane)
+		case !waits:
+			return time.Time{}, exitWith(exitNoTurn, "the prompt held in %s was dropped: it waited too long, or the agent ended", p.WindowName)
+		case ctx.Err() != nil:
+			endCtx, cancelEnd := context.WithTimeout(context.WithoutCancel(ctx), readTimeout)
+			err := a.env.UnwaitHeld(endCtx, p.Pane, id)
+			cancelEnd()
+			a.dropWait(ctx, p.Pane, channel) // typed at the last moment
+			if err != nil {
+				return time.Time{}, err
+			}
+			if sig.Err() != nil {
+				return time.Time{}, exitWith(exitSignal, "interrupted")
+			}
+			return time.Time{}, exitWith(1, "%s still has a draft in its input box: the prompt stays held, and goes in once the user sent or cleared it; tmux-agent read gives the answer then", p.WindowName)
+		}
+	}
+}
+
+// callerName names the sender of a prompt: the caller's window.
+func (a *app) callerName(ctx context.Context) string {
+	if pane := a.getenv("TMUX_PANE"); pane != "" {
+		if out, err := a.tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{window_name}"); err == nil && strings.TrimSpace(out) != "" {
+			return strings.TrimSpace(out)
+		}
+	}
+	return "outside tmux"
 }
 
 // typePrompt pastes text into the pane and presses Enter. The pane leaves

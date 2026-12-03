@@ -153,6 +153,9 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		if err := e.dropMove(ctx, p.id); err != nil && !isGone(err) {
 			return err
 		}
+		if err := e.dropHeldPrompts(ctx, p.id, "the agent is gone"); err != nil && !isGone(err) {
+			return err
+		}
 		opts := map[string]string{optNamed: "", attention.OptOwner: "", attention.OptOwnerName: "", attention.OptAfterTurn: "", attention.OptAfterTurnOwner: ""}
 		for _, o := range sessionOpts {
 			opts[o] = ""

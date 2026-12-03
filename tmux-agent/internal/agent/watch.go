@@ -78,7 +78,10 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 	handoff := time.NewTimer(time.Hour)
 	handoff.Stop()
 	defer handoff.Stop()
-	w := &watchState{a: a, agentPid: agentPid, process: agentPid, files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff, prepared: make(chan *prepRun, 1)}
+	heldLook := time.NewTimer(time.Hour)
+	heldLook.Stop()
+	defer heldLook.Stop()
+	w := &watchState{a: a, agentPid: agentPid, process: agentPid, files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff, heldLook: heldLook, prepared: make(chan *prepRun, 1)}
 	defer func() {
 		w.endPrep()
 		e.closedMove(ctx, w.record)
@@ -104,6 +107,7 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 			scan = scan || word != wakeLook
 		case <-again.C:
 		case <-handoff.C:
+		case <-heldLook.C:
 		case p := <-w.prepared:
 			p.done = true
 		case p := <-files.changes:
@@ -158,12 +162,14 @@ type watchState struct {
 	transcript string // the session's transcript the files follow
 	cwd        string // the folder the git folder was read for
 	gitDir     string
-	runs       []int       // the nested runs' pids
-	start      string      // the folder the agent process started in
-	again      *time.Timer // a look asked for another
-	handoff    *time.Timer // a move's next step is due
-	record     string      // of the pane's move, as the last look saw it
-	prep       *prepRun    // the run that prepares the session a move goes to
+	runs       []int         // the nested runs' pids
+	start      string        // the folder the agent process started in
+	again      *time.Timer   // a look asked for another
+	handoff    *time.Timer   // a move's next step is due
+	heldLook   *time.Timer   // a prompt held behind a draft is due a look
+	heldNext   time.Duration // when heldStep looks again; 0 for never
+	record     string        // of the pane's move, as the last look saw it
+	prep       *prepRun      // the run that prepares the session a move goes to
 	prepared   chan *prepRun
 	arrivedAt  time.Time // when a switch was seen to have happened, its hook not yet
 	idleAt     time.Time // when a handoff turn was seen over, its end not yet
@@ -183,8 +189,8 @@ func (w *watchState) pids(runs []int) []int {
 }
 
 // look brings the pane up to date with its agent's files: a turn cut
-// short, the context share, subagents that ended, and a new name to type
-// in; with
+// short, the context share, subagents that ended, a new name to type in,
+// and the prompts held behind a draft; with
 // scan, the runs below the agent; with git, the branch. It follows the
 // files of the session it finds before it reads them, so a write during
 // the read wakes the next look, and also when a step then fails: the
@@ -222,11 +228,26 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 		e.setShare(ctx, w.a, l.transcript, l.cwd, w.start, l),
 		e.endedSubagents(ctx, w.a, l),
 	)
-	// A step above can end the turn, which a move goes on from.
+	// A step above can end the turn, which a move goes on from, or type
+	// in a name, which a held prompt waits for.
 	if now, rerr := e.readLive(ctx); rerr != nil {
 		err = errors.Join(err, rerr)
 	} else {
 		l = now
+	}
+	typed, herr := e.heldStep(ctx, w, l)
+	err = errors.Join(err, herr)
+	if w.heldNext > 0 {
+		w.heldLook.Reset(w.heldNext)
+	} else {
+		w.heldLook.Stop()
+	}
+	if typed {
+		if now, rerr := e.readLive(ctx); rerr != nil {
+			err = errors.Join(err, rerr)
+		} else {
+			l = now
+		}
 	}
 	err = errors.Join(err, e.moveStep(ctx, w, l))
 	if w.next > 0 {

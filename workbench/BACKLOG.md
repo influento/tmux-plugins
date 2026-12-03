@@ -4,6 +4,13 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
 
 ## tmux-agent: bugs
 
+- `TestHandoffLateCall/tool` fails now and then (bug, in the test): it
+  appends the turn's call and its tool result in two writes, and a
+  watcher look between them (100 ms after the first, at a load of 17)
+  sees a call 2 h old with no tool after it, and skips the handoff as
+  cold (`@agent_handoff_armed = ""`). A 300 ms pause between the two
+  writes fails it every time. Write both rows in one write. Seen
+  2026-12-03 in a full `make test`.
 - A panel test fails now and then (bug): in `workbench merge`'s checks, at
   a load of 12 to 14, with the log of `TestPanelOpensCursorRow` (Up to
   `short-one`, Up to the split window); its failure line was not kept. It

@@ -43,28 +43,53 @@ Checks (each `go test ./tmux-agent/internal/contract -run '<name>' -v` prints
   says the prompt is held; the agent got nothing, the draft stands, and the
   pane is needs-you with reason `prompt from <sender> waits behind your
   draft`.
+  pass, 2026-12-03, 7e0e810
 - `TestPromptHeld/cleared`: the user clears the draft and nothing else
   happens in the pane: within 12 s the agent gets the held prompt, and the
   flag is working.
+  pass, 2026-12-03, 7e0e810
 - `TestPromptHeld/left`: the user leaves the pane with the box empty
   (`pane-focus-out`): the agent gets the held prompt within 3 s.
+  pass, 2026-12-03, 7e0e810
 - `TestPromptHeld/sent`: the user sends the draft: the agent's turn on the
   draft ends, then the agent gets the held prompt.
+  pass, 2026-12-03, 7e0e810
 - `TestPromptHeld/wait`: `prompt --wait` to a pane with a draft, then the
   draft cleared: exits 0 with the answer to the held prompt.
+  pass, 2026-12-03, 7e0e810
 - `TestPromptHeld/keys`: the box empty, a key from an attached client in the
   last 2 s: the prompt is held, then delivered after the pause.
+  pass, 2026-12-03, 7e0e810
 - `TestPromptHeld/expired`: a held prompt older than `@agent_prompt_hold`
   (set to 2s in the test) is dropped: the agent never gets it, the
   needs-you flag goes, and the log has the drop.
+  pass, 2026-12-03, 7e0e810
 - `TestPromptHeld/placeholder`: only the faint placeholder in the box: the
   prompt is typed at once.
+  pass, 2026-12-03, 7e0e810
 - `TestPromptHeld/unreadable`: an agent with no adapter for its box is
   prompted as today.
+  pass, 2026-12-03, 7e0e810
 - A person: type half a sentence in an idle Claude Code pane and have another
   pane run `tmux-agent prompt` at it: the text stays, unsent, and the pane
   shows needs-you with the reason. Clear the text: the prompt goes in within
   10 s.
+  User: in a demo server with the branch's build, the prompt was held
+  behind the draft, the pane showed the reason, and after the clear "it
+  does" go in (2026-12-03).
+
+Failed before:
+- `TestPromptHeld/draft`: `exit 6, "" "tmux-agent prompt: agent-a got other text than was sent: text in its input box joined it?\n"; want 0 and held`
+- `TestPromptHeld/cleared`, `/left`, `/sent`, `/expired`: `exit 6, "tmux-agent prompt: agent-a got other text than was sent: text in its input box joined it?\n"`
+- `TestPromptHeld/wait`: `timed out after 5s waiting for the hold`
+- `TestPromptHeld/keys`: `exit 0, "" ""; want 0 and held`
+- `TestPromptHeld/placeholder` and `/unreadable` passed before: they check
+  that what works today stays so (an empty box with its placeholder, a box
+  tmux-agent cannot read).
+
+Root cause: `prompt` typed into the input box without looking at it, so
+it joined whatever the user had typed there; only the receipt afterwards
+told (exit 6).
 
 Decision: the watcher tries a held prompt at each event it already gets: a
 turn's end (the user sent the draft), `pane-focus-out` (the user left the
@@ -81,12 +106,40 @@ reads the answer with `tmux-agent read`.
 Decision: text typed between the look and the paste (a few ms) still joins;
 exit 6 stays for that, with its test TestPromptMergedWithDraft.
 
+Decision: a `prompt --wait` stopped by a signal while its prompt is held
+exits 130, and the prompt stays held, as at its timeout. One whose held
+prompt is dropped (too old, or the agent's run ended) exits 6.
+Decision: a needs-you notice the held flag replaces (a turn's asks, an
+orphan's) comes back after the held prompt's turn, or when the hold ends
+without one. The held flag itself never comes back after its turn.
+Decision: Claude Code 2.1.334 in vim mode shows no `-- NORMAL --` (it only
+drops `-- INSERT --`): tmux-agent reads the box in normal mode too, a draft
+there holds the prompt, and a prompt pasted in normal mode goes in (seen
+on the real Claude Code, 2026-12-03).
+Decision: `tmux-agent/scripts/check-prompt-held.sh` runs the hold on the
+real Claude Code (Haiku, the user's settings): a draft cleared, a draft
+left in normal mode and sent, and `prompt --wait`; run after a Claude Code
+update.
+
 Outside: workshop's tmux-peers skill: a held prompt is not a failure, and the
 sender must not send the text again by its native channel (it would arrive
 twice).
 
+User: "cool merge it" (2026-12-03).
+
 ## Review
 
-<each finding and its fix, or 'Review skipped: <the user's words>, <date>'>
+Review 1 (a55121a): no bug shown. The reviewer ran the hold on the real
+Claude Code 2.1.334 (vim mode): the placeholder and normal mode typed at
+once, two held prompts went in one after the other after a clear, and a
+turn's ask the held flag replaced came back after the held prompt's turn.
+Not run on the real Claude Code: an attached client's keys (covered by
+`TestPromptHeld/keys`). Old test change (stub's `placeholder` command)
+judged right. Checks run again after the review: all pass, 2026-12-03,
+a55121a.
 
 ## Notes
+
+Backlog: `TestHandoffLateCall/tool` fails now and then: the test writes
+the call and its tool result in two writes (cause proven with a pause
+between them). Outside this item: added to `workbench/BACKLOG.md`.

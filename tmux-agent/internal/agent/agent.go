@@ -86,6 +86,14 @@ type Namer interface {
 	Ready(pid int, session, screen string, getenv func(string) string) bool
 }
 
+// DraftReader reads, from the pane's screen (capture-pane -e), whether the
+// agent's input box holds a draft: text the user typed and did not send,
+// which a prompt typed in would join. ok is false where it reads no box
+// that takes text (Ready would say no): a prompt is then typed as before.
+type DraftReader interface {
+	Draft(screen string) (draft, ok bool)
+}
+
 // InputCommander tells text that the agent's input box takes as a command
 // of its own, not as a prompt: typed in, it starts no turn.
 type InputCommander interface {

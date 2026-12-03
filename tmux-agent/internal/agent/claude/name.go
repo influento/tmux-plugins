@@ -128,6 +128,14 @@ func inputEmpty(screen string) bool {
 	return strings.TrimSpace(text[0]) == "" || strings.TrimSpace(sgr.ReplaceAllString(dim.ReplaceAllString(raw[0], ""), "")) == ""
 }
 
+// Draft: the box holds more than the faint placeholder.
+func (Claude) Draft(screen string) (draft, ok bool) {
+	if _, _, ok := inputBox(screen); !ok {
+		return false, false
+	}
+	return !inputEmpty(screen), true
+}
+
 // InputHolds: Claude Code wraps the box's text, so white space does not
 // count. A long paste it shows as a placeholder is not the text.
 func (Claude) InputHolds(screen, text string) bool {

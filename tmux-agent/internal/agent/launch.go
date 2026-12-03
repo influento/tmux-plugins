@@ -289,6 +289,9 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	if err := e.dropMove(ctx, e.Pane); err != nil {
 		e.logf("move end: %v", err)
 	}
+	if err := e.dropHeldPrompts(ctx, e.Pane, "the agent's run ended"); err != nil {
+		e.logf("held prompts end: %v", err)
+	}
 	var flagErr error
 	switch {
 	case killed:
