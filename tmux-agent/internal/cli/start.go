@@ -51,118 +51,142 @@ type startedJSON struct {
 func (a *app) start(args []string) int {
 	fs := flag.NewFlagSet("start", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	name := fs.String("name", "", "")
-	cwd := fs.String("cwd", "", "")
-	repo := fs.String("repo", "", "")
-	noOwner := fs.Bool("no-owner", false, "")
-	session := fs.String("session", "", "")
-	focus := fs.Bool("focus", false, "")
+	var o startOpts
+	fs.StringVar(&o.name, "name", "", "")
+	fs.StringVar(&o.cwd, "cwd", "", "")
+	fs.StringVar(&o.repo, "repo", "", "")
+	fs.BoolVar(&o.noOwner, "no-owner", false, "")
+	fs.StringVar(&o.session, "session", "", "")
+	fs.BoolVar(&o.focus, "focus", false, "")
 	timeout := fs.Duration("timeout", 30*time.Second, "")
 	asJSON := fs.Bool("json", false, "")
 	tf := addTaskFlags(fs)
 	err := fs.Parse(args)
-	badRepo := *repo != "" && (*cwd != "" || !validRepoName(*repo))
+	badRepo := o.repo != "" && (o.cwd != "" || !validRepoName(o.repo))
 	if err != nil || fs.NArg() == 0 || *timeout <= 0 || badRepo {
 		fmt.Fprint(a.stderr, usage)
 		return 2
 	}
-	fail := func(code int, format string, args ...any) int {
-		fmt.Fprintf(a.stderr, "tmux-agent start: "+format+"\n", args...)
-		return code
-	}
-	task, bind, err := tf.task()
-	if err != nil {
+	if o.task, o.bind, err = tf.task(); err != nil {
 		fmt.Fprintf(a.stderr, "tmux-agent start: %v\n", err)
 		return 2
 	}
-	ag := a.reg.Get(fs.Arg(0))
+	o.agent, o.args = fs.Arg(0), fs.Args()[1:]
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
+	return a.runCode("start", func() error {
+		opened, err := a.startAgent(ctx, o, *timeout)
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return json.NewEncoder(a.stdout).Encode(opened)
+		}
+		_, err = fmt.Fprintln(a.stdout, opened.Pane)
+		return err
+	})
+}
 
-	target, err := a.startTarget(ctx, *session)
+// startOpts is what start opens: the agent, its arguments, and the
+// window's name, folder, session, owner and task.
+type startOpts struct {
+	agent                    string
+	args                     []string
+	name, cwd, repo, session string
+	noOwner, focus           bool
+	task                     store.Task
+	bind                     bool
+}
+
+// startAgent opens the window of o, and waits up to timeout, ctx's
+// deadline, for its agent to be ready. An error ends start with its code.
+func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration) (startedJSON, error) {
+	ag := a.reg.Get(o.agent)
+	target, err := a.startTarget(ctx, o.session)
 	if err != nil {
-		return fail(1, "%v", err)
+		return startedJSON{}, err
 	}
-	if bind {
+	task := o.task
+	if o.bind {
 		if task, err = a.openTask(task); err != nil {
-			return fail(1, "%v", err)
+			return startedJSON{}, err
 		}
 	}
-	if *name != "" {
-		w, err := a.windowNamed(ctx, *name)
+	if o.name != "" {
+		w, err := a.windowNamed(ctx, o.name)
 		if err != nil {
-			return fail(1, "%v", err)
+			return startedJSON{}, err
 		}
 		if w != "" {
-			if bind {
+			if o.bind {
 				// The window is open (a demo opened again): it joins the
 				// task, as a new one would.
 				if err := a.bindWindow(ctx, task, w); err != nil {
-					return fail(1, "%v", err)
+					return startedJSON{}, err
 				}
 			}
-			return fail(exitNameInUse, "a window %s is open: %s", *name, w)
+			return startedJSON{}, exitWith(exitNameInUse, "a window %s is open: %s", o.name, w)
 		}
-		p, err := a.env.AgentNamed(ctx, *name)
+		p, err := a.env.AgentNamed(ctx, o.name)
 		if err != nil {
-			return fail(1, "%v", err)
+			return startedJSON{}, err
 		}
 		if p != "" {
-			return fail(exitNameInUse, "an agent named %s runs in %s", *name, p)
+			return startedJSON{}, exitWith(exitNameInUse, "an agent named %s runs in %s", o.name, p)
 		}
 	}
 	var dir string
-	if *repo != "" {
-		if dir, err = a.repoDir(ctx, *repo); err != nil {
-			return fail(exitNoRepo, "%v", err)
+	if o.repo != "" {
+		if dir, err = a.repoDir(ctx, o.repo); err != nil {
+			return startedJSON{}, exitWith(exitNoRepo, "%v", err)
 		}
-	} else if dir, err = a.startDir(*cwd); err != nil {
-		return fail(1, "%v", err)
+	} else if dir, err = a.startDir(o.cwd); err != nil {
+		return startedJSON{}, err
 	}
 	var owner map[string]string
 	owned := false
-	if !*noOwner {
+	if !o.noOwner {
 		if owner, owned, err = a.env.OwnerFor(ctx, a.getenv("TMUX_PANE")); err != nil {
-			return fail(1, "%v", err)
+			return startedJSON{}, err
 		}
 	}
 	sh, _, err := a.tmux.Option(ctx, "-g", "", "default-shell")
 	if err != nil {
-		return fail(1, "%v", err)
+		return startedJSON{}, err
 	}
 	channel := agent.NewStartChannel()
 	cmd := []string{"new-window", "-P", "-F", "#{pane_id}\x1f#{window_id}\x1f#{session_name}",
 		"-t", target, "-c", dir, "-e", agent.StartEnv + "=" + channel}
-	if !*focus {
+	if !o.focus {
 		cmd = append(cmd, "-d")
 	}
-	if *name != "" {
-		cmd = append(cmd, "-n", *name)
+	if o.name != "" {
+		cmd = append(cmd, "-n", o.name)
 	}
 	// The launcher is the pane's first process, so tmux names the pane
 	// after the agent; then it leaves a login shell, as an agent typed into
 	// a shell would.
 	cmd = append(cmd, a.self, "run", thenShellFlag, cmp.Or(sh, "/bin/sh"), ag.Name())
-	cmd = append(cmd, fs.Args()[1:]...)
+	cmd = append(cmd, o.args...)
 	out, err := a.tmux.Output(ctx, cmd...)
 	if err != nil {
-		return fail(1, "%v", err)
+		return startedJSON{}, err
 	}
 	f := strings.SplitN(out, "\x1f", 3)
 	if len(f) != 3 {
-		return fail(1, "new-window printed %q", out)
+		return startedJSON{}, fmt.Errorf("new-window printed %q", out)
 	}
-	opened := startedJSON{Version: contractVersion, Pane: f[0], Window: f[1], Session: f[2], Name: *name, Agent: ag.Name()}
+	opened := startedJSON{Version: contractVersion, Pane: f[0], Window: f[1], Session: f[2], Name: o.name, Agent: ag.Name()}
 	if owned {
 		if err := a.env.Own(ctx, opened.Pane, owner); err != nil {
-			return fail(1, "%v", err)
+			return startedJSON{}, err
 		}
 	}
-	if bind {
+	if o.bind {
 		// Before the agent's session starts, which notes the task in its
 		// record: the agent takes far longer to start than this call.
 		if err := a.env.BindTask(ctx, task, []string{opened.Pane}); err != nil {
-			return fail(1, "%v", err)
+			return startedJSON{}, err
 		}
 		opened.Task = taskOf(task)
 	}
@@ -175,26 +199,19 @@ func (a *app) start(args []string) int {
 		// No one waits now: a late start of the session signals nothing.
 		_, _ = a.tmux.Run(readCtx, "set-option", "-pu", "-t", opened.Pane, agent.OptStarting) // the pane may be gone
 		if ctx.Err() != nil {
-			return fail(1, "%s in %s is not ready after %s", ag.Name(), opened.Pane, *timeout)
+			return startedJSON{}, fmt.Errorf("%s in %s is not ready after %s", ag.Name(), opened.Pane, timeout)
 		}
-		return fail(1, "%v", waitErr)
+		return startedJSON{}, waitErr
 	}
 	got, err := a.env.StartedIn(readCtx, opened.Pane)
 	if err != nil {
-		return fail(1, "%v", err)
+		return startedJSON{}, err
 	}
 	if got.Session == "" && !got.Running {
-		return fail(1, "%s in %s ended before it was ready%s", ag.Name(), opened.Pane, when(got.Reason))
+		return startedJSON{}, fmt.Errorf("%s in %s ended before it was ready%s", ag.Name(), opened.Pane, when(got.Reason))
 	}
 	opened.AgentSession = got.Session
-	if *asJSON {
-		if err := json.NewEncoder(a.stdout).Encode(opened); err != nil {
-			return fail(1, "%v", err)
-		}
-		return 0
-	}
-	fmt.Fprintln(a.stdout, opened.Pane)
-	return 0
+	return opened, nil
 }
 
 // bindWindow binds the panes of a window to the task.

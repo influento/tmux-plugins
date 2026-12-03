@@ -69,7 +69,9 @@ type Env struct {
 	// process above that one; procLineage when nil.
 	Lineage func(names []string) (self, parent string)
 	// Reply prints what the calling hook tells the agent; none when nil.
-	Reply func([]byte)
+	// replied tells that it did: a hook prints one reply.
+	Reply   func([]byte)
+	replied bool
 	// ThenShell is a shell the launcher becomes, as a login shell, once its
 	// run is over, in place of exiting: start's window keeps a shell, and
 	// the launcher is its pane's first process, so tmux names the pane
@@ -143,7 +145,7 @@ const (
 	optStarted    = "@agent_started"     // when the run started, unix seconds
 	optHeld       = "@agent_held"        // the turn ended, but heldRuns or heldHooks still run
 	optPromptGot  = "@agent_prompt_got"  // the last prompt the agent took: unix ms, then its PromptKey
-	optPromptSent = "@agent_prompt_sent" // the PromptKey of the prompt that tmux-agent prompt types, until a receipt
+	optPromptSent = "@agent_prompt_sent" // the PromptKey of the prompt that tmux-agent send types, until a receipt
 	OptName       = "@agent_name"        // the name the agent runs under, or will once it is typed
 	OptNameGiven  = "@agent_name_given"  // the name the agent got: at its start, or typed in last
 	optHolds      = "@agent_holds"       // "1": the window's name is this agent's
@@ -318,7 +320,21 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 
 func (e *Env) applyLocked(ctx context.Context, a Agent, ev Event) error {
 	defer e.lock(ctx)()
-	return e.Apply(ctx, a, ev)
+	// Before the event: its receipt clears what send typed.
+	ar, err := e.lookAround(ctx, a, ev)
+	if err != nil {
+		e.logf("roster %s: %v", e.Pane, err) // the next event tells it
+	}
+	if err := e.Apply(ctx, a, ev); err != nil {
+		return err
+	}
+	return e.tellAround(ctx, a, ev, ar)
+}
+
+// reply prints what the calling hook tells the agent.
+func (e *Env) reply(out []byte) {
+	e.Reply(out)
+	e.replied = true
 }
 
 // keepWatched tells the pane's watcher about an event that may change what
@@ -764,11 +780,10 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 		opts[optNamed] = ""
 	}
 	if ev.End == EndExited {
+		// Held prompts stay: they wait for the agent, which a /clear or
+		// a /resume keeps; the run's end and the sweep drop them.
 		for _, o := range sessionOpts {
 			opts[o] = ""
-		}
-		if err := e.dropHeldPrompts(ctx, e.Pane, "the agent exited"); err != nil {
-			return err
 		}
 	}
 	if ev.Clear {

@@ -17,16 +17,16 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
-// The exit codes of prompt and read, besides 1 (an error) and 2 (usage).
+// The exit codes of send and read, besides 1 (an error) and 2 (usage).
 const (
-	exitBusy     = 3 // the agent works, or waits on the user
+	exitBusy     = 3 // the agent waits on the user
 	exitNoAgent  = 4 // no agent in the target
 	exitNoAnswer = 5 // the turn ended without an answer: cut short, or the agent ended
 	exitNoTurn   = 6 // no receipt: the agent took no prompt, or other text than was sent
 	exitSignal   = 130
 )
 
-// receiptWait is how long prompt waits for the receipt, the agent's submit
+// receiptWait is how long send waits for the receipt, the agent's submit
 // hook noting the prompt it took. Claude Code runs the hook as the turn
 // starts.
 const receiptWait = 10 * time.Second
@@ -64,7 +64,10 @@ func exitWith(code int, format string, args ...any) error {
 	return &codeError{code, fmt.Sprintf(format, args...)}
 }
 
-// promptedJSON is what `prompt --json` prints.
+// startWait is how long send --start waits for the agent it starts.
+const startWait = 30 * time.Second
+
+// promptedJSON is what `send --json` prints.
 type promptedJSON struct {
 	Version      int    `json:"version"`
 	Pane         string `json:"pane"`
@@ -76,10 +79,12 @@ type promptedJSON struct {
 	// answer; needs-you when the agent asks the user. Empty without --wait.
 	State  string `json:"state,omitempty"`
 	Reason string `json:"reason,omitempty"`
-	// Held tells that the prompt waits behind the user's draft; without
-	// --wait prompt then returns at once.
-	Held   bool        `json:"held,omitempty"`
-	Answer *answerJSON `json:"answer,omitempty"`
+	// Held tells that the prompt waits until the agent idles at an empty
+	// input box; without --wait send then returns at once.
+	Held bool `json:"held,omitempty"`
+	// Started tells that send --start started the agent.
+	Started bool        `json:"started,omitempty"`
+	Answer  *answerJSON `json:"answer,omitempty"`
 }
 
 type answerJSON struct {
@@ -112,17 +117,26 @@ func (a *app) runCode(cmd string, fn func() error) int {
 	return 1
 }
 
-// promptCommand types a prompt into an agent's pane; with --wait it
-// prints the answer once the turn ends.
-func (a *app) promptCommand(args []string, stdin io.Reader) (err error) {
-	fs := flag.NewFlagSet("prompt", flag.ContinueOnError)
+// sendCommand types a prompt into an agent's pane, held while the agent is
+// busy; with --start it starts the agent first when none has the name;
+// with --wait it prints the answer once the turn ends.
+func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
+	fs := flag.NewFlagSet("send", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	wait := fs.Bool("wait", false, "")
 	raw := fs.Bool("raw", false, "")
 	timeout := fs.Duration("timeout", 0, "")
 	asJSON := fs.Bool("json", false, "")
+	start := fs.Bool("start", false, "")
+	repo := fs.String("repo", "", "")
 	if err := fs.Parse(args); err != nil || fs.NArg() < 1 || fs.NArg() > 2 || *timeout < 0 {
 		return errUsage
+	}
+	if *repo != "" && (!*start || !validRepoName(*repo)) {
+		return errUsage
+	}
+	if *start && strings.ContainsAny(fs.Arg(0), "%:") {
+		return exitWith(2, "--start takes a window's name, not %s", fs.Arg(0))
 	}
 	var text string
 	if fs.NArg() == 2 {
@@ -146,6 +160,10 @@ func (a *app) promptCommand(args []string, stdin io.Reader) (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	p, err := a.agentTarget(ctx, fs.Arg(0))
+	started := false
+	if ce, ok := errors.AsType[*codeError](err); ok && ce.code == exitNoAgent && *start {
+		p, started, err = a.startFor(sigCtx, fs.Arg(0), *repo)
+	}
 	if err != nil {
 		return err
 	}
@@ -157,7 +175,7 @@ func (a *app) promptCommand(args []string, stdin io.Reader) (err error) {
 		if err != nil {
 			end = "failed: " + strings.ReplaceAll(err.Error(), "\n", " | ")
 		}
-		a.logf("prompt %s (%s): wait %v, %s", p.Pane, p.WindowName, *wait, end)
+		a.logf("send %s (%s): wait %v, %s", p.Pane, p.WindowName, *wait, end)
 	}()
 	if ic, ok := a.reg.Get(p.Agent).(agent.InputCommander); ok && !*raw && ic.InputCommand(text) {
 		return exitWith(2, "%s's input box takes this text as a command, not a prompt: --raw sends it anyway", fs.Arg(0))
@@ -176,27 +194,21 @@ func (a *app) promptCommand(args []string, stdin io.Reader) (err error) {
 		defer cancelWait()
 	}
 	claimedAt := time.Now()
-	now, claim, heldID, err := a.env.ClaimForPrompt(ctx, p.Pane, text, a.callerName(ctx), channel)
+	claim, heldID, err := a.env.ClaimForPrompt(ctx, p.Pane, text, a.callerName(ctx), channel)
 	switch {
 	case errors.Is(err, agent.ErrNoAgentRuns):
 		return exitWith(exitNoAgent, "no agent runs in %s", fs.Arg(0))
 	case err != nil:
 		return err
-	case claim == agent.PromptBusy && now.Flag == attention.NeedsYou:
-		return exitWith(exitBusy, "%s waits on the user: %s", fs.Arg(0), now.Reason)
-	case claim == agent.PromptBusy && now.Moving:
-		return exitWith(exitBusy, "%s is moving to a new session", fs.Arg(0))
-	case claim == agent.PromptBusy:
-		return exitWith(exitBusy, "%s is working", fs.Arg(0))
 	case claim == agent.PromptHeld && !*wait:
-		a.logf("prompt %s (%s): held behind the user's draft", p.Pane, p.WindowName)
+		a.logf("send %s (%s): held", p.Pane, p.WindowName)
 		if *asJSON {
 			return json.NewEncoder(a.stdout).Encode(promptedJSON{
 				Version: contractVersion, Pane: p.Pane, Window: p.Window, Session: p.TmuxSession,
-				Name: p.WindowName, AgentSession: p.Session, Held: true,
+				Name: p.WindowName, AgentSession: p.Session, Held: true, Started: started,
 			})
 		}
-		fmt.Fprintf(a.stderr, "tmux-agent prompt: %s: held behind the user's draft; it goes in once the user sent or cleared it\n", p.WindowName)
+		fmt.Fprintf(a.stderr, "tmux-agent send: %s: held; it goes in once the agent idles and its input box is empty\n", p.WindowName)
 		return nil
 	case claim == agent.PromptHeld:
 		if claimedAt, err = a.awaitHeld(waitCtx, sigCtx, p, heldID, channel); err != nil {
@@ -221,7 +233,7 @@ func (a *app) promptCommand(args []string, stdin io.Reader) (err error) {
 	}
 	out := promptedJSON{
 		Version: contractVersion, Pane: p.Pane, Window: p.Window, Session: p.TmuxSession,
-		Name: p.WindowName, AgentSession: p.Session,
+		Name: p.WindowName, AgentSession: p.Session, Started: started,
 	}
 	if *wait {
 		end, err := a.waitTurn(waitCtx, p, channel)
@@ -277,7 +289,7 @@ func (a *app) awaitHeld(ctx, sig context.Context, p agent.AgentPane, id, channel
 		case err != nil:
 			return time.Time{}, err
 		case !typed.IsZero():
-			a.logf("prompt %s (%s): the held prompt was typed", p.Pane, p.WindowName)
+			a.logf("send %s (%s): the held prompt was typed", p.Pane, p.WindowName)
 			return typed, nil
 		case perr != nil:
 			return time.Time{}, perr
@@ -296,9 +308,45 @@ func (a *app) awaitHeld(ctx, sig context.Context, p agent.AgentPane, id, channel
 			if sig.Err() != nil {
 				return time.Time{}, exitWith(exitSignal, "interrupted")
 			}
-			return time.Time{}, exitWith(1, "%s still has a draft in its input box: the prompt stays held, and goes in once the user sent or cleared it; tmux-agent read gives the answer then", p.WindowName)
+			return time.Time{}, exitWith(1, "%s is still busy, or has a draft in its input box: the prompt stays held, and goes in once the agent idles at an empty box; tmux-agent read gives the answer then", p.WindowName)
 		}
 	}
+}
+
+// startFor starts the agent that send --start names: the caller's own
+// agent, under name, with no owner, in the caller's project folder or in
+// repo. A window name opened meanwhile is the target; started is false
+// then.
+func (a *app) startFor(ctx context.Context, name, repo string) (p agent.AgentPane, started bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, startWait)
+	defer cancel()
+	kind, pane := "", a.getenv("TMUX_PANE")
+	if pane != "" {
+		if kind, err = a.tmux.Display(ctx, pane, "#{@agent}"); err != nil {
+			return p, false, err
+		}
+	}
+	if kind == "" {
+		return p, false, exitWith(2, "--start starts the caller's own agent: no agent runs in the caller's pane")
+	}
+	o := startOpts{agent: kind, name: name, repo: repo, noOwner: true}
+	if repo == "" {
+		if o.cwd, err = a.env.AgentDir(ctx, pane); err != nil {
+			return p, false, err
+		}
+	}
+	_, err = a.startAgent(ctx, o, startWait)
+	if ce, ok := errors.AsType[*codeError](err); ok && ce.code == exitNameInUse {
+		if p, terr := a.agentTarget(ctx, name); terr == nil {
+			return p, false, nil
+		}
+		return p, false, exitWith(exitNoAgent, "%v", err) // a window without an agent
+	}
+	if err != nil {
+		return p, false, err
+	}
+	p, err = a.agentTarget(ctx, name)
+	return p, true, err
 }
 
 // callerName names the sender of a prompt: the caller's window.
