@@ -72,10 +72,10 @@ wait_for() {
   tm capture-pane -p -t "$a" | grep -v '^\s*$' | tail -n 20 || true
   exit 1
 }
-# prompt ARGS...: tmux-agent prompt from the sender's pane.
+# prompt ARGS...: tmux-agent send from the sender's pane.
 prompt() {
   env -i PATH="$dir/bin:$PATH" HOME="$HOME" XDG_RUNTIME_DIR="$dir/rt" XDG_STATE_HOME="$dir/st" \
-    TMUX="$dir/s,$(tm display -p '#{pid}'),0" TMUX_PANE="$b" "$dir/bin/tmux-agent" prompt "$@"
+    TMUX="$dir/s,$(tm display -p '#{pid}'),0" TMUX_PANE="$b" "$dir/bin/tmux-agent" send "$@"
 }
 insert_mode() { tm capture-pane -p -t "$a" | grep -q -- '-- INSERT --'; }
 # draft TEXT: the user types TEXT into the input box (in vim mode, in

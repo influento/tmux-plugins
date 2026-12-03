@@ -72,7 +72,7 @@ func TestHandoffLog(t *testing.T) {
 		for _, tc := range []struct{ name, from, turn, say, prompt string }{
 			{name: "the user", from: "the user", say: "turn"},
 			{name: "another agent", from: byItself, say: "comes " + notice},
-			{name: "tmux-agent prompt", from: byItself, prompt: "turn"},
+			{name: "tmux-agent send", from: byItself, prompt: "turn"},
 			{name: "held messages", from: "tmux-agent", turn: "comes " + notice},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -94,7 +94,7 @@ func TestHandoffLog(t *testing.T) {
 				}
 				if tc.prompt != "" {
 					other := h.MustTmux(t, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", h.pane)
-					if _, stderr, code := h.tmuxAgentIn(t, other, "", "prompt", h.pane, tc.prompt); code != 0 {
+					if _, stderr, code := h.tmuxAgentIn(t, other, "", "send", h.pane, tc.prompt); code != 0 {
 						t.Fatalf("prompt: exit %d, %s", code, stderr)
 					}
 				}

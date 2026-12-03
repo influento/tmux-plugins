@@ -90,3 +90,19 @@ func (e *Env) StartedIn(ctx context.Context, pane string) (Started, error) {
 	}
 	return Started{Session: f[0], Running: f[1] != "", Reason: f[2]}, nil
 }
+
+// AgentDir is the folder the agent in pane runs in, its process's: the
+// folder its session started in. The caller's own when none runs.
+func (e *Env) AgentDir(ctx context.Context, pane string) (string, error) {
+	pid := 0
+	if pane != "" {
+		out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{pane_pid}")
+		if err != nil {
+			return "", err
+		}
+		if tree := processTree(); tree != nil {
+			pid = firstAgentBelow(atoi(strings.TrimSpace(out)), e.Registry.ProcessNames(), tree)
+		}
+	}
+	return startFolder(pid), nil
+}

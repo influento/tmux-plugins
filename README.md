@@ -36,13 +36,14 @@ A tool that runs several agents for one unit of work binds them to a task:
 S [--close]`, `task list [--json]`. The panel shows a task's windows as one
 row, with the role that matters now; agents group by repository.
 
-One agent drives another as the user would: `tmux-agent prompt --wait
+One agent drives another as the user would: `tmux-agent send --wait
 NAME "TEXT"` types the prompt into the agent in window NAME (or
 `SESSION:WINDOW`, or a pane id), presses Enter and prints the answer, the
 text of the turn's last message, once the turn ends. Without TEXT it reads
-stdin. It refuses an agent that works or waits on you (exit 3). A prompt
-to an agent whose input box holds your draft waits: the pane shows
-needs-you, and the prompt goes in once you sent or cleared the draft.
+stdin. A text to an agent that works or waits on you, or whose input box
+holds your draft, waits until the agent idles at an empty box; a draft's
+wait shows needs-you. `--start` starts an agent under NAME when none has
+it. Each agent is told the other agents' names as they change.
 `tmux-agent read [--last N] NAME` prints the last answers. Both work over ssh on
 another machine's agents.
 

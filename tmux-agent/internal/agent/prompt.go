@@ -108,37 +108,39 @@ const PromptSource = "prompt"
 var ErrNoAgentRuns = errors.New("no agent runs in the pane")
 
 // ClaimForPrompt takes the pane for one prompt, text, under the lock, so
-// that two prompts never both find it free. It reads the pane again; a pane
-// whose agent works, waits on the user or moves to a new session it leaves
-// (PromptBusy). A prompt to an agent whose input box holds a draft is held
-// (PromptHeld, and its id; from names the sender, wait is the channel of a
-// `prompt --wait`). Else it answers a done flag (seen) and flags the pane
-// working, as the agent's prompt hook does, before the text is typed.
-func (e *Env) ClaimForPrompt(ctx context.Context, pane, text, from, wait string) (p AgentPane, c PromptClaim, id string, err error) {
+// that two prompts never both find it free. It reads the pane again. A
+// prompt to an agent that works, waits on the user or moves to a new
+// session is held until the agent idles; one to an agent whose input box
+// holds a draft is held, and flags the pane for the user (PromptHeld, and
+// its id; from names the sender, wait is the channel of a `send --wait`).
+// Else it answers a done flag (seen) and flags the pane working, as the
+// agent's prompt hook does, before the text is typed.
+func (e *Env) ClaimForPrompt(ctx context.Context, pane, text, from, wait string) (c PromptClaim, id string, err error) {
 	defer e.lock(ctx)()
 	p, ok, err := e.PaneNow(ctx, pane)
 	if err != nil {
-		return p, PromptBusy, "", err
+		return promptNone, "", err
 	}
 	tree := processTree()
 	if !ok || p.Session == "" || p.Pid == 0 || tree == nil || !runsAgentBelow(p.Pid, e.Registry.ProcessNames(), tree) {
-		return p, PromptBusy, "", ErrNoAgentRuns
+		return promptNone, "", ErrNoAgentRuns
 	}
 	l, err := e.liveOf(ctx, pane)
 	if err != nil {
-		return p, PromptBusy, "", err
-	}
-	if p.Flag == attention.Working || l.waits() || p.Moving {
-		return p, PromptBusy, "", nil
+		return promptNone, "", err
 	}
 	a := e.Registry.Get(p.Agent)
+	if p.Flag == attention.Working || l.waits() || p.Moving {
+		id, err = e.holdPrompt(ctx, pane, a, text, from, wait, false)
+		return PromptHeld, id, err
+	}
 	if hold, err := e.holdsPrompt(ctx, pane, a, l); err != nil || hold {
 		if err == nil {
-			id, err = e.holdPrompt(ctx, pane, a, text, from, wait)
+			id, err = e.holdPrompt(ctx, pane, a, text, from, wait, true)
 		}
-		return p, PromptHeld, id, err
+		return PromptHeld, id, err
 	}
-	return p, PromptClaimed, "", e.claimPrompt(ctx, pane, a, p.Session, p.Flag, p.Reason, text, "")
+	return PromptClaimed, "", e.claimPrompt(ctx, pane, a, p.Session, p.Flag, p.Reason, text, "")
 }
 
 // PromptKey names a prompt's text for its receipt: a hash of the text

@@ -805,7 +805,7 @@ func (e *Env) hold(ctx context.Context, a Agent, ev Event, l live) bool {
 		e.logf("handoff %s: hold: %v", e.Pane, err)
 		return false
 	}
-	e.Reply(out)
+	e.reply(out)
 	e.logf("handoff %s: held a prompt from %s", e.Pane, from(ev, m.Jobs))
 	return true
 }
@@ -905,12 +905,12 @@ func (e *Env) deliver(h Handoffer, ev Event, session string) {
 		}
 		d.Held = append(d.Held, p)
 	}
-	if err := e.give(h, dir, d); err != nil {
+	if err := e.give(h, ev, dir, d); err != nil {
 		e.logf("handoff %s: held prompts: %v", e.Pane, err) // they wait for the next prompt
 	}
 }
 
-func (e *Env) give(h Handoffer, dir string, d delivering) error {
+func (e *Env) give(h Handoffer, ev Event, dir string, d delivering) error {
 	held := filepath.Join(dir, heldFile)
 	if len(d.Held) == 0 {
 		return removeFile(held)
@@ -923,7 +923,7 @@ func (e *Env) give(h Handoffer, dir string, d delivering) error {
 		}
 		d.Note = missedHead + "\n\n" + fmt.Sprintf(tooLong, path)
 	}
-	out, err := h.TellReply(d.Note)
+	out, err := h.TellReply(ev, d.Note)
 	if err != nil {
 		return err
 	}
@@ -937,7 +937,7 @@ func (e *Env) give(h Handoffer, dir string, d delivering) error {
 	if err := removeFile(held); err != nil {
 		return err
 	}
-	e.Reply(out)
+	e.reply(out)
 	e.logf("handoff %s: gave %d held", e.Pane, len(d.Held))
 	return nil
 }

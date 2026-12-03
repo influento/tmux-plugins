@@ -268,7 +268,10 @@ type hookSpecific struct {
 	Suppress bool   `json:"suppressOriginalPrompt,omitempty"`
 }
 
-const promptEvent = "UserPromptSubmit"
+const (
+	promptEvent  = "UserPromptSubmit"
+	toolEndEvent = "PostToolUse"
+)
 
 // HoldReply: a blocked prompt is erased from the context, and no model is
 // called; also in a running turn, for a message that joins it. Claude Code
@@ -278,9 +281,17 @@ func (Claude) HoldReply(why string) ([]byte, error) {
 	return json.Marshal(hookOutput{Decision: "block", Reason: why, Specific: hookSpecific{Event: promptEvent, Suppress: true}})
 }
 
-// TellReply adds text to the prompt's turn.
-func (Claude) TellReply(text string) ([]byte, error) {
-	return json.Marshal(hookOutput{Specific: hookSpecific{Event: promptEvent, Context: text}})
+// Tells: a prompt's hook adds text to its turn, also for one that joins a
+// running turn; a tool call's, after its result (2.1.335).
+func (Claude) Tells(ev agent.Event) bool { return ev.Submitted || ev.ToolEnd }
+
+// TellReply adds text beside the prompt or the tool call's result.
+func (Claude) TellReply(ev agent.Event, text string) ([]byte, error) {
+	event := promptEvent
+	if ev.ToolEnd {
+		event = toolEndEvent
+	}
+	return json.Marshal(hookOutput{Specific: hookSpecific{Event: event, Context: text}})
 }
 
 // ContextMax: Claude Code gives the model the first 2 KB of a hook's

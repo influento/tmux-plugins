@@ -108,7 +108,8 @@ var agents = []string{"claude", "fakeagent"}
 //	        leaves no turn, and comes back into the box if it was typed in.
 //	        What the hook tells the model goes into the transcript as
 //	        Claude Code puts it there, but with tell.drop.
-//	        "/handoff auto" runs the handoff turn, with the steps in
+//	        "/handoff auto" runs the handoff turn, and "steps" a turn of
+//	        that prompt, with the steps in
 //	        $tag.turn, one a line: "ask" asks for a permission, "tool NAME"
 //	        calls a tool, "comes TEXT" is a message that joins the turn, "types TEXT" the user's,
 //	        "esc" cuts the turn short, "limit" ends it on the 5-hour limit's line, "tokens N" writes the file tokens, "shell" ends it with a background
@@ -421,16 +422,17 @@ case ${STUB_MODE:-exit} in
       fi
     }
     handoff_turn() {
-      local step rest answers=0 left=
+      local step rest answers=0 left= out text
       status busy
-      prompt "/handoff auto" || { status; box ""; return; }
+      prompt "${1:-/handoff auto}" || { status; box ""; return; }
       [[ -e $d/$tag.turn ]] || echo stop > "$d/$tag.turn"
       while read -r step rest; do
         case $step in
           ask) hk PermissionRequest ',"tool_name":"Bash","tool_input":{"command":"ls"}'; status waiting; box ""; return ;;
           tool)
             hk PreToolUse ",\"tool_name\":\"$rest\",\"tool_input\":{}"
-            hk PostToolUse ",\"tool_name\":\"$rest\",\"tool_input\":{}"
+            out=$(hk PostToolUse ",\"tool_name\":\"$rest\",\"tool_input\":{}")
+            if text=$(told "$out"); then context_row "$session" "$text" PostToolUse >> "$t"; fi
             ;;
           comes) prompt "$rest" joined || true ;;
           types) prompt "$rest" joined || { left=$rest; box "$left"; } ;;
@@ -488,6 +490,7 @@ case ${STUB_MODE:-exit} in
       printf '%s\n' "$line" >> "$d/$tag.lines"
       case $line in
         "/handoff auto") handoff_turn ;;
+        steps) handoff_turn steps ;;
         /clear)
           hk SessionEnd ',"reason":"clear"'
           goto "$STUB_SESSION2"

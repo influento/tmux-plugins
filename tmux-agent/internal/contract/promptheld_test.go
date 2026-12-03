@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -107,7 +108,7 @@ func TestPromptHeld(t *testing.T) {
 		h.typeLine(t, "draft hello")
 		e.MustTmux(t, "rename-window", "-t", e.pane, callerWindow)
 		start := time.Now()
-		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "peer says hi")
+		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi")
 		if code != 0 || !strings.Contains(out+stderr, "held") {
 			t.Fatalf("exit %d, %q %q; want 0 and held", code, out, stderr)
 		}
@@ -129,7 +130,7 @@ func TestPromptHeld(t *testing.T) {
 		e := newEnv(t)
 		h := startBoxed(t, e, "agent-a")
 		h.typeLine(t, "draft hello")
-		if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "peer says hi"); code != 0 {
+		if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi"); code != 0 {
 			t.Fatalf("exit %d, %q", code, stderr)
 		}
 		h.seenByWatcher(t)
@@ -162,7 +163,7 @@ func TestPromptHeld(t *testing.T) {
 		c.Focus(t)
 		h.typeLine(t, "draft hello")
 		held := time.Now()
-		if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "peer says hi"); code != 0 {
+		if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi"); code != 0 {
 			t.Fatalf("exit %d, %q", code, stderr)
 		}
 		h.seenByWatcher(t)
@@ -182,7 +183,7 @@ func TestPromptHeld(t *testing.T) {
 		e := newEnv(t)
 		h := startBoxed(t, e, "agent-a")
 		h.typeLine(t, "draft hello")
-		if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "peer says hi"); code != 0 {
+		if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi"); code != 0 {
 			t.Fatalf("exit %d, %q", code, stderr)
 		}
 		h.typeLine(t, " world") // the draft, sent
@@ -213,7 +214,7 @@ func TestPromptHeld(t *testing.T) {
 		c := e.Attach(t, "proj-a", 120, 40)
 		keyAt := time.Now()
 		c.Type(t, "x\x7f") // a key, and its erase: the box stays empty
-		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "peer says hi")
+		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi")
 		if code != 0 || !strings.Contains(out+stderr, "held") {
 			t.Fatalf("exit %d, %q %q; want 0 and held", code, out, stderr)
 		}
@@ -228,7 +229,7 @@ func TestPromptHeld(t *testing.T) {
 		e.MustTmux(t, "set-option", "-g", "@agent_prompt_hold", "2s")
 		h := startBoxed(t, e, "agent-a")
 		h.typeLine(t, "draft hello")
-		if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "peer says hi"); code != 0 {
+		if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi"); code != 0 {
 			t.Fatalf("exit %d, %q", code, stderr)
 		}
 		tmuxtest.WaitFor(t, 6*time.Second, "the needs-you flag to go", func() bool { return !strings.Contains(h.flag(t), "waits behind") })
@@ -250,7 +251,7 @@ func TestPromptHeld(t *testing.T) {
 		e := newEnv(t)
 		h := startBoxed(t, e, "agent-a")
 		h.typeLine(t, "placeholder")
-		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "peer says hi")
+		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi")
 		if code != 0 || strings.Contains(out+stderr, "held") {
 			t.Fatalf("exit %d, %q %q; want 0, not held", code, out, stderr)
 		}
@@ -263,7 +264,7 @@ func TestPromptHeld(t *testing.T) {
 		e := newEnv(t)
 		pane := e.startChat(t, "agent-a", sessionA) // draws no input box
 		e.MustTmux(t, "send-keys", "-t", pane, "-l", "pre ")
-		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "hello")
+		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "hello")
 		if strings.Contains(out+stderr, "held") || code != 6 {
 			t.Errorf("exit %d, %q %q; want it typed as today (6: the text joined)", code, out, stderr)
 		}
@@ -271,4 +272,28 @@ func TestPromptHeld(t *testing.T) {
 			t.Errorf("the agent got %q, %v; want the prompt typed", b, err)
 		}
 	})
+}
+
+// A held prompt waits for the pane's agent, not for its session: a
+// /clear or /resume ends the session, and the agent runs on to take it.
+func TestPromptHeldOutlivesSession(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	h := startBoxed(t, e, "agent-a")
+	h.typeLine(t, "draft hello")
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi"); code != 0 {
+		t.Fatalf("send: exit %d, %q", code, stderr)
+	}
+	for _, reason := range []string{"clear", "resume"} {
+		b, err := json.Marshal(hookEvent("SessionEnd", sessionA, "reason", reason))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, stderr, code := e.tmuxAgentIn(t, h.pane, string(b), "hook", "claude"); code != 0 {
+			t.Fatalf("hook: exit %d, %q", code, stderr)
+		}
+		if n := e.paneOpt(t, h.pane, "@agent_prompt_held"); n != "1" {
+			t.Errorf("after SessionEnd %s: %q held, want 1", reason, n)
+		}
+	}
 }

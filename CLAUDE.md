@@ -316,16 +316,22 @@ Rules:
   kind's mark and count after ⑂ (`✳6`). A turn that ends while they run
   stays working, held (`@agent_held`); the agent's next turn drops the
   hold, and the watcher ends the held turn when the last run ends.
-- `prompt` and `read`: one agent drives another as the user would. Only
-  agents run `prompt`, never the user: analytics counts it as cross-agent
-  work.
-  `prompt` finds the agent by pane, window name in any session, or
+- `send` and `read`: one agent drives another as the user would; `send`
+  is the one way to reach an agent (it replaced `prompt`). Only agents run
+  `send`, never the user: analytics counts it as cross-agent work.
+  `send` finds the agent by pane, window name in any session, or
   SESSION:WINDOW (two panes match: exit 2; a window in two sessions is
-  one), refuses the caller's own pane. Under the lock it refuses a pane
+  one), refuses the caller's own pane. With `--start` a window name no
+  agent has starts the caller's own agent under it (`start --no-owner`,
+  in the folder of the agent process in the caller's pane, or `--repo`),
+  then sends; a window of that name without an agent is exit 4. Under the
+  lock it refuses a pane
   where no agent process runs, gone or stopped, though the session stays
-  for a resume (exit 4: the shell would run the text), and one that works
-  or waits on the user (exit 3: the agent's own state, `@agent_state`, is
-  needs-you, and not for a turn's asks); else it sees a done flag and flags
+  for a resume (exit 4: the shell would run the text). One that works,
+  waits on the user (the agent's own state, `@agent_state`, is
+  needs-you, and not for a turn's asks) or moves holds the text as a
+  draft does, below, without a flag: a needs-you shows only while the
+  user's draft or keys are in the way. Else it sees a done flag and flags
   the pane working as the agent's prompt hook does, so a second prompt
   before that hook sees it working. A needs-you that leaves the agent idle
   (a turn's asks, an orphan's notice) waits in `@attention_after_turn` and
@@ -336,9 +342,9 @@ Rules:
   is held (`agent/promptheld.go`: a file per pane in the runtime folder,
   the count in `@agent_prompt_held`), the pane flagged needs-you `prompt
   from <window> waits behind your draft` (a notice it replaces comes back
-  after the held prompt's turn), and prompt exits 0, or with `--wait`
+  after the held prompt's turn), and send exits 0, or with `--wait`
   waits on. The pane's watcher types the oldest held prompt with the
-  rename's readiness (`readyFor`), claimed as prompt claims, at a turn's
+  rename's readiness (`readyFor`), claimed as send claims, at a turn's
   end, a `pane-focus-out`, and while one is held 5 s after the hold, then
   every 10 s; a held prompt's own flag never comes back after its turn.
   One held longer than `@agent_prompt_hold` (1h) is dropped and logged,
@@ -357,7 +363,7 @@ Rules:
   send it) and presses Enter. Delivery has a receipt: the hook of a
   prompt the agent took (an event with `Submitted`) writes
   `@agent_prompt_got`, its time in ms and the text's `PromptKey` (a hash
-  without white space). Prompt waits 10 s for a receipt newer than its
+  without white space). Send waits 10 s for a receipt newer than its
   claim: none gives the claim back (the flag goes, as at an Esc), also
   when `--timeout` or a signal ends the wait first (exit 1 or 130), one of
   other text means a draft in the input box joined it; both exit 6, set
@@ -403,13 +409,26 @@ Rules:
   goes to `rename-window` after `--`, its `#` as `##`. `start --name N`
   exits 3 also when an agent runs under `N`.
 - An agent's own channel between its sessions (Claude Code's
-  `SendMessage`) is the other way agents talk; `prompt` is the one for
+  `SendMessage`) is another way agents talk; `send` is the one for
   any agent and any caller. Each adapter that has one gives its address
   (`Peer`); `list --json` puts it on the pane's row as `native` (`via`,
   `to`), and a sender uses it only for a row of its own agent type.
   For Claude Code the address is the session's `name` in the file it
   keeps for the agent process (`sessions/<pid>.json`), of the pane's
   session only.
+- The live agents (`agent/roster.go`): an agent's hook tells it the
+  other agents' window names (and the git label's `repo`) beside its
+  prompt or after its tool call (`Teller`), whenever the list differs from
+  the one its session got last (`@agent_roster`, its `PromptKey`); a
+  session start and a compaction clear it. An idle agent gets it with its
+  next prompt: nothing wakes it. A hook that told the agent something
+  already (a handoff's held prompts, whose text must arrive whole) tells
+  it at the next event. A prompt of the user's, not one `send` typed,
+  that uses a word as a name (after `to`, `ask`, `tell`, `reach`, `ping`,
+  `message`, `agent`, or before `agent`) that no live agent has, gets a
+  line: near a live name (one letter, two past 5), ask the user; after
+  `agent` (not "X agent Y"), `send --start` starts it. The `tmux-peers`
+  skill (workshop) follows these lines.
 - `start` and `close` (step 5) are the contract for tools such as
   workbench, which then call no tmux for agent windows; their JSON has
   `version` (`contractVersion`). `start` opens a window that runs
@@ -440,14 +459,14 @@ Rules:
   launcher's end gives the window an automatic name back); `--no-owner`
   starts an agent with none, one the user and other agents reach by name
   that outlives its starter; `adopt TARGET` (as
-  `prompt` names it) moves an agent to the caller's pane, refusing a
+  `send` names it) moves an agent to the caller's pane, refusing a
   loop of owners. When no agent process is left below the owner's pane,
   or the pane is gone, the owned agent gets a needs-you flag
   `orphaned: <owner> ended` (a notification) and its owner goes. A
   busy agent (working, or waiting on the user) keeps its own flags and
   notifications: the core sets the orphan flag (`@attention_after_turn`)
   when its turn ends, done or cleared, after that end's own flag, so a
-  `prompt --wait` gets its answer; the agent's end first (its session
+  `send --wait` gets its answer; the agent's end first (its session
   end, the launcher's end, the sweep's) and a new run drop it. Adopt takes the
   orphan flag back, or the one that waits. The launcher's end looks at once, also when its
   pane is gone (a closed window runs no hook that sweeps), and so does a
@@ -750,8 +769,8 @@ Rules:
     (`HandoffDir`), says all that is known; `@agent_move` names it. A move
     counts only while its process lives and its deadline is ahead, so a
     watcher that dies leaves none behind; the sweep ends those
-    (`SweepMoves`). While one is under way the pane takes no rename and no
-    `tmux-agent prompt` (exit 3).
+    (`SweepMoves`). While one is under way the pane takes no rename, and
+    `tmux-agent send` holds its text until the move is over.
   - The panel shows a move as a line under the old session's row, whose name
     is dim: the new session, in the move's colour, and the step in a word
     (`MoveStep`: writing, checking, switching). It is a line of the row, not
@@ -803,7 +822,7 @@ Rules:
   you`. The reason is in `@agent_asks` while the flag shows, and while a
   held turn waits for its end, which sets it then. The user's next prompt
   clears it as any needs-you; seeing the pane does not, nor another
-  agent's prompt (see `prompt`), unless that turn asks on its own. The handoff turn's
+  agent's prompt (see `send`), unless that turn asks on its own. The handoff turn's
   own section counts for nothing.
 - A non-zero exit is a done flag with reason `failed: <cause>` and the pane
   option `@attention_failed`; its window gets `@attention_win_failed`. It

@@ -100,6 +100,15 @@ type InputCommander interface {
 	InputCommand(text string) bool
 }
 
+// Teller gives the agent text beside an event, through what the event's
+// hook prints: Tells reports the events whose hook can, TellReply is what
+// it prints, for text of at most ContextMax bytes.
+type Teller interface {
+	Tells(ev Event) bool
+	TellReply(ev Event, text string) ([]byte, error)
+	ContextMax() int
+}
+
 // Interrupter reads from the agent's transcript when the user last cut a
 // turn short (declined a permission, pressed Esc). The agent sends no hook
 // for that, so without it a working or needs-you flag stays until the next
@@ -120,7 +129,7 @@ type Idler interface {
 }
 
 // Peer is an agent's own channel between two of its sessions, beside
-// tmux-agent prompt: Claude Code's SendMessage. PeerAddress gives the
+// tmux-agent send: Claude Code's SendMessage. PeerAddress gives the
 // channel's name (via) and the address in it (to) of session, which the
 // agent process pid runs; ok is false when the agent does not tell it.
 type Peer interface {
@@ -288,12 +297,9 @@ type Handoffer interface {
 	ScratchPaths(text string) []string
 	SpellPaths(text string) string
 	// HoldReply is what a prompt's hook prints so that the agent drops the
-	// prompt, with no model asked; why is shown to the user. TellReply is
-	// what it prints to give the agent text beside the prompt, at most
-	// ContextMax bytes.
+	// prompt, with no model asked; why is shown to the user.
 	HoldReply(why string) ([]byte, error)
-	TellReply(text string) ([]byte, error)
-	ContextMax() int
+	Teller
 	// Joined reports whether a message joined a running turn since.
 	Joined(transcript string, since time.Time) bool
 	// UsageLimited reports whether the main agent's last answer, at or

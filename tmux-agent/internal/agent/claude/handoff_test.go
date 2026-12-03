@@ -157,9 +157,13 @@ func TestHookReplies(t *testing.T) {
 	if want := `{"decision":"block","reason":"held","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}`; err != nil || string(hold) != want {
 		t.Errorf("HoldReply = %s, %v; want %s", hold, err, want)
 	}
-	tell, err := Claude{}.TellReply("a\nb")
+	tell, err := Claude{}.TellReply(agent.Event{Submitted: true}, "a\nb")
 	if want := `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"a\nb"}}`; err != nil || string(tell) != want {
 		t.Errorf("TellReply = %s, %v; want %s", tell, err, want)
+	}
+	tell, err = Claude{}.TellReply(agent.Event{ToolEnd: true}, "a")
+	if want := `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"a"}}`; err != nil || string(tell) != want {
+		t.Errorf("TellReply after a tool = %s, %v; want %s", tell, err, want)
 	}
 }
 
