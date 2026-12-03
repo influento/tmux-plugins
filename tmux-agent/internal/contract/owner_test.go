@@ -2,9 +2,15 @@ package contract
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -134,6 +140,39 @@ func TestOwnerEndsWhileLockBusy(t *testing.T) {
 	kid := e.startFrom(t, owner, "kid-a", sessionB)
 	launcher := e.paneOpt(t, owner, "@agent_run")
 	e.holdLockUntilGivenUp(t, launcher, func() { e.MustTmux(t, "kill-pane", "-t", owner) })
+	tmuxtest.WaitFor(t, 10*time.Second, "kid-a orphaned", func() bool {
+		return e.paneOpt(t, kid, "@attention") == "needs-you" && e.paneOpt(t, kid, "@attention_reason") == "orphaned: own-a ended"
+	})
+}
+
+// A closed pane can end the agent (its terminal gone) before the hangup
+// reaches the launcher: a hangup during the run's end work still leaves
+// the agent it owned flagged.
+func TestOwnerHangupAfterAgentEnded(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	owner := e.startChat(t, "own-a", sessionA)
+	kid := e.startFrom(t, owner, "kid-a", sessionB)
+	launcher := e.paneOpt(t, owner, "@agent_run")
+	out, err := exec.CommandContext(t.Context(), "ps", "-o", "pid=", "--ppid", launcher).Output()
+	if err != nil {
+		t.Fatalf("the launcher's agent: %v", err)
+	}
+	agentPID := strings.TrimSpace(string(out))
+	pid, err := strconv.Atoi(launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.holdLockUntilGivenUp(t, launcher, func() {
+		e.MustTmux(t, "send-keys", "-t", owner, "C-d") // the chat stub ends at the end of its input
+		tmuxtest.WaitFor(t, 10*time.Second, "the agent reaped", func() bool {
+			_, err := os.Stat("/proc/" + agentPID)
+			return errors.Is(err, fs.ErrNotExist)
+		})
+		if err := syscall.Kill(pid, syscall.SIGHUP); err != nil {
+			t.Fatal(err)
+		}
+	})
 	tmuxtest.WaitFor(t, 10*time.Second, "kid-a orphaned", func() bool {
 		return e.paneOpt(t, kid, "@attention") == "needs-you" && e.paneOpt(t, kid, "@attention_reason") == "orphaned: own-a ended"
 	})
