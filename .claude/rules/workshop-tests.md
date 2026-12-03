@@ -21,7 +21,3 @@ paths:
 - A test does not swap a package-level variable or a module's function to
   give the code a value. Change the code so that it takes the value as a
   parameter or a field, and give the test's value there.
-- A test waits for the last state that it checks, not for the first sign
-  of it and not for a fixed time. Example: wait until the list shows all
-  of its rows, not until its first row shows. The wait has a time limit,
-  and its failure message names the state that did not come.
