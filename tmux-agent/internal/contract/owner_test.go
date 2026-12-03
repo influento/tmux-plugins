@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 )
 
 // ownedRow is what list --json says of an agent that start opened.
@@ -120,6 +122,21 @@ func TestStartOwnerEnds(t *testing.T) {
 		t.Errorf("row = %+v, want %+v", got, want)
 	}
 	e.wantNotification(t, notification{"kid-a needs you", "orphaned: own-a ended"})
+}
+
+// An owner whose end waits for the lock in vain still flags the agent it
+// owned: the end's work has its time after the wait. No list or sweep runs
+// here, which would flag it too.
+func TestOwnerEndsWhileLockBusy(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	owner := e.startChat(t, "own-a", sessionA)
+	kid := e.startFrom(t, owner, "kid-a", sessionB)
+	launcher := e.paneOpt(t, owner, "@agent_run")
+	e.holdLockUntilGivenUp(t, launcher, func() { e.MustTmux(t, "kill-pane", "-t", owner) })
+	tmuxtest.WaitFor(t, 10*time.Second, "kid-a orphaned", func() bool {
+		return e.paneOpt(t, kid, "@attention") == "needs-you" && e.paneOpt(t, kid, "@attention_reason") == "orphaned: own-a ended"
+	})
 }
 
 // adopt from another agent's pane makes it the owner, and clears the

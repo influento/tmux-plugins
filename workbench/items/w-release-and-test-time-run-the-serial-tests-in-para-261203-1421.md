@@ -94,9 +94,8 @@ Root cause:
 - cli `TestPanelHeldKey` (CI, after the settled-rows fix): 69 keys 30 ms
   apart, then the client on the top row within 10 s; under parallel load
   each go took ~0.4 s and the client was still on its way at 10 s.
-- contract `TestPromptIdleNeedsYou/orphan`: failed once, in the first
-  probe run (load 36, before the revive fixes); none of the 13 full local
-  runs and 6 CI runs since showed it again. Cause not found.
+- contract `TestPromptIdleNeedsYou/orphan`: a bug of the launcher, the
+  next entry.
 
 User: "Hunt them now" (the panel races, rather than keep the panel tests
 serial; 2026-12-03)
@@ -123,6 +122,30 @@ Failed before:
 - `TestPanelMoveWhileReloading`: cursor moved from =proj-a:4 to =proj-a:0, then to =proj-a:4 (client on =proj-a:0)
 - `TestPanelKeyBackDuringGo`: timed out after 5s waiting for the client and the cursor on w-two
 - `TestPromptIdleNeedsYou/orphan`: timed out after 10s waiting for needs-you orphaned: own-a ended
+
+### bug: a launcher that waits for the lock in vain records nothing
+
+What was wrong: when another tmux-agent process keeps the lock for the
+launcher's whole wait (2 s, a busy machine), the launcher's end does not
+flag the agents its agent owned (orphaned), and its start does not record
+the run on the pane (`@agent_run`, the start's channel). Seen as
+`TestPromptIdleNeedsYou/orphan` failing: once locally (load 36), once in
+14 CI runs of the contract tests.
+
+Root cause: `register` and `finish` (`agent/launch.go`) gave the lock's
+wait and their work one 2 s deadline: a wait that used it all left every
+tmux call after it failing at once. Log of the repro: `going on without
+the lock: ... context deadline exceeded`, then `owners end: tmux list-panes
+...: context deadline exceeded`. Now the work's 2 s start after the lock.
+
+Checks:
+- 4a: `go test -race -count=1 -run 'TestRunRegistersWhileLockBusy|TestOwnerEndsWhileLockBusy' ./tmux-agent/internal/contract`
+  prints `ok` (each test keeps the lock until the launcher logged that it
+  waited in vain, then lets it go).
+
+Failed before:
+- 4a: `owner_test.go:137: timed out after 10s waiting for kid-a orphaned`; `launcher_test.go:1187: timed out after 10s waiting for the run's record`
+- `TestPromptIdleNeedsYou/orphan`: `prompt_test.go:305: timed out after 10s waiting for needs-you orphaned: own-a ended` (CI run 47145986432, attempt 5)
 
 ## Review
 
