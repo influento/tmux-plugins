@@ -303,14 +303,28 @@ func TestSameProject(t *testing.T) {
 	}
 }
 
+// environmentRow is the row Claude Code writes at a process's start, its
+// snapshot a JSON text in a string (2.1.335).
+func environmentRow(pad string) string {
+	snapshot, _ := json.Marshal(map[string]string{"workingDirectory": "/work/proj-a", "scratchpadDirectory": pad})
+	row, _ := json.Marshal(map[string]any{"type": "attachment", "attachment": map[string]string{"type": "environment", "snapshot": string(snapshot)}})
+	return string(row) + "\n"
+}
+
 func TestScratchFiles(t *testing.T) {
 	const a = "11111111-2222-4333-8444-555555555555"
 	const b = "66666666-7777-4888-9999-aaaaaaaaaaaa"
 	pad := "/tmp/claude-1000/-work-proj-a/" + a + "/scratchpad"
+	short := "/tmp/claude-1000/s/108509345889/scratchpad"
+	transcript := filepath.Join(t.TempDir(), a+".jsonl")
+	rows := environmentRow(pad) + `{"type":"user","message":{"content":"Scratchpad directory: /tmp/claude-1000/s/2/scratchpad"}}` + "\n" + environmentRow(short)
+	if err := os.WriteFile(transcript, []byte(rows), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	text := "Drafts: " + pad + "/plan.md → ~/.local/state/handoff/" + a + "/plan.md\n" +
 		"Read: `" + pad + "/sub/x.txt`, " + pad + "/plan.md.\n" +
 		"other: /tmp/claude-1000/-work-proj-a/" + b + "/scratchpad/y.md and " + pad + "/../../etc/z\n"
-	got := Claude{}.ScratchFiles(text, a)
+	got := Claude{}.ScratchFiles(text, transcript)
 	want := []string{pad + "/plan.md", pad + "/sub/x.txt"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ScratchFiles = %q, want %q", got, want)
@@ -326,9 +340,13 @@ func TestScratchFiles(t *testing.T) {
 		{"names with white space", pad + "/{a b,c}", []string{pad + "/{a b,c}"}},
 		{"out of the scratchpad", pad + "/{a.sh,../../../etc/z}", []string{pad + "/a.sh"}},
 		{"another session's", strings.ReplaceAll(pad, a, b) + "/{a.sh,b.sh}", nil},
+		{"a short scratchpad", "Drafts: " + short + "/fit18.sh → x", []string{short + "/fit18.sh"}},
+		{"a short scratchpad in braces", short + "/ab/{a.sh,b.sh}.", []string{short + "/ab/a.sh", short + "/ab/b.sh"}},
+		{"another process's short scratchpad", "/tmp/claude-1000/s/2/scratchpad/a.sh", nil},
+		{"out of a short scratchpad", short + "/../../9/scratchpad/a.sh", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := (Claude{}).ScratchFiles(tc.text, a); !slices.Equal(got, tc.want) {
+			if got := (Claude{}).ScratchFiles(tc.text, transcript); !slices.Equal(got, tc.want) {
 				t.Errorf("ScratchFiles(%q) = %q, want %q", tc.text, got, tc.want)
 			}
 		})

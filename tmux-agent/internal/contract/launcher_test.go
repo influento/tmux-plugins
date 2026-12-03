@@ -71,7 +71,8 @@ var agents = []string{"claude", "fakeagent"}
 //	        $STUB_PROJECT is another folder's name. "worktree DIR" is a turn
 //	        that goes to DIR, as EnterWorktree does: the transcript moves to
 //	        that folder's project. The session's jobs, as a
-//	        Stop lists them, are in jobs.<session>.
+//	        Stop lists them, are in jobs.<session>. Its scratchpad is
+//	        $STUB_PAD, else the long layout below $STUB_DIR/tmp.
 //
 //	        A line typed in joins what the box holds and is sent; Ctrl-C
 //	        empties the box. Each goes to $tag.lines.
@@ -317,6 +318,9 @@ case ${STUB_MODE:-exit} in
     }
     goto "$STUB_SESSION"
     [[ -e $t ]] || : > "$t"
+    # As Claude Code at a process's start: the scratchpad it gives the session.
+    pad=${STUB_PAD:-$d/tmp/claude-1000/-work-proj-a/$STUB_SESSION/scratchpad}
+    printf '{"type":"attachment","attachment":{"type":"environment","snapshot":"{\\"scratchpadDirectory\\":\\"%s\\"}"}}\n' "$pad" >> "$t"
     ln -sf "$t" "$d/$tag.transcript"
     # hk EVENT FIELDS; with $via, through a shell, as Claude Code runs a
     # hook: the hooks of one event are that shell's siblings.

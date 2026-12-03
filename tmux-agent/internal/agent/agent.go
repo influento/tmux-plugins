@@ -280,11 +280,11 @@ type Handoffer interface {
 	// BackgroundWork reports whether work the agent process pid started
 	// in session runs on in the background (a shell).
 	BackgroundWork(pid int, session string, getenv func(string) string) bool
-	// ScratchFiles are the paths in text that lie in the folder the agent
-	// gives session for its own files, ScratchPaths those in any session's.
-	// SpellPaths is text with those that it names several of at once
-	// spelled out, each in full.
-	ScratchFiles(text, session string) []string
+	// ScratchFiles are the paths in text that lie in a folder the agent
+	// gave the session of the transcript for its own files, ScratchPaths
+	// those in any session's. SpellPaths is text with those that it names
+	// several of at once spelled out, each in full.
+	ScratchFiles(text, transcript string) []string
 	ScratchPaths(text string) []string
 	SpellPaths(text string) string
 	// HoldReply is what a prompt's hook prints so that the agent drops the

@@ -707,7 +707,7 @@ func (e *Env) saveHandoff(h Handoffer, m move, body string) (text, shown string,
 	var total int64
 	used := map[string]bool{handoffFile: true, moveFile: true, heldFile: true, deliveringFile: true, deliveredFile: true, missedFile: true, prepareDir: true}
 	body = h.SpellPaths(body)
-	own := h.ScratchFiles(body, m.Old)
+	own := h.ScratchFiles(body, m.OldTranscript)
 	named := h.ScratchPaths(body)
 	slices.SortFunc(named, func(a, b string) int { return cmp.Compare(len(b), len(a)) }) // a path before its prefixes
 	var names []string                                                                   // each path named, then what names it in the new text
