@@ -24,6 +24,7 @@ func (e *env) agent(t *testing.T, args ...string) {
 // A claude started without the launcher, as a script runs it, sets the
 // resume command only for a session it can resume: not for claude -p.
 func TestReviveCommandWithoutLauncher(t *testing.T) {
+	t.Parallel()
 	resume := "tmux-agent revive claude " + sessionA
 	for _, c := range []struct{ name, args, want string }{
 		{"interactive", "", resume},
@@ -46,6 +47,7 @@ func TestReviveCommandWithoutLauncher(t *testing.T) {
 // A claude that dies without a word, such as one killed or crashed, takes
 // its resume command with it on the next sweep. A stopped one keeps it.
 func TestReviveCommandOfAGoneAgent(t *testing.T) {
+	t.Parallel()
 	resume := "tmux-agent revive claude " + sessionA
 	t.Run("killed", func(t *testing.T) {
 		t.Parallel()
@@ -92,6 +94,7 @@ func TestReviveCommandOfAGoneAgent(t *testing.T) {
 // transcript is gone, the window gets its automatic name back, and the
 // pane drops the command.
 func TestRestoredResumeFails(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name       string
 		transcript bool   // the session's transcript is still there

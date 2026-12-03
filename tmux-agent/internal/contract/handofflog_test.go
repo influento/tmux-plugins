@@ -60,6 +60,7 @@ func movedLine(what, session, trigger string) handoffLine {
 // and for a move made, who sent the new session's first prompt and the
 // context once its turn ended.
 func TestHandoffLog(t *testing.T) {
+	t.Parallel()
 	// first has the lines of the new session's first prompt after those of
 	// its move.
 	first := func(session, from string) []handoffLine {

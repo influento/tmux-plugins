@@ -183,6 +183,7 @@ func TestReport(t *testing.T) {
 // The cursor starts on the window's row, or the row of the window's
 // agent pane; else, for a window no row lists, on the first row.
 func TestStartRow(t *testing.T) {
+	t.Parallel()
 	rows := []attention.PickRow{
 		{Label: "proj-a", Session: "proj-a", Target: "=proj-a:"},
 		{Session: "proj-a", Target: "=proj-a:1.1"},
@@ -209,6 +210,7 @@ func TestStartRow(t *testing.T) {
 // The cursor never starts on a label, and an item's row holds all its
 // windows.
 func TestStartRowSkipsLabels(t *testing.T) {
+	t.Parallel()
 	rows := []attention.PickRow{
 		{Label: "NEEDS YOU"},
 		{Label: "repo-x", Target: "=proj-a:"},
@@ -235,6 +237,7 @@ func TestStartRowSkipsLabels(t *testing.T) {
 // a zombie. The test process stands in for the launcher, and true for
 // tmux-agent.
 func TestSpawnedReaped(t *testing.T) {
+	t.Parallel()
 	self, err := exec.LookPath("true")
 	if err != nil {
 		t.Skip("no true on PATH")

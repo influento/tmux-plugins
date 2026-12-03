@@ -80,6 +80,7 @@ func TestProgramAndShell(t *testing.T) {
 }
 
 func TestCleanScrollback(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, want string }{
 		{"", ""},
 		{"\n\n", ""},
@@ -93,6 +94,7 @@ func TestCleanScrollback(t *testing.T) {
 }
 
 func TestBareAndLastUsed(t *testing.T) {
+	t.Parallel()
 	skip := func(n string) bool { return strings.HasPrefix(n, "ov-") }
 	for _, c := range []struct {
 		name     string
@@ -128,6 +130,7 @@ func TestBareAndLastUsed(t *testing.T) {
 // build leaves forgotten sessions out, saves a linked window once, and
 // keeps a name only when automatic-rename is off.
 func TestBuild(t *testing.T) {
+	t.Parallel()
 	panes := []livePane{
 		{session: "proj-a", window: "@1", winIndex: 0, windowID: "w1", windowName: "zsh", autoRename: true, pane: "%1", paneID: "p1"},
 		{session: "proj-a", window: "@2", winIndex: 1, windowID: "w2", windowName: "edit", pane: "%2", paneID: "p2"},

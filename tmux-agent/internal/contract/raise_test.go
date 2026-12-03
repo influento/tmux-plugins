@@ -29,6 +29,7 @@ done
 // A notification's click raises tmux's terminal, not another window of
 // the same terminal program: the window whose title tmux sets.
 func TestClickRaisesTmuxTerminal(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.Stub(t, "swaymsg", swayStub)
 	e.Setenv("SWAYSOCK", e.RuntimeDir+"/sway.sock")

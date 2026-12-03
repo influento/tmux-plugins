@@ -63,6 +63,7 @@ func (e *env) startChat(t *testing.T, name, session string) string {
 // waits on the user, a target with no agent or with two, and the caller's
 // own pane; read gives the last answers.
 func TestPrompt(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	paneA := e.startChat(t, "agent-a", sessionA)
 	paneB := e.startChat(t, "agent-b", sessionB)
@@ -196,6 +197,7 @@ func (e *env) promptBackground(t *testing.T, args ...string) <-chan promptRun {
 // A window in two sessions, grouped or linked, is one agent: its pane, its
 // name and each SESSION:WINDOW name it.
 func TestPromptGroupedSessions(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	paneA := e.startChat(t, "agent-a", sessionA)
 	e.MustTmux(t, "new-session", "-d", "-t", "proj-a", "-s", "proj-b")
@@ -218,6 +220,7 @@ const sessionC = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
 // nothing. The launcher killed with SIGTERM, the launcher and the agent
 // with SIGKILL, or the agent stopped with Ctrl-Z.
 func TestPromptNoRunningAgent(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	for _, c := range []struct {
 		name, session string
@@ -266,6 +269,7 @@ func TestPromptNoRunningAgent(t *testing.T) {
 // with or the notice that its owner ended, takes another agent's prompt;
 // the flag comes back after that turn, unless the turn asks on its own.
 func TestPromptIdleNeedsYou(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	prompt := func(t *testing.T, args ...string) (string, string, int) {
 		t.Helper()
@@ -309,6 +313,7 @@ func TestPromptIdleNeedsYou(t *testing.T) {
 // A second prompt that comes before the agent took the first one in sees
 // it working (exit 3); the first prompt gets its own answer.
 func TestPromptTwoAtOnce(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.startChat(t, "agent-a", sessionA)
 	first := e.promptBackground(t, "--wait", "--timeout", "20s", "agent-a", "gate")
@@ -324,6 +329,7 @@ func TestPromptTwoAtOnce(t *testing.T) {
 
 // A pane the user scrolls (copy mode) still gets the prompt, sent.
 func TestPromptCopyMode(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
 	for i, keys := range []string{"emacs", "vi"} {
@@ -340,6 +346,7 @@ func TestPromptCopyMode(t *testing.T) {
 // parent: a sweep keeps the agent's flag, a second prompt sees it working,
 // and the first gets its answer.
 func TestPromptInStartWindow(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.stubEnv(t, "STUB_MODE", "chat", "STUB_TAG", "w-a", "STUB_SESSION", sessionA)
 	if out, stderr, code := e.start(t, "--name", "w-a", "claude"); code != 0 {
@@ -383,6 +390,7 @@ func (e *env) promptLabel(t *testing.T, pane string) string {
 // Text that the agent's input box takes as a command of its own is
 // refused (exit 2) unless --raw sends it.
 func TestPromptCommandText(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.startChat(t, "agent-a", sessionA)
 	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "/clear"); code != 2 || !strings.Contains(stderr, "--raw") {
@@ -396,6 +404,7 @@ func TestPromptCommandText(t *testing.T) {
 // Text that starts no turn gets no receipt: prompt says so (exit 6), with
 // or without --wait, gives the pane its flag back and labels it.
 func TestPromptNotSubmitted(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
 	for _, args := range [][]string{{"--raw", "agent-a", "/clear"}, {"--raw", "--wait", "--timeout", "30s", "agent-a", "/compact"}} {
@@ -424,6 +433,7 @@ func TestPromptNotSubmitted(t *testing.T) {
 // receipt does: the pane gets its flag back and the label, and the channel
 // goes. The exit is the timeout's (1) or the signal's (130).
 func TestPromptEndedBeforeReceipt(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	paneA := e.startChat(t, "agent-a", sessionA)
 	paneB := e.startChat(t, "agent-b", sessionB)
@@ -466,6 +476,7 @@ func TestPromptEndedBeforeReceipt(t *testing.T) {
 // A signal while prompt types the text, after its claim, ends it as a
 // signal before the receipt does: exit 130, the pane's flag back, no channel.
 func TestPromptSignalWhileTyping(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
 	// The hook holds load-buffer, the first tmux call after the claim,
@@ -500,6 +511,7 @@ func TestPromptSignalWhileTyping(t *testing.T) {
 // A prompt the agent takes after prompt gave up its receipt wait clears
 // the label that says it was not submitted.
 func TestPromptLateReceipt(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
 	_, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "--timeout", "2s", "agent-a", "gate one")
@@ -516,6 +528,7 @@ func TestPromptLateReceipt(t *testing.T) {
 // Text half typed in the agent's input box joins the prompt: the agent
 // gets other text than was sent, and prompt says so (exit 6).
 func TestPromptMergedWithDraft(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
 	e.MustTmux(t, "send-keys", "-t", pane, "-l", "a draft ")
@@ -531,6 +544,7 @@ func TestPromptMergedWithDraft(t *testing.T) {
 // The answer is the prompt's own turn's: an earlier turn's answer that
 // Claude Code writes after the prompt was typed is not it.
 func TestPromptAnswerOfItsOwnTurn(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
 	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "late"); code != 0 {
@@ -547,6 +561,7 @@ func TestPromptAnswerOfItsOwnTurn(t *testing.T) {
 
 // A wait that is interrupted takes its channel off the pane.
 func TestPromptInterruptedWait(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
 	cmd := e.Command(t, e.pane, "tmux-agent", "prompt", "--wait", "agent-a", "hold")

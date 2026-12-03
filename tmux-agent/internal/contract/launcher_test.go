@@ -834,6 +834,7 @@ func TestRunProcessTree(t *testing.T) {
 // The agent's exit code is the launcher's, and an interactive run that
 // fails is flagged.
 func TestRunExitCode(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, e *env, agent string) {
 		e.launch(t, "rc", "STUB_CODE=3 tmux-agent run "+agent)
 		if rc := e.number(t, "rc"); rc != 3 {
@@ -846,6 +847,7 @@ func TestRunExitCode(t *testing.T) {
 // An agent that dies from a signal takes the launcher with it, so the shell
 // sees 128+n.
 func TestRunSignalDeath(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, e *env, agent string) {
 		e.launch(t, "rc", "STUB_MODE=die tmux-agent run "+agent+" && echo ran > \"$STUB_DIR/next\"")
 		if rc := e.number(t, "rc"); rc != 128+int(syscall.SIGTERM) {
@@ -860,6 +862,7 @@ func TestRunSignalDeath(t *testing.T) {
 
 // Outside tmux the launcher runs the agent in its place.
 func TestRunOutsideTmux(t *testing.T) {
+	t.Parallel()
 	for _, agent := range agents {
 		t.Run(agent, func(t *testing.T) {
 			t.Parallel()
@@ -883,6 +886,7 @@ func TestRunOutsideTmux(t *testing.T) {
 // The launcher outlives Ctrl-C and Ctrl-\, which reach the agent from the
 // terminal.
 func TestRunCtrlCTrapped(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, key, sig string }{
 		{"Ctrl-C", "C-c", "INT"},
 		{`Ctrl-\`, `C-\`, "QUIT"},
@@ -907,6 +911,7 @@ func TestRunCtrlCTrapped(t *testing.T) {
 // signal, so the shell drops the rest of the command line, as it would
 // without the launcher.
 func TestRunCtrlCKills(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, e *env, agent string) {
 		e.launch(t, "rc", "STUB_MODE=wait tmux-agent run "+agent)
 		e.file(t, "agent.pid")
@@ -1020,6 +1025,7 @@ func TestRunEnd(t *testing.T) {
 // with one notification that says which. Its own hooks only name the session, and it leaves
 // no resume command.
 func TestRunOneShot(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, code, reason string
 		note               notification

@@ -16,6 +16,7 @@ import (
 // from the theme's palette, dim for another effort. The main branch
 // takes no line of its own; another branch does.
 func TestModelColumn(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
 	e.MustTmux(t, "set", "-g", "@color_overlay1", "#090909")
