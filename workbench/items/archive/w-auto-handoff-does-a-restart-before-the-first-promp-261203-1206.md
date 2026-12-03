@@ -42,10 +42,14 @@ Run 2026-12-03 14:05-14:08 on a private tmux server, installed tmux-agent
 v0.3.58, Claude Code 2.1.335, Haiku, fullscreen TUI, 150x44.
 4. Why 2: a resume draws only the rows on the `parentUuid` chain that
    ends at the transcript's last row, so it does show a session's history.
-   The prepare run's `claude -p` writes its synthetic "No response
+   The `/resume NEW` of the switch writes a synthetic "No response
    requested." assistant row with the same parent as the blocked prompt's
    informational row (the SessionStart context attachment), so the line
-   is on a side branch that the chain skips. Shown 2026-12-03 without a
+   is on a side branch that the chain skips. (The spike first said the
+   prepare run writes the row: six moved transcripts show `entrypoint`
+   `cli` on it, `sdk-cli` on the prepare run's rows, and its time after the
+   logged switch, 03:17:11.041 typed, 03:17:11.112 written.) A move that
+   carries a job is not hit: the carry row follows the line. Shown 2026-12-03 without a
    model call: the moved session's first 20 rows, copied to a new
    session, resume with no line; the same rows with the assistant row's
    `parentUuid` set to the informational row's `uuid` resume with the
@@ -53,10 +57,11 @@ v0.3.58, Claude Code 2.1.335, Haiku, fullscreen TUI, 150x44.
 
 ### feature: a resumed moved session shows the handoff line
 
-What changes: after the prepare run, before the switch, tmux-agent links
-Claude Code's synthetic "No response requested." row to the blocked
+What changes: after the prepare run, before the switch, tmux-agent writes
+the synthetic "No response requested." row itself, after the blocked
 prompt's informational row in the new session's transcript (its
-`parentUuid` to that row's `uuid`). Then every resume (a restart for an
+`parentUuid` that row's `uuid`), so the switch's `/resume` finds the turn
+closed and writes none of its own. Then every resume (a restart for an
 upgrade, tmux-revive, Claude Code's own `/resume`) draws the
 "tmux-agent auto-handoff:" line and the handoff.
 
@@ -65,18 +70,42 @@ Checks:
    before any prompt, the agent ends and its session is resumed; it prints
    `ok: a resumed session shows the handoff` (today: `FAILED`). Real Claude
    Code, Haiku.
+   pass 2026-12-03 33e74cf
+   pass 2026-12-03 7e28d17 (after the review)
 2. Command: a Go test on a transcript as Claude Code 2.1.335 writes it:
    after the change, the `parentUuid` chain from the last row passes the
    informational row, and the SessionStart context row stays on it.
+   pass 2026-12-03 33e74cf (`TestPrepareKeepsLineOnChain`)
+   pass 2026-12-03 7e28d17 (after the review)
 3. Person: after a restart of a moved pane, its screen shows the
    "tmux-agent auto-handoff:" line.
+   User: "thats what I see" (2026-12-03), with a screenshot of a demo on
+   7e28d17: a moved session resumed with `tmux-agent revive claude NEW`
+   and the user's settings shows the line and the whole handoff.
+User: "yes" (2026-12-03), to the merge.
+
+Failed before:
+1. `FAILED: a resumed session shows the handoff` (shown: empty)
+2. `chain from the last row = [u-switch u-context u-hook]; want it to pass u-line and u-context`
+
+Decision: a prepared session whose last row is not the blocked prompt's
+line (a later Claude Code that closes the turn itself, a job's carry row)
+is left as it is; check-move.sh's step shows when that stops working.
+Decision: the switch, in check 2's test, is modelled on what six moved
+transcripts of 2.1.334 and 2.1.335 show: an open turn gets a synthetic
+answer after its last row that is not the system's.
 
 User: "ok go on start item" (2026-12-03), after the proposal of this entry
 and its checks.
+User: "all good" (2026-12-03), to the changed What changes (tmux-agent
+writes the closing row, as the switch writes Claude Code's own) and the two
+Decision lines.
 
 ## Review
 
-<each finding and its fix, or 'Review skipped: <the user's words>, <date>'>
+Review 1 (on 324cb48) found no bug. It ran check-move.sh on the real
+Claude Code: on both panes the switch wrote no synthetic row of its own,
+and the line stays on the chain, with and without a job.
 
 ## Notes
 

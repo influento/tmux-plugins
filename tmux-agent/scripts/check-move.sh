@@ -137,24 +137,24 @@ label_has() { opt a @labels | grep -q "$1"; }
 # one_line: the text with every run of white space one space: Claude Code
 # wraps a line wider than the pane, with an indent.
 one_line() { tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'; }
-# screen_shows_handoff: the session, scrolled up to its start, holds the
+# screen_shows_handoff AGENT: the session, scrolled up to its start, holds the
 # first and the last line of the handoff after the header of the line the
 # move shows. The fullscreen TUI (the user's) keeps the session itself, on
 # the alternate screen: PageUp scrolls it, tmux's history stays empty.
 max_pages=30 # the 60-line handoff takes 3
 screen_shows_handoff() {
-  local body first last shown
+  local pane=mv:$tag-$1 body first last shown
   body=$(sed '1,/^$/d' "$HOME/.local/state/handoff/$old/handoff.md" | grep -v '^\s*$')
   first=$(head -n 1 <<< "$body" | sed 's/^[-#* ]*//' | one_line)
   last=$(tail -n 1 <<< "$body" | sed 's/^[-#* ]*//' | one_line)
   local all=
   for _ in $(seq 1 "$max_pages"); do
-    all=$(tm capture-pane -p -J -t "mv:$tag-a")$'\n'$all
+    all=$(tm capture-pane -p -J -t "$pane")$'\n'$all
     grep -q 'Claude Code v' <<< "$all" && break
-    tm send-keys -t "mv:$tag-a" PPage
+    tm send-keys -t "$pane" PPage
     sleep 0.5
   done
-  tm send-keys -t "mv:$tag-a" C-End
+  tm send-keys -t "$pane" C-End
   shown=$(sed -n '/tmux-agent auto-handoff/,$p' <<< "$all" | one_line)
   [[ $shown == *"$first"* && $shown == *"$last"* ]] && return
   printf 'first: %s\nlast: %s\nshown: %s\n' "$first" "$last" "${shown:0:3000}"
@@ -206,7 +206,7 @@ tm set -p -t "mv:$tag-a" @agent_handoff off
 wait_for "end of the first turn" 120 flag_is a "done"
 check "the old session saw no held prompt" no_prompt "$old" teal
 check "the new session holds the handoff" context_has "$new" 'Handoff from the previous session'
-check "screen shows the handoff" screen_shows_handoff
+check "screen shows the handoff" screen_shows_handoff a
 check "it got the user's prompt" context_has "$new" 'colour is teal'
 check "its job came" test "$(job_count)" = 1
 ask a "One line, no tools: the owner, the limit, the colour?"
@@ -252,6 +252,29 @@ handoff_log_is_whole() {
     [[ $(handoffs '.[4].why') == "not done in 30s" ]]
 }
 check "the handoff log has the move, its first prompt, the undo and the stop" handoff_log_is_whole
+
+echo "== a moved session resumed before its first prompt"
+# A restart (an upgrade, tmux-revive) ends the agent and resumes its
+# session. b has no job: a job's carry row follows the move's line, and keeps
+# it on the rows a resume shows.
+tm set -gu @agent_handoff_timeout
+old=$(opt b @agent_session)
+tm set -p -t "mv:$tag-b" @agent_handoff on
+say b "Reply ok, no tools."
+moved_to() { [[ $(jq -r --arg old "$old" 'select(.what == "moved" and .old == $old) | .new' "$dir/st/tmux-agent/handoffs.jsonl") == "$(opt b @agent_session)" ]]; }
+wait_for "b's move" 120 moved_to
+tm set -p -t "mv:$tag-b" @agent_handoff off
+new=$(opt b @agent_session)
+sleep 2 # the switch's own rows
+say b "/exit"
+shell_prompt() { [[ $(opt b pane_current_command) == bash ]]; }
+wait_for "the agent's end" 30 shell_prompt
+tm send-keys -t "mv:$tag-b" -l "${cmd/--model/--resume $new --model}"
+tm send-keys -t "mv:$tag-b" Enter
+resumed() { [[ $(opt b @agent_session) == "$new" ]]; }
+wait_for "the resumed session" 60 resumed
+sleep 3 # its first screen
+check "a resumed session shows the handoff" screen_shows_handoff b
 
 grep handoff "$dir/st/tmux-agent/log" | cut -c1-200
 exit "$failed"
