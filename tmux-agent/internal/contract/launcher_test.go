@@ -1,12 +1,14 @@
 package contract
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/selftest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -834,6 +837,7 @@ func TestRunProcessTree(t *testing.T) {
 // The agent's exit code is the launcher's, and an interactive run that
 // fails is flagged.
 func TestRunExitCode(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, e *env, agent string) {
 		e.launch(t, "rc", "STUB_CODE=3 tmux-agent run "+agent)
 		if rc := e.number(t, "rc"); rc != 3 {
@@ -846,6 +850,7 @@ func TestRunExitCode(t *testing.T) {
 // An agent that dies from a signal takes the launcher with it, so the shell
 // sees 128+n.
 func TestRunSignalDeath(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, e *env, agent string) {
 		e.launch(t, "rc", "STUB_MODE=die tmux-agent run "+agent+" && echo ran > \"$STUB_DIR/next\"")
 		if rc := e.number(t, "rc"); rc != 128+int(syscall.SIGTERM) {
@@ -860,6 +865,7 @@ func TestRunSignalDeath(t *testing.T) {
 
 // Outside tmux the launcher runs the agent in its place.
 func TestRunOutsideTmux(t *testing.T) {
+	t.Parallel()
 	for _, agent := range agents {
 		t.Run(agent, func(t *testing.T) {
 			t.Parallel()
@@ -883,6 +889,7 @@ func TestRunOutsideTmux(t *testing.T) {
 // The launcher outlives Ctrl-C and Ctrl-\, which reach the agent from the
 // terminal.
 func TestRunCtrlCTrapped(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, key, sig string }{
 		{"Ctrl-C", "C-c", "INT"},
 		{`Ctrl-\`, `C-\`, "QUIT"},
@@ -907,6 +914,7 @@ func TestRunCtrlCTrapped(t *testing.T) {
 // signal, so the shell drops the rest of the command line, as it would
 // without the launcher.
 func TestRunCtrlCKills(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, e *env, agent string) {
 		e.launch(t, "rc", "STUB_MODE=wait tmux-agent run "+agent)
 		e.file(t, "agent.pid")
@@ -1020,6 +1028,7 @@ func TestRunEnd(t *testing.T) {
 // with one notification that says which. Its own hooks only name the session, and it leaves
 // no resume command.
 func TestRunOneShot(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, code, reason string
 		note               notification
@@ -1144,4 +1153,38 @@ func TestRunResume(t *testing.T) {
 	e.wantOpt(t, "@agent_resume", "")
 	e.release(t)
 	e.number(t, "rc")
+}
+
+// holdLockUntilGivenUp takes tmux-agent's lock, runs act, and lets the
+// lock go once a process ("": any) logged that it waited for it in vain.
+func (e *env) holdLockUntilGivenUp(t *testing.T, pid string, act func()) {
+	t.Helper()
+	unlock, err := lockfile.Lock(t.Context(), filepath.Join(e.RuntimeDir, "tmux-agent", "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	act()
+	given := regexp.MustCompile(`(?m)^\S+ ` + cmp.Or(pid, `\d+`) + ` going on without the lock`)
+	log := filepath.Join(e.StateHome, "tmux-agent", "log")
+	tmuxtest.WaitFor(t, 10*time.Second, "a wait for the lock in vain", func() bool {
+		b, _ := os.ReadFile(log)
+		return given.Match(b)
+	})
+}
+
+// A launcher that starts while the lock stays taken past its wait for it
+// still records its run: the record has its time after the wait.
+func TestRunRegistersWhileLockBusy(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	pane := e.MustTmux(t, "new-window", "-d", "-t", "proj-a:", "-n", "agent-a", "-P", "-F", "#{pane_id}")
+	e.WaitForContent(t, pane, "$")
+	e.holdLockUntilGivenUp(t, "", func() {
+		e.MustTmux(t, "send-keys", "-t", pane, "-l", "STUB_MODE=chat STUB_TAG=agent-a STUB_SESSION="+sessionA+" tmux-agent run claude")
+		e.MustTmux(t, "send-keys", "-t", pane, "Enter")
+	})
+	tmuxtest.WaitFor(t, 10*time.Second, "the run's record", func() bool {
+		return e.paneOpt(t, pane, "@agent_run") != "" && e.paneOpt(t, pane, "@agent_session") == sessionA
+	})
 }

@@ -307,8 +307,8 @@ func TestPanelMoveWhileReloading(t *testing.T) {
 			t.Fatalf("flag: %v: %s", err, out)
 		}
 	}
-	s.WaitForContent(t, panel, "w-five")
 	socket := s.Display(t, panel, "#{"+sidebar.OptListen+"}")
+	waitPanelRows(t, socket, "=proj-a:0", "=proj-a:1", "=proj-a:2", "=proj-a:3", "=proj-a:4", "=proj-a:0")
 	client := func() string {
 		return s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}")
 	}
@@ -491,8 +491,8 @@ func TestPanelHeldKey(t *testing.T) {
 			t.Fatalf("flag: %v: %s", err, out)
 		}
 	}
-	s.WaitForContent(t, panel, "w-six")
 	socket := s.Display(t, panel, "#{"+sidebar.OptListen+"}")
+	waitPanelRows(t, socket, "=proj-a:0", "=proj-a:1", "=proj-a:2", "=proj-a:3", "=proj-a:4", "=proj-a:5", "=proj-a:0")
 	client := func() string {
 		return s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}")
 	}

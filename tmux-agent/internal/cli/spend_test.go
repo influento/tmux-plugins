@@ -117,6 +117,7 @@ type spenderRow struct {
 // The first session's cost, 1.931 dollars: 0.82 and 0.96 of its own calls,
 // 0.11 of its subagent and 0.041 of the claude -p run in its scratchpad.
 func TestTokensSpenders(t *testing.T) {
+	t.Parallel()
 	a, stdout, stderr := spendApp(t)
 	spendSession(t, a, spendB, "/work/proj-b", "read all",
 		spendCall{at: "10:00:00", id: "b1", model: opus, r: 1_000_000},
@@ -179,6 +180,7 @@ func TestTokensSpenders(t *testing.T) {
 // one that came back to a warm cache and one after a compaction are none,
 // nor is a subagent's.
 func TestTokensIdle(t *testing.T) {
+	t.Parallel()
 	a, stdout, stderr := spendApp(t)
 	spendSession(t, a, spendA, "/work/proj-a", "fix the build",
 		spendCall{at: "01:00:00", id: "a1", model: opus, w1: 100_000},

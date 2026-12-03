@@ -14,6 +14,7 @@ import (
 // Code gives its status line command for the pane's session comes before
 // the catalog's.
 func TestContextShare(t *testing.T) {
+	t.Parallel()
 	const catalog = `{"fetchedAt":1,"catalog":{"config":{"models":[` +
 		`{"id":"model-long","runtime":{"max_input_tokens":1000000}},` +
 		`{"id":"model-short","runtime":{"max_input_tokens":200000}}]}}}`

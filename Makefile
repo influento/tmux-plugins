@@ -14,7 +14,7 @@ PREFIX ?= $(HOME)/.local/bin
 DOTFILES ?= $(abspath $(CURDIR)/../dotfiles)
 DOTFILES_REF := $(shell sed -n 's/^[[:space:]]*DOTFILES_REF:[[:space:]]*//p' .github/workflows/ci.yml)
 
-.PHONY: build test vet dist dev undev release clean
+.PHONY: build test test-run vet dist dev undev release clean
 
 ## build: the three binaries for this machine, in bin/
 build:
@@ -30,10 +30,14 @@ vet:
 	@bad=$$(grep -nE '^[[:space:]-]*uses:' .github/workflows/*.yml | grep -vE '@[0-9a-f]{40}([[:space:]]|$$)' || true); \
 	  [[ -z "$$bad" ]] || { echo "actions not pinned to a commit SHA:"; echo "$$bad"; exit 1; }
 
-## test: vet, then every test with the race detector; the characterization
+## test: vet, then every test
+test: vet test-run
+
+## test-run: the tests of PKGS with the race detector; the characterization
 ## tests run the scripts of $(DOTFILES) at $(DOTFILES_REF), extracted to a
 ## temporary folder
-test: vet
+PKGS ?= ./...
+test-run:
 	@if git -C "$(DOTFILES)" cat-file -e "$(DOTFILES_REF)^{commit}" 2>/dev/null; then \
 	  scripts=$$(mktemp -d); trap 'rm -rf "$$scripts"' EXIT; \
 	  git -C "$(DOTFILES)" archive "$(DOTFILES_REF)" common/scripts workstation/scripts | tar -x -C "$$scripts"; \
@@ -41,7 +45,7 @@ test: vet
 	elif [[ -d "$(DOTFILES)" ]]; then \
 	  echo "$(DOTFILES) has no commit $(DOTFILES_REF), so the bash scripts are not tested: git -C $(DOTFILES) fetch" >&2; \
 	fi; \
-	go test -race ./...
+	go test -race $(PKGS)
 
 ## dist: release assets in dist/, all plugins for linux amd64 and arm64, the
 ## warp wrapper, and SHA256SUMS over all of them
@@ -70,8 +74,8 @@ undev:
 	  if [[ ! -e "$$t" && -f "$$t.release" ]]; then mv -f "$$t.release" "$$t"; echo "restored $$t"; fi; \
 	done
 
-## release: tag V (vX.Y.Z) on an up-to-date, clean main after the tests
-## pass, and push the tag; CI builds and publishes the release
+## release: tag V (vX.Y.Z) on an up-to-date, clean main once CI on its
+## push to main passed, and push the tag; CI builds and publishes the release
 release:
 	@[[ "$(V)" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$$ ]] || { echo "usage: make release V=vX.Y.Z" >&2; exit 2; }
 	@[[ "$$(git rev-parse --abbrev-ref HEAD)" == main ]] || { echo "release: not on main" >&2; exit 1; }
@@ -81,7 +85,7 @@ release:
 	@! git rev-parse -q --verify "refs/tags/$(V)" >/dev/null || { echo "release: $(V) exists" >&2; exit 1; }
 	@last=$$(git tag -l 'v*' --sort=-v:refname | head -1); \
 	  [[ -z "$$last" || "$$(printf '%s\n%s\n' "$$last" "$(V)" | sort -V | tail -1)" == "$(V)" ]] || { echo "release: $(V) is not after $$last" >&2; exit 1; }
-	$(MAKE) test
+	scripts/ci-passed.sh "$$(git rev-parse HEAD)"
 	git tag -a "$(V)" -m "$(V)"
 	git push origin "$(V)"
 
