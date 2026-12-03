@@ -121,7 +121,7 @@ transcript() { printf '%s-a/%s.jsonl' "$projects" "$1"; }
 answer() {
   jq -rs '[.[] | select(.type == "assistant" and (.isSidechain | not)) | .message.content[]? | select(.type == "text") | .text] | last' "$(transcript "$1")"
 }
-answer_has() { answer "$1" | grep -q "$2"; }
+answer_has() { answer "$1" | grep -qi "$2"; } # a model capitalizes as it likes
 # prompts SESSION: what the model saw as prompts.
 prompts() { jq -r 'select(.type == "user") | .message.content | if type == "string" then . else (.[]? | .text? // empty) end' "$(transcript "$1")"; }
 no_prompt() { ! prompts "$1" | grep -q "$2"; }
@@ -239,7 +239,7 @@ wait_for "end of its turn" 120 flag_is a "done"
 check "the pane is in its old session" session_is "$old"
 ask a "One line, no tools: the shape and the size?"
 check "it knows the peer's message" answer_has "$old" round
-check "it knows the user's prompt" answer_has "$old" '[Nn]ine\|9'
+check "it knows the user's prompt" answer_has "$old" 'nine\|9'
 
 # handoffs FILTER: what the handoff log's lines but the skips say.
 handoffs() { jq -c 'select(.what != "skipped")' "$dir/st/tmux-agent/handoffs.jsonl" | jq -rs "$1"; }
