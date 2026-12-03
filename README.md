@@ -40,8 +40,10 @@ One agent drives another as the user would: `tmux-agent prompt --wait
 NAME "TEXT"` types the prompt into the agent in window NAME (or
 `SESSION:WINDOW`, or a pane id), presses Enter and prints the answer, the
 text of the turn's last message, once the turn ends. Without TEXT it reads
-stdin. It refuses an agent that works or waits on you (exit 3); `tmux-agent
-read [--last N] NAME` prints the last answers. Both work over ssh on
+stdin. It refuses an agent that works or waits on you (exit 3). A prompt
+to an agent whose input box holds your draft waits: the pane shows
+needs-you, and the prompt goes in once you sent or cleared the draft.
+`tmux-agent read [--last N] NAME` prints the last answers. Both work over ssh on
 another machine's agents.
 
 The panel shows how full each agent's context is: the tokens of its last

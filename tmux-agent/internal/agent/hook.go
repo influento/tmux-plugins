@@ -181,6 +181,7 @@ type live struct {
 	promptSent                                                          string    // optPromptSent
 	turnEnded                                                           time.Time // optTurnEnded, zero for none
 	asks                                                                string    // optAsks
+	promptsHeld                                                         int       // OptPromptHeld
 }
 
 var liveFormat = strings.Join([]string{
@@ -195,10 +196,10 @@ var liveFormat = strings.Join([]string{
 	"#{" + OptName + "}", "#{" + OptNameGiven + "}", "#{pane_in_mode}",
 	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptMove + "}", "#{" + OptMoved + "}",
 	"#{" + OptArmed + "}", "#{" + OptHandoff + "}", "#{" + optTurnEnded + "}", "#{" + optUsage + "}", "#{" + optPromptSent + "}",
-	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}",
+	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}",
 }, "\x1f")
 
-const liveFields = 39
+const liveFields = 40
 
 func (e *Env) readLive(ctx context.Context) (live, error) { return e.liveOf(ctx, e.Pane) }
 
@@ -226,7 +227,7 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 		name: f[25], nameGiven: f[26], inMode: f[27] == "1",
 		window: f[28], model: f[29], move: f[30], moved: f[31],
 		armed: f[32] != "", handoffOn: f[33] == "on",
-		turnEnded: turnEnded, usage: f[35], promptSent: f[36], contextTokens: f[37], asks: f[38],
+		turnEnded: turnEnded, usage: f[35], promptSent: f[36], contextTokens: f[37], asks: f[38], promptsHeld: atoi(f[39]),
 	}, nil
 }
 
@@ -765,6 +766,9 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 	if ev.End == EndExited {
 		for _, o := range sessionOpts {
 			opts[o] = ""
+		}
+		if err := e.dropHeldPrompts(ctx, e.Pane, "the agent exited"); err != nil {
+			return err
 		}
 	}
 	if ev.Clear {

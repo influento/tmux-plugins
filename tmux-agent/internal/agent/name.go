@@ -267,29 +267,17 @@ const (
 
 // typeIn types text into the input box of the pane's agent, process pid,
 // and sends it with Enter: the one place that types into an agent, but
-// prompt. It types only where the text joins no draft, answers no dialog
-// and queues behind no turn: the agent idles at an empty box, the pane is
-// in no mode, and the user's keys there pause. Else why says what is in
-// the way. before runs when nothing is, and its error stops the typing.
-// The tmux commands first run in one list with the keys, before them. The
-// caller holds the lock.
+// prompt. It types only where readyFor sees nothing in the way, and no
+// control character: the agent would act on one as it arrives. Else why
+// says what is in the way. before runs when nothing is, and its error
+// stops the typing. The tmux commands first run in one list with the keys,
+// before them. The caller holds the lock.
 func (e *Env) typeIn(ctx context.Context, a Agent, pid int, l live, text string, before func() error, first ...string) (why string, err error) {
-	n, ok := a.(Namer)
-	if !ok || pid <= 0 || strings.ContainsFunc(text, unicode.IsControl) {
-		return whyReady, nil // it would act on a control character as it arrives
-	}
-	if l.inMode {
-		return whyMode, nil
-	}
-	screen, err := e.screen(ctx)
-	if err != nil {
-		return "", err
-	}
-	if !n.Ready(pid, l.session, screen, e.getenv) {
+	if strings.ContainsFunc(text, unicode.IsControl) {
 		return whyReady, nil
 	}
-	if typing, err := e.typing(ctx); err != nil || typing {
-		return whyKeys, err
+	if why, err := e.readyFor(ctx, a, pid, l); why != "" || err != nil {
+		return why, err
 	}
 	if before != nil {
 		if err := before(); err != nil {
@@ -297,6 +285,31 @@ func (e *Env) typeIn(ctx context.Context, a Agent, pid int, l live, text string,
 		}
 	}
 	return "", e.SendText(ctx, e.Pane, text, first...)
+}
+
+// readyFor says what keeps text typed into the input box of the pane's
+// agent, process pid, from going in alone: it would join a draft, answer a
+// dialog or queue behind a turn. Nothing ("") when the agent idles at an
+// empty box, the pane is in no mode, and the user's keys there pause.
+func (e *Env) readyFor(ctx context.Context, a Agent, pid int, l live) (why string, err error) {
+	n, ok := a.(Namer)
+	if !ok || pid <= 0 {
+		return whyReady, nil
+	}
+	if l.inMode {
+		return whyMode, nil
+	}
+	screen, err := e.screen(ctx, e.Pane)
+	if err != nil {
+		return "", err
+	}
+	if !n.Ready(pid, l.session, screen, e.getenv) {
+		return whyReady, nil
+	}
+	if typing, err := e.typing(ctx, e.Pane); err != nil || typing {
+		return whyKeys, err
+	}
+	return "", nil
 }
 
 // SendText pastes text into the input box of the agent in pane and presses
@@ -317,22 +330,22 @@ func (e *Env) SendText(ctx context.Context, pane, text string, first ...string) 
 	return err
 }
 
-// screen is the pane's screen, with its colours.
-func (e *Env) screen(ctx context.Context) (string, error) {
-	return e.Tmux.Output(ctx, "capture-pane", "-p", "-e", "-t", e.Pane)
+// screen is pane's screen, with its colours.
+func (e *Env) screen(ctx context.Context, pane string) (string, error) {
+	return e.Tmux.Output(ctx, "capture-pane", "-p", "-e", "-t", pane)
 }
 
-// typing reports whether a client that shows the pane had a key within
+// typing reports whether a client that shows pane had a key within
 // keyPause.
-func (e *Env) typing(ctx context.Context) (bool, error) {
+func (e *Env) typing(ctx context.Context, pane string) (bool, error) {
 	out, err := e.Tmux.Output(ctx, "list-clients", "-F", "#{pane_id}\x1f#{client_activity}")
 	if err != nil {
 		return false, err
 	}
 	now := e.now().Unix()
 	for l := range strings.SplitSeq(out, "\n") {
-		pane, at, ok := strings.Cut(l, "\x1f")
-		if !ok || pane != e.Pane {
+		shown, at, ok := strings.Cut(l, "\x1f")
+		if !ok || shown != pane {
 			continue
 		}
 		if sec, err := strconv.ParseInt(at, 10, 64); err == nil && now-sec < int64(keyPause/time.Second) {

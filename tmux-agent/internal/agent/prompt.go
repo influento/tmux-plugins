@@ -109,41 +109,36 @@ var ErrNoAgentRuns = errors.New("no agent runs in the pane")
 
 // ClaimForPrompt takes the pane for one prompt, text, under the lock, so
 // that two prompts never both find it free. It reads the pane again; a pane
-// whose agent works, waits on the user or moves to a new session it
-// returns unclaimed. Else it answers a done flag (seen) and flags the pane working, as the agent's
-// prompt hook does, before the text is typed.
-func (e *Env) ClaimForPrompt(ctx context.Context, pane, text string) (p AgentPane, claimed bool, err error) {
+// whose agent works, waits on the user or moves to a new session it leaves
+// (PromptBusy). A prompt to an agent whose input box holds a draft is held
+// (PromptHeld, and its id; from names the sender, wait is the channel of a
+// `prompt --wait`). Else it answers a done flag (seen) and flags the pane
+// working, as the agent's prompt hook does, before the text is typed.
+func (e *Env) ClaimForPrompt(ctx context.Context, pane, text, from, wait string) (p AgentPane, c PromptClaim, id string, err error) {
 	defer e.lock(ctx)()
 	p, ok, err := e.PaneNow(ctx, pane)
 	if err != nil {
-		return p, false, err
+		return p, PromptBusy, "", err
 	}
 	tree := processTree()
 	if !ok || p.Session == "" || p.Pid == 0 || tree == nil || !runsAgentBelow(p.Pid, e.Registry.ProcessNames(), tree) {
-		return p, false, ErrNoAgentRuns
+		return p, PromptBusy, "", ErrNoAgentRuns
 	}
 	l, err := e.liveOf(ctx, pane)
 	if err != nil {
-		return p, false, err
+		return p, PromptBusy, "", err
 	}
 	if p.Flag == attention.Working || l.waits() || p.Moving {
-		return p, false, nil
+		return p, PromptBusy, "", nil
 	}
-	if err := e.Core.Seen(ctx, pane); err != nil {
-		return p, false, err
+	a := e.Registry.Get(p.Agent)
+	if hold, err := e.holdsPrompt(ctx, pane, a, l); err != nil || hold {
+		if err == nil {
+			id, err = e.holdPrompt(ctx, pane, a, text, from, wait)
+		}
+		return p, PromptHeld, id, err
 	}
-	opts := map[string]string{optPromptSent: PromptKey(text)}
-	if l.flag == attention.NeedsYou {
-		// The agent idles, and the user still has to look: the flag
-		// comes back when the prompt's turn ends.
-		opts[attention.OptAfterTurn], opts[attention.OptAfterTurnOwner] = p.Reason, CommandName(e.Registry.Get(p.Agent))
-	}
-	if err := e.optsOf(ctx, pane, opts); err != nil {
-		return p, false, err
-	}
-	pe := *e
-	pe.Pane = pane
-	return p, true, pe.markWorking(ctx, e.Registry.Get(p.Agent), p.Session)
+	return p, PromptClaimed, "", e.claimPrompt(ctx, pane, a, p.Session, p.Flag, p.Reason, text, "")
 }
 
 // PromptKey names a prompt's text for its receipt: a hash of the text

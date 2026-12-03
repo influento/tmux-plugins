@@ -580,7 +580,7 @@ func (e *Env) clearLeft(ctx context.Context, w *watchState, h Handoffer, l live,
 	if len(hs) == 0 || l.inMode {
 		return false, nil
 	}
-	screen, err := e.screen(ctx)
+	screen, err := e.screen(ctx, e.Pane)
 	if err != nil {
 		return false, err
 	}
@@ -588,7 +588,7 @@ func (e *Env) clearLeft(ctx context.Context, w *watchState, h Handoffer, l live,
 	if !left {
 		return false, nil
 	}
-	if typing, err := e.typing(ctx); err != nil || typing {
+	if typing, err := e.typing(ctx, e.Pane); err != nil || typing {
 		w.in(pauseRetry)
 		return true, err
 	}

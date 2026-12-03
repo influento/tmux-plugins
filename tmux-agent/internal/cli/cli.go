@@ -62,6 +62,9 @@ const usage = `usage:
                                        prompt; --wait prints its answer, the text of the
                                        turn's last message, once the turn ends. Text the
                                        input box takes as a command (/, !) needs --raw.
+                                       A draft in the agent's input box holds the
+                                       prompt: it goes in once the user sent or cleared
+                                       the draft; without --wait prompt returns at once.
                                        Exit 3: the agent works or waits on the user; 4: no
                                        agent runs in TARGET; 5: the turn ended without an
                                        answer; 6: the agent took no prompt, or other
@@ -1946,12 +1949,12 @@ func (a *app) tmuxInit(ctx context.Context) error {
 			// shows it.
 			cmd = fmt.Sprintf(`if-shell -F "#{?automatic-rename,#{%s},1}" '%s'`, sidebar.OptOpen, cmd)
 		case h.event == "pane-focus-out":
-			// Only a pane whose agent waits on its new name (the user
-			// may have left a draft that held it), or whose handoff waits
-			// for the user to leave: armed with a full context, or ready
-			// to switch.
-			cmd = fmt.Sprintf(`if-shell -F "#{||:#{&&:#{%s},#{!=:#{%s},#{%s}}},#{||:#{%s},#{%s}}}" '%s'`, agent.OptName, agent.OptName, agent.OptNameGiven,
-				agent.OptArmed, agent.OptMove, cmd)
+			// Only a pane whose agent waits on its new name or holds a
+			// prompt (the user may have left a draft that held it), or
+			// whose handoff waits for the user to leave: armed with a full
+			// context, or ready to switch.
+			cmd = fmt.Sprintf(`if-shell -F "#{||:#{||:#{&&:#{%s},#{!=:#{%s},#{%s}}},#{%s}},#{||:#{%s},#{%s}}}" '%s'`, agent.OptName, agent.OptName, agent.OptNameGiven,
+				agent.OptPromptHeld, agent.OptArmed, agent.OptMove, cmd)
 		}
 		if h.event == "after-select-pane" {
 			cmd += " ; " + sidebar.RecordLast
