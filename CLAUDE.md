@@ -44,15 +44,21 @@ root `internal/`.
   remove the links. An installed release is kept as `<name>.release` and comes
   back on undev. Dotfiles' install skips symlinks.
 - `make release V=vX.Y.Z`: on a clean `main` that matches `origin/main`, with
-  a version after the last tag, runs the tests, then tags and pushes. There is
+  a version after the last tag, waits until CI on the push to main for that
+  commit passed (`scripts/ci-passed.sh`; it runs no tests itself), then tags
+  and pushes. There is
   no tag hook: every release is an explicit command. The first release with
   three plugins is v0.2.0. An agent runs it, at the user's go; ask before
   every push to `main` and every tag.
 - CI (`ci.yml`) runs in an `archlinux:base-devel` container on amd64, as a
   non-root user, with `TMUXTEST_REQUIRE=1` so a missing tmux fails instead of
   skipping. It checks out dotfiles at the pinned `DOTFILES_REF` for the
-  characterization tests. On a `v*` tag the same job runs `make dist` and
-  publishes the release.
+  characterization tests. On a `v*` tag the job runs no tests: it waits for
+  the run of main's push for the same commit to pass, then runs `make dist`
+  and publishes the release.
+- Tests run in parallel (`t.Parallel`) unless they set process-wide state
+  (`InPane`, `t.Setenv`, a package variable). A parallel test that presses
+  panel keys waits for the panel's settled rows first (`waitPanelRows`).
 - Release assets: `<plugin>-linux-{amd64,arm64}` for all three plugins,
   `tmux-warp.sh`, and `SHA256SUMS` over all of them. Dotfiles pins
   `TMUX_PLUGINS_VERSION` and the sha256 of `SHA256SUMS`. The asset names
