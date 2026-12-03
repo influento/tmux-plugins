@@ -106,10 +106,5 @@ with only the report on stdin. Use a heredoc with a quoted delimiter
 claims, and the item's session checks each one. If the command fails,
 write its error in your window, and run it again when the error is gone.
 
-Your window stays open after that. The user can read your report there and
-ask you questions. When the user asks you to look again, use the same
-rules. A finding that you make after you sent the report, the user passes
-on to the item's session.
-
 Change nothing in the worktree, and commit nothing. A fix is the work of
 the item's session.
