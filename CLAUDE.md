@@ -34,9 +34,9 @@ root `internal/`.
 
 - `make build`: the three binaries in `bin/`. `make vet`: go vet, gofmt, and
   a check that every action in `.github/workflows` is pinned by commit SHA.
-- `make test`: vet, then `go test -race ./...`. The characterization tests
-  run the bash scripts of the dotfiles checkout in `DOTFILES` (default
-  `../dotfiles`) at the commit `DOTFILES_REF` in `ci.yml`, not at its HEAD:
+- `make test`: vet, then `go test -race ./...` (`make test-run`: the tests
+  of `PKGS` alone). The characterization tests run the bash scripts of
+  the dotfiles checkout in `DOTFILES` (default `../dotfiles`) at the commit `DOTFILES_REF` in `ci.yml`, not at its HEAD:
   dotfiles deletes them at the cutover. The Makefile extracts them to a
   temporary folder, exported to the tests as `TMUX_PLUGINS_DOTFILES`; without
   a checkout that has the commit they skip.
@@ -53,12 +53,17 @@ root `internal/`.
 - CI (`ci.yml`) runs in an `archlinux:base-devel` container on amd64, as a
   non-root user, with `TMUXTEST_REQUIRE=1` so a missing tmux fails instead of
   skipping. It checks out dotfiles at the pinned `DOTFILES_REF` for the
-  characterization tests. On a `v*` tag the job runs no tests: it waits for
-  the run of main's push for the same commit to pass, then runs `make dist`
-  and publishes the release.
-- Tests run in parallel (`t.Parallel`) unless they set process-wide state
-  (`InPane`, `t.Setenv`, a package variable). A parallel test that presses
-  panel keys waits for the panel's settled rows first (`waitPanelRows`).
+  characterization tests. Its tests run in two jobs on two runners: the
+  contract tests (`make test-run PKGS=...`), and vet with the rest. On a
+  `v*` tag only the release job runs, with no tests: it waits for the run
+  of main's push for the same commit to pass, then runs `make dist` and
+  publishes the release.
+- Tests run in parallel (`t.Parallel`), but not those that set
+  process-wide state (`InPane`, `t.Setenv`, a package variable), nor the
+  panel's tests (`tmux-agent/internal/cli/sidebar_test.go`): their keys and moves have
+  time limits (a tmux call of tmux-agent ends after 2 s) that a machine
+  loaded by parallel tests misses. A test that presses panel keys waits
+  for the panel's settled rows first (`waitPanelRows`).
 - Release assets: `<plugin>-linux-{amd64,arm64}` for all three plugins,
   `tmux-warp.sh`, and `SHA256SUMS` over all of them. Dotfiles pins
   `TMUX_PLUGINS_VERSION` and the sha256 of `SHA256SUMS`. The asset names
