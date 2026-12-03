@@ -30,7 +30,6 @@ import (
 // line; a switch outside the panel takes it along (the follow hook); Esc
 // in it goes back to where it opened and closes it, the hooks idle again.
 func TestSidebarEndToEnd(t *testing.T) {
-	t.Parallel()
 	tmuxtest.Require(t, "tmux", "fzf")
 	sb := tmuxtest.NewSandbox(t)
 	selftest.Install(t, sb)
@@ -155,7 +154,6 @@ func openPanelAfter(t *testing.T, setup func(s *tmuxtest.Server, origin string))
 // The panel is live: a flag set or cleared, by a hook or by hand, shows in
 // the open panel without a key pressed or a window renamed.
 func TestPanelShowsFlagChanges(t *testing.T) {
-	t.Parallel()
 	s, origin, panel := openPanel(t)
 	flag := func(args ...string) {
 		t.Helper()
@@ -186,7 +184,6 @@ func TestPanelShowsFlagChanges(t *testing.T) {
 // agent, across releases. The v0.3.10 form blanked the panel until the
 // next reload.
 func TestPanelTakesOlderReload(t *testing.T) {
-	t.Parallel()
 	s, _, panel := openPanel(t)
 	// An agent row with no flag and no age: nothing reloads it on its own.
 	pane := s.MustTmux(t, "new-window", "-d", "-n", "w-two", "-P", "-F", "#{pane_id}")
@@ -228,7 +225,6 @@ func postPanel(t *testing.T, socket, actions string) {
 // sent the client to its row again marked the pane seen, and one read
 // before the user changed windows took the client back.
 func TestPanelReloadLeavesClient(t *testing.T) {
-	t.Parallel()
 	s, origin, panel := openPanel(t)
 	run := func(args ...string) {
 		t.Helper()
@@ -302,7 +298,6 @@ func panelCursor(t *testing.T, socket string) string {
 // limits rule out a lost move, not a slow one: a move takes 25-75 ms on
 // a workstation, up to 2 s on a slow CI runner with -race.
 func TestPanelMoveWhileReloading(t *testing.T) {
-	t.Parallel()
 	s, origin, panel := openPanel(t)
 	names := []string{"w-two", "w-three", "w-four", "w-five"}
 	for _, n := range names {
@@ -489,7 +484,6 @@ func waitPanelRows(t *testing.T, socket, cursor string, targets ...string) {
 // session's name above it. Each key's move used to hold up the next
 // key, so the moves ran on for seconds.
 func TestPanelHeldKey(t *testing.T) {
-	t.Parallel()
 	s, origin, panel := openPanel(t)
 	for _, n := range []string{"w-two", "w-three", "w-four", "w-five", "w-six"} {
 		p := s.MustTmux(t, "new-window", "-d", "-n", n, "-P", "-F", "#{pane_id}")
@@ -589,7 +583,6 @@ func movesSince(t *testing.T, s *tmuxtest.Server, since time.Time) int {
 // it; / or Esc hides it and clears the query; Esc with it hidden closes
 // the panel.
 func TestPanelSearchToggles(t *testing.T) {
-	t.Parallel()
 	s, _, panel := openPanel(t)
 	screen := func() string { return s.MustTmux(t, "capture-pane", "-p", "-t", panel) }
 	searchShown := func() bool {
@@ -629,7 +622,6 @@ func TestPanelSearchToggles(t *testing.T) {
 // every row. fzf undid a clear of the query after the hide, so the next
 // reload filtered by the old query again.
 func TestPanelSearchHideClearsQuery(t *testing.T) {
-	t.Parallel()
 	s, _, panel := openPanel(t)
 	two := s.MustTmux(t, "new-window", "-d", "-n", "w-two", "-P", "-F", "#{window_id}")
 	s.WaitForContent(t, panel, "w-two")
@@ -655,7 +647,6 @@ func TestPanelSearchHideClearsQuery(t *testing.T) {
 // window. The chosen row used to keep it: the panel took it for a move
 // still on its way.
 func TestPanelFollowsSwitchAfterGo(t *testing.T) {
-	t.Parallel()
 	s, origin, panel := openPanel(t)
 	for _, n := range []string{"w-two", "w-three"} {
 		p := s.MustTmux(t, "new-window", "-d", "-n", n, "-P", "-F", "#{pane_id}")
@@ -685,7 +676,6 @@ func TestPanelFollowsSwitchAfterGo(t *testing.T) {
 // loop took that row after the client had moved on some other way, and
 // took the client back.
 func TestPanelGoSkipsRowDone(t *testing.T) {
-	t.Parallel()
 	s, origin, panel := openPanel(t)
 	two := s.MustTmux(t, "new-window", "-d", "-n", "w-two", "-P", "-F", "#{pane_id}")
 	if out, err := s.Command(t, origin, "tmux-agent", "flag", "working", "--pane", two).CombinedOutput(); err != nil {
@@ -713,10 +703,6 @@ func TestPanelGoSkipsRowDone(t *testing.T) {
 // place take that row for done: it put the cursor on the row of the go
 // under way, and the key was lost. A hook that waits holds the go once
 // its command list switched the client.
-//
-// Not parallel: the hold is inside the go's tmux call, which tmux-agent
-// ends after 2 s, and a loaded machine takes longer for the steps below
-// the hold. The go then gives the row up, and the key's row with it.
 func TestPanelKeyBackDuringGo(t *testing.T) {
 	var two, three string
 	s, origin, panel := openPanelAfter(t, func(s *tmuxtest.Server, origin string) {
@@ -835,7 +821,6 @@ func holdRead(t *testing.T, path string) (held func(data string) *os.File) {
 // go for done with the client still on the window it had left, and put
 // the cursor back there.
 func TestPanelPlaceDuringGoEnd(t *testing.T) {
-	t.Parallel()
 	s, panel, client, two, files := openQuietPanel(t)
 	held := holdRead(t, files+".want")
 	place := s.Command(t, panel, "tmux-agent", "pick-key", "place", client)
@@ -871,7 +856,6 @@ func TestPanelPlaceDuringGoEnd(t *testing.T) {
 // yet, takes the row the key writes: it read the row once more, took it
 // for the one it was done with, and the client stayed behind.
 func TestPanelGoDuringKeyWrite(t *testing.T) {
-	t.Parallel()
 	s, panel, client, two, files := openQuietPanel(t)
 	held := holdRead(t, files+".want")
 	goCmd := s.Command(t, panel, "tmux-agent", "sidebar", "go", client)
@@ -940,7 +924,6 @@ func openPanelSearch(t *testing.T) (s *tmuxtest.Server, panel, three string, set
 // panel reloads. The result event of every reload put the cursor back on
 // the search's first row, and the client followed it.
 func TestPanelSearchFollowsSwitch(t *testing.T) {
-	t.Parallel()
 	s, _, three, settle := openPanelSearch(t)
 	s.MustTmux(t, "switch-client", "-c", s.MustTmux(t, "list-clients", "-F", "#{client_name}"), "-t", three)
 	if cursor, client := settle(); cursor != "=proj-a:2" || client != "=proj-a:2" {
@@ -951,7 +934,6 @@ func TestPanelSearchFollowsSwitch(t *testing.T) {
 // During a search, a move in the panel to another row takes the client
 // there, and both stay while the panel reloads (its join, a label).
 func TestPanelSearchKeepsMove(t *testing.T) {
-	t.Parallel()
 	s, panel, _, settle := openPanelSearch(t)
 	s.MustTmux(t, "send-keys", "-t", panel, "Down")
 	tmuxtest.WaitFor(t, 5*time.Second, "the client on w-three", func() bool {
@@ -966,7 +948,6 @@ func TestPanelSearchKeepsMove(t *testing.T) {
 // A panel that only ticks writes nothing: the log stays readable for the
 // day a switch nobody asked for needs explaining.
 func TestPanelTracesMoves(t *testing.T) {
-	t.Parallel()
 	s, origin, panel := openPanel(t)
 	p := s.MustTmux(t, "new-window", "-d", "-n", "w-two", "-P", "-F", "#{pane_id}")
 	if out, err := s.Command(t, origin, "tmux-agent", "flag", "working", "--pane", p).CombinedOutput(); err != nil {
@@ -1044,7 +1025,6 @@ const (
 // its window (the join renumbers the window's panes), as an age ticks and
 // a flag changes.
 func TestPanelOpensCursorRow(t *testing.T) {
-	t.Parallel()
 	s, origin, panel, socket, panes := openPanelRows(t)
 	screen := func() string { return s.MustTmux(t, "capture-pane", "-p", "-t", panel) }
 	if sc := screen(); !strings.Contains(sc, popupCut) || !strings.Contains(sc, splitCut) {
@@ -1095,7 +1075,6 @@ func TestPanelOpensCursorRow(t *testing.T) {
 // names a field. The flag is two hours old: no age ticks, so no reload
 // but the search's comes.
 func TestPanelSearchWithoutMatch(t *testing.T) {
-	t.Parallel()
 	s, _, panel := openPanelAfter(t, func(s *tmuxtest.Server, origin string) {
 		s.MustTmux(t, "rename-window", "-t", origin, "a-popup-closed-by-its-hotkey-leaves-the-client")
 		if out, err := s.Command(t, origin, "tmux-agent", "flag", "working", "--pane", origin).CombinedOutput(); err != nil {
@@ -1123,7 +1102,6 @@ func TestPanelSearchWithoutMatch(t *testing.T) {
 // go would take the client nowhere. The flags are two hours old: no age
 // ticks.
 func TestPanelReloadDuringMoveOpensCursorRow(t *testing.T) {
-	t.Parallel()
 	s, _, panel := openPanelAfter(t, func(s *tmuxtest.Server, origin string) {
 		s.MustTmux(t, "rename-window", "-t", origin, "a-split-window-whose-name-is-cut-in-the-panel")
 		second := s.MustTmux(t, "split-window", "-d", "-t", origin, "-P", "-F", "#{pane_id}")
@@ -1212,7 +1190,6 @@ func panelPost(t *testing.T, socket, actions string) {
 // arrows do. After a held key the cursor and the client stop together
 // on one row, which is open.
 func TestPanelOpensRowOnMouseAndHeldKey(t *testing.T) {
-	t.Parallel()
 	s, _, panel, socket, _ := openPanelRows(t)
 	screen := func() string { return s.MustTmux(t, "capture-pane", "-p", "-t", panel) }
 	// The panel's line of a row's text, from 1, for fzf's mouse.
@@ -1255,7 +1232,6 @@ func TestPanelOpensRowOnMouseAndHeldKey(t *testing.T) {
 // The flags are two hours old: no age ticks, so no reload but the
 // move's own comes.
 func TestPanelOpensPaneRow(t *testing.T) {
-	t.Parallel()
 	var panes [2]string // by pane index
 	s, _, panel := openPanelAfter(t, func(s *tmuxtest.Server, origin string) {
 		second := s.MustTmux(t, "split-window", "-d", "-t", origin, "-P", "-F", "#{pane_id}")
@@ -1292,7 +1268,6 @@ func TestPanelOpensPaneRow(t *testing.T) {
 // A task's row takes the client to the window of the pane it stands for:
 // the one that needs the user.
 func TestPanelTaskRowGoesToWaitingPane(t *testing.T) {
-	t.Parallel()
 	s, _, panel := openPanelAfter(t, func(s *tmuxtest.Server, origin string) {
 		for _, args := range [][]string{
 			{"start", "--session", "proj-a", "--name", "task-one-a", "--task", "t1", "--source", "wb", "--title", "t1-title", "--", "sleep", "99999"},
@@ -1323,7 +1298,6 @@ func TestPanelTaskRowGoesToWaitingPane(t *testing.T) {
 // loses its flag: the row then stands for the other pane, and shows
 // whole the whole time.
 func TestPanelSplitRowStaysOpen(t *testing.T) {
-	t.Parallel()
 	var panes [2]string
 	s, origin, panel := openPanelAfter(t, func(s *tmuxtest.Server, origin string) {
 		s.MustTmux(t, "rename-window", "-t", origin, "split-window-with-two-agents-in-its-panes")
@@ -1352,7 +1326,6 @@ func TestPanelSplitRowStaysOpen(t *testing.T) {
 // pane, in a window where another pane has the focus: the README's split
 // keys, pressed in the panel, then split the agent's pane.
 func TestPanelGoesToRowPane(t *testing.T) {
-	t.Parallel()
 	var agent string
 	s, _, panel := openPanelAfter(t, func(s *tmuxtest.Server, origin string) {
 		shellPane := s.MustTmux(t, "new-window", "-d", "-t", "=proj-a:", "-n", "w-split", "-P", "-F", "#{pane_id}")
@@ -1370,7 +1343,6 @@ func TestPanelGoesToRowPane(t *testing.T) {
 // The panel's cursor on the row of a window with no agent keeps the pane that window had focused: the README's split keys
 // then split that pane.
 func TestPanelKeepsFocusedPaneOfPlainWindow(t *testing.T) {
-	t.Parallel()
 	var focused string
 	s, _, panel := openPanelAfter(t, func(s *tmuxtest.Server, origin string) {
 		p := s.MustTmux(t, "new-window", "-t", "=proj-a:", "-n", "agent-one", "-P", "-F", "#{pane_id}")
@@ -1394,7 +1366,6 @@ func TestPanelKeepsFocusedPaneOfPlainWindow(t *testing.T) {
 // client's session: the two rows had one key, and place put the cursor
 // on the first. The rows: proj-a, its w-one, proj-b, its w-one.
 func TestPanelPlacesSharedWindowInClientsSession(t *testing.T) {
-	t.Parallel()
 	for _, c := range []struct {
 		name   string
 		share  [][]string
@@ -1461,7 +1432,6 @@ func TestPanelPlacesSharedWindowInClientsSession(t *testing.T) {
 // without a panel: what the user types next goes to that pane, not into
 // the panel's search, which would take the client to the first match.
 func TestPanelLeftAloneLeavesFocus(t *testing.T) {
-	t.Parallel()
 	s, origin, panel := openPanel(t, []string{"new-session", "-d", "-s", "proj-b"})
 	home := s.Display(t, origin, "#{window_id}")
 	s.MustTmux(t, "select-pane", "-t", origin)
