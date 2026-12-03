@@ -159,7 +159,7 @@ func scratchpads(transcript string) []string {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read only
 	var pads []string
 	_ = eachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) { // a pad read before an error still counts
 		if !bytes.Contains(line, []byte("scratchpadDirectory")) {

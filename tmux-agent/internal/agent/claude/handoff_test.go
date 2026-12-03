@@ -305,9 +305,23 @@ func TestSameProject(t *testing.T) {
 
 // environmentRow is the row Claude Code writes at a process's start, its
 // snapshot a JSON text in a string (2.1.335).
-func environmentRow(pad string) string {
-	snapshot, _ := json.Marshal(map[string]string{"workingDirectory": "/work/proj-a", "scratchpadDirectory": pad})
-	row, _ := json.Marshal(map[string]any{"type": "attachment", "attachment": map[string]string{"type": "environment", "snapshot": string(snapshot)}})
+func environmentRow(t *testing.T, pad string) string {
+	t.Helper()
+	snapshot, err := json.Marshal(map[string]string{"workingDirectory": "/work/proj-a", "scratchpadDirectory": pad})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type attachment struct {
+		Type     string `json:"type"`
+		Snapshot string `json:"snapshot"`
+	}
+	row, err := json.Marshal(struct {
+		Type       string     `json:"type"`
+		Attachment attachment `json:"attachment"`
+	}{"attachment", attachment{"environment", string(snapshot)}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	return string(row) + "\n"
 }
 
@@ -317,7 +331,7 @@ func TestScratchFiles(t *testing.T) {
 	pad := "/tmp/claude-1000/-work-proj-a/" + a + "/scratchpad"
 	short := "/tmp/claude-1000/s/108509345889/scratchpad"
 	transcript := filepath.Join(t.TempDir(), a+".jsonl")
-	rows := environmentRow(pad) + `{"type":"user","message":{"content":"Scratchpad directory: /tmp/claude-1000/s/2/scratchpad"}}` + "\n" + environmentRow(short)
+	rows := environmentRow(t, pad) + `{"type":"user","message":{"content":"Scratchpad directory: /tmp/claude-1000/s/2/scratchpad"}}` + "\n" + environmentRow(t, short)
 	if err := os.WriteFile(transcript, []byte(rows), 0o600); err != nil {
 		t.Fatal(err)
 	}
