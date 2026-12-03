@@ -1,12 +1,14 @@
 package contract
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/selftest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -1150,4 +1153,38 @@ func TestRunResume(t *testing.T) {
 	e.wantOpt(t, "@agent_resume", "")
 	e.release(t)
 	e.number(t, "rc")
+}
+
+// holdLockUntilGivenUp takes tmux-agent's lock, runs act, and lets the
+// lock go once a process ("": any) logged that it waited for it in vain.
+func (e *env) holdLockUntilGivenUp(t *testing.T, pid string, act func()) {
+	t.Helper()
+	unlock, err := lockfile.Lock(t.Context(), filepath.Join(e.RuntimeDir, "tmux-agent", "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	act()
+	given := regexp.MustCompile(`(?m)^\S+ ` + cmp.Or(pid, `\d+`) + ` going on without the lock`)
+	log := filepath.Join(e.StateHome, "tmux-agent", "log")
+	tmuxtest.WaitFor(t, 10*time.Second, "a wait for the lock in vain", func() bool {
+		b, _ := os.ReadFile(log)
+		return given.Match(b)
+	})
+}
+
+// A launcher that starts while the lock stays taken past its wait for it
+// still records its run: the record has its time after the wait.
+func TestRunRegistersWhileLockBusy(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	pane := e.MustTmux(t, "new-window", "-d", "-t", "proj-a:", "-n", "agent-a", "-P", "-F", "#{pane_id}")
+	e.WaitForContent(t, pane, "$")
+	e.holdLockUntilGivenUp(t, "", func() {
+		e.MustTmux(t, "send-keys", "-t", pane, "-l", "STUB_MODE=chat STUB_TAG=agent-a STUB_SESSION="+sessionA+" tmux-agent run claude")
+		e.MustTmux(t, "send-keys", "-t", pane, "Enter")
+	})
+	tmuxtest.WaitFor(t, 10*time.Second, "the run's record", func() bool {
+		return e.paneOpt(t, pane, "@agent_run") != "" && e.paneOpt(t, pane, "@agent_session") == sessionA
+	})
 }
