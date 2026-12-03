@@ -586,6 +586,34 @@ func TestHandoffNotKept(t *testing.T) {
 	}
 }
 
+// A session whose scratchpad has no session id in its path (Claude Code
+// 2.1.335 gives some sessions <base>/s/<number>/scratchpad) keeps its
+// drafts.
+func TestHandoffShortScratchpad(t *testing.T) {
+	t.Parallel()
+	const short = "tmp/claude-1000/s/123456789012/scratchpad"
+	h := newHandoff(t, nil, "STUB_PAD=$STUB_DIR/"+short)
+	pad := filepath.Join(h.dir, short)
+	if err := os.MkdirAll(pad, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pad, "fit.sh"), []byte("the fit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.answer(t, "~~~handoff\nDrafts: "+pad+"/fit.sh → ~/x/fit.sh\n~~~")
+	h.say(t, "turn")
+	cs := h.contexts(t, h.waitMoved(t))
+	if len(cs) == 0 {
+		t.Fatal("the new session has no context")
+	}
+	if !strings.Contains(cs[0], "Drafts: "+h.kept(sessionA, "fit.sh")+" → ") || strings.Contains(cs[0], "## Not kept") {
+		t.Errorf("the draft is not named as kept:\n%s", cs[0])
+	}
+	if b, err := os.ReadFile(h.kept(sessionA, "fit.sh")); err != nil || string(b) != "the fit\n" {
+		t.Errorf("kept fit.sh = %q, %v; want the draft", b, err)
+	}
+}
+
 // What a handoff copies from the scratchpad ends at 8 MiB.
 func TestHandoffCopyLimit(t *testing.T) {
 	t.Parallel()

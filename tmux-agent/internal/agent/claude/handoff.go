@@ -141,14 +141,53 @@ func (Claude) SameProject(transcript, dir string) bool {
 	return filepath.Base(filepath.Dir(transcript)) == name
 }
 
-// ScratchFiles are the paths in text that lie in the scratchpad Claude
-// Code gives session: <base>/<project>/<session id>/scratchpad/…
-func (c Claude) ScratchFiles(text, session string) []string {
+// ScratchFiles are the paths in text that lie in a scratchpad Claude Code
+// gave the transcript's session.
+func (c Claude) ScratchFiles(text, transcript string) []string {
+	pads := scratchpads(transcript)
 	return slices.DeleteFunc(c.ScratchPaths(text), func(p string) bool {
-		m := scratchPath.FindStringSubmatchIndex(p)
-		root := p[:m[3]] + "/scratchpad/"
-		return p[m[2]:m[3]] != session || !strings.HasPrefix(filepath.Clean(p), root)
+		p = filepath.Clean(p)
+		return !slices.ContainsFunc(pads, func(pad string) bool { return strings.HasPrefix(p, pad+"/") })
 	})
+}
+
+// scratchpads are the scratchpads that the transcript's environment rows
+// name, one per process that ran the session. Only the row tells: some
+// sessions get <base>/s/<number>/scratchpad, with no session id (2.1.335).
+func scratchpads(transcript string) []string {
+	f, err := os.Open(transcript)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var pads []string
+	_ = eachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) { // a pad read before an error still counts
+		if !bytes.Contains(line, []byte("scratchpadDirectory")) {
+			return
+		}
+		var row struct {
+			Type       string `json:"type"`
+			Attachment struct {
+				Type     string          `json:"type"`
+				Snapshot json.RawMessage `json:"snapshot"`
+			} `json:"attachment"`
+		}
+		if json.Unmarshal(line, &row) != nil || row.Type != "attachment" || row.Attachment.Type != "environment" {
+			return
+		}
+		snapshot := []byte(row.Attachment.Snapshot)
+		var text string
+		if json.Unmarshal(snapshot, &text) == nil { // a JSON text in a string
+			snapshot = []byte(text)
+		}
+		var env struct {
+			Dir string `json:"scratchpadDirectory"`
+		}
+		if json.Unmarshal(snapshot, &env) == nil && filepath.IsAbs(env.Dir) && !slices.Contains(pads, filepath.Clean(env.Dir)) {
+			pads = append(pads, filepath.Clean(env.Dir))
+		}
+	})
+	return pads
 }
 
 // ScratchPaths are the paths in text below the scratchpad of any session.
@@ -209,10 +248,12 @@ func cutPunctuation(path string) (p, end string) {
 	return p, path[len(p):]
 }
 
-// scratchPath is a path below a session's scratchpad, up to the first
-// character that no path in a block's text has: white space, a quote, a
-// bracket. Braces can stand in it, with white space between their names.
-var scratchPath = regexp.MustCompile(`/[^\s` + "`" + `'"()<>\[\]{}]*?/-[^/\s]*/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/scratchpad/(?:[^\s` + "`" + `'"()<>\[\]{}]|\{[^\n` + "`" + `'"()<>\[\]{}]*\})+`)
+// scratchPath is a path below a session's scratchpad,
+// <base>/<project>/<session id>/scratchpad or <base>/s/<number>/scratchpad,
+// up to the first character that no path in a block's text has: white
+// space, a quote, a bracket. Braces can stand in it, with white space
+// between their names.
+var scratchPath = regexp.MustCompile(`/[^\s` + "`" + `'"()<>\[\]{}]*?(?:/-[^/\s]*/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|/s/[0-9]+)/scratchpad/(?:[^\s` + "`" + `'"()<>\[\]{}]|\{[^\n` + "`" + `'"()<>\[\]{}]*\})+`)
 
 // hookOutput is what a hook prints for Claude Code.
 type hookOutput struct {
