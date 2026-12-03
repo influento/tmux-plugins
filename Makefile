@@ -70,8 +70,8 @@ undev:
 	  if [[ ! -e "$$t" && -f "$$t.release" ]]; then mv -f "$$t.release" "$$t"; echo "restored $$t"; fi; \
 	done
 
-## release: tag V (vX.Y.Z) on an up-to-date, clean main after the tests
-## pass, and push the tag; CI builds and publishes the release
+## release: tag V (vX.Y.Z) on an up-to-date, clean main once CI on its
+## push to main passed, and push the tag; CI builds and publishes the release
 release:
 	@[[ "$(V)" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$$ ]] || { echo "usage: make release V=vX.Y.Z" >&2; exit 2; }
 	@[[ "$$(git rev-parse --abbrev-ref HEAD)" == main ]] || { echo "release: not on main" >&2; exit 1; }
@@ -81,7 +81,7 @@ release:
 	@! git rev-parse -q --verify "refs/tags/$(V)" >/dev/null || { echo "release: $(V) exists" >&2; exit 1; }
 	@last=$$(git tag -l 'v*' --sort=-v:refname | head -1); \
 	  [[ -z "$$last" || "$$(printf '%s\n%s\n' "$$last" "$(V)" | sort -V | tail -1)" == "$(V)" ]] || { echo "release: $(V) is not after $$last" >&2; exit 1; }
-	$(MAKE) test
+	scripts/ci-passed.sh "$$(git rev-parse HEAD)"
 	git tag -a "$(V)" -m "$(V)"
 	git push origin "$(V)"
 
