@@ -713,8 +713,11 @@ func TestPanelGoSkipsRowDone(t *testing.T) {
 // place take that row for done: it put the cursor on the row of the go
 // under way, and the key was lost. A hook that waits holds the go once
 // its command list switched the client.
+//
+// Not parallel: the hold is inside the go's tmux call, which tmux-agent
+// ends after 2 s, and a loaded machine takes longer for the steps below
+// the hold. The go then gives the row up, and the key's row with it.
 func TestPanelKeyBackDuringGo(t *testing.T) {
-	t.Parallel()
 	var two, three string
 	s, origin, panel := openPanelAfter(t, func(s *tmuxtest.Server, origin string) {
 		for _, w := range []struct {
