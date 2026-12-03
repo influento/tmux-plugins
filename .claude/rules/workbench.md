@@ -6,8 +6,10 @@
    keeps it true. That place is the code, or a comment at the one place
    that uses the fact. To change a fact, change it where it lives. Before
    you write it anywhere new, delete it from where it was.
-2. **Only current knowledge is in reach.** What stops being true is
-   deleted, not marked as old. History is kept in archived items and
+2. **Only current knowledge is in reach.** A doc says what is true now.
+   When it became true, who decided it and the runs that showed it go in
+   the commit message or the item, never in the doc. What stops being true
+   is deleted, not marked as old. History is kept in archived items and
    commits, and it describes the project at that commit. Never read it as
    the current state.
 3. **Agree what done means before you work.** Before you change code for
