@@ -20,8 +20,15 @@ the slow single tests (2026-12-03)
 What changes: every top-level test in `tmux-agent/internal/contract` and
 `tmux-revive/internal/revive`, and every test in `tmux-agent/internal/cli`
 that sets no process-wide state (no `InPane`, no `t.Setenv`), runs with
-`t.Parallel`. What breaks under parallel runs gets its cause found and
-fixed, with no longer timeout.
+`t.Parallel`, but the panel's tests (see the bug entry). What breaks
+under parallel runs gets its cause found and fixed, with no longer
+timeout. On CI the contract tests run on a runner of their own, the rest
+with vet on another (`make test-run PKGS=...`), each with Go's build
+cache of the last run; never its test results (`-count=1`).
+
+User: the panel tests serial and the two CI runners came from "whatever
+measure yourself what does work" (2026-12-03): one CI job measured 3 min
+14 s to 3 min 50 s for the test step, over 1b.
 
 Checks:
 - 1a: `go test -race -count=1 ./...` with the dotfiles scripts (as
@@ -75,11 +82,36 @@ Root cause:
   flag reload, which moves its row above w-one, could still be on its
   way: the log shows that place moving the cursor (row 5 → 6) after the
   test's first key. They wait for the settled rows (`waitPanelRows`).
-- cli `TestPanelKeyBackDuringGo` (1 of 6 runs) and contract
-  `TestPromptIdleNeedsYou/orphan` (1 of 1 probe run): cause not found yet.
+- cli `TestPanelKeyBackDuringGo` holds the go inside its tmux command (a
+  hook that waits) while it presses a key, waits for the cursor and sends
+  two reports. tmux-agent ends each tmux call after 2 s
+  (`cli.go`, `tmux.Client{Timeout: 2 * time.Second}`): under load those
+  steps took longer, the call was killed (CI log with a probe: `sidebar go
+  ended: tmux join-pane ...: signal: killed: context deadline exceeded`,
+  2.2 s after the go started), and the go gave the key's row up as done,
+  as it is meant to on an error. The only window the test guards is a tmux
+  call in flight, so no other hold avoids the limit.
+- cli `TestPanelHeldKey` (CI, after the settled-rows fix): 69 keys 30 ms
+  apart, then the client on the top row within 10 s; under parallel load
+  each go took ~0.4 s and the client was still on its way at 10 s.
+- contract `TestPromptIdleNeedsYou/orphan`: failed once, in the first
+  probe run (load 36, before the revive fixes); none of the 13 full local
+  runs and 6 CI runs since showed it again. Cause not found.
 
 User: "Hunt them now" (the panel races, rather than keep the panel tests
 serial; 2026-12-03)
+
+User: "whatever measure yourself what does work and report me about
+results to compare with release time before you actions and after"
+(2026-12-03)
+
+Decision: the panel's tests (`tmux-agent/internal/cli/sidebar_test.go`)
+stay serial, as on main: their limits (the 2 s tmux call, 5-10 s waits)
+are part of what they check, and a machine loaded by parallel tests
+misses them. The two settled-rows fixes stay.
+
+Decision: `-parallel 8` on CI's 4 vCPUs was measured and dropped: two
+runs, 4 and 6 tests failed on their time limits.
 
 Checks:
 - 3a: the 1b CI runs, and the full local runs after the fixes, show
