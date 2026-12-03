@@ -487,12 +487,22 @@ Run separately: `go test -tags=integration ./...`
 
 ### Parallel Tests
 
+Every test and subtest calls `t.Parallel()` first; since Go 1.22 the loop variable is per iteration, so no `tt := tt` copy.
+
 ```go
-t.Run(tt.name, func(t *testing.T) {
+func TestParse(t *testing.T) {
     t.Parallel()
-    // ...
-})
+    for _, tt := range tests {
+        t.Run(tt.name, func(t *testing.T) {
+            t.Parallel()
+            // ...
+        })
+    }
+}
 ```
+
+- `t.Setenv` and `t.Chdir` (Go 1.24+) panic in a parallel test or one with a parallel parent: such a test stays serial, with a comment that says why.
+- A test that assigns a package-level variable (`timeNow = fake`) races with every parallel test that reads it. Pass the value in as a parameter or a struct field instead.
 
 ### Fuzzing
 
