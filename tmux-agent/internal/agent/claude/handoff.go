@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -411,11 +412,8 @@ func (c Claude) Prepare(ctx context.Context, p agent.Preparation) error {
 	if err != nil {
 		return err
 	}
-	args := []string{"-p", "--setting-sources=", "--strict-mcp-config", "--settings", string(settings), "--session-id", p.Session}
-	if p.Name != "" {
-		args = c.WithName(args, p.Name)
-	}
-	cmd := exec.CommandContext(ctx, c.Command(), append(args, preparePrompt)...)
+	args := []string{"-p", "--setting-sources=", "--strict-mcp-config", "--settings", string(settings), "--session-id", p.Session, preparePrompt}
+	cmd := exec.CommandContext(ctx, c.Command(), args...)
 	cmd.Dir = p.Dir
 	cmd.WaitDelay = time.Second
 	cmd.Env = slices.DeleteFunc(slices.Clone(p.Env), func(kv string) bool {
@@ -425,7 +423,41 @@ func (c Claude) Prepare(ctx context.Context, p agent.Preparation) error {
 	if said, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(said[:min(len(said), saidMax)])))
 	}
-	return closeBlocked(p.Transcript)
+	if err := closeBlocked(p.Transcript); err != nil {
+		return err
+	}
+	return nameSession(p.Transcript, p.Session, p.Name)
+}
+
+// nameSession writes the rows that --name writes, which name the process
+// after its /resume. The run itself gets no --name: Claude Code registers
+// a print run under it as a live agent beside the pane's own, and a peer's
+// message to the name then finds two (2.1.336).
+func nameSession(transcript, session, name string) error {
+	if name == "" {
+		return nil
+	}
+	rows := []map[string]string{
+		{"type": "custom-title", "customTitle": name, "sessionId": session},
+		{"type": "agent-name", "agentName": name, "sessionId": session},
+	}
+	var data []byte
+	for _, r := range rows {
+		line, err := json.Marshal(r)
+		if err != nil {
+			return err
+		}
+		data = append(append(data, line...), '\n')
+	}
+	f, err := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil // the move's check tells that no session was made
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
 }
 
 // noResponse is the answer Claude Code gives a turn that it closes with no

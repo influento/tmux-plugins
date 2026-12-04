@@ -5,6 +5,18 @@ section the entry to take first is first.
 
 ## tmux-agent: bugs
 
+- A moved session resumed before its first prompt no longer shows the
+  handoff (bug): `check-move.sh` on Claude Code 2.1.336 failed "a resumed
+  session shows the handoff" (the screen, scrolled to its start, had no
+  `tmux-agent auto-handoff` header); every other check passed. Failed 3 of
+  5 runs on 2026-12-04 (2 of 2 before the preparing run lost its
+  `--name`, 1 of 3 after); `closeBlocked` was written for 2.1.335's resume.
+- `check-move.sh` failed `no delivery in 60 s` once in 4 runs (bug;
+  flaky script, cause not found): after the first move's wake turn, a
+  second move started at once (the script keeps `@agent_handoff on` until
+  the delivery is noted, and its lead fires at every turn end), and
+  `delivered.jsonl` of the first new session never got the peer's
+  message, though the agent had it. Seen 2026-12-04 at load average 37.
 - A launcher stopped while it holds tmux-agent's lock keeps it (bug):
   Ctrl-Z on a cooked-mode agent (the terminal stops the whole job) right
   after its start left the launcher (`claude run claude`, state `T`) as
@@ -19,7 +31,8 @@ section the entry to take first is first.
   wants the handoff typed under 1 s after the turn's model call. In a full
   `make test` at load average 35 (three items at once) it typed after
   1.109 s: the watcher's look that read the share came 0.92 s after the
-  Stop hook. Alone on the same code it passed (0.82 s). Seen 2026-12-04.
+  Stop hook. Alone on the same code it passed (0.82 s). Seen 2026-12-04 Failed again in a merge's checks at load average 35, then
+  passed on the same code (2026-12-04).
 - The context share misses some of what sets Claude Code's compaction
   point (bug): `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which wins over every
   settings file; `modelSettings.<model>.autoCompactWindow`, which wins over

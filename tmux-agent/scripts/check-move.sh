@@ -25,6 +25,7 @@ tm() {
 
 clean_up() {
   local f pid
+  [[ -n ${watcher:-} ]] && kill "$watcher" 2> /dev/null
   tm list-panes -a -F '#{pane_pid}' 2> /dev/null > "$dir/pids" || true
   while read -r pid; do kill -HUP "$pid" 2> /dev/null || true; done < "$dir/pids"
   sleep 3
@@ -136,6 +137,21 @@ delivered_has() { grep -q "$2" "$HOME/.local/state/handoff/$1/delivered.jsonl"; 
 label_has() { opt a @labels | grep -q "$1"; }
 # one_line: the text with every run of white space one space: Claude Code
 # wraps a line wider than the pane, with an indent.
+# watch_named: notes each live Claude Code process that a's name addresses,
+# as its file in the sessions folder says, ten times a second: a run there
+# lasts about a second.
+watch_named() {
+  while :; do
+    grep -l "\"name\": *\"$tag-a\"" "$HOME"/.claude/sessions/*.json 2> /dev/null >> "$dir/named" || true
+    sleep 0.1
+  done
+}
+# one_named: one process had a's name; two make a peer's message to it fail.
+one_named() {
+  [[ $(sort -u "$dir/named" | wc -l) == 1 ]] && return
+  sort -u "$dir/named"
+  return 1
+}
 one_line() { tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'; }
 # screen_shows_handoff AGENT: the session, scrolled up to its start, holds the
 # first and the last line of the handoff after the header of the line the
@@ -193,6 +209,8 @@ old=$(opt a @agent_session)
 tm set -p -t "mv:$tag-a" @agent_handoff on
 say a "Reply ok, no tools." # arms the pane
 wait_for "move" 60 step_is "$old" typed
+watch_named &
+watcher=$!
 touch "$dir/gate"
 say b "Load SendMessage with ToolSearch, then send the session named $tag-a exactly: 'The limit is 250.' Nothing else."
 say a "The colour is teal."
@@ -201,6 +219,9 @@ wait_for "the peer's message" 60 waits_in "$old" 'limit is 250'
 rm "$dir/gate"
 wait_for "new session" 120 session_is_not "$old"
 new=$(opt a @agent_session)
+kill "$watcher"
+watcher=
+check "one agent under the pane's name during the move" one_named
 wait_for "delivery" 60 delivered_has "$new" 'limit is 250'
 tm set -p -t "mv:$tag-a" @agent_handoff off
 wait_for "end of the first turn" 120 flag_is a "done"

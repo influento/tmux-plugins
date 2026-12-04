@@ -470,8 +470,11 @@ func TestHandoffCycle(t *testing.T) {
 			t.Errorf("the run that prepares has no %s: %q", want, got)
 		}
 	}
-	if i := slices.Index(got, "--name"); i < 0 || got[i+1] != "proj-a-win" {
-		t.Errorf("the run that prepares has %q, want --name proj-a-win", got)
+	if slices.Contains(got, "--name") {
+		t.Errorf("the run that prepares has %q, want no --name: it would register under the pane's name", got)
+	}
+	if rows, err := os.ReadFile(h.transcript(session)); err != nil || !strings.Contains(string(rows), `"agentName":"proj-a-win"`) {
+		t.Errorf("the new session's rows have no agentName proj-a-win (%v)", err)
 	}
 	if cwd := h.file(t, "prep.cwd"); cwd != filepath.Join(h.Home, "proj-a") {
 		t.Errorf("the run that prepares runs in %s", cwd)
