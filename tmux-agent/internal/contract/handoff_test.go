@@ -541,7 +541,7 @@ func TestHandoffNotKept(t *testing.T) {
 	t.Parallel()
 	h := newHandoff(t, nil)
 	otherPad := filepath.Join(filepath.Dir(filepath.Dir(h.pad)), sessionB, "scratchpad")
-	for _, dir := range []string{filepath.Join(h.pad, "deck"), otherPad} {
+	for _, dir := range []string{otherPad} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -557,7 +557,7 @@ func TestHandoffNotKept(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h.answer(t, "~~~handoff\nDrafts: "+h.pad+"/{out.json,out.jsonl}, "+h.pad+"/gone.py; "+h.pad+"/deck "+h.pad+"/r{1..3}.sh "+
+	h.answer(t, "~~~handoff\nDrafts: "+h.pad+"/{out.json,out.jsonl}, "+h.pad+"/gone.py; "+h.pad+"/r{1..3}.sh "+
 		h.pad+"/context.json "+h.pad+"/prepare "+otherPad+"/baseline.py → "+h.kept(sessionA, "baseline.py")+"\n~~~")
 	h.say(t, "turn")
 	cs := h.contexts(t, h.waitMoved(t))
@@ -568,7 +568,7 @@ func TestHandoffNotKept(t *testing.T) {
 	if !ok {
 		t.Fatalf("the handoff does not say what was not kept:\n%s", cs[0])
 	}
-	for _, path := range []string{h.pad + "/out.jsonl", h.pad + "/gone.py", h.pad + "/deck", h.pad + "/r{1..3}.sh", otherPad + "/baseline.py"} {
+	for _, path := range []string{h.pad + "/out.jsonl", h.pad + "/gone.py", h.pad + "/r{1..3}.sh", otherPad + "/baseline.py"} {
 		if !strings.Contains(text, path) {
 			t.Errorf("the text lost the path %s:\n%s", path, text)
 		}
@@ -585,6 +585,108 @@ func TestHandoffNotKept(t *testing.T) {
 		}
 		if !strings.Contains(text, h.kept(sessionA, name)) || strings.Contains(list, "/"+name+": ") {
 			t.Errorf("%s is not named as kept:\n%s", name, cs[0])
+		}
+	}
+}
+
+// A draft that is a folder is kept whole, or not at all: "Not kept" then
+// names the folder and the path inside it that could not be copied.
+func TestHandoffFolderDraft(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	put := func(name string, data []byte) {
+		t.Helper()
+		p := filepath.Join(h.pad, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{"project/slides/a.html": "<p>a</p>\n", "project/deck.css": "p {}\n"}
+	for name, data := range files {
+		put(filepath.Join("deck", name), []byte(data))
+	}
+	if err := os.MkdirAll(filepath.Join(h.pad, "deck", "project", "empty"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	put("links/a.md", []byte("a\n"))
+	if err := os.Symlink(filepath.Join(h.pad, "links", "a.md"), filepath.Join(h.pad, "links", "b.md")); err != nil {
+		t.Fatal(err)
+	}
+	put("huge/notes.md", []byte("n\n"))
+	put("huge/big.bin", []byte(strings.Repeat("x", 1<<20+1)))
+	for i := range 9 {
+		put(fmt.Sprintf("total/chunk%d", i), []byte(strings.Repeat("x", 1<<20)))
+	}
+	h.answer(t, "~~~handoff\nDrafts: "+h.pad+"/deck → "+h.kept(sessionA, "deck")+"; "+
+		h.pad+"/links "+h.pad+"/huge "+h.pad+"/total\n~~~")
+	h.say(t, "turn")
+	cs := h.contexts(t, h.waitMoved(t))
+	if len(cs) == 0 {
+		t.Fatal("the new session has no context")
+	}
+	text, list, _ := strings.Cut(cs[0], "\n\n## Not kept\n\n")
+
+	t.Run("a folder is kept whole", func(t *testing.T) {
+		deck := h.kept(sessionA, "deck")
+		if !strings.Contains(text, "Drafts: "+deck+" → "+deck+";") || strings.Contains(text, h.pad+"/deck") {
+			t.Errorf("the handoff does not name the kept deck:\n%s", cs[0])
+		}
+		if strings.Contains(list, "/deck") {
+			t.Errorf("deck is listed as not kept:\n%s", list)
+		}
+		for name, want := range files {
+			p := filepath.Join(deck, name)
+			if b, err := os.ReadFile(p); err != nil || string(b) != want {
+				t.Errorf("kept deck/%s = %q, %v; want %q", name, b, err, want)
+			}
+			wantMode(t, p, 0o600)
+		}
+		for _, dir := range []string{"", "project", "project/slides", "project/empty"} {
+			wantMode(t, filepath.Join(deck, dir), 0o700|os.ModeDir)
+		}
+	})
+	t.Run("a folder that cannot be copied whole is not kept", func(t *testing.T) {
+		for name, why := range map[string][]string{
+			"links": {"b.md", "too many levels of symbolic links"},
+			"huge":  {"big.bin", "1048577 bytes, over 1048576"},
+			"total": {"chunk", "over the total"},
+		} {
+			src := h.pad + "/" + name
+			_, line, ok := strings.Cut(list, "\n- "+src+": ")
+			line, _, _ = strings.Cut(line, "\n")
+			if !ok || !strings.Contains(line, why[0]) || !strings.Contains(line, why[1]) {
+				t.Errorf("%s is not listed as not kept with %q:\n%s", name, why, list)
+			}
+			if !strings.Contains(text, src) || strings.Contains(text, h.kept(sessionA, name)) {
+				t.Errorf("the text does not name %s where it is:\n%s", name, text)
+			}
+			if _, err := os.Lstat(h.kept(sessionA, name)); err == nil {
+				t.Errorf("%s left a copy", name)
+			}
+		}
+	})
+}
+
+// A draft whose name is another draft's with .tmp after it is kept too:
+// no copy is written through a name a draft can have.
+func TestHandoffTempName(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	names := []string{"a.md", "a.md.tmp"}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(h.pad, name), []byte(name+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.answer(t, "~~~handoff\nDrafts: "+h.pad+"/a.md "+h.pad+"/a.md.tmp\n~~~")
+	h.say(t, "turn")
+	h.waitMoved(t)
+	for _, name := range names {
+		if b, err := os.ReadFile(h.kept(sessionA, name)); err != nil || string(b) != name+"\n" {
+			t.Errorf("kept %s = %q, %v; want %q", name, b, err, name+"\n")
 		}
 	}
 }
