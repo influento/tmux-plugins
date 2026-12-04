@@ -530,3 +530,58 @@ func TestPrepareKeepsLineOnChain(t *testing.T) {
 		t.Errorf("chain from the last row = %v; want it to pass u-line and u-context", chain)
 	}
 }
+
+// The preparing run must not take the pane's name: Claude Code registers
+// a print run under its --name as a live agent, and a peer's message to
+// that name then finds two. The new session still carries the name, in
+// the rows --name writes, so the pane's agent keeps it after the switch.
+// Not parallel: Prepare finds claude on the process's PATH.
+func TestPrepareNamesSession(t *testing.T) {
+	bin := t.TempDir()
+	stub := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$ARGS\"\ncat \"$ROWS\" > \"$TRANSCRIPT\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(stub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	args := filepath.Join(t.TempDir(), "args")
+	transcript := filepath.Join(t.TempDir(), "s-new.jsonl")
+	p := agent.Preparation{
+		Session: "s-new", Text: "the context", Handoff: "## Next\n\nRun the tests.", Name: "proj-a-claude",
+		Dir: t.TempDir(), Files: t.TempDir(), Transcript: transcript,
+		Env: []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "ARGS=" + args, "ROWS=" + handoffTranscript(t, preparedRows...), "TRANSCRIPT=" + transcript},
+	}
+	t.Setenv("PATH", p.Env[0][len("PATH="):])
+	if err := (Claude{}).Prepare(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for arg := range strings.Lines(string(got)) {
+		if arg = strings.TrimSpace(arg); arg == "--name" || arg == "-n" || strings.HasPrefix(arg, "--name=") {
+			t.Errorf("claude got %q; want no name: it would register under it", arg)
+		}
+	}
+	data, err := os.ReadFile(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := map[string]int{}
+	for line := range strings.Lines(string(data)) {
+		var e struct {
+			Type      string `json:"type"`
+			Title     string `json:"customTitle"`
+			AgentName string `json:"agentName"`
+			Session   string `json:"sessionId"`
+		}
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatalf("row %q: %v", line, err)
+		}
+		if e.Session == "s-new" && (e.Type == "custom-title" && e.Title == p.Name || e.Type == "agent-name" && e.AgentName == p.Name) {
+			named[e.Type]++
+		}
+	}
+	if named["custom-title"] != 1 || named["agent-name"] != 1 {
+		t.Errorf("rows that name the session = %v; want one custom-title and one agent-name of %q", named, p.Name)
+	}
+}
