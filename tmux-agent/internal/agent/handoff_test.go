@@ -134,3 +134,65 @@ func TestCallWrittenDuringALook(t *testing.T) {
 		}
 	})
 }
+
+// coldAt is an agent whose last call was requested at called; its cache
+// lasts an hour.
+type coldAt struct {
+	Generic
+	Handoffer
+	called time.Time
+}
+
+func (a coldAt) CacheExpiry(string) (last, expiry time.Time, short, ok bool) {
+	return a.called, a.called.Add(time.Hour), false, true
+}
+
+func (coldAt) LastCallWritten(string, time.Time) bool { return true }
+
+func (coldAt) BackgroundWork(int, string, func(string) string) bool { return false }
+
+// With no lead set, an idle move fires 3 minutes before the cache goes
+// cold. The fire's first step finds no agent process (the watch state has
+// none) and logs that skip: the look that logs it is the one that fired.
+func TestIdleMoveDefaultLead(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	called := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	s.MustTmux(t, "set-option", "-p", "-t", pane, OptHandoff, "on", ";", "set-option", "-p", "-t", pane, OptArmed, "1")
+	now := called
+	e := &Env{
+		Tmux: s.Client, Pane: pane, Store: &store.Store{Dir: filepath.Join(t.TempDir(), "state")},
+		Core:   &attention.Core{Tmux: s.Client},
+		Now:    func() time.Time { return now },
+		Getenv: func(string) string { return "" },
+	}
+	a := coldAt{Generic: "fakeagent", called: called}
+	look := func(t *testing.T, at time.Time) []store.Handoff {
+		t.Helper()
+		now = at
+		l, err := e.readLive(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.session = "s-1"
+		if err := e.armed(context.Background(), &watchState{a: a}, a, l); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := store.ReadRows[store.Handoff](filepath.Join(e.Store.Dir, "handoffs.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	fire := called.Add(57 * time.Minute)
+	if got := look(t, fire.Add(-time.Second)); len(got) > 0 {
+		t.Errorf("at 12:56:59: logged %+v, want no fire yet", got)
+	}
+	if got, want := s.Display(t, pane, "#{"+attention.OptHandoffAt+"}"), strconv.FormatInt(fire.Unix(), 10); got != want {
+		t.Errorf("fires at %q, want %q (12:57:00)", got, want)
+	}
+	if got := look(t, fire); len(got) != 1 || got[0].Why != "the agent is gone" {
+		t.Errorf("at 12:57:00: logged %+v, want the fire's skip", got)
+	}
+}

@@ -34,6 +34,9 @@ type UsageRead struct {
 	OneShot bool
 	// Interactive is true when a line read is of an interactive process.
 	Interactive bool
+	// Name is the session's name as the last line read that names it
+	// gives (the agent's own channel's name, its window's), "" for none.
+	Name string
 }
 
 // RunOwner names the session a run belongs to from the run's folder: one
