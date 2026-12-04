@@ -721,19 +721,16 @@ func (e *Env) saveHandoff(h Handoffer, m move, body string) (text, shown string,
 			fmt.Fprintf(&notKept, "\n- %s: not in this session's own scratchpad", src)
 			continue
 		}
-		name := filepath.Base(src)
+		base := filepath.Base(filepath.Clean(src)) // "deck/." is the folder deck
+		name := base
 		for n := 2; used[name]; n++ {
-			name = strconv.Itoa(n) + "-" + filepath.Base(src)
+			name = strconv.Itoa(n) + "-" + base
 		}
-		size, err := copyRegular(src, filepath.Join(dir, name), copyTotalMax-total)
+		size, err := copyDraft(src, filepath.Join(dir, name), copyTotalMax-total)
 		if err != nil {
 			e.logf("handoff %s: not copied: %s: %v", e.Pane, src, err)
 			names = append(names, src, src)
-			why := err
-			if pe, ok := errors.AsType[*fs.PathError](err); ok {
-				why = pe.Err // without the path
-			}
-			fmt.Fprintf(&notKept, "\n- %s: %v", src, why)
+			fmt.Fprintf(&notKept, "\n- %s: %v", src, withoutPath(err))
 			continue
 		}
 		used[name], total = true, total+size
@@ -787,6 +784,71 @@ func jobsText(jobs []Job) string {
 	return b.String()
 }
 
+// copyDraft copies the draft src to dst, a regular file or a folder, and
+// returns the size copied. A folder is kept whole or not at all: one that
+// holds anything but folders and regular files, or does not fit, leaves no
+// copy, and its error names the path inside it.
+func copyDraft(src, dst string, room int64) (int64, error) {
+	st, err := os.Lstat(src)
+	if err != nil {
+		return 0, err
+	}
+	if !st.IsDir() {
+		return copyRegular(src, dst, room)
+	}
+	tmp, err := os.MkdirTemp(filepath.Dir(dst), ".copy-")
+	if err != nil {
+		return 0, err
+	}
+	size, err := copyTree(src, tmp, room)
+	if err == nil {
+		err = os.RemoveAll(dst) // an earlier try's copy
+	}
+	if err == nil {
+		err = os.Rename(tmp, dst)
+	}
+	if err != nil {
+		_ = os.RemoveAll(tmp) // the error to tell is err
+		return 0, err
+	}
+	return size, nil
+}
+
+// copyTree copies the folder src into the folder dst, a regular file at a
+// time, up to room in all.
+func copyTree(src, dst string, room int64) (int64, error) {
+	var size int64
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		rel, _ := filepath.Rel(src, path) // path is below src
+		if err == nil {
+			to := filepath.Join(dst, rel)
+			switch {
+			case rel == ".": // dst is made
+			case d.IsDir():
+				err = os.Mkdir(to, 0o700)
+			default:
+				var n int64
+				n, err = copyRegular(path, to, room-size)
+				size += n
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("%s: %w", rel, withoutPath(err))
+		}
+		return nil
+	})
+	return size, err
+}
+
+// withoutPath is err without the path a *fs.PathError adds, for a reason
+// told after the path.
+func withoutPath(err error) error {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		return pe.Err
+	}
+	return err
+}
+
 // copyRegular copies the regular file src (no link) to dst, up to
 // copyFileMax and room, and returns its size.
 func copyRegular(src, dst string, room int64) (int64, error) {
@@ -813,13 +875,24 @@ func copyRegular(src, dst string, room int64) (int64, error) {
 	return int64(len(data)), writeFile(dst, data)
 }
 
-// writeFile writes data to path, mode 0600, through a temp file.
+// writeFile writes data to path, mode 0600, through a temp file whose name
+// no draft's copy has.
 func writeFile(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name()) // the error to tell is err
+	}
+	return err
 }
 
 // LeftPane tells the watcher of pane that the user left it: a full context
