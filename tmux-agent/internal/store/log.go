@@ -93,9 +93,21 @@ const (
 	HandoffTurn    HandoffWhat = "turn"   // the end of that prompt's turn
 )
 
+// What starts a move: the cache is about to go cold, or the context is
+// full.
+const (
+	TriggerIdle = "idle"
+	TriggerFull = "full"
+)
+
 // AddHandoff appends h to the handoff log.
 func (s *Store) AddHandoff(h Handoff) error {
 	return AppendRows(filepath.Join(s.Dir, handoffLog), h)
+}
+
+// Handoffs reads the handoff log, the oldest line first.
+func (s *Store) Handoffs() ([]Handoff, error) {
+	return ReadRows[Handoff](filepath.Join(s.Dir, handoffLog))
 }
 
 // Mark is the user's note that something changed at a time.

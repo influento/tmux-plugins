@@ -51,9 +51,12 @@ const (
 	optHandoffTimeout = "@agent_handoff_timeout"    // how long a move may take up to the switch
 )
 
-// The defaults of the options.
+// The defaults of the options. A prompt that comes between the fire and
+// the cache's end costs the move (the old cache read cheaper than the new
+// one is written); defaultLead keeps that window short, and still leaves
+// a client time to leave a pane it shows.
 const (
-	defaultLead    = 10 * time.Minute
+	defaultLead    = 3 * time.Minute
 	defaultFull    = 90
 	defaultMin     = 120_000
 	defaultTimeout = 5 * time.Minute
@@ -238,10 +241,10 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		return nil
 	}
 	now := e.now()
-	m := move{Version: moveVersion, Agent: w.a.Name(), Pane: e.Pane, Old: l.session, Trigger: triggerIdle}
+	m := move{Version: moveVersion, Agent: w.a.Name(), Pane: e.Pane, Old: l.session, Trigger: store.TriggerIdle}
 	full := false
 	if share, err := strconv.Atoi(l.context); err == nil && share >= o.full {
-		full, m.Trigger = true, triggerFull
+		full, m.Trigger = true, store.TriggerFull
 	}
 	skip := func(why string) error {
 		m.Before = e.contextOf(w.a, l)

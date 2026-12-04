@@ -63,6 +63,46 @@ func TestCacheExpiry(t *testing.T) {
 	}
 }
 
+func apiRequest(ts string) string {
+	return `{"type":"api-request","id":"r","timestamp":"` + ts + `","querySource":"repl_main_thread"}`
+}
+
+// The cache's hour counts from the request of the call, which can come
+// minutes before its line, written when the answer ends.
+func TestCacheExpiryFromRequest(t *testing.T) {
+	t.Parallel()
+	at := func(s string) time.Time { v, _ := time.Parse(time.RFC3339, s); return v }
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		until string
+	}{
+		{"the request's time", []string{apiRequest("2026-01-01T12:00:00Z"), cacheCall("2026-01-01T12:00:40Z", 5, 0)}, "2026-01-01T13:00:00Z"},
+		{
+			"an answer of two lines",
+			[]string{apiRequest("2026-01-01T12:00:00Z"), cacheCall("2026-01-01T12:00:20Z", 5, 0), cacheCall("2026-01-01T12:00:40Z", 5, 0)},
+			"2026-01-01T13:00:00Z",
+		},
+		{
+			"an earlier call's request is not the last call's",
+			[]string{
+				apiRequest("2026-01-01T11:00:00Z"),
+				strings.Replace(cacheCall("2026-01-01T11:00:10Z", 5, 0), `"id":"m"`, `"id":"m0"`, 1),
+				cacheCall("2026-01-01T12:00:40Z", 5, 0),
+			},
+			"2026-01-01T13:00:40Z",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, until, _, ok := Claude{}.CacheExpiry(handoffTranscript(t, tc.lines...))
+			if !ok || !until.Equal(at(tc.until)) {
+				t.Errorf("expiry = %v %v, want %s", until, ok, tc.until)
+			}
+		})
+	}
+}
+
 // The turn's last call is written once a call comes after all that came to
 // the agent by the turn's end.
 func TestLastCallWritten(t *testing.T) {
