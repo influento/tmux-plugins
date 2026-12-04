@@ -5,15 +5,6 @@ section the entry to take first is first.
 
 ## tmux-agent: bugs
 
-- A panel test fails now and then (bug): in `workbench merge`'s checks, at
-  a load of 12 to 14, with the log of `TestPanelOpensCursorRow` (Up to
-  `short-one`, Up to the split window). It passed 10 runs alone and 3
-  full gate runs after. Seen 2026-12-02, and again 2026-12-03 in 1 of 16
-  full `go test ./...` runs at a load of 27: `sidebar_test.go:1047: the
-  open row closed after 216ms`, with the panel's screen all blank, just
-  after the go joined the panel to the split window (`=proj-a:2.0`). Likely
-  fzf's full redraw after the join, read between its clear and its draw.
-  Find the cause, as CLAUDE.md says for an intermittent failure.
 - A hook for a pane that is gone fails instead of noting the session's end
   (bug): tmux 3.8 answers `display-message -p -t %99` for a missing pane
   with empty fields and exit 0, so `Apply` never takes its `isGone` branch;
@@ -61,6 +52,14 @@ section the entry to take first is first.
   pane index (".1", ".2"), which the user finds odd; in the window the
   panel has joined they show ".2", ".3", as the panel takes index 1
   (seen at the demo of the open row, 2026-11-16; main does the same).
+- Panel: a move between a window with border lines and one without
+  redraws the whole panel (bug, minor): the border line takes the top row
+  of every pane in a split window, the panel's too, so the panel is one
+  row shorter there; fzf clears its screen at the resize and draws it
+  again. A loaded machine can show the blank frame. Seen 2026-12-04 in the
+  tmux server's log (`%1 resize 40x29` at the join) and in fzf's output (a
+  full clear at each such move). Not decided: whether the panel should
+  keep one height in every window.
 - Panel: the cursor shows one frame on another row (bug): when rows above the
   cursor come or go in a reload, fzf can draw the cursor for one frame on
   another row before place puts it back. Minor and cosmetic. Check first
