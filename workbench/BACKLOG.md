@@ -17,6 +17,14 @@ section the entry to take first is first.
   the delivery is noted, and its lead fires at every turn end), and
   `delivered.jsonl` of the first new session never got the peer's
   message, though the agent had it. Seen 2026-12-04 at load average 37.
+- A move and Claude Code's `/goal` and `/loop` (spike, then bug if lost):
+  a goal lives in its session (the transcript's `goal_status`
+  attachments), so the new session likely starts with none, and an unmet
+  goal stops being followed; the handoff carries it only as prose. Does
+  a move keep an unmet `/goal`, and a running `/loop` (dynamic: its next
+  wakeup; fixed: its cron)? If not, carry them, or skip the move with a
+  label. Seen 2026-12-04: the coordinator's goal was met at 03:00, before
+  its move at 03:50, so nothing was lost that time.
 - A launcher stopped while it holds tmux-agent's lock keeps it (bug):
   Ctrl-Z on a cooked-mode agent (the terminal stops the whole job) right
   after its start left the launcher (`claude run claude`, state `T`) as
