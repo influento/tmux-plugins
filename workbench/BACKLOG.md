@@ -5,12 +5,12 @@ section the entry to take first is first.
 
 ## tmux-agent: bugs
 
-- A moved session resumed before its first prompt no longer shows the
-  handoff (bug): `check-move.sh` on Claude Code 2.1.336 failed "a resumed
-  session shows the handoff" (the screen, scrolled to its start, had no
-  `tmux-agent auto-handoff` header); every other check passed. Failed 3 of
-  5 runs on 2026-12-04 (2 of 2 before the preparing run lost its
-  `--name`, 1 of 3 after); `closeBlocked` was written for 2.1.335's resume.
+- `check-move.sh`'s move can stop at `the answer has no handoff block`
+  (bug; cause not found): in 2 of 6 runs of a scratch copy (one move on
+  Haiku, Claude Code 2.1.336, 2026-12-04) the handoff turn's answer had
+  the numbers 1 to 60 on screen, yet tmux-agent found no `~~~handoff` …
+  `~~~` block. The transcripts were not kept; the next step keeps them
+  (`MOVE_KEEP=1`) and reads the answer's lines.
 - `check-move.sh` failed `no delivery in 60 s` once in 4 runs (bug;
   flaky script, cause not found): after the first move's wake turn, a
   second move started at once (the script keeps `@agent_handoff on` until
@@ -21,9 +21,11 @@ section the entry to take first is first.
   a goal lives in its session (the transcript's `goal_status`
   attachments), so the new session likely starts with none, and an unmet
   goal stops being followed; the handoff carries it only as prose. Does
-  a move keep an unmet `/goal`, and a running `/loop` (dynamic: its next
-  wakeup; fixed: its cron)? If not, carry them, or skip the move with a
-  label. Seen 2026-12-04: the coordinator's goal was met at 03:00, before
+  a move keep an unmet `/goal`, and a fixed-interval `/loop` (its
+  recurring cron fires in the new session)? If not, carry them, or skip
+  the move with a label. A dynamic `/loop` is kept: its wakeup moves and
+  fires in the new session, which goes on with it (`check-move.sh`, Claude
+  Code 2.1.336). Seen 2026-12-04: the coordinator's goal was met at 03:00, before
   its move at 03:50, so nothing was lost that time.
 - A launcher stopped while it holds tmux-agent's lock keeps it (bug):
   Ctrl-Z on a cooked-mode agent (the terminal stops the whole job) right
