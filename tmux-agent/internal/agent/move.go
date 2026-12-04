@@ -90,12 +90,6 @@ type move struct {
 	Told    bool   `json:"told,omitempty"`
 }
 
-// What fires a move.
-const (
-	triggerIdle = "idle" // the cache is about to go cold
-	triggerFull = "full" // the context is full
-)
-
 // handoff is what the handoff log's lines about the move have in common.
 func (m move) handoff(what store.HandoffWhat) store.Handoff {
 	return store.Handoff{What: what, Agent: m.Agent, Pane: m.Pane, Old: m.Old, New: m.New, Trigger: m.Trigger, Before: m.Before}

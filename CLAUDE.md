@@ -742,7 +742,11 @@ Rules:
   `@agent_usage`, is no news), `handoffs.jsonl` (each move and skip, and the
   new session's first prompt and turn) and `marks.jsonl` (`tokens mark`).
   Nothing that a transcript holds is copied there. A new way for a move to
-  end must log its line too.
+  end must log its line too. `tokens moves` (`tally/moves.go`) prices each
+  move from its lines, the two sessions' transcripts and the move's record
+  (when its handoff turn ran), and names a session by its transcript's
+  last `agent-name` line (its window's name; the tally's title is the
+  first prompt until Claude Code writes one).
 - Auto-handoff (`agent/handoff.go` the watcher's steps, `agent/move.go` the
   record, the hook's side and what is held; `Handoffer` the adapter): an
   idle session moves to a new one before its prompt cache goes cold, with
@@ -751,7 +755,8 @@ Rules:
   session job, or stays in the old one with a label that says why
   (`↻ stopped: …`) or, when the switch was typed and not seen, an alarm.
   - Fire: a real turn's end arms the pane; a prompt disarms it. The
-    watcher fires `@agent_handoff_lead` (10m) before the cache goes cold,
+    watcher fires `@agent_handoff_lead` (3m) before the cache goes cold
+    (an hour from the last call's request),
     or at once at a context share of `@agent_handoff_full` (90). Either
     waits while an attached client, focused or not, shows the pane
     (`shown`), and is skipped if the cache goes cold meanwhile. `armed`

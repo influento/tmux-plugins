@@ -89,6 +89,7 @@ func (u callUsage) tokens(model string) agent.Tokens {
 var (
 	cwdMark         = []byte(`"cwd":"`)
 	interactiveMark = []byte(`"entrypoint":"cli"`)
+	nameMark        = []byte(`"type":"agent-name"`)
 )
 
 // headless is the entrypoint of a line that claude -p wrote.
@@ -141,6 +142,15 @@ func (Claude) ReadUsage(transcript string, from int64, recent []string) (agent.U
 		// the interactive process that resumed it.
 		if !read.Interactive && bytes.Contains(line, interactiveMark) {
 			read.Interactive = true
+		}
+		if bytes.Contains(line, nameMark) {
+			var n struct {
+				Name string `json:"agentName"`
+			}
+			if json.Unmarshal(line, &n) == nil && n.Name != "" {
+				read.Name = n.Name
+			}
+			return
 		}
 		if !bytes.Contains(line, assistantMark) {
 			return

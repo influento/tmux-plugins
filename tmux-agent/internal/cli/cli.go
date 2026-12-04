@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -172,6 +173,13 @@ const usage = `usage:
   tmux-agent tokens idle [--since ...] [--by day|session] [--top N] [--json]
                                        the calls that came back to a session after over
                                        an hour and wrote its context to the cache again
+  tmux-agent tokens moves [--since ...] [--top N] [--json]
+                                       each move and skip of auto-handoff: the minutes
+                                       from the old session's last call to the pane's
+                                       next prompt, and what the move cost against no
+                                       move (the handoff turn and the new session's
+                                       first write, against the old context read, or
+                                       written again after its hour)
   tmux-agent tokens mark [TEXT [--at TIME]] [--json]
                                        note that from now, or from TIME (YYYY-MM-DD
                                        [HH:MM] or RFC 3339), you do TEXT; without TEXT,
@@ -521,6 +529,9 @@ func (a *app) tokenReport(args []string, now time.Time) int {
 		_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, 10) // best effort
 		return a.scanTokens(false)
 	}
+	if len(args) > 0 && args[0] == "moves" {
+		return a.moveReport(args[1:], now)
+	}
 	if len(args) > 0 && (args[0] == "spenders" || args[0] == "idle") {
 		return a.spendReport(args[0], args[1:], now)
 	}
@@ -613,6 +624,61 @@ func (a *app) spendReport(name string, args []string, now time.Time) int {
 	} else {
 		r = tally.Spenders(d, o, a.price)
 	}
+	if *asJSON {
+		err = r.WriteJSON(a.stdout)
+	} else {
+		err = r.WriteTable(a.stdout, *top)
+	}
+	if err != nil {
+		return fail(1, err)
+	}
+	return code
+}
+
+// moveReport prints `tokens moves`: each move and skip of auto-handoff,
+// and what it cost against no move.
+func (a *app) moveReport(args []string, now time.Time) int {
+	fs := flag.NewFlagSet("tokens moves", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	sinceArg := fs.String("since", "7d", "")
+	top := fs.Int("top", 20, "")
+	asJSON := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *top < 0 {
+		fmt.Fprint(a.stderr, usage)
+		return 2
+	}
+	fail := func(code int, err error) int {
+		fmt.Fprintf(a.stderr, "tmux-agent tokens moves: %v\n", err)
+		return code
+	}
+	since, err := tally.Since(*sinceArg, now, time.Local)
+	if err != nil {
+		return fail(2, err)
+	}
+	a.env.Log, a.env.Debug = a.logf, a.debugf
+	d := tally.MoveData{Calls: map[string][]tally.MoveCall{}, Turns: map[string]tally.MoveTurn{}, Names: map[string]string{}}
+	for _, ag := range a.reg.Agents() {
+		one, err := a.env.MoveData(ag)
+		if err != nil {
+			return fail(1, err)
+		}
+		d.Log = append(d.Log, one.Log...)
+		maps.Copy(d.Calls, one.Calls)
+		maps.Copy(d.Turns, one.Turns)
+		maps.Copy(d.Names, one.Names)
+	}
+	slices.SortStableFunc(d.Log, func(x, y store.Handoff) int { return x.At.Compare(y.At) })
+	code := a.scanTokens(true) // the titles; a failed read leaves them as they were
+	td, err := a.tokenData()
+	if err != nil {
+		return fail(1, err)
+	}
+	titles := map[string]string{}
+	for _, c := range td.Calls {
+		titles[c.Session.Session] = c.Session.Title
+	}
+	d.Title = func(session string) string { return titles[session] }
+	r := tally.Moves(d, since, a.price)
 	if *asJSON {
 		err = r.WriteJSON(a.stdout)
 	} else {
