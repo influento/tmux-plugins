@@ -796,6 +796,7 @@ func waitState(t *testing.T, pid int, want byte) byte {
 // terminal under the agent's name, and the agent gets the run's pid, and,
 // when it takes one, its window's name.
 func TestRunProcessTree(t *testing.T) {
+	t.Parallel()
 	each(t, func(t *testing.T, e *env, agent string) {
 		e.launch(t, "rc", "STUB_MODE=wait tmux-agent run "+agent+" --model x 'two words'")
 		got := e.args(t, "agent")
@@ -938,6 +939,7 @@ func TestRunCtrlCKills(t *testing.T) {
 // fg resumes both. A TUI reads Ctrl-Z as a key and stops only itself; in
 // cooked mode the terminal stops the whole job.
 func TestRunCtrlZ(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, mode, ready string }{
 		{"raw", "raw", "agent.raw"},
 		{"cooked", "wait", "agent.pid"},
@@ -984,6 +986,7 @@ func TestRunCtrlZ(t *testing.T) {
 // shutdown) passes the signal on and keeps the session for a resume; an
 // agent that ends by itself lets it go.
 func TestRunEnd(t *testing.T) {
+	t.Parallel()
 	resume := "tmux-agent revive claude " + sessionA
 	for _, c := range []struct {
 		name string
@@ -1068,6 +1071,7 @@ func TestRunOneShot(t *testing.T) {
 // run; its hooks leave both alone, whether it bypasses the launcher or goes
 // through it.
 func TestRunNestedAgent(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, inner string }{
 		{"direct", "claude -p inner"},
 		{"launcher", "tmux-agent run claude -p inner"},

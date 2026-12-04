@@ -360,7 +360,7 @@ const closeTimeout = 2 * time.Second
 
 // arm arms the pane at the end of a real turn. The caller holds the lock.
 func (e *Env) arm(ctx context.Context, a Agent, l live) error {
-	if _, ok := a.(Handoffer); !ok || !l.handoffOn || l.armed || e.moving(l) {
+	if _, ok := a.(Handoffer); !ok || !l.handoff.on || l.armed || e.moving(l) {
 		return nil
 	}
 	rest, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+optRest+"}")
@@ -407,7 +407,7 @@ func (e *Env) moveTurn(ctx context.Context, a Agent, ev Event, l live, session s
 	if l.armed {
 		opts[OptArmed], opts[attention.OptHandoffAt] = "", ""
 	}
-	if l.handoffOn || l.armed || l.move != "" || l.moved != "" || opts[optRest] != "" {
+	if l.handoff.on || l.armed || l.move != "" || l.moved != "" || opts[optRest] != "" {
 		if err := e.paneOpts(ctx, opts); err != nil {
 			return err
 		}
@@ -501,7 +501,7 @@ func (e *Env) moveAnswer(ctx context.Context, a Agent, ev Event, l live, session
 	if _, ok := a.(Handoffer); !ok || ev.By != "" {
 		return nil
 	}
-	if l.handoffOn || l.moved != "" {
+	if l.handoff.on || l.moved != "" {
 		if err := e.paneOpts(ctx, map[string]string{optTurnEnded: strconv.FormatInt(e.now().UnixMilli(), 10)}); err != nil {
 			return err
 		}
