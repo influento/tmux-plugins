@@ -59,6 +59,7 @@ func lists(context, name string) bool { return strings.Contains(context, "\n- `"
 // list changed: an agent opened, closed or renamed. A new session and a
 // compaction get it again.
 func TestRoster(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	e.MustTmux(t, "rename-window", "-t", e.pane, "proj-a-me")
 	e.startChat(t, "relay", sessionB)

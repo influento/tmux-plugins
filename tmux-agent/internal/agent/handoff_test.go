@@ -75,7 +75,12 @@ func TestCallWrittenDuringALook(t *testing.T) {
 		s.MustTmux(t, "set-option", "-p", "-t", pane, OptHandoff, "on", ";", "set-option", "-p", "-t", pane, OptArmed, "1")
 		want := strconv.FormatInt(called.Add(time.Hour-defaultLead).Unix(), 10)
 		for range 2 { // the write of the call has the watcher look again
-			if err := e.armed(context.Background(), &watchState{a: a}, a, live{session: "s-1", armed: true}); err != nil {
+			l, err := e.readLive(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.session = "s-1"
+			if err := e.armed(context.Background(), &watchState{a: a}, a, l); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -100,6 +105,32 @@ func TestCallWrittenDuringALook(t *testing.T) {
 		}
 		if got := logged(t, e); len(got) != 1 || got[0].After != lateAfter {
 			t.Errorf("logged %+v, want one line with the context %d", got, lateAfter)
+		}
+	})
+
+	// A look acts on the options of the moment it read the pane: a lead
+	// set after that read waits for the next look.
+	t.Run("options set during a look", func(t *testing.T) {
+		e, a := newEnv(t)
+		s.MustTmux(t, "set-option", "-p", "-t", pane, OptHandoff, "on", ";", "set-option", "-p", "-t", pane, OptArmed, "1",
+			";", "set-option", "-p", "-t", pane, optHandoffLead, "1m")
+		l, err := e.readLive(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.session = "s-1"
+		s.MustTmux(t, "set-option", "-p", "-t", pane, optHandoffLead, "1h") // a move fires at once
+		for range 2 {
+			if err := e.armed(context.Background(), &watchState{a: a}, a, l); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := strconv.FormatInt(called.Add(time.Hour-time.Minute).Unix(), 10)
+		if got := s.Display(t, pane, "#{"+attention.OptHandoffAt+"}"); got != want {
+			t.Errorf("fires at %q, want %q: the lead of the look's moment", got, want)
+		}
+		if got := logged(t, e); len(got) > 0 {
+			t.Errorf("logged %+v, want nothing", got)
 		}
 	})
 }

@@ -98,12 +98,21 @@ func TestHandoffLog(t *testing.T) {
 						t.Fatalf("prompt: exit %d, %s", code, stderr)
 					}
 				}
-				h.wantHandoffs(t, first(session, tc.from)...)
+				want := first(session, tc.from)
+				if tc.turn != "" {
+					// The held messages' turn ends with the handoff on: it
+					// arms the next move, which a small context skips.
+					want = append(want, handoffLine{
+						What: "skipped", Old: session, Trigger: "idle", Before: contextAfter,
+						Why: fmt.Sprintf("context %d under 120000 tokens", contextAfter),
+					})
+				}
+				h.wantHandoffs(t, want...)
 				// Only the first prompt and its turn.
 				h.MustTmux(t, "set-option", "-g", "@agent_handoff", "off")
 				h.say(t, "turn")
 				h.looked(t, "proj-a-win")
-				h.wantHandoffs(t, first(session, tc.from)...)
+				h.wantHandoffs(t, want...)
 			})
 		}
 	})

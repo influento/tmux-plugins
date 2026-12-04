@@ -23,9 +23,12 @@ type handoffEnv struct {
 	pad string // session A's scratchpad
 }
 
-// fireSoon is a lead that fires a move a second after the turn's model
-// call, whose cache lasts an hour.
-const fireSoon = "59m59s"
+// fireSoon is a lead that fires a move at the turn's end: the cache of
+// the turn's model call lasts an hour.
+const fireSoon = "1h"
+
+// logStamp is the time format of tmux-agent's log lines.
+const logStamp = "2006-01-02T15:04:05.000Z07:00"
 
 func newHandoff(t *testing.T, opts map[string]string, stubEnv ...string) *handoffEnv {
 	t.Helper()
@@ -1740,6 +1743,47 @@ func TestHandoffStopClears(t *testing.T) {
 		h.remove(t, "gate")
 		cleared(t, h)
 	})
+}
+
+// A handoff test's move fires at the turn's end, with fireSoon as the lead:
+// it waits for no part of the cache's hour. A lead a second short of the
+// hour types the move a second after the turn's model call at the soonest.
+func TestHandoffFiresAtTurnEnd(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.say(t, "turn")
+	h.waitMoved(t)
+	var typed time.Time
+	for l := range strings.SplitSeq(h.log(), "\n") {
+		if stamp, _, ok := strings.Cut(l, " "); ok && strings.Contains(l, `typed "/handoff auto"`) {
+			var err error
+			if typed, err = time.Parse(logStamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	b, err := os.ReadFile(h.transcript(sessionA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var call time.Time
+	for l := range strings.SplitSeq(string(b), "\n") {
+		var row struct{ Type, Timestamp string }
+		if json.Unmarshal([]byte(l), &row) == nil && row.Type == "assistant" {
+			if call, err = time.Parse(time.RFC3339Nano, row.Timestamp); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	if typed.IsZero() || call.IsZero() {
+		t.Fatalf("typed at %v, the call at %v: want both\n%s", typed, call, h.log())
+	}
+	if d := typed.Sub(call); d >= time.Second {
+		t.Errorf("typed %v after the turn's model call, want under a second", d)
+	}
 }
 
 // After a stop, a real turn's end arms a fresh move.

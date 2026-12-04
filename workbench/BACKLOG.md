@@ -4,6 +4,16 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
 
 ## tmux-agent: bugs
 
+- A launcher stopped while it holds tmux-agent's lock keeps it (bug):
+  Ctrl-Z on a cooked-mode agent (the terminal stops the whole job) right
+  after its start left the launcher (`claude run claude`, state `T`) as
+  the lock's holder in `/proc/locks` until the test ended; every
+  tmux-agent call on that server, other agents' hooks too, then waited
+  its 2 s and logged `going on without the lock`. Once the stopped job
+  did not give the shell back in 10 s. Seen 2026-12-04 with the three
+  cases of `TestPromptNoRunningAgent` in parallel on one server (4 of 9
+  runs, one failed); a launcher that stops itself after its TUI agent's
+  Ctrl-Z may do the same. The test stays serial until this is fixed.
 - A panel test fails now and then (bug): in `workbench merge`'s checks, at
   a load of 12 to 14, with the log of `TestPanelOpensCursorRow` (Up to
   `short-one`, Up to the split window). It passed 10 runs alone and 3
@@ -97,6 +107,22 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   zombie `tmux-agent` children between them, 18 under one launcher 3 h
   old. Which children they were, and why the launcher does not reap them,
   is not known yet.
+
+## tmux-agent: speed
+
+- The contract run ends in a drain of 2.5 to 6.5 s with fewer than 8
+  tests running: parallel subtests, which go test queues after every
+  top-level test (`TestHandoffLog`'s "moved" cases twice, as subtests of
+  a subtest), and `TestPromptNotSubmitted`'s two cases of 11 s each,
+  which wait out send's receipt. Starting the tests that wait out a
+  product timeout first, as top-level tests, would cut part of it.
+  Measured 2026-12-04 with `scripts/test-gaps.sh` over the whole run.
+
+- A hook makes about 15 tmux calls (display-message, set-option,
+  list-panes), each 2.6 ms of CPU: about 15,000 a contract run, some 40 s
+  of its 289 s of CPU, and every real hook pays them too. One batched
+  read and one batched write per hook would cut most of them. Measured
+  2026-12-04 (item w-the-contract-e2e-tests-take-104-s-make-the-slowest).
 
 ## tmux-agent: contract
 

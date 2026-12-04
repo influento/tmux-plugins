@@ -407,10 +407,17 @@ func TestPromptCommandText(t *testing.T) {
 func TestPromptNotSubmitted(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	pane := e.startChat(t, "agent-a", sessionA)
-	for _, args := range [][]string{{"--raw", "agent-a", "/clear"}, {"--raw", "--wait", "--timeout", "30s", "agent-a", "/compact"}} {
-		t.Run(args[len(args)-1], func(t *testing.T) {
-			_, stderr, code := e.tmuxAgentIn(t, e.pane, "", append([]string{"send"}, args...)...)
+	for _, c := range []struct {
+		name, session string
+		args          []string
+	}{
+		{"agent-a", sessionA, []string{"--raw", "agent-a", "/clear"}},
+		{"agent-b", sessionB, []string{"--raw", "--wait", "--timeout", "30s", "agent-b", "/compact"}},
+	} {
+		t.Run(c.args[len(c.args)-1], func(t *testing.T) {
+			t.Parallel()
+			pane := e.startChat(t, c.name, c.session)
+			_, stderr, code := e.tmuxAgentIn(t, e.pane, "", append([]string{"send"}, c.args...)...)
 			if code != 6 || !strings.Contains(stderr, "no turn") {
 				t.Errorf("exit %d, %q; want 6", code, stderr)
 			}
@@ -420,13 +427,14 @@ func TestPromptNotSubmitted(t *testing.T) {
 			if l := e.promptLabel(t, pane); !strings.Contains(l, "not submitted") {
 				t.Errorf("label %q, want one that says not submitted", l)
 			}
+			// The command was the stub's first line, the prompt its second.
+			if out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", c.name, "hello"); code != 0 || out != "answer 2" {
+				t.Errorf("a prompt after: exit %d, %q, %q; want answer 2", code, out, stderr)
+			}
+			if l := e.promptLabel(t, pane); l != "" {
+				t.Errorf("label %q after a prompt that worked, want none", l)
+			}
 		})
-	}
-	if out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "agent-a", "hello"); code != 0 || out != "answer 3" {
-		t.Errorf("a prompt after: exit %d, %q, %q; want answer 3", code, out, stderr)
-	}
-	if l := e.promptLabel(t, pane); l != "" {
-		t.Errorf("label %q after a prompt that worked, want none", l)
 	}
 }
 
@@ -595,6 +603,7 @@ func (h *heldPane) sendTurn(t *testing.T, steps string) {
 // stays working, and the text goes in when the turn ends; a second one
 // after that one's turn. --wait gives the answer of its text's turn.
 func TestSendBusy(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	h := startBoxed(t, e, "agent-a")
 	h.sendTurn(t, "wait go\nstop\n")
@@ -628,6 +637,7 @@ func TestSendBusy(t *testing.T) {
 // A text to an agent that waits on the user is held: nothing is typed, and
 // the pane keeps the agent's own question, until the agent idles.
 func TestSendWaitsOnUser(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	h := startBoxed(t, e, "agent-a")
 	h.sendTurn(t, "ask\n")
@@ -653,6 +663,7 @@ func TestSendWaitsOnUser(t *testing.T) {
 // with no owner, in the folder of the caller's agent (or in a repository),
 // and gives it the text; without --start that name is no agent.
 func TestSendStart(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	caller := e.startChat(t, "own-a", sessionA)
 	t.Run("no agent without --start", func(t *testing.T) {
@@ -703,6 +714,7 @@ func TestSendStart(t *testing.T) {
 
 // prompt is gone: send is the one way.
 func TestPromptGone(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t)
 	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "hi"); code != 2 {
 		t.Errorf("exit %d, %q; want 2", code, stderr)
