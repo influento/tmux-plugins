@@ -752,8 +752,10 @@ Rules:
   (`↻ stopped: …`) or, when the switch was typed and not seen, an alarm.
   - Fire: a real turn's end arms the pane; a prompt disarms it. The
     watcher fires `@agent_handoff_lead` (10m) before the cache goes cold,
-    or at once at a context share of `@agent_handoff_full` (90) when no
-    focused client shows the pane. `armed` and `hindrance` hold the skips;
+    or at once at a context share of `@agent_handoff_full` (90). Either
+    waits while an attached client, focused or not, shows the pane
+    (`shown`), and is skipped if the cache goes cold meanwhile. `armed`
+    and `hindrance` hold the skips;
     one is the pane's last reading of the 5-hour limit (`limitFull`). A
     turn end the watcher sees (a turn held by other Stop hooks or by runs)
     is taken on in the same look or the next one, as a hook's is.

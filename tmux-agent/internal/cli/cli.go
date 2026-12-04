@@ -1961,8 +1961,8 @@ func (a *app) tmuxInit(ctx context.Context) error {
 		case h.event == "pane-focus-out":
 			// Only a pane whose agent waits on its new name or holds a
 			// prompt (the user may have left a draft that held it), or
-			// whose handoff waits for the user to leave: armed with a full
-			// context, or ready to switch.
+			// whose handoff waits for the user to leave: armed, or ready to
+			// switch.
 			cmd = fmt.Sprintf(`if-shell -F "#{||:#{||:#{&&:#{%s},#{!=:#{%s},#{%s}}},#{%s}},#{||:#{%s},#{%s}}}" '%s'`, agent.OptName, agent.OptName, agent.OptNameGiven,
 				agent.OptPromptHeld, agent.OptArmed, agent.OptMove, cmd)
 		}

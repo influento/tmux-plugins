@@ -84,6 +84,10 @@ const (
 	clearWait = 300 * time.Millisecond
 	// prepareTimeout bounds the run that prepares the new session.
 	prepareTimeout = 30 * time.Second
+	// shownLookEvery is how often a move that waits while a client shows
+	// the pane looks again: a client that leaves it for another window or
+	// session, or detaches, sends no hook the watcher hears.
+	shownLookEvery = 10 * time.Second
 )
 
 // What a handoff may copy from the session's own folder.
@@ -217,8 +221,9 @@ func (w *watchState) dropRun(m move, has bool) {
 }
 
 // armed fires the move at its time, or asks for a look then: lead before
-// the cache goes cold; at once for a context at or above full, once no
-// focused client shows the pane.
+// the cache goes cold; at once for a context at or above full. While a
+// client shows the pane, it waits: what it types would change the session
+// under the user's eyes, and take the user's keys.
 func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) error {
 	o := l.handoff
 	if !o.on {
@@ -234,34 +239,42 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	}
 	now := e.now()
 	m := move{Version: moveVersion, Agent: w.a.Name(), Pane: e.Pane, Old: l.session, Trigger: triggerIdle}
+	full := false
 	if share, err := strconv.Atoi(l.context); err == nil && share >= o.full {
-		watched, err := e.watched(ctx)
-		if err != nil {
-			return err
-		}
-		if !watched {
-			m.Trigger = triggerFull
-		}
+		full, m.Trigger = true, triggerFull
 	}
 	skip := func(why string) error {
 		m.Before = e.contextOf(w.a, l)
 		return e.skip(ctx, m, why)
 	}
-	switch {
-	case short:
+	if short {
 		return skip("the cache lasts 5 minutes")
-	case !now.Before(expiry):
-		return skip("the cache is cold already")
 	}
 	fire := expiry.Add(-o.lead)
-	if at := strconv.FormatInt(fire.Unix(), 10); at != o.at {
-		if err := e.paneOpts(ctx, map[string]string{attention.OptHandoffAt: at}); err != nil {
-			return err
+	cold := !now.Before(expiry)
+	if !cold {
+		if at := strconv.FormatInt(fire.Unix(), 10); at != o.at {
+			if err := e.paneOpts(ctx, map[string]string{attention.OptHandoffAt: at}); err != nil {
+				return err
+			}
+			e.changed(ctx)
 		}
-		e.changed(ctx)
+		if now.Before(fire) && !full {
+			w.in(fire.Sub(now))
+			return nil
+		}
 	}
-	if now.Before(fire) && m.Trigger != triggerFull {
-		w.in(fire.Sub(now))
+	shown, err := e.shown(ctx, l.windowID)
+	switch {
+	case err != nil:
+		return err
+	case cold && shown:
+		return skip("a client showed the pane until the cache went cold")
+	case cold:
+		return skip("the cache is cold already")
+	case shown:
+		e.debugf("handoff %s: waits: a client shows the pane", e.Pane)
+		w.in(min(shownLookEvery, expiry.Sub(now)))
 		return nil
 	}
 	if !e.idle(w, l) {
@@ -354,15 +367,18 @@ func (e *Env) hindrance(w *watchState, h Handoffer, l live) (why string, passes 
 	return "", false
 }
 
-// watched reports whether a focused client shows the pane.
-func (e *Env) watched(ctx context.Context) (bool, error) {
-	out, err := e.Tmux.Output(ctx, "list-clients", "-F", "#{client_flags}\x1f#{pane_id}")
+// shown reports whether a client shows the pane, in window: the pane is in
+// the window the client shows, and no other pane of that window is zoomed. Any
+// attached client counts, focused or not: one on another screen shows the
+// pane too.
+func (e *Env) shown(ctx context.Context, window string) (bool, error) {
+	out, err := e.Tmux.Output(ctx, "list-clients", "-F", "#{window_id}\x1f#{window_zoomed_flag}\x1f#{pane_id}")
 	if err != nil {
 		return false, err
 	}
 	for l := range strings.SplitSeq(out, "\n") {
-		flags, pane, ok := strings.Cut(l, "\x1f")
-		if ok && pane == e.Pane && slices.Contains(strings.Split(flags, ","), "focused") {
+		f := strings.Split(l, "\x1f")
+		if len(f) == 3 && f[0] == window && (f[1] != "1" || f[2] == e.Pane) {
 			return true, nil
 		}
 	}

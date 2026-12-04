@@ -185,6 +185,7 @@ type live struct {
 	turnEnded                                                           time.Time   // optTurnEnded, zero for none
 	asks                                                                string      // optAsks
 	promptsHeld                                                         int         // OptPromptHeld
+	windowID                                                            string
 }
 
 var liveFormat = strings.Join([]string{
@@ -200,12 +201,12 @@ var liveFormat = strings.Join([]string{
 	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptMove + "}", "#{" + OptMoved + "}",
 	"#{" + OptArmed + "}", "#{" + optTurnEnded + "}", "#{" + optUsage + "}", "#{" + optPromptSent + "}",
 	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}", "#{pane_id}",
-	handoffFormat,
+	"#{window_id}", handoffFormat,
 }, "\x1f")
 
 // liveFields is the fields of liveFormat, the last handoffFields of them
 // handoffFormat's.
-const liveFields = 40 + handoffFields
+const liveFields = 41 + handoffFields
 
 // errPaneGone is a read of a pane that is gone: tmux 3.8 answers
 // display-message for a missing pane with empty fields and exit 0.
@@ -240,7 +241,7 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 		name: f[25], nameGiven: f[26], inMode: f[27] == "1",
 		window: f[28], model: f[29], move: f[30], moved: f[31],
 		armed: f[32] != "", turnEnded: turnEnded,
-		usage: f[34], promptSent: f[35], contextTokens: f[36], asks: f[37], promptsHeld: atoi(f[38]),
+		usage: f[34], promptSent: f[35], contextTokens: f[36], asks: f[37], promptsHeld: atoi(f[38]), windowID: f[40],
 		handoff: parseHandoffOpts(f[liveFields-handoffFields:]),
 	}, nil
 }
