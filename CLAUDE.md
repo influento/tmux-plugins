@@ -800,9 +800,9 @@ Rules:
     undelivered messages back (`@agent_moved`).
   - The unit and contract tests run a stub agent whose records were copied
     from real ones. `tmux-agent/scripts/check-move.sh` (after `make build`)
-    runs a move, an undo and a stop on the real Claude Code (Haiku, a
-    private server, about 90 s): run it after a Claude Code update, and
-    after a change here.
+    runs a move, an undo, a stop and jobs that fire after a move on the
+    real Claude Code (Haiku, a private server, about 7 min): run it after a
+    Claude Code update, and after a change here.
 - The log, `$XDG_STATE_HOME/tmux-agent/log` (to `log.old` past 4 MiB),
   gets every error no caller can show: the hook's, the watcher's. It
   always gets the panel's trace: each move of a client or a panel and why,

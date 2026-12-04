@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Runs auto-handoff's move on the real Claude Code, with bin/tmux-agent, on
 # a tmux server of its own: before a release, and after an upgrade of Claude
-# Code, whose hooks, transcripts and input box the move relies on. Two
-# agents, a few short turns on $MOVE_MODEL (haiku). Everything it makes goes
+# Code, whose hooks, transcripts, jobs and input box the move relies on. Two
+# agents, a few short turns on $MOVE_MODEL (haiku), about 7 min: the last
+# section waits for jobs to fire. Everything it makes goes
 # at the end, but with MOVE_KEEP=1.
 #
 # shellcheck disable=SC2329 # wait_for, check and trap call the functions
@@ -59,7 +60,7 @@ for ev in SessionStart SessionEnd UserPromptSubmit PreToolUse PostToolUse Permis
   events+=${events:+,}"\"$ev\":[$groups]"
 done
 cat > "$dir/settings.json" << JSON
-{"tui":"fullscreen","permissions":{"allow":["Read","Bash","SendMessage","ToolSearch","CronCreate","CronList","CronDelete"]},
+{"tui":"fullscreen","permissions":{"allow":["Read","Bash","SendMessage","ToolSearch","CronCreate","CronList","CronDelete","ScheduleWakeup"]},
  "statusLine":{"type":"command","command":"$dir/bin/tmux-agent statusline claude"},"hooks":{$events}}
 JSON
 
@@ -282,7 +283,13 @@ tm set -gu @agent_handoff_timeout
 old=$(opt b @agent_session)
 tm set -p -t "mv:$tag-b" @agent_handoff on
 say b "Reply ok, no tools."
-moved_to() { [[ $(jq -r --arg old "$old" 'select(.what == "moved" and .old == $old) | .new' "$dir/st/tmux-agent/handoffs.jsonl") == "$(opt b @agent_session)" ]]; }
+# moved_to: the pane is in the session the move's line names. In the
+# switch the pane has no session for a moment, and the line can come later.
+moved_to() {
+  local session
+  session=$(opt b @agent_session)
+  [[ -n $session && $(jq -r --arg old "$old" 'select(.what == "moved" and .old == $old) | .new' "$dir/st/tmux-agent/handoffs.jsonl") == "$session" ]]
+}
 wait_for "b's move" 120 moved_to
 tm set -p -t "mv:$tag-b" @agent_handoff off
 new=$(opt b @agent_session)
@@ -296,6 +303,45 @@ resumed() { [[ $(opt b @agent_session) == "$new" ]]; }
 wait_for "the resumed session" 60 resumed
 sleep 3 # its first screen
 check "a resumed session shows the handoff" screen_shows_handoff b
+
+echo "== jobs that fire after a move"
+# Both come about 5 min ahead: a one-shot due within 2 min makes the move
+# wait for it. Claude Code fires a one-shot at :00 or :30 up to 90 s early.
+at=+5
+(($(date -d "$at min" +%-M) % 30 == 0)) && at=+6
+cron=$(date -d "$at min" '+%-M %-H %-d %-m *')
+ask a "Call CronCreate once: cron '$cron', prompt 'Reply FIG-FIRED, no tools.', recurring false. Reply ok."
+say a "/loop Reply PLUM-TICK and nothing else, no tools. Then call ScheduleWakeup with delaySeconds 240 to come back."
+wait_for "turn of the loop" 20 flag_is a working
+wait_for "end of the turn of the loop" 120 flag_is a "done"
+old=$(opt a @agent_session)
+tm set -p -t "mv:$tag-a" @agent_handoff on
+say a "Reply ok, no tools."
+wait_for "a's move" 120 session_is_not "$old"
+tm set -p -t "mv:$tag-a" @agent_handoff off
+new=$(opt a @agent_session)
+# fires SESSION: how many times each job's prompt came: a fired cron's row
+# is its prompt, a wakeup's the /loop command again.
+fires() {
+  jq -rs '[.[] | select(.type == "user") | .message.content | strings]
+    | "\(map(select(. == "Reply FIG-FIRED, no tools.")) | length) \(map(select(startswith("<command-message>loop") and contains("PLUM-TICK"))) | length)"' "$(transcript "$1")"
+}
+cron_fired() { [[ $(fires "$new") == "1 "* ]]; }
+wakeup_fired() { [[ $(fires "$new") == *" 1" ]]; }
+both_fired() { [[ $(fires "$new") == "1 1" ]]; }
+for _ in $(seq 1 84); do
+  both_fired && break
+  sleep 5
+done
+# The first turn end in the new session looks whether the jobs came.
+jobs_looked() { [[ $(jq -r .jobs_after "$HOME/.local/state/handoff/$old/move.json") == true ]]; }
+wait_for "the jobs' look" 60 jobs_looked
+sleep 2 # its alarm comes after the look
+check "the moved cron fired in the new session" cron_fired
+check "the moved wakeup fired in the new session" wakeup_fired
+check "the old session got no fire" test "$(fires "$old")" = "0 1" # its own /loop
+no_alarm() { [[ $(opt a @attention) != needs-you ]] && ! label_has 'did not move'; }
+check "no alarm once the jobs fired" no_alarm
 
 grep handoff "$dir/st/tmux-agent/log" | cut -c1-200
 exit "$failed"

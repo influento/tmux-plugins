@@ -26,8 +26,13 @@ func TestJobsToMove(t *testing.T) {
 		{"an hour ago", job("a", "50 22 31 12 *"), false, 0},
 		{"in eleven months", job("a", "50 23 30 11 *"), true, 0},
 		{"no one time", job("a", "*/5 * * * *"), true, 0},
+		// Claude Code lists a wakeup as a one-shot that names no day.
+		{"a wakeup in a minute", job("a", "51 23 * * *"), false, 3 * time.Minute},
+		{"a wakeup in ten minutes", job("a", "0 0 * * *"), true, 0},
+		{"a wakeup after midnight", job("a", "5 0 * * *"), true, 0},
+		{"no day, in 13 hours", job("a", "50 12 * * *"), true, 0},
 	} {
-		stay, wait := jobsToMove([]Job{tc.job}, now)
+		stay, wait := jobsToMove([]Job{tc.job}, now, now)
 		if (len(stay) == 1) != tc.stay || wait != tc.wait {
 			t.Errorf("%s: stay %v, wait %v; want %v, %v", tc.name, len(stay) == 1, wait, tc.stay, tc.wait)
 		}
@@ -42,8 +47,24 @@ func TestJobsMissing(t *testing.T) {
 		{ID: "came", Schedule: "59 11 1 6 *"},
 		{ID: "due", Schedule: "0 15 1 6 *"},
 	}
-	if got := jobsMissing(want, want[:1], now); got != "lost, due" {
+	if got := jobsMissing(want, want[:1], now, now); got != "lost, due" {
 		t.Errorf("jobsMissing = %q, want lost and due", got)
+	}
+}
+
+// A wakeup, which Claude Code lists as a one-shot that names no day, is
+// not missing once its time came: it fired. One that names no day and comes
+// tomorrow is missing.
+func TestJobsMissingWakeup(t *testing.T) {
+	listed := time.Date(2026, 12, 4, 4, 41, 55, 0, time.UTC)
+	now := time.Date(2026, 12, 4, 4, 46, 1, 0, time.UTC)
+	want := []Job{
+		{ID: "fired", Schedule: "46 4 * * *"},
+		{ID: "due", Schedule: "56 4 * * *"},
+		{ID: "tomorrow", Schedule: "2 4 * * *"},
+	}
+	if got := jobsMissing(want, nil, listed, now); got != "due, tomorrow" {
+		t.Errorf("jobsMissing = %q, want due and tomorrow", got)
 	}
 }
 

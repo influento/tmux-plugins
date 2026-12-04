@@ -406,7 +406,7 @@ func (e *Env) typedStep(ctx context.Context, w *watchState, h Handoffer, l live,
 	if h.Joined(m.OldTranscript, time.UnixMilli(m.Typed)) {
 		return e.stopMove(ctx, m, "a message got past the hold")
 	}
-	jobs, wait := jobsToMove(m.Jobs, e.now())
+	jobs, wait := jobsToMove(m.Jobs, time.UnixMilli(m.Answered), e.now())
 	if wait > 0 {
 		w.in(wait)
 		return nil
@@ -545,7 +545,7 @@ func (e *Env) preparingStep(ctx context.Context, w *watchState, h Handoffer, l l
 	if !e.idle(w, l) {
 		return nil // its status file looks again
 	}
-	if slices.ContainsFunc(m.Jobs, func(j Job) bool { return j.came(e.now()) }) {
+	if slices.ContainsFunc(m.Jobs, func(j Job) bool { return j.came(time.UnixMilli(m.Answered), e.now()) }) {
 		return e.prepareAgain(w, m) // without it, once it came
 	}
 	if cleared, err := e.clearLeft(ctx, w, h, l, readHeld(e.dirOf(m.Old))); err != nil || cleared {
