@@ -973,6 +973,13 @@ and tmux-attach. The terminal starts `tmux-revive attach`; tmux.conf runs
 - A demo's `XDG_RUNTIME_DIR` needs a short path: the watcher's socket goes
   there, and a unix socket path must fit in 108 bytes (a scratchpad path
   does not; the watcher then fails to bind).
+- An experiment's background tmux client through `script(1)` reads
+  `</dev/null`, never `</dev/zero`: `script` buffers all of it in memory,
+  and the out-of-memory killer then stops the whole scope of the agent's
+  pane, the agent included. A trap on EXIT kills the client and the server.
+- Up to 3 items run at once, each in its own session: start the next
+  without waiting for one to finish. Items that change the same files
+  run one after the other.
 
 ## Images in tmux
 
