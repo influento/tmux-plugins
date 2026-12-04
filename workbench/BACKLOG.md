@@ -1,9 +1,24 @@
 # Backlog
 
-Open bugs, features and ideas for tmux-plugins, one entry each.
+Open bugs, features and ideas for tmux-plugins, one entry each. In each
+section the entry to take first is first.
 
 ## tmux-agent: bugs
 
+- A panel test fails now and then (bug): in `workbench merge`'s checks, at
+  a load of 12 to 14, with the log of `TestPanelOpensCursorRow` (Up to
+  `short-one`, Up to the split window). It passed 10 runs alone and 3
+  full gate runs after. Seen 2026-12-02, and again 2026-12-03 in 1 of 16
+  full `go test ./...` runs at a load of 27: `sidebar_test.go:1047: the
+  open row closed after 216ms`, with the panel's screen all blank, just
+  after the go joined the panel to the split window (`=proj-a:2.0`). Likely
+  fzf's full redraw after the join, read between its clear and its draw.
+  Find the cause, as CLAUDE.md says for an intermittent failure.
+- A hook for a pane that is gone fails instead of noting the session's end
+  (bug): tmux 3.8 answers `display-message -p -t %99` for a missing pane
+  with empty fields and exit 0, so `Apply` never takes its `isGone` branch;
+  a SessionEnd then fails at `paneOpts` with "no such pane", and the
+  session's record gets no end. Found by a review, 2026-11-28.
 - A launcher stopped while it holds tmux-agent's lock keeps it (bug):
   Ctrl-Z on a cooked-mode agent (the terminal stops the whole job) right
   after its start left the launcher (`claude run claude`, state `T`) as
@@ -14,15 +29,6 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   cases of `TestPromptNoRunningAgent` in parallel on one server (4 of 9
   runs, one failed); a launcher that stops itself after its TUI agent's
   Ctrl-Z may do the same. The test stays serial until this is fixed.
-- A panel test fails now and then (bug): in `workbench merge`'s checks, at
-  a load of 12 to 14, with the log of `TestPanelOpensCursorRow` (Up to
-  `short-one`, Up to the split window). It passed 10 runs alone and 3
-  full gate runs after. Seen 2026-12-02, and again 2026-12-03 in 1 of 16
-  full `go test ./...` runs at a load of 27: `sidebar_test.go:1047: the
-  open row closed after 216ms`, with the panel's screen all blank, just
-  after the go joined the panel to the split window (`=proj-a:2.0`). Likely
-  fzf's full redraw after the join, read between its clear and its draw.
-  Find the cause, as CLAUDE.md says for an intermittent failure.
 - The context share misses some of what sets Claude Code's compaction
   point (bug): `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which wins over every
   settings file; `modelSettings.<model>.autoCompactWindow`, which wins over
@@ -41,11 +47,14 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   before the old session's SessionEnd hook, loses the new window; a
   second agent of the same type with a status line inside the pane takes
   the pane's window away. Found by a review, 2026-11-28; none seen.
-- A hook for a pane that is gone fails instead of noting the session's end
-  (bug): tmux 3.8 answers `display-message -p -t %99` for a missing pane
-  with empty fields and exit 0, so `Apply` never takes its `isGone` branch;
-  a SessionEnd then fails at `paneOpts` with "no such pane", and the
-  session's record gets no end. Found by a review, 2026-11-28.
+- Panel: a split window's pane rows show no number. They show tmux's
+  pane index (".1", ".2"), which the user finds odd; in the window the
+  panel has joined they show ".2", ".3", as the panel takes index 1
+  (seen at the demo of the open row, 2026-11-16; main does the same).
+- Panel: the cursor shows one frame on another row (bug): when rows above the
+  cursor come or go in a reload, fzf can draw the cursor for one frame on
+  another row before place puts it back. Minor and cosmetic. Check first
+  whether it still shows since one background go at a time.
 - Phantom working flag (bug; waits for it to happen again): an idle agent pane
   went back to working with nothing to cause it. Seen once, on 2026-11-14 with
   v0.3.7: the turn ended at 03:16:51, and at 03:19:53 the flag went to
@@ -67,49 +76,14 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   panel move, each switch the follow hook sees and each place, with the cause
   and `$FZF_ACTION`. When it happens again, note the minute and read
   `$XDG_STATE_HOME/tmux-agent/log` around it.
-- Conformance hook tests fail inside a Claude Code Stop hook (bug): the
-  Stop cases of `tmux-agent/internal/conformance` (TestHookStopFlagsDone,
-  TestHookStopWithSubagentsKeepsWorking, TestHookEnd/other) find the pane
-  "working", want "done", when `go test` runs as one of two Stop hooks of
-  a Claude Code session that start in the same second (go-gate's and
-  workbench's review). The hook runs as a child of `go test`, so its check
-  for the agent's other Stop hooks (`OtherHooksRun`) walks out of the
-  sandbox to the real Claude Code process and counts its other child. Shown
-  on 2026-11-16: a background `sleep 20` started from Claude Code just
-  before `go test -count=1 -run TestHookStopFlagsDone
-  ./tmux-agent/internal/conformance/` fails it the same way; the run alone
-  passes.
-- A window that `start` opens shows `sh` (bug): the window runs `sh -c`
-  with the launcher as a child, so the terminal's foreground process
-  group leader is `sh`, and `#{pane_current_command}` is `sh`, not the
-  agent. (The core's sweep keeps such a pane's flags: its owner runs below
-  the pane.) Seen on 2026-11-20 in the contract sandbox. `set -m` in the
-  start script would give the launcher its own group, but a Ctrl-Z of the
-  agent would then leave a stopped, orphaned group behind the login shell.
-- Panel: a split window's pane rows show no number. They show tmux's
-  pane index (".1", ".2"), which the user finds odd; in the window the
-  panel has joined they show ".2", ".3", as the panel takes index 1
-  (seen at the demo of the open row, 2026-11-16; main does the same).
-- Panel: a search's cursor goes back to its first row (bug): with a search
-  in the panel, a move to a row of another window takes the client there,
-  then the cursor jumps back to the search's first row and the client
-  follows it. The panel's join reloads the panel, and the result event
-  puts the cursor on row 2 after every reload while a query is set. The
-  same on main before the open-row item (seen 2026-11-16 on a throwaway
-  server). A move between the panes of one split window stays.
-- Panel: the cursor shows one frame on another row (bug): when rows above the
-  cursor come or go in a reload, fzf can draw the cursor for one frame on
-  another row before place puts it back. Minor and cosmetic. Check first
-  whether it still shows since one background go at a time.
-
-- Launchers leave defunct `tmux-agent` children (bug): on 2026-11-21, four
-  `tmux-agent run claude` launchers (v0.3.10, v0.3.33, v0.3.34) had 26
-  zombie `tmux-agent` children between them, 18 under one launcher 3 h
-  old. Which children they were, and why the launcher does not reap them,
-  is not known yet.
 
 ## tmux-agent: speed
 
+- A hook makes about 15 tmux calls (display-message, set-option,
+  list-panes), each 2.6 ms of CPU: about 15,000 a contract run, some 40 s
+  of its 289 s of CPU, and every real hook pays them too. One batched
+  read and one batched write per hook would cut most of them. Measured
+  2026-12-04 (item w-the-contract-e2e-tests-take-104-s-make-the-slowest).
 - The contract run ends in a drain of 2.5 to 6.5 s with fewer than 8
   tests running: parallel subtests, which go test queues after every
   top-level test (`TestHandoffLog`'s "moved" cases twice, as subtests of
@@ -118,32 +92,16 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   product timeout first, as top-level tests, would cut part of it.
   Measured 2026-12-04 with `scripts/test-gaps.sh` over the whole run.
 
-- A hook makes about 15 tmux calls (display-message, set-option,
-  list-panes), each 2.6 ms of CPU: about 15,000 a contract run, some 40 s
-  of its 289 s of CPU, and every real hook pays them too. One batched
-  read and one batched write per hook would cut most of them. Measured
-  2026-12-04 (item w-the-contract-e2e-tests-take-104-s-make-the-slowest).
-
 ## tmux-agent: contract
 
-- A moved session's first line starts with Claude Code's own "UserPromptSubmit
-  operation blocked by hook:" before tmux-agent's header and the handoff. The
-  user would rather not see it ("ofc would be better to not see that
-  userpromptsubmit operation blocked by hook but I can live with that",
-  2026-12-02). It is the way the preparing run puts the handoff in the
-  session without a model call; another way needs one that Claude Code shows
-  without the prefix.
-
-- Version field in `list --json` (feature; waits for a second reader of
-  `list`): the JSON of `start`, `close` and `task` carries `version`;
-  `list --json` does not. The integration rules say every JSON of the contract
-  has one. Add it before another tool reads `list` (a dashboard, the
-  cross-machine agent list, workbench).
-- Event stream (idea; waits for its first user): `tmux-agent events`, one JSON
-  line per change of a flag or a label, with a version. A part of the contract
-  comes only when a tool needs it. Likely first users: the live-sections
-  dashboard, the cross-machine agent list, a GUI. Open: what a line carries,
-  and how a reader catches up after a gap.
+- Jobs as one thing for all agents (feature; after auto-handoff's core):
+  what an agent has scheduled (crons, wakeups) and what runs for it in the
+  background (shells, Monitors, watchers) seen as one kind of job, in one
+  interface for all agents. Auto-handoff carries only scheduled jobs; a
+  session with a running background shell or Monitor is not moved, and the
+  user's agents often run such watchers. Then, too: give a job to another
+  running agent, and fire one while its agent is closed, which needs
+  tmux-agent's own scheduler.
 - Session-window tie and resume (feature; nothing blocks it): each window
   remembers the agent sessions that ran in it, ended ones included, and one
   key resumes one of them. Each session already has a record in
@@ -163,6 +121,25 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   window's sessions or only the last 30 days; should a plain `claude` in a
   window with history offer to resume; a popup of its own or a mode of the
   panel. Size S, about a day; a live demo first.
+- A moved session's first line starts with Claude Code's own "UserPromptSubmit
+  operation blocked by hook:" before tmux-agent's header and the handoff. The
+  user would rather not see it ("ofc would be better to not see that
+  userpromptsubmit operation blocked by hook but I can live with that",
+  2026-12-02). It is the way the preparing run puts the handoff in the
+  session without a model call; another way needs one that Claude Code shows
+  without the prefix.
+- Version field in `list --json` (feature; waits for a second reader of
+  `list`): the JSON of `start`, `close` and `task` carries `version`;
+  `list --json` does not. The integration rules say every JSON of the contract
+  has one. Add it before another tool reads `list` (a dashboard, the
+  cross-machine agent list, workbench).
+- Subagent stats and view (idea): `tokens --by type` already gives the runs
+  and tokens per subagent type. Not built: per type, the failed runs and the
+  median time, and the runs at depth 2 or more and in the background, from the
+  subagent records (proposed `tmux-agent stats subagents --since 7d`); and a
+  panel view of the subagents. Not checked yet: whether a subagent's MCP
+  dialog notification carries its `agent_id`, so the needs-you goes to the
+  right agent.
 - `wait-output` (feature; parked): `tmux-agent wait-output <pane> <pattern>`
   blocks until a pane prints a pattern, for example `listening on :3000` or
   `passed|failed`. It knows no agent and needs nothing else; about two hours.
@@ -172,6 +149,16 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   tmux-peers skill uses them on this machine. A skill that teaches agents
   to use them over ssh on another machine (`ssh HOST tmux-agent send
   --wait NAME`) is not written.
+- Git label: ahead, behind and uncommitted (idea; waits until it is missed):
+  the git label shows the branch and `wt` only. `↑3 ↓1` for commits ahead and
+  behind, and `*` for uncommitted changes, were left out because each costs
+  one more git call per hook event.
+- A second agent's adapter (idea; waits for a need): the agent layer takes
+  another agent with one adapter package, one registry line and its hook
+  config in dotfiles. Codex is the likely next: hooks for turns, the pane
+  title (through tmux's `pane-title-changed` hook) for working and needs input
+  where its hooks lack them, and `codex exec` as a one-shot run. Without an
+  adapter an agent already gets a failed flag on a non-zero exit.
 - Process tracker (feature; optional, waits for the user to want it): a list
   of every process an agent started (shells, background jobs, dev servers,
   apps), under its session; what an ended session left shows as "no session",
@@ -195,6 +182,11 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   processes left, list them, kill them after a delay, or ask; include
   processes the user starts in an agent pane; keep a log of finished
   processes; a popup of its own or rows in the panel. Size S-M.
+- Event stream (idea; waits for its first user): `tmux-agent events`, one JSON
+  line per change of a flag or a label, with a version. A part of the contract
+  comes only when a tool needs it. Likely first users: the live-sections
+  dashboard, the cross-machine agent list, a GUI. Open: what a line carries,
+  and how a reader catches up after a gap.
 - Automations (feature; parked): scheduled agent runs, each with a name, a
   schedule, a repo, where it runs (a new worktree through workbench, or the
   repo root), the agent, model, prompt and timeout. A systemd timer calls
@@ -202,34 +194,30 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   no forms, so a schedule is a file edited in nvim in a popup. Parked because
   Claude Code's own scheduled runs cover much of it. Check first what they
   lack.
-- Subagent stats and view (idea): `tokens --by type` already gives the runs
-  and tokens per subagent type. Not built: per type, the failed runs and the
-  median time, and the runs at depth 2 or more and in the background, from the
-  subagent records (proposed `tmux-agent stats subagents --since 7d`); and a
-  panel view of the subagents. Not checked yet: whether a subagent's MCP
-  dialog notification carries its `agent_id`, so the needs-you goes to the
-  right agent.
-- Git label: ahead, behind and uncommitted (idea; waits until it is missed):
-  the git label shows the branch and `wt` only. `↑3 ↓1` for commits ahead and
-  behind, and `*` for uncommitted changes, were left out because each costs
-  one more git call per hook event.
-- A second agent's adapter (idea; waits for a need): the agent layer takes
-  another agent with one adapter package, one registry line and its hook
-  config in dotfiles. Codex is the likely next: hooks for turns, the pane
-  title (through tmux's `pane-title-changed` hook) for working and needs input
-  where its hooks lack them, and `codex exec` as a one-shot run. Without an
-  adapter an agent already gets a failed flag on a non-zero exit.
-- Jobs as one thing for all agents (feature; after auto-handoff's core):
-  what an agent has scheduled (crons, wakeups) and what runs for it in the
-  background (shells, Monitors, watchers) seen as one kind of job, in one
-  interface for all agents. Auto-handoff carries only scheduled jobs; a
-  session with a running background shell or Monitor is not moved, and the
-  user's agents often run such watchers. Then, too: give a job to another
-  running agent, and fire one while its agent is closed, which needs
-  tmux-agent's own scheduler.
 
 ## tmux-agent: panel and views
 
+- Before and after a mark (idea): a `tokens` view that takes a mark and
+  shows, for each side, the idle returns and their rewrites, and from
+  `handoffs.jsonl` the moves, the stops and skips by reason, and what the
+  handoff turns cost. Today the comparison is by hand: `tokens idle` and
+  `tokens spenders` with `--since`. A day's cost varies by about 81 % of its
+  mean, so a week on each side shows only a large change in the total; idle
+  rewrites show a smaller one. The user: build it once a few days of moves
+  on v0.3.53 are logged (2026-12-02).
+- Panel: two-press kill and a start marker (idea): ctrl-x could ask for a
+  second press before it kills a window or pane; the row the panel opened on
+  could keep a marker (Esc goes back to it).
+- Usage and quota page (idea): what each agent subscription has used and when
+  it resets, beside `tmux-agent tokens`. Offered, not decided. The readings
+  are in tmux-agent's `usage.jsonl`.
+- A log of what agents did (idea; its place is open): the user runs no
+  workbench commands; agents do, so the user wants a log of what they did,
+  workbench calls included. Not in tmux-agent for now. Suggested: workbench
+  logs its own calls, since only it knows the item, the stage and the result;
+  every agent's tool calls are in Claude Code's transcripts already, which a
+  reader could show later; a workbench label could show the last action in the
+  panel.
 - Several live sections (idea; waits until the user knows which sections): a
   dashboard with more than the panel, for example the selected row's details
   (labels, the agent's last message, a task's state), an event log, git or
@@ -242,27 +230,6 @@ Open bugs, features and ideas for tmux-plugins, one entry each.
   `@skip_sessions`. Not chosen: a sway window per section, an own TUI, a web
   page. Check first by hand: a terminal window with a tmux session of a few
   panes (the panel's command, lazygit, a `watch` over `list --json`), no code.
-- Usage and quota page (idea): what each agent subscription has used and when
-  it resets, beside `tmux-agent tokens`. Offered, not decided. The readings
-  are in tmux-agent's `usage.jsonl`.
-- Before and after a mark (idea): a `tokens` view that takes a mark and
-  shows, for each side, the idle returns and their rewrites, and from
-  `handoffs.jsonl` the moves, the stops and skips by reason, and what the
-  handoff turns cost. Today the comparison is by hand: `tokens idle` and
-  `tokens spenders` with `--since`. A day's cost varies by about 81 % of its
-  mean, so a week on each side shows only a large change in the total; idle
-  rewrites show a smaller one. The user: build it once a few days of moves
-  on v0.3.53 are logged (2026-12-02).
-- A log of what agents did (idea; its place is open): the user runs no
-  workbench commands; agents do, so the user wants a log of what they did,
-  workbench calls included. Not in tmux-agent for now. Suggested: workbench
-  logs its own calls, since only it knows the item, the stage and the result;
-  every agent's tool calls are in Claude Code's transcripts already, which a
-  reader could show later; a workbench label could show the last action in the
-  panel.
-- Panel: two-press kill and a start marker (idea): ctrl-x could ask for a
-  second press before it kills a window or pane; the row the panel opened on
-  could keep a marker (Esc goes back to it).
 - Dock inside a window (idea; the work is in dotfiles): a tool tied to one
   window or repo, such as lazygit, as a split pane that is a nested client of
   a hidden tmux-overlay session. One key shows and hides it; closing it, even
