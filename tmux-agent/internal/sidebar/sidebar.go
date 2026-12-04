@@ -68,6 +68,10 @@ type Sidebar struct {
 	Command func(client, origin string) string
 	// Skip reports a session the panel never goes to; none when nil.
 	Skip func(session string) bool
+	// Labels is the tmux command that sets a window's label lines as its
+	// panes are when tmux runs it: none while the panel is in the window.
+	// The sidebar leaves the lines alone when nil.
+	Labels func(window string) []string
 	// Trace notes each move of a client or a panel, and why, and each
 	// switch the follow hook sees; none when nil.
 	Trace func(format string, args ...any)
@@ -127,6 +131,25 @@ func (s *Sidebar) lock(ctx context.Context) (func(), error) {
 }
 
 func (s *Sidebar) skip(session string) bool { return s.Skip != nil && s.Skip(session) }
+
+// labelsOff is the command that takes window w's label lines away before
+// the panel comes in, then ";". Turned off after the join, they would give
+// the panel's terminal a row less first, and fzf would draw it all again.
+func (s *Sidebar) labelsOff(w string) []string {
+	if s.Labels == nil {
+		return nil
+	}
+	return []string{"set-option", "-w", "-t", w, "pane-border-status", "off", ";"}
+}
+
+// labels is the command that gives window w the label lines of a window
+// without the panel, once it has left, then ";".
+func (s *Sidebar) labels(w string) []string {
+	if s.Labels == nil {
+		return nil
+	}
+	return append(s.Labels(w), ";")
+}
 
 func split(line string, n int) []string {
 	f := strings.SplitN(line, sep, n)
@@ -359,10 +382,11 @@ func (s *Sidebar) open(ctx context.Context, clientName, origin string) error {
 	// would keep the panel as a pane of the window, and tmux-agent's border
 	// count would take it for a split. Without -d the new pane is the
 	// target of the commands after the split.
-	pane, err := s.Tmux.Output(ctx, "split-window", "-h", "-b", "-f", "-l", strconv.Itoa(width),
+	split := append(s.labelsOff(w.id), "split-window", "-h", "-b", "-f", "-l", strconv.Itoa(width),
 		"-t", first, "-P", "-F", "#{pane_id}", s.Command(clientName, origin), ";",
 		"set-option", "-p", OptReviveSkip, "1", ";",
 		"set-option", "-p", OptClient, clientName)
+	pane, err := s.Tmux.Output(ctx, split...)
 	if err != nil {
 		return err
 	}
@@ -446,7 +470,9 @@ func (s *Sidebar) close(ctx context.Context, p panel, last bool, focus string) e
 	args = append(args, forget(w.id)...)
 	args = append(args, "kill-pane", "-t", p.pane)
 	if main, ok := mainSaved(w, p.pane); ok {
-		args = append(args, ";", "select-layout", "-t", w.id, main.Scale(w.width, w.height).String())
+		args = append(args, ";")
+		args = append(args, s.labels(w.id)...)
+		args = append(args, "select-layout", "-t", w.id, main.Scale(w.width, w.height).String())
 	}
 	if focus != "" {
 		args = append(args, ";", "select-pane", "-t", focus)
@@ -661,7 +687,7 @@ func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take
 	// anyway. Without, a follow that read the client's window just before
 	// the client's next switch would take it back: select-pane gives the
 	// focus, and no window.
-	args := []string{"join-pane"}
+	args := append(s.labelsOff(to.id), "join-pane")
 	if !p.active || !take {
 		args = append(args, "-d")
 	}
@@ -671,6 +697,7 @@ func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take
 	}
 	if fromMain, ok := mainSaved(from, p.pane); ok {
 		args = append(args, forget(from.id)...)
+		args = append(args, s.labels(from.id)...)
 		args = append(args, "select-layout", "-t", from.id, fromMain.Scale(from.width, from.height).String(), ";")
 	}
 	if take {

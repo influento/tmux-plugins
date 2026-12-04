@@ -523,7 +523,12 @@ Rules:
   half its size, a default shell started again in that pane's folder; the
   panel's split shows for a moment. A panel left alone in its window moves
   elsewhere with its client; kill and kill-session move it out first. The panel is no
-  row, counts for no border line, and carries `@revive_skip`.
+  row and carries `@revive_skip`. Its window shows no label lines (tmux
+  sets `pane-border-status` per window): the panel stays the window's full
+  height, so a move gives fzf no resize. The lines go off before the join,
+  in the move's command list (after it, the terminal gets a row less
+  first), and the window it leaves gets back the lines `borders` gives it
+  (`attention.LabelLines`, one tmux command).
   `join-pane` without `-d` also makes the window its session's current
   one: a follow joins with `-d` and gives the panel its focus back with
   `select-pane`, or a switch just after the one it read is undone.

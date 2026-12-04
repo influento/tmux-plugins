@@ -117,30 +117,38 @@ func (c *Core) GoTo(ctx context.Context, pane string) error {
 	return c.Seen(ctx, pane)
 }
 
-// OptBorders, set to "off" in tmux.conf, keeps the label lines off: Borders
-// then leaves each window to the global pane-border-status.
+// OptBorders, set to "off" in tmux.conf, keeps the label lines off: a
+// window without the panel then has the global pane-border-status.
 const OptBorders = "@attention_borders"
 
-// Borders turns pane borders on for a split window and off for a single
-// pane, then renders the counts, since a pane that left took its flag. A
-// window that is gone has no borders to set.
+// LabelLines is the tmux command that sets the label lines of the window
+// with id window as its panes are when tmux runs it, so that it can go in
+// the command list that moves the panel: none while the panel is in the
+// window (it lists the window's panes, and is the window's full height),
+// else top for a split window and off for a single pane.
+func LabelLines(window string) []string {
+	panel := "#{P:#{?#{" + sidebar.OptClient + "},p,}}"
+	mains := "#{P:#{?#{" + sidebar.OptClient + "},,x}}"
+	return []string{
+		"if-shell", "-F", "-t", window,
+		"#{&&:#{==:#{" + OptBorders + "},off},#{==:" + panel + ",}}",
+		"set-option -wu -t " + window + " pane-border-status",
+		"set-option -wF -t " + window + ` pane-border-status "#{?` + panel + `,off,#{?#{m:xx*,` + mains + `},top,off}}"`,
+	}
+}
+
+// Borders sets the window's label lines (LabelLines), then renders the
+// counts, since a pane that left took its flag. A window that is gone has
+// no lines to set.
 func (c *Core) Borders(ctx context.Context, window string) error {
 	if window != "" {
-		// The panel's pane does not count: it splits no window of its own.
-		out, err := c.Tmux.Output(ctx, "list-panes", "-t", window, "-F",
-			"#{?#{"+sidebar.OptClient+"},0,1}#{"+OptBorders+"}")
+		// The id: the window goes into LabelLines' commands unquoted.
+		id, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", window, "#{window_id}")
 		switch {
 		case err != nil && !isGone(err):
 			return err
 		case err == nil:
-			args := []string{"set-option", "-w", "-t", window, "pane-border-status", "off"}
-			switch {
-			case strings.HasSuffix(strings.TrimSpace(out), "off"):
-				args = []string{"set-option", "-wu", "-t", window, "pane-border-status"}
-			case strings.Count(out, "1") > 1:
-				args[len(args)-1] = "top"
-			}
-			if _, err := c.Tmux.Run(ctx, args...); err != nil {
+			if _, err := c.Tmux.Run(ctx, LabelLines(strings.TrimSpace(id))...); err != nil {
 				return err
 			}
 		}

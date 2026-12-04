@@ -131,7 +131,8 @@ const usage = `usage:
   tmux-agent status                    render the counts into @attention_status
   tmux-agent sweep [--window ID]       drop dead flags, sessions and titles; set the
                                        window's borders
-  tmux-agent borders WINDOW            borders on for a split window, off otherwise
+  tmux-agent borders WINDOW            label lines on for a split window, off for one
+                                       pane or a window with the panel
   tmux-agent renamed WINDOW [PANE]     give the window's agents its new name (the
                                        window-renamed and pane-focus-out hooks); with
                                        PANE, the pane the user left: its armed handoff
@@ -347,7 +348,8 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 		Command: func(client, origin string) string {
 			return shell.Join([]string{a.self, "pick", client, origin})
 		},
-		Trace: a.tracef,
+		Labels: attention.LabelLines,
+		Trace:  a.tracef,
 	}
 	return a
 }
