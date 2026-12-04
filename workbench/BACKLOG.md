@@ -47,6 +47,16 @@ section the entry to take first is first.
   before the old session's SessionEnd hook, loses the new window; a
   second agent of the same type with a status line inside the pane takes
   the pane's window away. Found by a review, 2026-11-28; none seen.
+- A handoff points at a draft copy that was never made (bug, minor): the
+  handoff skill (workshop) has the agent write `Drafts: <scratchpad path>
+  → ~/.local/state/handoff/<session>/<name>` before the move copies
+  anything. The move copies regular files only; a folder stays at its
+  scratchpad path and goes under "Not kept", but the agent's own arrow
+  to the copy stays in the text. Seen 2026-12-04 with the folders `deck`
+  and `ab-tw-template`: the new session looked in the handoff folder once
+  for nothing. The move already turns each scratchpad path it copies into
+  its copy, so either it copies folders too, or the skill's line names
+  only the scratchpad path (a workshop change).
 - Panel: a split window's pane rows show no number. They show tmux's
   pane index (".1", ".2"), which the user finds odd; in the window the
   panel has joined they show ".2", ".3", as the panel takes index 1
