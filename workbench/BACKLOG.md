@@ -42,14 +42,6 @@ section the entry to take first is first.
   pane index (".1", ".2"), which the user finds odd; in the window the
   panel has joined they show ".2", ".3", as the panel takes index 1
   (seen at the demo of the open row, 2026-11-16; main does the same).
-- Panel: a move between a window with border lines and one without
-  redraws the whole panel (bug, minor): the border line takes the top row
-  of every pane in a split window, the panel's too, so the panel is one
-  row shorter there; fzf clears its screen at the resize and draws it
-  again. A loaded machine can show the blank frame. Seen 2026-12-04 in the
-  tmux server's log (`%1 resize 40x29` at the join) and in fzf's output (a
-  full clear at each such move). Not decided: whether the panel should
-  keep one height in every window.
 - Panel: the cursor shows one frame on another row (bug): when rows above the
   cursor come or go in a reload, fzf can draw the cursor for one frame on
   another row before place puts it back. Minor and cosmetic. Check first
