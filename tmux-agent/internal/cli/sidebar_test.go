@@ -1020,6 +1020,33 @@ const (
 	splitWhole = "agent-and-\n"
 )
 
+// rowState reads a captured panel screen for a row that shows its whole
+// name when open and its cut name when closed.
+func rowState(screen, whole, cut string) (open, closed bool) {
+	closed = strings.Contains(screen, cut)
+	return strings.Contains(screen, whole) && !closed, closed
+}
+
+// A screen that fzf is redrawing, which it clears first (a move between a
+// window with border lines and one without resizes the panel), shows the
+// row neither open nor closed.
+func TestRowStateMidRedraw(t *testing.T) {
+	for _, tc := range []struct {
+		name, screen string
+		open, closed bool
+	}{
+		{"blank", strings.Repeat("\n", 29), false, false},
+		{"open", "▌ a-split-window-with-an-\n  agent-and-\n", true, false},
+		{"cut", "  a-split-window-with-an-agent-and…\n", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if open, closed := rowState(tc.screen, splitWhole, splitCut); open != tc.open || closed != tc.closed {
+				t.Errorf("open %v, closed %v; want %v, %v", open, closed, tc.open, tc.closed)
+			}
+		})
+	}
+}
+
 // The row under the panel's cursor shows its whole name; the row it left
 // is cut again. It stays open while the panel reloads: as the panel joins
 // its window (the join renumbers the window's panes), as an age ticks and
@@ -1043,7 +1070,7 @@ func TestPanelOpensCursorRow(t *testing.T) {
 			}
 			continue
 		}
-		if !strings.Contains(sc, splitWhole) || strings.Contains(sc, splitCut) {
+		if _, closed := rowState(sc, splitWhole, splitCut); closed {
 			t.Fatalf("the open row closed after %v:\n%s", time.Since(opened), sc)
 		}
 		if !reloaded && time.Since(opened) > 300*time.Millisecond {
@@ -1059,6 +1086,10 @@ func TestPanelOpensCursorRow(t *testing.T) {
 	if opened.IsZero() {
 		t.Fatalf("the split window's row never opened:\n%s", screen())
 	}
+	tmuxtest.WaitFor(t, 5*time.Second, "the split window's row drawn open", func() bool {
+		open, _ := rowState(screen(), splitWhole, splitCut)
+		return open
+	})
 	if got := s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}"); got != "=proj-a:2" {
 		t.Errorf("client on %s, want =proj-a:2", got)
 	}
