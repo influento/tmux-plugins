@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 )
 
@@ -31,6 +32,7 @@ func newEnv(t *testing.T) *env {
 	side := &sidebar.Sidebar{
 		Tmux:    s.Client,
 		Command: func(client, origin string) string { return "exec sleep 600" },
+		Labels:  attention.LabelLines,
 	}
 	return &env{Server: s, side: side, client: client}
 }
@@ -326,8 +328,8 @@ func TestFollow(t *testing.T) {
 }
 
 // switchFirst is a tmux on which the client switches to window to just
-// before the first join-pane: the user's next switch, between the
-// follow's read of the client and its move.
+// before the first command list with a join-pane: the user's next switch,
+// between the follow's read of the client and its move.
 type switchFirst struct {
 	sidebar.Tmux
 	t      *testing.T
@@ -337,7 +339,7 @@ type switchFirst struct {
 }
 
 func (f *switchFirst) Run(ctx context.Context, args ...string) (string, error) {
-	if !f.joined && len(args) > 0 && args[0] == "join-pane" {
+	if !f.joined && slices.Contains(args, "join-pane") {
 		f.joined = true
 		f.s.MustTmux(f.t, "select-window", "-t", f.to)
 	}
@@ -598,4 +600,104 @@ func TestOnePanelForTwoClients(t *testing.T) {
 			check("the second client's key")
 		})
 	}
+}
+
+// splitWithLines is a new window of proj-a, split, with the label lines
+// tmux-agent's borders gives a split window.
+func (e *env) splitWithLines(t *testing.T) string {
+	t.Helper()
+	w := e.MustTmux(t, "new-window", "-d", "-t", "=proj-a:", "-P", "-F", "#{window_id}")
+	e.MustTmux(t, "split-window", "-d", "-v", "-t", w)
+	e.MustTmux(t, "set-option", "-w", "-t", w, "pane-border-status", "top")
+	return w
+}
+
+func (e *env) lines(t *testing.T, w string) string {
+	t.Helper()
+	return e.MustTmux(t, "show-options", "-wqv", "-t", w, "pane-border-status")
+}
+
+const resizeGap = 300 * time.Millisecond
+
+// The panel keeps the window's full height on its moves between a window
+// with label lines and one without: its terminal gets no resize, so fzf
+// has nothing to clear and draw again.
+func TestPanelFullHeight(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	dir := t.TempDir()
+	sizes, ready := filepath.Join(dir, "sizes"), filepath.Join(dir, "ready")
+	e.side.Command = func(client, origin string) string {
+		return "trap 'stty size >> " + sizes + "' WINCH; : > " + ready + "; while :; do sleep 1 & wait $!; done"
+	}
+	w1 := e.Display(t, "=proj-a:", "#{window_id}")
+	w2 := e.splitWithLines(t)
+	must(t, e.side.Toggle(e.ctx(), e.client))
+	p := e.panel(t)
+	tmuxtest.WaitFor(t, 5*time.Second, "the panel's command to start", func() bool {
+		_, err := os.Stat(ready)
+		return err == nil
+	})
+	height := func(w string) {
+		t.Helper()
+		// tmux sends a pane's resizes at most every 250 ms, and a size that
+		// comes back before it sends is none: each move gets its own.
+		time.Sleep(resizeGap)
+		want := e.Display(t, w, "#{window_height}")
+		if got := e.Display(t, p, "#{pane_height}"); got != want {
+			t.Errorf("panel in %s %s rows high, want the window's %s", w, got, want)
+		}
+	}
+	for range 2 {
+		must(t, e.side.Go(e.ctx(), e.client, w2))
+		height(w2)
+		must(t, e.side.Go(e.ctx(), e.client, w1))
+		height(w1)
+	}
+	e.MustTmux(t, "select-window", "-t", w2)
+	must(t, e.side.Follow(e.ctx()))
+	height(w2)
+
+	// A resize of its own comes after any the moves gave the terminal.
+	e.MustTmux(t, "resize-pane", "-t", p, "-x", "39")
+	tmuxtest.WaitFor(t, 5*time.Second, "the terminal's own resize", func() bool {
+		b, _ := os.ReadFile(sizes)
+		return strings.Contains(string(b), " 39")
+	})
+	b, err := os.ReadFile(sizes)
+	must(t, err)
+	if got := strings.TrimSpace(string(b)); got != "30 39" {
+		t.Errorf("the panel's terminal got the sizes\n%s\nwant only its own 30 39", got)
+	}
+}
+
+// While the panel is in a window, the window shows no label lines; when it
+// leaves, by a move or a close, the window gets the lines of a window
+// without a panel.
+func TestPanelLabelLines(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	w1 := e.Display(t, "=proj-a:", "#{window_id}")
+	w2 := e.splitWithLines(t)
+	want := func(w, lines string) {
+		t.Helper()
+		if got := e.lines(t, w); got != lines {
+			t.Errorf("%s: pane-border-status = %q, want %q", w, got, lines)
+		}
+	}
+	must(t, e.side.Toggle(e.ctx(), e.client))
+	must(t, e.side.Go(e.ctx(), e.client, w2))
+	want(w2, "off")
+	must(t, e.side.Go(e.ctx(), e.client, w1))
+	want(w2, "top")
+	want(w1, "off")
+	must(t, e.side.Go(e.ctx(), e.client, w2))
+	must(t, e.side.Toggle(e.ctx(), e.client))
+	want(w2, "top")
+
+	must(t, e.side.Toggle(e.ctx(), e.client))
+	want(w2, "off")
+	e.MustTmux(t, "set-option", "-g", "@attention_borders", "off")
+	must(t, e.side.Go(e.ctx(), e.client, w1))
+	want(w2, "")
 }
