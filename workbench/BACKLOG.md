@@ -5,11 +5,6 @@ section the entry to take first is first.
 
 ## tmux-agent: bugs
 
-- A hook for a pane that is gone fails instead of noting the session's end
-  (bug): tmux 3.8 answers `display-message -p -t %99` for a missing pane
-  with empty fields and exit 0, so `Apply` never takes its `isGone` branch;
-  a SessionEnd then fails at `paneOpts` with "no such pane", and the
-  session's record gets no end. Found by a review, 2026-11-28.
 - A launcher stopped while it holds tmux-agent's lock keeps it (bug):
   Ctrl-Z on a cooked-mode agent (the terminal stops the whole job) right
   after its start left the launcher (`claude run claude`, state `T`) as
