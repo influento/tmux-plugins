@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -32,4 +33,48 @@ func TestHookOutsideItsPane(t *testing.T) {
 	e.wantOpt(t, "@revive_cmd", "tmux-agent revive claude "+sessionA)
 	e.wantOpt(t, "@agent_role", "")
 	e.wantOpt(t, "@agent_state", "working")
+}
+
+// A hook whose pane closed before it came notes what it can and fails at
+// nothing: tmux 3.8 answers a read of a missing pane with empty fields.
+func TestHookGonePane(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		event map[string]any
+	}{
+		{"end", hookEvent("SessionEnd", sessionA, "reason", "prompt_input_exit")},
+		{"stop", hookEvent("Stop", sessionA)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			pane := e.MustTmux(t, "new-window", "-d", "-t", "proj-a:", "-n", "proj-b", "-P", "-F", "#{pane_id}")
+			hook := func(ev map[string]any) {
+				t.Helper()
+				payload, err := json.Marshal(ev)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if out, errOut, code := e.tmuxAgentIn(t, pane, string(payload), "hook", "claude"); code != 0 || out != "" {
+					t.Fatalf("hook %s: exit %d, stdout %q, stderr %q", ev["hook_event_name"], code, out, errOut)
+				}
+			}
+			hook(hookEvent("SessionStart", sessionA, "source", "startup", "cwd", e.Home))
+			log := filepath.Join(e.StateHome, "tmux-agent", "log")
+			before, _ := os.ReadFile(log)
+			e.MustTmux(t, "kill-pane", "-t", pane)
+
+			hook(tc.event)
+
+			if after, _ := os.ReadFile(log); len(after) > len(before) {
+				t.Errorf("the log got:\n%s", after[len(before):])
+			}
+			if tc.name == "end" {
+				if got := e.record(t, sessionA).End; got != "exited" {
+					t.Errorf("the record's end = %q, want exited", got)
+				}
+			}
+		})
+	}
 }

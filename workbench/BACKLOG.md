@@ -15,6 +15,11 @@ section the entry to take first is first.
   cases of `TestPromptNoRunningAgent` in parallel on one server (4 of 9
   runs, one failed); a launcher that stops itself after its TUI agent's
   Ctrl-Z may do the same. The test stays serial until this is fixed.
+- `TestHandoffFiresAtTurnEnd` fails under load (bug; flaky test): it
+  wants the handoff typed under 1 s after the turn's model call. In a full
+  `make test` at load average 35 (three items at once) it typed after
+  1.109 s: the watcher's look that read the share came 0.92 s after the
+  Stop hook. Alone on the same code it passed (0.82 s). Seen 2026-12-04.
 - The context share misses some of what sets Claude Code's compaction
   point (bug): `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which wins over every
   settings file; `modelSettings.<model>.autoCompactWindow`, which wins over
