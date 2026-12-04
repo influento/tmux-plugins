@@ -124,15 +124,8 @@ var handoffFormat = strings.Join([]string{
 
 const handoffFields = 7
 
-func (e *Env) handoffOptsOf(ctx context.Context, pane string) (handoffOpts, error) {
-	out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, handoffFormat)
-	if err != nil {
-		return handoffOpts{}, err
-	}
-	f := strings.SplitN(out, "\x1f", handoffFields)
-	for len(f) < handoffFields {
-		f = append(f, "")
-	}
+// parseHandoffOpts reads the fields of handoffFormat.
+func parseHandoffOpts(f []string) handoffOpts {
 	o := handoffOpts{
 		on: f[0] == "on", lead: duration(f[1], defaultLead), timeout: duration(f[2], defaultTimeout),
 		full: defaultFull, min: defaultMin, prompt: f[5], at: f[6],
@@ -143,7 +136,7 @@ func (e *Env) handoffOptsOf(ctx context.Context, pane string) (handoffOpts, erro
 	if n, err := strconv.ParseInt(f[4], 10, 64); err == nil && n >= 0 {
 		o.min = n
 	}
-	return o, nil
+	return o
 }
 
 // duration reads an option's duration (10m, 90s); def when unset or
@@ -183,10 +176,7 @@ func (e *Env) moveStep(ctx context.Context, w *watchState, l live) error {
 		if l.session != m.Old {
 			return nil // on its way to a session whose start ends it
 		}
-		o, err := e.handoffOptsOf(ctx, e.Pane)
-		if err != nil {
-			return err
-		}
+		o := l.handoff
 		left := time.UnixMilli(m.Deadline).Sub(e.now())
 		switch {
 		case left <= 0:
@@ -230,10 +220,7 @@ func (w *watchState) dropRun(m move, has bool) {
 // the cache goes cold; at once for a context at or above full, once no
 // focused client shows the pane.
 func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) error {
-	o, err := e.handoffOptsOf(ctx, e.Pane)
-	if err != nil {
-		return err
-	}
+	o := l.handoff
 	if !o.on {
 		return e.disarm(ctx)
 	}
