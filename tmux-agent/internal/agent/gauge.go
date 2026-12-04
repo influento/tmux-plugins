@@ -58,13 +58,20 @@ func (e *Env) Status(ctx context.Context, a Agent, input []byte) error {
 	if !ok {
 		return nil
 	}
+	news := func() (live, bool, error) {
+		l, err := e.readLive(ctx)
+		if isGone(err) {
+			return l, false, nil // a pane that is gone holds nothing
+		}
+		return l, err == nil && l.news(a, s), err
+	}
 	// Most runs tell what the pane holds: those take no lock.
-	if l, err := e.readLive(ctx); err != nil || !l.news(a, s) {
+	if _, ok, err := news(); !ok {
 		return err
 	}
 	defer e.lock(ctx)()
-	l, err := e.readLive(ctx)
-	if err != nil || !l.news(a, s) {
+	l, ok, err := news()
+	if !ok {
 		return err
 	}
 	return errors.Join(e.keepUsage(ctx, a, s, l), e.keepWindow(ctx, a, s, l))

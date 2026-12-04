@@ -88,8 +88,11 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 	}()
 	exits.set(w.pids(nil))
 	if err := e.look(ctx, w, true, false); err != nil {
-		if isGone(err) || ctx.Err() != nil {
+		switch {
+		case ctx.Err() != nil:
 			return nil
+		case isGone(err):
+			return e.watchEnded(ctx, w)
 		}
 		e.logf("watch %s: %v", e.Pane, err)
 	}
@@ -116,20 +119,7 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 			}
 		case pid := <-exits.exited:
 			if pid == agentPid {
-				w.endPrep()
-				if err := e.SweepAgents(ctx); err != nil && !isGone(err) {
-					return err
-				}
-				// The pane's owner goes, as at a launcher's end: an
-				// agent typed there next is another one. The agents this
-				// one owns lose their owner now.
-				if err := e.dropOwner(ctx, e.Pane); err != nil && !isGone(err) {
-					return err
-				}
-				if err := e.SweepOwners(ctx); err != nil && !isGone(err) {
-					return err
-				}
-				return nil
+				return e.watchEnded(ctx, w)
 			}
 			scan = true
 		case <-timer.C:
@@ -138,8 +128,10 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 			scan, git = false, false
 			switch {
 			case err == nil:
-			case ctx.Err() != nil, isGone(err):
+			case ctx.Err() != nil:
 				return nil
+			case isGone(err):
+				return e.watchEnded(ctx, w)
 			default:
 				e.logf("watch %s: %v", e.Pane, err) // the next change tries again
 			}
@@ -186,6 +178,25 @@ func (w *watchState) pids(runs []int) []int {
 		return append(slices.Clone(runs), w.agentPid)
 	}
 	return runs
+}
+
+// watchEnded is a watcher's last work, at its agent's exit or its pane's
+// close, whichever it sees first: an agent outside the launcher has no
+// launcher's end to do it.
+func (e *Env) watchEnded(ctx context.Context, w *watchState) error {
+	w.endPrep()
+	if err := e.SweepAgents(ctx); err != nil && !isGone(err) {
+		return err
+	}
+	// The pane's owner goes, as at a launcher's end: an agent typed there
+	// next is another one. The agents this one owns lose their owner now.
+	if err := e.dropOwner(ctx, e.Pane); err != nil && !isGone(err) {
+		return err
+	}
+	if err := e.SweepOwners(ctx); err != nil && !isGone(err) {
+		return err
+	}
+	return nil
 }
 
 // look brings the pane up to date with its agent's files: a turn cut

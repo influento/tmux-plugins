@@ -199,13 +199,17 @@ var liveFormat = strings.Join([]string{
 	"#{" + OptName + "}", "#{" + OptNameGiven + "}", "#{pane_in_mode}",
 	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptMove + "}", "#{" + OptMoved + "}",
 	"#{" + OptArmed + "}", "#{" + optTurnEnded + "}", "#{" + optUsage + "}", "#{" + optPromptSent + "}",
-	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}",
+	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}", "#{pane_id}",
 	handoffFormat,
 }, "\x1f")
 
 // liveFields is the fields of liveFormat, the last handoffFields of them
 // handoffFormat's.
-const liveFields = 39 + handoffFields
+const liveFields = 40 + handoffFields
+
+// errPaneGone is a read of a pane that is gone: tmux 3.8 answers
+// display-message for a missing pane with empty fields and exit 0.
+var errPaneGone = errors.New("the pane is gone")
 
 func (e *Env) readLive(ctx context.Context) (live, error) { return e.liveOf(ctx, e.Pane) }
 
@@ -217,6 +221,9 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 	f := strings.SplitN(out, "\x1f", liveFields)
 	for len(f) < liveFields {
 		f = append(f, "")
+	}
+	if f[39] == "" {
+		return live{}, fmt.Errorf("%s: %w", pane, errPaneGone)
 	}
 	var turnEnded time.Time
 	if ms, err := strconv.ParseInt(f[33], 10, 64); err == nil {
@@ -839,6 +846,9 @@ func (e *Env) markEnded(a Agent, session string, end End, exit string) {
 
 // isGone reports whether a tmux error says only that the pane is gone.
 func isGone(err error) bool {
+	if errors.Is(err, errPaneGone) {
+		return true
+	}
 	te, ok := errors.AsType[*tmux.Error](err)
 	return ok && (strings.Contains(te.Stderr, "can't find") || strings.Contains(te.Stderr, "no such"))
 }
