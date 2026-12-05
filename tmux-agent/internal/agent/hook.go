@@ -72,6 +72,9 @@ type Env struct {
 	// replied tells that it did: a hook prints one reply.
 	Reply   func([]byte)
 	replied bool
+	// Tools is what a session's start tells the agent of the tmux-agent
+	// commands it runs; nothing when empty.
+	Tools string
 	// ThenShell is a shell the launcher becomes, as a login shell, once its
 	// run is over, in place of exiting: start's window keeps a shell, and
 	// the launcher is its pane's first process, so tmux names the pane
@@ -146,6 +149,7 @@ const (
 	optHeld       = "@agent_held"        // the turn ended, but heldRuns or heldHooks still run
 	optPromptGot  = "@agent_prompt_got"  // the last prompt the agent took: unix ms, then its PromptKey
 	optPromptSent = "@agent_prompt_sent" // the PromptKey of the prompt that tmux-agent send types, until a receipt
+	optPromptFrom = "@agent_prompt_from" // the window name of the agent that sent it
 	OptName       = "@agent_name"        // the name the agent runs under, or will once it is typed
 	OptNameGiven  = "@agent_name_given"  // the name the agent got: at its start, or typed in last
 	optHolds      = "@agent_holds"       // "1": the window's name is this agent's
@@ -340,6 +344,9 @@ func (e *Env) applyLocked(ctx context.Context, a Agent, ev Event) error {
 	}
 	if err := e.Apply(ctx, a, ev); err != nil {
 		return err
+	}
+	if err := e.refusePeer(ctx, a, ev); err != nil {
+		e.logf("hook %s: peer: %v", e.Pane, err) // the message goes through
 	}
 	return e.tellAround(ctx, a, ev, ar)
 }
@@ -606,6 +613,7 @@ func (e *Env) working(ctx context.Context, a Agent, ev Event, l live, session st
 		if err := e.paneOpts(ctx, map[string]string{
 			optPromptGot:  strconv.FormatInt(e.now().UnixMilli(), 10) + " " + PromptKey(ev.Prompt),
 			optPromptSent: "",
+			optPromptFrom: "",
 		}); err != nil {
 			return err
 		}

@@ -128,12 +128,18 @@ type Idler interface {
 	StatusFile(pid int, getenv func(string) string) string
 }
 
-// Peer is an agent's own channel between two of its sessions, beside
-// tmux-agent send: Claude Code's SendMessage. PeerAddress gives the
-// channel's name (via) and the address in it (to) of session, which the
-// agent process pid runs; ok is false when the agent does not tell it.
+// Peer is an agent's own channel between two of its sessions: Claude
+// Code's SendMessage. Agents reach one another through tmux-agent send
+// alone, which finds a pane during a move, has a receipt and tells the
+// agent who sent: a tool call that sends in the channel (Event.PeerTo) to
+// an agent in another pane is refused.
 type Peer interface {
-	PeerAddress(pid int, session string, getenv func(string) string) (via, to string, ok bool)
+	// PeerAddresses are the addresses in the channel of session, which
+	// the agent process pid runs; none when the agent does not tell them.
+	PeerAddresses(pid int, session string, getenv func(string) string) []string
+	// RefuseReply is what a tool call's hook prints so that the agent
+	// does not make the call; why goes to the model.
+	RefuseReply(ev Event, why string) ([]byte, error)
 }
 
 // Answerer reads the agent's answers from its transcript: the text of each
@@ -535,6 +541,9 @@ type Event struct {
 	Answer    string
 	Jobs      []Job
 	JobsKnown bool
+	// PeerTo is, on a Working event of a tool call that sends in the
+	// agent's own channel (Peer), the address it sends to.
+	PeerTo string
 	// Alters names the tool a Working event is about to run when it changes
 	// what a handoff hands on: a file, a message sent, an agent started.
 	Alters string

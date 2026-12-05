@@ -234,6 +234,9 @@ func (Claude) ReadHook(payload []byte) (agent.Event, bool, error) {
 		if name := f.str("tool_name"); ev.By == "" && slices.Contains(stateTools, name) {
 			ev.Alters = name
 		}
+		if f.str("tool_name") == sendMessage {
+			ev.PeerTo = peerTo(f.obj("tool_input").str("to"))
+		}
 	case "PostToolUse":
 		ev.Kind, ev.ToolEnd, ev.Tool = agent.Working, true, toolKey(f)
 		ev.Subagent = f.spawned()
@@ -265,6 +268,14 @@ func (Claude) ReadHook(payload []byte) (agent.Event, bool, error) {
 	}
 	return ev, true, nil
 }
+
+// peerRef is the ref ListAgents puts after a session's name when two
+// share it: "NAME [REF]".
+var peerRef = regexp.MustCompile(` \[[^\]]*\]$`)
+
+// peerTo is SendMessage's address to as PeerAddresses gives one: a
+// session's name without the ref after it.
+func peerTo(to string) string { return peerRef.ReplaceAllString(to, "") }
 
 // eventName is a hook's event name for the log, with what tells its kind
 // of that event apart: SessionStart's source, SessionEnd's reason,

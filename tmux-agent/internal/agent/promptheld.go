@@ -235,16 +235,16 @@ func (e *Env) unflagHeld(ctx context.Context, pane string) error {
 	return e.Core.Clear(ctx, pane)
 }
 
-// claimPrompt takes the pane for a prompt of text, as the agent's prompt
-// hook would: a done flag is seen, the pane is working, and a needs-you
-// notice comes back at the turn's end, but a held prompt's own. With
-// wait, the pane keeps that channel for the turn's end to signal. The
-// caller holds the lock.
-func (e *Env) claimPrompt(ctx context.Context, pane string, a Agent, session string, flag attention.State, reason, text, wait string) error {
+// claimPrompt takes the pane for a prompt of text from the agent in
+// window from, as the agent's prompt hook would: a done flag is seen, the
+// pane is working, and a needs-you notice comes back at the turn's end,
+// but a held prompt's own. With wait, the pane keeps that channel for the
+// turn's end to signal. The caller holds the lock.
+func (e *Env) claimPrompt(ctx context.Context, pane string, a Agent, session string, flag attention.State, reason, text, from, wait string) error {
 	if err := e.Core.Seen(ctx, pane); err != nil {
 		return err
 	}
-	opts := map[string]string{optPromptSent: PromptKey(text)}
+	opts := map[string]string{optPromptSent: PromptKey(text), optPromptFrom: from}
 	if wait != "" {
 		opts[attention.OptWait] = wait
 	}
@@ -328,7 +328,7 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	if err := e.writeHeld(ctx, e.Pane, path, ps); err != nil {
 		return false, err
 	}
-	if err := e.claimPrompt(ctx, e.Pane, w.a, l.session, l.flag, reason, first.Text, first.Wait); err != nil {
+	if err := e.claimPrompt(ctx, e.Pane, w.a, l.session, l.flag, reason, first.Text, first.From, first.Wait); err != nil {
 		return false, err
 	}
 	if err := e.SendText(ctx, e.Pane, first.Text); err != nil {

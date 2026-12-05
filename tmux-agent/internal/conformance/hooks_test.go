@@ -349,13 +349,14 @@ func TestHookEndKeepsUserRename(t *testing.T) {
 }
 
 // Hooks never write to stdout: Claude Code adds hook output to the model's
-// context.
+// context. A session's start is left out: tmux-agent tells the agent its
+// commands there.
 func TestHookPrintsNothing(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
 		p := e.claudeWindow(t, "proj-a")
 		tr := e.writeTranscript(t, userPrompt("write the docs"))
+		e.d.Hook(t, e.Server, p, startEvent("startup", tr, e.Home))
 		events := []Event{
-			startEvent("startup", tr, e.Home),
 			{Name: "UserPromptSubmit", Payload: map[string]any{"prompt": "write the docs"}},
 			toolEvent("PreToolUse", "Bash", map[string]any{"command": "ls"}),
 			toolEvent("PreToolUse", "AskUserQuestion", map[string]any{}),

@@ -66,6 +66,8 @@ var agents = []string{"claude", "fakeagent"}
 //	        typed before a paste joins it, and the submit hook carries the
 //	        prompt; a prompt that starts with "/" is a command of the input
 //	        box: no turn, only $STUB_DIR/$tag.commandN.
+//	        The output of its start hook is in $tag.start ($tag.started
+//	        once it is whole), of prompt N's hook in $tag.replyN.
 //	named   start session $STUB_SESSION, keep Claude Code's file for the
 //	        process (sessions/<pid>.json in $HOME/.claude) with the name
 //	        --name gave, idle, and draw an input box under that name.
@@ -269,7 +271,8 @@ case ${STUB_MODE:-exit} in
       printf '{"type":"assistant","timestamp":"%s","message":{"id":"msg_%s","stop_reason":"end_turn","content":[{"type":"text","text":"answer %s"}]}}\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$1" "$1" >> "$t"
     }
-    hook SessionStart ',"source":"startup"'
+    hook SessionStart ',"source":"startup"' > "$d/$tag.start"
+    : > "$d/$tag.started"
     printf '\e[?2004h'
     n=0 text=
     while IFS= read -r line; do
@@ -288,7 +291,7 @@ case ${STUB_MODE:-exit} in
       if [[ $p == gate* ]]; then
         wait_file "$d/$tag.submit$n"
       fi
-      hook UserPromptSubmit ",\"prompt\":$(json_str "$p")"
+      hook UserPromptSubmit ",\"prompt\":$(json_str "$p")" > "$d/$tag.reply$n"
       : > "$d/$tag.submitted$n"
       case $p in
         ask) hook PermissionRequest ',"tool_name":"Bash","tool_input":{"command":"ls"}' ;;

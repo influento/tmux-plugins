@@ -140,7 +140,7 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane, text, from, wait string)
 		}
 		return PromptHeld, id, err
 	}
-	return PromptClaimed, "", e.claimPrompt(ctx, pane, a, p.Session, p.Flag, p.Reason, text, "")
+	return PromptClaimed, "", e.claimPrompt(ctx, pane, a, p.Session, p.Flag, p.Reason, text, from, "")
 }
 
 // PromptKey names a prompt's text for its receipt: a hash of the text
@@ -165,7 +165,7 @@ func (e *Env) ReleasePrompt(ctx context.Context, pane string, claimed time.Time,
 	if err != nil || !ok || !p.PromptGot.Before(claimed) {
 		return false, err
 	}
-	if err := e.optsOf(ctx, pane, map[string]string{optPromptSent: ""}); err != nil {
+	if err := e.optsOf(ctx, pane, map[string]string{optPromptSent: "", optPromptFrom: ""}); err != nil {
 		return true, err
 	}
 	now := e.now()
