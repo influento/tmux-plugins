@@ -1,0 +1,227 @@
+package agent
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
+)
+
+// keeper is an agent that hands off, whose cache goes cold at expiry, with
+// a context of 200k tokens, that always idles at an empty box. What it types
+// in the test's pane is a shell's command line.
+type keeper struct {
+	Generic
+	Handoffer // nil: only what the steps ask is here
+	expiry    time.Time
+}
+
+func (k keeper) CacheExpiry(string) (last, expiry time.Time, short, ok bool) {
+	return k.expiry.Add(-time.Hour), k.expiry, false, true
+}
+func (keeper) LastCallWritten(string, time.Time) bool               { return true }
+func (keeper) BackgroundWork(int, string, func(string) string) bool { return false }
+func (keeper) HandoffPrompt() string                                { return "handoff-now" }
+func (keeper) Context(string, string, string, int64, func(string) string) (used, limit int64, ok bool) {
+	return 200_000, 400_000, true
+}
+func (keeper) Named([]string) string                               { return "" }
+func (keeper) WithName(args []string, _ string) []string           { return args }
+func (keeper) RenameInput(string) string                           { return "" }
+func (keeper) Ready(int, string, string, func(string) string) bool { return true }
+
+// compacter compacts its own context; done tells that it did.
+type compacter struct {
+	keeper
+	done bool
+}
+
+func (compacter) CompactInput() string               { return "compact-now" }
+func (c compacter) Compacted(string, time.Time) bool { return c.done }
+
+// warmer keeps its idle sessions warm.
+type warmer struct{ keeper }
+
+func (warmer) WarmPrompt() string              { return "warm-now" }
+func (warmer) RewindInput() string             { return "rewind-now" }
+func (warmer) RewindKey(string, string) string { return "" }
+
+// keepPane is a pane of its own server, armed with auto-handoff on, and
+// an Env for it whose clock stands at now.
+func keepPane(t *testing.T, now time.Time) (*tmuxtest.Server, *Env) {
+	t.Helper()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	s.MustTmux(t, "set-option", "-p", "-t", pane, OptHandoff, "on", ";", "set-option", "-p", "-t", pane, OptArmed, "1")
+	dir := t.TempDir()
+	return s, &Env{
+		Tmux: s.Client, Pane: pane, Store: &store.Store{Dir: filepath.Join(dir, "state")},
+		Core:   &attention.Core{Tmux: s.Client},
+		Now:    func() time.Time { return now },
+		Getenv: func(k string) string { return map[string]string{"HOME": dir}[k] },
+	}
+}
+
+// liveNow is the pane's live record, of session s-1, whose turn ended at
+// ended, at share percent of its context.
+func liveNow(t *testing.T, e *Env, a Agent, share string, ended time.Time) live {
+	t.Helper()
+	l, err := e.readLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.agent, l.session, l.context, l.turnEnded, l.transcript = a.Name(), "s-1", share, ended, "t.jsonl"
+	return l
+}
+
+func screenOf(t *testing.T, s *tmuxtest.Server, pane string) string {
+	t.Helper()
+	return s.MustTmux(t, "capture-pane", "-p", "-t", pane)
+}
+
+func waitTyped(t *testing.T, s *tmuxtest.Server, pane, text string) {
+	t.Helper()
+	tmuxtest.WaitFor(t, 5*time.Second, text+" typed", func() bool { return strings.Contains(screenOf(t, s, pane), text) })
+}
+
+// typedNone waits until the pane's shell echoes a marker typed after what
+// the step typed, then tells that text is not on the screen.
+func typedNone(t *testing.T, s *tmuxtest.Server, pane, text string) {
+	t.Helper()
+	s.MustTmux(t, "send-keys", "-t", pane, "-l", "marker-end")
+	waitTyped(t, s, pane, "marker-end")
+	if got := screenOf(t, s, pane); strings.Contains(got, text) {
+		t.Errorf("%s typed:\n%s", text, got)
+	}
+}
+
+func handoffLog(t *testing.T, e *Env) []store.Handoff {
+	t.Helper()
+	rows, err := store.ReadRows[store.Handoff](filepath.Join(e.Store.Dir, "handoffs.jsonl"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func moveRecorded(e *Env) bool {
+	_, err := os.Stat(filepath.Join(e.dirOf("s-1"), moveFile))
+	return err == nil
+}
+
+// A session that ends a turn full compacts, the agent's own way, when the
+// agent idles; not at a lower share, nor while a subagent runs.
+func TestFullCompacts(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	for _, tc := range []struct {
+		name, share string
+		subagents   []string
+		typed       bool
+	}{
+		{name: "at 92", share: "92", typed: true},
+		{name: "at 89", share: "89"},
+		{name: "a subagent runs", share: "92", subagents: []string{"sub-1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, e := keepPane(t, now)
+			a := compacter{keeper: keeper{Generic: "fakeagent", expiry: now.Add(2 * time.Hour)}}
+			l := liveNow(t, e, a, tc.share, now)
+			l.subagents = tc.subagents
+			if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.typed {
+				typedNone(t, s, e.Pane, "compact-now")
+				return
+			}
+			waitTyped(t, s, e.Pane, "compact-now")
+			if k, ok := readKeep(s.Display(t, e.Pane, "#{"+OptKeep+"}")); !ok || k.Kind != keepCompact {
+				t.Errorf("record %+v, want a compaction", k)
+			}
+			if moveRecorded(e) {
+				t.Error("a move record was written")
+			}
+		})
+	}
+}
+
+// A compaction that does not end in its time moves the session.
+func TestFullCompactFails(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	s, e := keepPane(t, now)
+	a := compacter{keeper: keeper{Generic: "fakeagent", expiry: now.Add(2 * time.Hour)}}
+	l := liveNow(t, e, a, "92", now.Add(-6*time.Minute))
+	p, err := readProc(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := keep{
+		Kind: keepCompact, Step: keepIsTyped, Typed: now.Add(-5 * time.Minute).UnixMilli(), Deadline: now.UnixMilli(),
+		Pid: os.Getpid(), Start: p.start, Session: "s-1", Agent: a.Name(),
+	}
+	if err := e.keepStep(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l, k); err != nil {
+		t.Fatal(err)
+	}
+	waitTyped(t, s, e.Pane, "handoff-now")
+	if !moveRecorded(e) {
+		t.Error("no move record")
+	}
+	got := handoffLog(t, e)
+	if len(got) == 0 || got[0].What != compactFailed {
+		t.Errorf("logged %+v, want a %s line first", got, compactFailed)
+	}
+}
+
+// An idle session gets its ping for up to a day after its last real turn.
+func TestWarmCap(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	for _, tc := range []struct {
+		name  string
+		ended time.Duration
+		typed bool
+	}{
+		{name: "23h50m", ended: 23*time.Hour + 50*time.Minute, typed: true},
+		{name: "24h10m", ended: 24*time.Hour + 10*time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, e := keepPane(t, now)
+			a := warmer{keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}}
+			l := liveNow(t, e, a, "40", now.Add(-tc.ended))
+			if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
+				t.Fatal(err)
+			}
+			if tc.typed {
+				waitTyped(t, s, e.Pane, "warm-now")
+				return
+			}
+			typedNone(t, s, e.Pane, "warm-now")
+		})
+	}
+}
+
+// compact on an agent that does not compact its own context moves it.
+func TestCompactWithoutOwn(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	s, e := keepPane(t, now)
+	a := keeper{Generic: "fakeagent", expiry: now.Add(2 * time.Hour)}
+	l := liveNow(t, e, a, "40", now)
+	if _, c, _, err := e.compactNow(context.Background(), &watchState{a: a, process: os.Getpid()}, l, time.Minute); err != nil || c != nil {
+		t.Fatalf("compactNow: %v, %v; want a move", c, err)
+	}
+	waitTyped(t, s, e.Pane, "handoff-now")
+	if !moveRecorded(e) {
+		t.Error("no move record")
+	}
+}

@@ -239,7 +239,7 @@ claude --version
 echo "== a move, with a peer's message, the user's own and a job"
 ask a "Remember: the owner is KIWI. Then call CronCreate once: cron '0 9 1 1 *', prompt 'yearly check', recurring. Reply ok."
 old=$(opt a @agent_session)
-tm set -p -t "mv:$tag-a" @agent_handoff on
+tm set -p -t "mv:$tag-a" @agent_handoff move
 say a "Reply ok, no tools." # arms the pane
 wait_for "move" 60 step_is "$old" typed
 watch_named &
@@ -276,7 +276,7 @@ check "it knows the owner" answer_has "$old" KIWI
 
 echo "== a move that stops"
 tm set -g @agent_handoff_timeout 30s
-tm set -p -t "mv:$tag-a" @agent_handoff on
+tm set -p -t "mv:$tag-a" @agent_handoff move
 say a "Reply ok, no tools."
 wait_for "move" 60 step_is "$old" typed
 touch "$dir/gate"
@@ -313,7 +313,7 @@ echo "== a moved session resumed before its first prompt"
 # it on the rows a resume shows.
 tm set -gu @agent_handoff_timeout
 old=$(opt b @agent_session)
-tm set -p -t "mv:$tag-b" @agent_handoff on
+tm set -p -t "mv:$tag-b" @agent_handoff move
 say b "Reply ok, no tools."
 # moved_to: the pane is in the session the move's line names. In the
 # switch the pane has no session for a moment, and the line can come later.
@@ -347,7 +347,7 @@ say a "/loop Reply PLUM-TICK and nothing else, no tools. Then call ScheduleWakeu
 wait_for "turn of the loop" 20 flag_is a working
 wait_for "end of the turn of the loop" 120 flag_is a "done"
 old=$(opt a @agent_session)
-tm set -p -t "mv:$tag-a" @agent_handoff on
+tm set -p -t "mv:$tag-a" @agent_handoff move
 say a "Reply ok, no tools."
 wait_for "a's move" 120 session_is_not "$old"
 tm set -p -t "mv:$tag-a" @agent_handoff off

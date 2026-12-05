@@ -46,6 +46,19 @@ const OptHandoffAt = "@agent_handoff_at"
 // handoffMark marks the time left to a pane's handoff.
 const handoffMark = "↻ "
 
+// OptWarm is the pane option that holds since when the pane's idle
+// session is kept warm (its last real turn's end, unix seconds), with
+// WarmColdMark after it once it is kept warm no more. The agent layer
+// keeps it, until the session's next prompt; the panel shows how long.
+const OptWarm = "@agent_warm"
+
+// WarmColdMark ends an OptWarm whose session is kept warm no more.
+const WarmColdMark = " cold"
+
+// WarmCold reports whether the OptWarm value v is of a session kept warm
+// no more.
+func WarmCold(v string) bool { return strings.HasSuffix(v, WarmColdMark) }
+
 // OptMove is the pane option that names the record of the move that takes
 // the pane's agent to a new session. The agent layer keeps it; the panel
 // shows the move under the row's name while it goes on (Core.MoveStep).

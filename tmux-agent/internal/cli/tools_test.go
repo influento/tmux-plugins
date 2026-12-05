@@ -11,7 +11,7 @@ import (
 var leftOut = []string{
 	"run", "revive", "hook", "statusline", "flag", "report", "seen", "jump", "pick", "popup",
 	"sidebar", "pick-rows", "pick-key", "kill", "rows", "kill-session", "status", "sweep",
-	"borders", "renamed", "handoff", "shell-init", "tmux-init", "subagents", "tokens", "watch",
+	"borders", "renamed", "handoff", "compact", "shell-init", "tmux-init", "subagents", "tokens", "watch",
 	"--version",
 }
 

@@ -125,6 +125,18 @@ section the entry to take first is first.
 
 ## tmux-agent: contract
 
+- Warm a session under `@agent_handoff_min_tokens` (120k) too: the skip
+  is a move's, and a ping at 69k costs about a cent against about 50 cents
+  to write the cache again.
+- Each agent says its own state, and compaction mid-work (spike): the
+  user (2026-12-05) asks whether tmux-agent should track the work per
+  agent, with the agent itself saying whether it works or is done/idle,
+  so that a compaction comes only at done/idle and a working agent is
+  left to its own (Claude Code's auto-compaction). Questions: does
+  stopping a working agent to compact, then going on, hurt its work; what
+  Claude Code's own auto-compaction does mid-turn, and what it loses;
+  what an agent with no compaction of its own does at its context limit,
+  and whether tmux-agent should compact it by the same rule.
 - Jobs as one thing for all agents (feature; after auto-handoff's core):
   what an agent has scheduled (crons, wakeups) and what runs for it in the
   background (shells, Monitors, watchers) seen as one kind of job, in one

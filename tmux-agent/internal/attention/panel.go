@@ -267,6 +267,9 @@ func shownLabels(r Row, p Panel) []LabelText {
 	if r.HandoffIn != "" {
 		out = append(out, LabelText{Text: handoffMark + r.HandoffIn, Colour: ansiFg(col.Move)})
 	}
+	if r.WarmSince != 0 {
+		out = append(out, warmLabel(r, col))
+	}
 	labels := slices.Clone(r.Labels)
 	slices.SortStableFunc(labels, func(a, b Label) int {
 		return cmp.Compare(boolInt(a.Tokens["branch"] == ""), boolInt(b.Tokens["branch"] == ""))
@@ -287,6 +290,29 @@ func shownLabels(r Row, p Panel) []LabelText {
 		out = append(out, LabelText{Text: r.Model, Colour: ansiFg(col.effort(r.Effort)), OpenOnly: modelCell(r, p) != ""})
 	}
 	return out
+}
+
+// How long a session kept warm shows before it asks for the user's
+// decision louder: it should stay warm only for a while.
+const (
+	warmLong     = 4 * 60 * 60
+	warmTooLong  = 12 * 60 * 60
+	warmMark     = "♨  " // two spaces: terminals draw ♨ wide over the next cell
+	warmColdText = "cold"
+)
+
+// warmLabel tells that the row's idle session is kept warm, and for how
+// long, or that it is kept warm no more.
+func warmLabel(r Row, col Colours) LabelText {
+	switch {
+	case r.Cold:
+		return LabelText{Text: warmMark + warmColdText, Colour: ansiFg(col.Cold)}
+	case r.WarmAge >= warmTooLong:
+		return LabelText{Text: warmMark + Humanize(r.WarmAge), Colour: ansiFg(col.Cold)}
+	case r.WarmAge >= warmLong:
+		return LabelText{Text: warmMark + Humanize(r.WarmAge), Colour: ansiFg(col.Warm)}
+	}
+	return LabelText{Text: warmMark + Humanize(r.WarmAge)}
 }
 
 // onMain reports whether the label only says that its checkout is the main

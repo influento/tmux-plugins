@@ -30,7 +30,8 @@ const fireSoon = "1h"
 func newHandoff(t *testing.T, opts map[string]string, stubEnv ...string) *handoffEnv {
 	t.Helper()
 	e := newEnv(t)
-	e.MustTmux(t, "set-option", "-g", "@agent_handoff", "on")
+	// The move itself: Claude Code would keep its session warm, or compact.
+	e.MustTmux(t, "set-option", "-g", "@agent_handoff", "move")
 	e.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
 	for k, v := range opts {
 		e.MustTmux(t, "set-option", "-g", k, v)
@@ -984,7 +985,7 @@ func TestHandoffNoHook(t *testing.T) {
 func TestHandoffNoLauncher(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	e.MustTmux(t, "set-option", "-g", "@agent_handoff", "on")
+	e.MustTmux(t, "set-option", "-g", "@agent_handoff", "move")
 	e.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
 	h := &handoffEnv{env: e}
 	h.answer(t, goodBlock)

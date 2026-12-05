@@ -96,10 +96,19 @@ var agents = []string{"claude", "fakeagent"}
 //	        sw.nostart only SessionEnd's, with sw.nojobs the jobs do not
 //	        come, with sw.hold it waits, busy, until that file goes. The
 //	        session it went to is in sw.done once its box is drawn.
+//	        "/compact" writes a compact boundary, then runs SessionStart
+//	        compact, unless compact.none; each is a line of $tag.compacts.
+//	        "/rewind" draws Claude Code's rewind in place of the box: the
+//	        prompts taken, then "(current)" under the cursor ❯; the arrows
+//	        move it, Enter on a prompt shows the ways (Restore conversation,
+//	        Never mind), and Restore conversation drops that prompt and the
+//	        later ones, appends it to $tag.rewound and puts it in the box. Esc,
+//	        Never mind or Enter on (current) close it; with rewind.none it
+//	        draws nothing.
 //	        Any other line is a prompt: its hook, and a turn whose one model
-//	        call, at $STUB_CALL_AT (now), wrote $STUB_TOKENS (200000; the file
+//	        call, at $STUB_CALL_AT (now; the file call_at wins, once), wrote $STUB_TOKENS (200000; the file
 //	        tokens wins) to the
-//	        cache for $STUB_TTL (1h, or 5m); "turn-draft" leaves a draft, "turn-late" has no
+//	        cache for $STUB_TTL (1h, or 5m), after turn.hold and turnN.hold (of prompt N) go; "turn-draft" leaves a draft, "turn-late" has no
 //	        call yet. It leaves the status $STUB_IDLE (idle). With the file
 //	        runs, the turn starts a run of its own (tag inner, mode wait)
 //	        before its end, which runs on until inner.release. With the
@@ -373,6 +382,7 @@ case ${STUB_MODE:-exit} in
         row "$session" attachment "\"attachment\":{\"type\":\"queued_command\",\"prompt\":$(json_str "$1")}" >> "$t"
       else
         row "$session" user "\"promptId\":\"$id\",\"message\":{\"role\":\"user\",\"content\":$(json_str "$1")}" >> "$t"
+        taken+=("$1")
       fi
       if text=$(told "$out") && [[ ! -e $d/tell.drop ]]; then
         context_row "$session" "$text" UserPromptSubmit >> "$t"
@@ -381,6 +391,11 @@ case ${STUB_MODE:-exit} in
     # call TEXT: a model call that answers.
     call() {
       [[ -e $d/tokens ]] && STUB_TOKENS=$(< "$d/tokens")
+      local STUB_CALL_AT=${STUB_CALL_AT-}
+      if [[ -e $d/call_at ]]; then
+        STUB_CALL_AT=$(< "$d/call_at")
+        rm -f "$d/call_at"
+      fi
       printf '{"type":"assistant","uuid":"a%s","sessionId":"%s","entrypoint":"cli","timestamp":"%s","message":{"model":"claude-opus-5-5","id":"msg_%s","stop_reason":"end_turn","usage":{"input_tokens":%s,"cache_creation_input_tokens":10,"cache_read_input_tokens":0,"output_tokens":1,"cache_creation":{"ephemeral_%s_input_tokens":10}},"content":[{"type":"text","text":%s}]}}\n' \
         "$RANDOM" "$session" "${STUB_CALL_AT:-$(now)}" "$RANDOM" "${STUB_TOKENS:-200000}" "${STUB_TTL:-1h}" "$(json_str "$1")" >> "$t"
     }
@@ -402,6 +417,7 @@ case ${STUB_MODE:-exit} in
       if prompt "$1"; then
         local said="done: $1"
         [[ -e $d/$tag.said ]] && said=$(cat "$d/$tag.said")
+        while [[ -e $d/turn.hold || -e $d/turn$nprompt.hold ]]; do read -r -t 0.02 -u "$nap" _ || true; done
         [[ $1 == turn-late ]] || call "$said"
         if [[ $1 == "worktree "* ]]; then
           cwd=${1#* }
@@ -484,6 +500,57 @@ case ${STUB_MODE:-exit} in
       box ""
       printf '%s' "$to" > "$d/sw.done"
     }
+    taken=()
+    # rewind: Claude Code's rewind, its keys read one by one.
+    rewind() {
+      [[ -e $d/rewind.none ]] && { box "$in"; return; }
+      local saved c sel stage=pick picked=-1
+      local -a items=("${taken[@]}" "(current)")
+      sel=$((${#items[@]} - 1))
+      draw() {
+        printf '\e[2J\e[H%s\n%s\n\n' " Rewind" " Restore the conversation to the point before…"
+        local i
+        if [[ $stage == ways ]]; then
+          printf '  %s\n\n' "${taken[picked]}"
+          items=("Restore conversation" "Never mind")
+        fi
+        for i in "${!items[@]}"; do
+          if [[ $i == "$sel" ]]; then printf '❯ %s\n' "${items[i]}"; else printf '  %s\n' "${items[i]}"; fi
+        done
+      }
+      saved=$(stty -g)
+      stty -icanon -echo
+      draw
+      while IFS= read -rsn1 c; do
+        if [[ $c == $'\e' ]]; then
+          if ! read -rsn2 -t 0.1 c; then break; fi # Esc alone
+          case $c in
+            '[A') ((sel > 0)) && sel=$((sel - 1)) ;;
+            '[B') ((sel < ${#items[@]} - 1)) && sel=$((sel + 1)) ;;
+          esac
+          draw
+          continue
+        fi
+        [[ -z $c ]] || continue
+        if [[ $stage == pick ]]; then
+          ((sel == ${#items[@]} - 1)) && break
+          picked=$sel stage=ways sel=0
+          draw
+          continue
+        fi
+        if ((sel == 0)); then
+          printf '%s\n' "${taken[picked]}" >> "$d/$tag.rewound"
+          in=${taken[picked]}
+          taken=("${taken[@]:0:picked}")
+          stty "$saved"
+          box "$in"
+          return
+        fi
+        break
+      done
+      stty "$saved"
+      box "$in"
+    }
     status
     box ""
     : > "$d/$tag.drawn"
@@ -503,6 +570,15 @@ case ${STUB_MODE:-exit} in
           box ""
           ;;
         "/resume "*) resume "${line#/resume }" ;;
+        /compact)
+          echo compact >> "$d/$tag.compacts"
+          if [[ ! -e $d/compact.none ]]; then
+            row "$session" system '"subtype":"compact_boundary","content":"Conversation compacted","compactMetadata":{"trigger":"manual","preTokens":200000,"postTokens":20000}' >> "$t"
+            hk SessionStart ',"source":"compact"'
+          fi
+          box ""
+          ;;
+        /rewind) rewind ;;
         "/rename "*)
           name=${line#/rename }
           printf '%s\n' "$name" >> "$d/$tag.renames"

@@ -43,7 +43,7 @@ import (
 
 // The options that set auto-handoff up: tmux options, global or per pane.
 const (
-	OptHandoff        = "@agent_handoff"            // "on" turns it on
+	OptHandoff        = "@agent_handoff"            // "on" turns it on, HandoffMove too
 	optHandoffLead    = "@agent_handoff_lead"       // how long before the cache goes cold it fires
 	optHandoffFull    = "@agent_handoff_full"       // the context share, in percent, that hands off at the turn's end
 	optHandoffMin     = "@agent_handoff_min_tokens" // the least context worth a handoff
@@ -116,7 +116,9 @@ const (
 // handoffOpts are the user's options, for the pane.
 type handoffOpts struct {
 	on            bool
+	mode          string // the value of OptHandoff
 	lead, timeout time.Duration
+	warmFor       time.Duration
 	full          int
 	min           int64
 	prompt        string
@@ -126,16 +128,16 @@ type handoffOpts struct {
 var handoffFormat = strings.Join([]string{
 	"#{" + OptHandoff + "}", "#{" + optHandoffLead + "}", "#{" + optHandoffTimeout + "}",
 	"#{" + optHandoffFull + "}", "#{" + optHandoffMin + "}", "#{" + optHandoffPrompt + "}",
-	"#{" + attention.OptHandoffAt + "}",
+	"#{" + attention.OptHandoffAt + "}", "#{" + optWarmFor + "}",
 }, "\x1f")
 
-const handoffFields = 7
+const handoffFields = 8
 
 // parseHandoffOpts reads the fields of handoffFormat.
 func parseHandoffOpts(f []string) handoffOpts {
 	o := handoffOpts{
-		on: f[0] == "on", lead: duration(f[1], defaultLead), timeout: duration(f[2], defaultTimeout),
-		full: defaultFull, min: defaultMin, prompt: f[5], at: f[6],
+		on: f[0] == "on" || f[0] == HandoffMove, mode: f[0], lead: duration(f[1], defaultLead), timeout: duration(f[2], defaultTimeout),
+		full: defaultFull, min: defaultMin, prompt: f[5], at: f[6], warmFor: duration(f[7], defaultWarmFor),
 	}
 	if n, err := strconv.Atoi(f[3]); err == nil && n > 0 {
 		o.full = n
@@ -200,6 +202,9 @@ func (e *Env) moveStep(ctx context.Context, w *watchState, l live) error {
 	if l.agent == "" {
 		return nil
 	}
+	if k, ok := readKeep(l.keep); ok && k.Step != keepIsDone {
+		return e.keepStep(ctx, w, h, l, k)
+	}
 	if done, ok := readMove(l.moved); ok {
 		if err := e.firstTurnOver(w.a, l, done, false); err != nil {
 			return err
@@ -256,7 +261,11 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	fire := expiry.Add(-o.lead)
 	cold := !now.Before(expiry)
 	if !cold {
-		if at := strconv.FormatInt(fire.Unix(), 10); at != o.at {
+		at := strconv.FormatInt(fire.Unix(), 10)
+		if _, warms := w.a.(Warmer); warms && o.mode != HandoffMove {
+			at = "" // the panel shows the time to a move, not to a ping
+		}
+		if at != o.at {
 			if err := e.paneOpts(ctx, map[string]string{attention.OptHandoffAt: at}); err != nil {
 				return err
 			}
@@ -293,7 +302,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	if _, ok := w.a.(ContextGauge); ok && m.Before < max(o.min, 1) {
 		return skip(fmt.Sprintf("context %d under %d tokens", m.Before, o.min))
 	}
-	why, err := e.fire(ctx, w, h, l, o, m)
+	why, err := e.keepOrMove(ctx, w, h, l, m)
 	if err != nil || why == "" {
 		return err
 	}

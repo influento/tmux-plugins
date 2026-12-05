@@ -196,7 +196,7 @@ Packages in `tmux-agent/internal/`:
   session's title for the token report (Claude Code's own `ai-title` from
   the transcript, cut at a word to 24 characters; the first prompt until
   then), the interrupt line of a turn cut short, the context used, the
-  turn's last shell command.
+  turn's last shell command, `/compact` and the warm ping with its rewind.
 - `git`: the one place that runs git: a folder's branch and whether it is
   a linked worktree, in one `rev-parse` (a second for a detached HEAD).
 - `store`: one JSON record per session in
@@ -756,10 +756,33 @@ Rules:
   (when its handoff turn ran), and names a session by its transcript's
   last `agent-name` line (its window's name; the tally's title is the
   first prompt until Claude Code writes one).
+- Keeping the context (`agent/keep.go`; `Compactor` and `Warmer` the
+  adapter): with `@agent_handoff on`, at the times a move would fire (see
+  Fire below), an agent that compacts its own context compacts a session
+  that ended a turn full (Claude Code: `/compact` typed in), and one that
+  keeps warm gets a ping before its idle session's cache goes cold, for
+  up to `@agent_warm_for` (24h) after its last real turn. A ping (`Reply
+  with only: ok`) is the agent's, not the user's: its hooks change nothing
+  of the pane (`warmTurn`), and once it is answered the watcher takes it
+  back with the agent's rewind (`/rewind`, read from the screen a key at a
+  time: `RewindKey`), then empties the input box. A prompt that comes
+  after the ping (the user's, a job's) keeps the ping in the session: a
+  rewind to before it would drop that prompt too. Claude Code's answers
+  (`read`, `send --wait`) leave out the ping's. A ping not taken back in
+  `@agent_handoff_timeout` stops the warming (`↻ stopped: …`). One record
+  in `@agent_keep` says what is under way; meanwhile `send` holds its text
+  and no rename or held prompt is typed. `@agent_warm` holds since when
+  the session is kept warm (` cold` after it once no more), until its next
+  prompt; the panel shows `♨ 5h` on the row's second line, Peach from 4 h,
+  Red from 12 h and once cold. A move stays for an agent with neither, for
+  a compaction that does not end, and for every agent with
+  `@agent_handoff move`. `tmux-agent compact [PANE]` is the same
+  compaction at the user's word, which waits for its end.
 - Auto-handoff (`agent/handoff.go` the watcher's steps, `agent/move.go` the
   record, the hook's side and what is held; `Handoffer` the adapter): an
   idle session moves to a new one before its prompt cache goes cold, with
-  `@agent_handoff on` (global; `off` per pane opts out). The pane's agent
+  `@agent_handoff move`, or `on` for an agent that neither compacts nor
+  keeps warm (`off` per pane opts out). The pane's agent
   ends up in a new session with the handoff, every message and every
   session job, or stays in the old one with a label that says why
   (`↻ stopped: …`) or, when the switch was typed and not seen, an alarm.

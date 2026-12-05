@@ -240,7 +240,7 @@ const (
 // holds the lock.
 func (e *Env) typeName(ctx context.Context, w *watchState, l live) error {
 	n, ok := w.a.(Namer)
-	if !ok || l.name == "" || l.name == l.nameGiven || w.process <= 0 || e.moving(l) {
+	if !ok || l.name == "" || l.name == l.nameGiven || w.process <= 0 || e.busy(l) {
 		return nil
 	}
 	text := n.RenameInput(l.name)

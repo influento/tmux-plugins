@@ -190,6 +190,7 @@ type live struct {
 	asks                                                                string      // optAsks
 	promptsHeld                                                         int         // OptPromptHeld
 	windowID                                                            string
+	keep, warm                                                          string // OptKeep, attention.OptWarm
 }
 
 var liveFormat = strings.Join([]string{
@@ -205,12 +206,12 @@ var liveFormat = strings.Join([]string{
 	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptMove + "}", "#{" + OptMoved + "}",
 	"#{" + OptArmed + "}", "#{" + optTurnEnded + "}", "#{" + optUsage + "}", "#{" + optPromptSent + "}",
 	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}", "#{pane_id}",
-	"#{window_id}", handoffFormat,
+	"#{window_id}", "#{" + OptKeep + "}", "#{" + attention.OptWarm + "}", handoffFormat,
 }, "\x1f")
 
 // liveFields is the fields of liveFormat, the last handoffFields of them
 // handoffFormat's.
-const liveFields = 41 + handoffFields
+const liveFields = 43 + handoffFields
 
 // errPaneGone is a read of a pane that is gone: tmux 3.8 answers
 // display-message for a missing pane with empty fields and exit 0.
@@ -246,6 +247,7 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 		window: f[28], model: f[29], move: f[30], moved: f[31],
 		armed: f[32] != "", turnEnded: turnEnded,
 		usage: f[34], promptSent: f[35], contextTokens: f[36], asks: f[37], promptsHeld: atoi(f[38]), windowID: f[40],
+		keep: f[41], warm: f[42],
 		handoff: parseHandoffOpts(f[liveFields-handoffFields:]),
 	}, nil
 }
@@ -337,6 +339,9 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 
 func (e *Env) applyLocked(ctx context.Context, a Agent, ev Event) error {
 	defer e.lock(ctx)()
+	if ping, err := e.warmTurn(ctx, a, ev); err != nil || ping {
+		return err // the agent's own: nothing of the pane changes
+	}
 	// Before the event: its receipt clears what send typed.
 	ar, err := e.lookAround(ctx, a, ev)
 	if err != nil {

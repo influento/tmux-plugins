@@ -1,0 +1,163 @@
+package contract
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+)
+
+// warmPing is the Claude Code adapter's ping.
+const warmPing = "Reply with only: ok"
+
+// pingDue starts a turn whose call was 58 minutes ago: with the default
+// lead, the ping fires at its end; the ping's own call is now.
+func (h *handoffEnv) pingDue(t *testing.T) {
+	t.Helper()
+	h.write(t, "call_at", time.Now().Add(-58*time.Minute).UTC().Format("2006-01-02T15:04:05.000Z"))
+	h.say(t, "hello")
+}
+
+func (h *handoffEnv) count(line string) int {
+	n := 0
+	for _, l := range h.lines() {
+		if l == line {
+			n++
+		}
+	}
+	return n
+}
+
+// An idle session whose cache would go cold gets the ping, which the
+// rewind takes back; the pane shows the turn before it as it was.
+func TestWarmPing(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"})
+	h.pingDue(t)
+	h.wantFlag(t, "done", "turn ended")
+	h.waitLine(t, warmPing)
+	h.waitLine(t, "/rewind")
+	h.waitExists(t, "agent.rewound")
+	if got := strings.TrimSpace(h.file(t, "agent.rewound")); got != warmPing {
+		t.Errorf("rewound %q, want the ping", got)
+	}
+	h.waitExists(t, "agent.cleared")
+	tmuxtest.WaitFor(t, 10*time.Second, "the ping's end", func() bool { return h.opt(t, "@agent_keep") == "" })
+	h.wantFlag(t, "done", "turn ended")
+	if h.opt(t, "@agent_warm") == "" {
+		t.Error("@agent_warm unset after the ping")
+	}
+	if n := len(h.notifications()); n > 1 {
+		t.Errorf("%d notifications, want the first turn's at most: %+v", n, h.notifications())
+	}
+	if _, err := os.Stat(h.kept(sessionA, "move.json")); err == nil {
+		t.Error("a move record was written")
+	}
+}
+
+// A ping the rewind does not take back stops the warming.
+func TestWarmRewindFails(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m", "@agent_handoff_timeout": "3s"})
+	h.write(t, "rewind.none", "")
+	h.pingDue(t)
+	h.waitLine(t, "/rewind")
+	tmuxtest.WaitFor(t, 10*time.Second, "the stop's label", func() bool { return strings.HasPrefix(h.label(t), "↻ stopped") })
+	h.look(t)
+	if n := h.count(warmPing); n != 1 {
+		t.Errorf("%d pings, want 1", n)
+	}
+	h.wantOpt(t, "@agent_handoff_armed", "")
+}
+
+// A prompt sent while the ping runs waits for the rewind, then goes in.
+func TestSendDuringPing(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"})
+	h.write(t, "turn2.hold", "") // the ping's turn, the second prompt, waits
+	h.pingDue(t)
+	tmuxtest.WaitFor(t, 10*time.Second, "the ping taken", func() bool { return strings.Contains(h.opt(t, "@agent_keep"), `"prompt_id"`) })
+	other := h.MustTmux(t, "split-window", "-d", "-t", h.pane, "-P", "-F", "#{pane_id}")
+	cmd := h.Command(t, strings.TrimSpace(other), "tmux-agent", "send", h.pane, "after ping")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("send: %v: %s", err, out)
+	}
+	if slices.Contains(h.lines(), "after ping") {
+		t.Fatal("typed during the ping")
+	}
+	h.remove(t, "turn2.hold")
+	h.waitExists(t, "agent.rewound")
+	h.waitLine(t, "after ping")
+	lines := h.lines()
+	if i, j := slices.Index(lines, "/rewind"), slices.Index(lines, "after ping"); i < 0 || j < i {
+		t.Errorf("lines %q: want the prompt after the rewind", lines)
+	}
+}
+
+// compact compacts an idle agent its own way; it types nothing into a
+// working one, and finds no agent in a plain shell's pane.
+func TestCompactCommand(t *testing.T) {
+	t.Parallel()
+	t.Run("idle", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, map[string]string{"@agent_handoff": "off"})
+		out, errOut, code := h.tmuxAgent(t, "compact")
+		if code != 0 {
+			t.Fatalf("exit %d: %s%s", code, out, errOut)
+		}
+		if n := h.count("/compact"); n != 1 {
+			t.Errorf("typed /compact %d times, lines %q", n, h.lines())
+		}
+		h.waitExists(t, "agent.compacts")
+	})
+	t.Run("working", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, map[string]string{"@agent_handoff": "off"})
+		h.write(t, "turn.hold", "")
+		h.typeLine(t, "busy")
+		h.waitOpt(t, "@attention", "working")
+		_, errOut, code := h.tmuxAgent(t, "compact")
+		if code != 3 {
+			t.Errorf("exit %d (%s), want 3", code, errOut)
+		}
+		if slices.Contains(h.lines(), "/compact") {
+			t.Error("/compact typed")
+		}
+		h.remove(t, "turn.hold")
+	})
+	t.Run("no agent", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		_, errOut, code := e.tmuxAgent(t, "compact", e.pane)
+		if code != 4 {
+			t.Errorf("exit %d (%s), want 4", code, errOut)
+		}
+		if _, err := os.Stat(filepath.Join(e.dir, "agent.compacts")); err == nil {
+			t.Error("compacted")
+		}
+	})
+}
+
+// A prompt the user types while the ping runs stays in the session: the
+// ping is then not taken back, as a rewind to before it would drop the
+// prompt too.
+func TestUserPromptDuringPing(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"})
+	h.write(t, "turn2.hold", "") // the ping's turn, the second prompt, waits
+	h.pingDue(t)
+	tmuxtest.WaitFor(t, 10*time.Second, "the ping taken", func() bool { return strings.Contains(h.opt(t, "@agent_keep"), `"prompt_id"`) })
+	h.typeLine(t, "my question")
+	h.remove(t, "turn2.hold")
+	h.waitLine(t, "my question")
+	tmuxtest.WaitFor(t, 10*time.Second, "the ping's end", func() bool { return h.opt(t, "@agent_keep") == "" })
+	h.waitOpt(t, "@attention", "done")
+	h.look(t)
+	if slices.Contains(h.lines(), "/rewind") {
+		t.Errorf("rewound after the user's prompt: lines %q", h.lines())
+	}
+}

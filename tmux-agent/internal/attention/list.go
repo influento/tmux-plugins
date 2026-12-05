@@ -90,6 +90,12 @@ type Row struct {
 	// (OptHandoffAt); 0 for none. HandoffIn is the time left to it.
 	HandoffAt int64  `json:"handoff_at,omitempty"`
 	HandoffIn string `json:"-"`
+	// WarmSince is since when the pane's idle session is kept warm, unix
+	// seconds (OptWarm); 0 for none. Cold: it is kept warm no more.
+	// WarmAge is the time since, in seconds.
+	WarmSince int64 `json:"warm_since,omitempty"`
+	Cold      bool  `json:"cold,omitempty"`
+	WarmAge   int64 `json:"-"`
 	// Move is the step of the move that takes the pane's agent to a new
 	// session, in a word; "" for none under way.
 	Move string `json:"move,omitempty"`
@@ -205,6 +211,9 @@ func NextChange(rows []Row, now int64) (at int64, ok bool) {
 			left := r.HandoffAt - now
 			take(min(r.HandoffAt, now+left-floorShown(left)+1))
 		}
+		if r.WarmSince != 0 && !r.Cold {
+			take(now + AgeChange(r.WarmAge))
+		}
 		for _, l := range r.Labels {
 			if l.Until != 0 {
 				take(l.Until)
@@ -257,14 +266,14 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		"#{" + OptRole + "}", "#{" + OptNestedRoles + "}", "#{" + OptTask + "}", "#{" + OptTaskTitle + "}",
 		"#{window_id}", "#{session_id}", "#{window_linked}", "#{" + OptModel + "}",
 		"#{" + OptOwner + "}", "#{" + OptOwnerName + "}", "#{" + OptHandoffAt + "}",
-		"#{" + OptMove + "}", "#{" + OptContextTokens + "}",
+		"#{" + OptMove + "}", "#{" + OptContextTokens + "}", "#{" + OptWarm + "}",
 	}, sep)
 	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, 0, err
 	}
 	now := c.now().Unix()
-	const fields = 31
+	const fields = 32
 	windowOf := map[string]string{}
 	for _, l := range lines(out) {
 		f := split(l, fields)
@@ -295,6 +304,9 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		}
 		if at, err := strconv.ParseInt(f[28], 10, 64); err == nil && r.IsAgent && at > now {
 			r.HandoffAt, r.HandoffIn = at, Humanize(at-now)
+		}
+		if since, err := strconv.ParseInt(strings.TrimSuffix(f[31], WarmColdMark), 10, 64); err == nil && r.IsAgent && since > 0 {
+			r.WarmSince, r.Cold, r.WarmAge = since, WarmCold(f[31]), max(now-since, 0)
 		}
 		if r.Model != "" && c.ModelParts != nil {
 			r.ModelName, r.Effort = c.ModelParts(r.Agent, r.Model)

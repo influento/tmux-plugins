@@ -276,6 +276,30 @@ const (
 	OutcomeUnknown Outcome = "unknown" // its files stop without saying
 )
 
+// Compactor is an agent that compacts its own context at a command typed
+// into its input box (keep.go). A full session compacts that way, not by a
+// move.
+type Compactor interface {
+	CompactInput() string
+	// Compacted reports whether the transcript has a compaction that ended
+	// at or after since.
+	Compacted(transcript string, since time.Time) bool
+}
+
+// Warmer keeps an idle session's prompt cache warm (keep.go): a prompt
+// that reads the whole context, then a rewind that takes it back, so that
+// the session keeps no trace of it. An idle session is kept warm, not
+// moved.
+type Warmer interface {
+	WarmPrompt() string
+	// RewindInput, typed into the input box, opens the agent's rewind.
+	RewindInput() string
+	// RewindKey is the next key (a tmux key name) that takes the rewind
+	// on the screen (capture-pane -e) back to before prompt; "" while the
+	// screen shows no step of it.
+	RewindKey(screen, prompt string) string
+}
+
 // Handoffer moves an idle session to a new one before its prompt cache goes
 // cold (handoff.go): a prompt that makes the agent write what the next
 // session needs, a new session prepared beside the old one that holds it,

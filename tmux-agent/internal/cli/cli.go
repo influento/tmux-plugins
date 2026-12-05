@@ -141,6 +141,14 @@ const usage = `usage:
   tmux-agent handoff undo [PANE]       take the pane (as send names it; the caller's
                                        by default) back to the session its last
                                        handoff left
+  tmux-agent compact [--timeout 5m] [PANE]
+                                       compact the context of the agent in the pane (as
+                                       send names it; the caller's by default) its own
+                                       way, and wait for the end; an agent with no way of
+                                       its own moves to a new session. Exit 3: the agent
+                                       works, waits on the user, has a draft or is
+                                       changing session; 4: no agent runs in PANE; 6:
+                                       the compaction did not end in time
   tmux-agent shell-init SHELL [NAME...]  shell functions that start agents through run
   tmux-agent tmux-init                 set tmux-agent's hooks, at index [10]
   tmux-agent subagents scan            fill the records of ended subagents from each
@@ -293,6 +301,8 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return a.tokenReport(rest, time.Now())
 	case "handoff":
 		return a.handoffCommand(rest)
+	case "compact":
+		return a.runCode(cmd, func() error { return a.compact(rest) })
 	case "watch":
 		return a.watch(rest)
 	case "--version", "version":
