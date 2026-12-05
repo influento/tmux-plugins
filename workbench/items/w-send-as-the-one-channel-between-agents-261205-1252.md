@@ -18,23 +18,25 @@ way (there is none: no CLI, the inbox socket's format is not documented,
 channels are a research preview); before comparing the two on real cases,
 set quotas for the measurements.
 
-Proposed, not approved yet.
+User (2026-12-05): approved entries 1 to 3 "with corrections": the line is
+only `this prompt came from agent <sender>`; outside work goes to the
+workshop agent.
 
 ## Entries
 
 ### feature: the agent knows a prompt send typed is an agent's
 
 What changes: the hook of a prompt that `send` typed (the prompt its claim
-names) adds a context line: `this prompt came from agent <sender's window>
-through tmux-agent send, not from the user`. The sender's text cannot fake
-or remove it: a prompt the user types gets no such line, whatever its text.
+names) adds a context line: `this prompt came from agent <sender's window>`.
+The sender's text cannot fake or remove it: a prompt the user types gets no
+such line, whatever its text.
 
 Checks:
 
 - `make test-run PKGS=./tmux-agent/internal/contract`: a new test passes
   in which `send` from window `proj-a` to the stub agent in `proj-b` makes
-  the agent's prompt hook give a context with `from agent proj-a through
-  tmux-agent send, not from the user`.
+  the agent's prompt hook give a context with `this prompt came from agent
+  proj-a`.
 - The same run: a new test passes in which a prompt typed into `proj-b` as
   the user types it, whose text is that line, gets no such context.
 
@@ -54,6 +56,24 @@ Checks:
 - The same run: a new test passes in which a `SendMessage` to a name no
   pane has gets no answer from the hook (the call goes through).
 
+### feature: every agent knows its tmux-agent tools at its session's start
+
+What changes: at a session's start (a new session, a resume, a `/clear`, a
+compaction) the hook gives the agent, as context, the usage of the
+tmux-agent commands an agent runs (send, read, list, start, close, adopt,
+task), taken from `tmux-agent --help`'s own lines, so the text lives in one
+place. Commands for the user, tmux and hooks (pick, sidebar, tokens, hook,
+tmux-init) are left out.
+
+Checks:
+
+- `make test-run PKGS=./tmux-agent/internal/contract`: a new test passes
+  in which the stub agent's SessionStart hook gives a context that holds
+  the `--help` usage line of each of send, read, list, start, close, adopt
+  and task, and none of pick, sidebar, tokens, hook or tmux-init.
+- The same run: a new test passes in which a compaction's SessionStart
+  gives the same context.
+
 ### spike: what SendMessage exchanges cost, from the transcripts
 
 Questions (no tokens spent: transcripts only):
@@ -68,9 +88,10 @@ A live comparison of the two spends tokens: it waits for the user's quota.
 
 Findings:
 
-Outside: workshop's `tmux-peers` skill picks send for every message and
-stops naming `tmux-agent prompt` (send replaced it); through `workshop
-update`.
+Outside: workshop's `tmux-peers` skill picks send for every message, stops
+naming `tmux-agent prompt` (send replaced it), and leaves the commands'
+usage to the session-start context; the workshop agent does it, once a
+release has send.
 
 ## Review
 
