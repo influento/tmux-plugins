@@ -5,6 +5,13 @@ section the entry to take first is first.
 
 ## tmux-agent: bugs
 
+- A resumed session is not kept warm until its next turn ends (bug): only
+  a real turn's end arms a pane (`arm`), and the end of the run before the
+  resume clears the arm. A session resumed with its cache still warm (a
+  restart onto a new launcher, a tmux-revive restore) gets no ping and goes
+  cold. Seen 2026-12-06: coordinator (169k context) after its restart onto
+  v0.3.60. Fix: a resume's SessionStart arms the pane from the transcript's
+  last turn end.
 - `make dev` in an item's worktree leaves `~/.local/bin` pointing at
   nothing once `workbench merge` removes the worktree (bug): every
   tmux-agent call fails ("tmux-agent is not installed" at prefix f, and
