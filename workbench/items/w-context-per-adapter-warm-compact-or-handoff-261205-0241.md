@@ -2,7 +2,18 @@
 
 ## Why
 
-<what the work is for, seen from the project's domain>
+An agent's session keeps its context as long as it can, at the lowest
+cost, chosen per adapter, as the spike
+w-idle-sessions-warm-vs-handoff-vs-compact-261204-1303 found: an idle
+session is kept warm (its prompt cache renewed) instead of being handed
+off; only at the compaction threshold (a context share of about 90–95%)
+does it compact, with the adapter's own compaction where it has one
+(Claude Code's `/compact`), and a handoff only for an agent without one or
+where it cannot run.
+
+User (2026-12-05): "lets do that"; keep warm instead of compact until the
+threshold. The Why, the entries and their checks wait for the user's
+approval.
 
 ## Entries
 
