@@ -62,9 +62,24 @@ func answers(r *bufio.Reader, n int) []agent.Answer {
 		}
 		id, stop, text = "", "", nil
 	}
+	ping := false // the answers to the warm prompt, which a rewind took back
 	for {
 		line, err := r.ReadBytes('\n')
-		if bytes.Contains(line, []byte(`"assistant"`)) {
+		if bytes.Contains(line, []byte(`"user"`)) {
+			var e struct {
+				Type      string `json:"type"`
+				Sidechain bool   `json:"isSidechain"`
+				Message   struct {
+					Content json.RawMessage `json:"content"`
+				} `json:"message"`
+			}
+			var prompt string
+			if json.Unmarshal(line, &e) == nil && e.Type == "user" && !e.Sidechain && json.Unmarshal(e.Message.Content, &prompt) == nil {
+				flush()
+				ping = prompt == warmPrompt
+			}
+		}
+		if bytes.Contains(line, []byte(`"assistant"`)) && !ping {
 			var e struct {
 				Type      string    `json:"type"`
 				Sidechain bool      `json:"isSidechain"`

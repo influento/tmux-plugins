@@ -31,8 +31,9 @@ type AgentPane struct {
 	// and its PromptKey ("-" when the agent did not tell the text).
 	PromptGot    time.Time
 	PromptGotKey string
-	// Moving tells that the pane's agent is on its way to a new session (a
-	// handoff).
+	// Moving tells that tmux-agent changes the session of the pane's agent:
+	// a move to a new one (a handoff), a ping that keeps it warm, a
+	// compaction.
 	Moving bool
 }
 
@@ -41,9 +42,10 @@ var agentPaneFormat = strings.Join([]string{
 	"#{" + optAgent + "}", "#{" + optSession + "}", "#{" + optTranscript + "}",
 	"#{@attention}", "#{@attention_reason}", "#{" + attention.OptWait + "}", "#{pane_pid}",
 	"#{" + optPromptGot + "}", "#{" + OptMove + "}", "#{" + optState + "}", "#{" + optReason + "}",
+	"#{" + OptKeep + "}",
 }, "\x1f")
 
-const agentPaneFields = 15
+const agentPaneFields = 16
 
 func parseAgentPane(line string) AgentPane {
 	f := strings.SplitN(line, "\x1f", agentPaneFields)
@@ -54,7 +56,7 @@ func parseAgentPane(line string) AgentPane {
 	p := AgentPane{
 		Pane: f[0], Window: f[1], WindowName: f[2], TmuxSession: f[3],
 		Agent: f[4], Session: f[5], Transcript: f[6],
-		Flag: attention.State(f[7]), Reason: f[8], Wait: f[9], Pid: pid, Moving: movingAt(f[12], time.Now()),
+		Flag: attention.State(f[7]), Reason: f[8], Wait: f[9], Pid: pid, Moving: movingAt(f[12], time.Now()) || keepingAt(f[15], time.Now()),
 		State: f[13], StateReason: f[14],
 	}
 	if ms, key, ok := strings.Cut(f[11], " "); ok {

@@ -609,6 +609,8 @@ type Colours struct {
 	// The panel's line and labels of a move, a label's branch, and its
 	// sessions' names.
 	Move, Branch, Session string
+	// A session kept warm for long, and one kept warm too long or no more.
+	Warm, Cold string
 	// Effort colours an agent's model by its effort, level 1 first.
 	Effort [EffortLevels]string
 }
@@ -632,7 +634,7 @@ func (c *Core) colours(ctx context.Context) Colours {
 	return Colours{
 		NeedsYou: p.Red, Done: p.Green, Failed: p.Peach, Working: p.Blue, Dim: p.Overlay1,
 		Role: p.Mauve, Repo: p.Teal, Agent: p.Mauve,
-		Move: p.Pink, Branch: p.Teal, Session: p.Lavender,
+		Move: p.Pink, Branch: p.Teal, Session: p.Lavender, Warm: p.Peach, Cold: p.Red,
 		Effort: [EffortLevels]string{p.Overlay0, p.Overlay2, p.Yellow, p.Peach, p.Red},
 	}
 }

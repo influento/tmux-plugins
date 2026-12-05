@@ -696,3 +696,35 @@ func TestModelColumnOpen(t *testing.T) {
 		t.Errorf("open row = %q, want %q", got, want)
 	}
 }
+
+// An idle agent kept warm shows for how long on its second line, louder
+// the longer; one never warmed shows nothing of it.
+func TestRowWarm(t *testing.T) {
+	const peach, red, off = "\x1b[38;2;1;1;1m", "\x1b[38;2;2;2;2m", "\x1b[0m"
+	col := Colours{Warm: "#010101", Cold: "#020202", Dim: "#030303"}
+	line := func(r Row) string {
+		rows := RenderPickRows([]Row{r}, []string{"proj-a"}, Panel{View: TreeView, Width: 39, Marks: testMarks, Col: col})
+		_, l, _ := strings.Cut(rows[1].Display(), "\n")
+		return l
+	}
+	row := Row{Target: "proj-a:1.1", Session: "proj-a", Window: "alpha", Rank: 3, Age: "-", Command: "agent-a", IsAgent: true}
+	if got := line(row); strings.Contains(got, "♨") {
+		t.Errorf("never warmed: %q", got)
+	}
+	for _, tc := range []struct {
+		age  int64
+		cold bool
+		want string
+	}{
+		{age: 2 * 3600, want: "♨  2h"},
+		{age: 5 * 3600, want: peach + "♨  5h" + off},
+		{age: 13 * 3600, want: red + "♨  13h" + off},
+		{age: 25 * 3600, cold: true, want: red + "♨  cold" + off},
+	} {
+		r := row
+		r.WarmSince, r.WarmAge, r.Cold = 1, tc.age, tc.cold
+		if got := line(r); !strings.Contains(got, tc.want) {
+			t.Errorf("warm for %ds: %q, want %q in it", tc.age, got, tc.want)
+		}
+	}
+}

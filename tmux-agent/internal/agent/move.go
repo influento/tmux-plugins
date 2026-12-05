@@ -296,7 +296,7 @@ func (e *Env) alarm(ctx context.Context, a Agent, why string) error {
 // dropMove lets go of pane's moves once its agent is gone. Messages held
 // stay in the file of their session, which hands them on when it is resumed.
 func (e *Env) dropMove(ctx context.Context, pane string) error {
-	out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+OptMove+"}\x1f#{"+OptMoved+"}\x1f#{"+OptArmed+"}\x1f#{"+optRest+"}")
+	out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+OptMove+"}\x1f#{"+OptMoved+"}\x1f#{"+OptArmed+"}\x1f#{"+optRest+"}\x1f#{"+OptKeep+"}\x1f#{"+attention.OptWarm+"}")
 	if err != nil {
 		return err
 	}
@@ -324,7 +324,7 @@ func (e *Env) dropMove(ctx context.Context, pane string) error {
 	if err := e.Core.Report(ctx, pane, label); err != nil {
 		return err
 	}
-	return e.optsOf(ctx, pane, map[string]string{OptMove: "", OptMoved: "", OptArmed: "", optRest: "", attention.OptHandoffAt: "", attention.OptUnread: ""})
+	return e.optsOf(ctx, pane, map[string]string{OptMove: "", OptMoved: "", OptArmed: "", optRest: "", attention.OptHandoffAt: "", attention.OptUnread: "", OptKeep: "", attention.OptWarm: ""})
 }
 
 // closedMove ends the move of a pane that is gone and its agent with it,
@@ -401,7 +401,10 @@ func (e *Env) moveTurn(ctx context.Context, a Agent, ev Event, l live, session s
 	if l.armed {
 		opts[OptArmed], opts[attention.OptHandoffAt] = "", ""
 	}
-	if l.handoff.on || l.armed || l.move != "" || l.moved != "" || opts[optRest] != "" {
+	if l.warm != "" {
+		opts[attention.OptWarm] = ""
+	}
+	if l.handoff.on || l.armed || l.move != "" || l.moved != "" || l.warm != "" || opts[optRest] != "" {
 		if err := e.paneOpts(ctx, opts); err != nil {
 			return err
 		}
@@ -557,10 +560,10 @@ func (e *Env) moveStart(ctx context.Context, a Agent, ev Event, l live) error {
 	if moved && ev.SessionID == done.New {
 		return nil // the same session again (a compaction, a restart of it)
 	}
-	if !under && !moved && !l.armed {
+	if !under && !moved && !l.armed && l.warm == "" && l.keep == "" {
 		return nil
 	}
-	opts := map[string]string{OptMove: "", OptArmed: "", attention.OptHandoffAt: "", attention.OptUnread: ""}
+	opts := map[string]string{OptMove: "", OptArmed: "", attention.OptHandoffAt: "", attention.OptUnread: "", OptKeep: "", attention.OptWarm: ""}
 	if under {
 		e.endMove(m, whyChanged)
 		e.takeHeld(m.Old, ev.SessionID)

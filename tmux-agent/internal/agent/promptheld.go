@@ -293,7 +293,7 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	}
 	first := waiting[0]
 	expires := time.UnixMilli(first.At).Add(hold).Sub(now)
-	if l.inTurn() || l.held || e.moving(l) {
+	if l.inTurn() || l.held || e.busy(l) {
 		w.heldNext = expires // the turn's end looks again
 		return false, nil
 	}
