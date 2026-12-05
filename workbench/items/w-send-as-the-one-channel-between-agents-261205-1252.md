@@ -1,0 +1,77 @@
+# w-send-as-the-one-channel-between-agents-261205-1252 — send as the one channel between agents
+
+## Why
+
+Agents reach each other through one channel, `tmux-agent send`, not
+Claude Code's own `SendMessage`. Through send a message finds its pane
+also during a move, has a receipt, gives its answer in the same call, and
+shows in flags, the panel and analytics; the agent that gets it knows it
+came from another agent, not from the user. Today agents use SendMessage
+about 60 times as often as send (about 11,800 calls against about 200 in
+the user's transcripts).
+
+User (2026-12-05, through the session of
+w-move-bugs-on-claude-code-2-1-337-the-print-run-s-n-261205-0300): agents
+using their built-in channel directly is "a bad thing"; send as the
+default is fine; keep the native tool under tmux-agent if there is a clean
+way (there is none: no CLI, the inbox socket's format is not documented,
+channels are a research preview); before comparing the two on real cases,
+set quotas for the measurements.
+
+Proposed, not approved yet.
+
+## Entries
+
+### feature: the agent knows a prompt send typed is an agent's
+
+What changes: the hook of a prompt that `send` typed (the prompt its claim
+names) adds a context line: `this prompt came from agent <sender's window>
+through tmux-agent send, not from the user`. The sender's text cannot fake
+or remove it: a prompt the user types gets no such line, whatever its text.
+
+Checks:
+
+- `make test-run PKGS=./tmux-agent/internal/contract`: a new test passes
+  in which `send` from window `proj-a` to the stub agent in `proj-b` makes
+  the agent's prompt hook give a context with `from agent proj-a through
+  tmux-agent send, not from the user`.
+- The same run: a new test passes in which a prompt typed into `proj-b` as
+  the user types it, whose text is that line, gets no such context.
+
+### feature: SendMessage to a live agent is refused, with send named
+
+What changes: the PreToolUse hook denies a `SendMessage` whose address is
+the native address (`Peer`) of an agent pane tmux-agent knows, with the
+reason `use tmux-agent send <window>`. A SendMessage to anything else (a
+subagent, a teammate, a name no pane has) goes through. `permissions.deny`
+is not used: it would also end messages to subagents and teammates.
+
+Checks:
+
+- `make test-run PKGS=./tmux-agent/internal/contract`: a new test passes
+  in which the hook's answer to a PreToolUse of `SendMessage` to `proj-b`'s
+  native name denies the call with `use tmux-agent send proj-b`.
+- The same run: a new test passes in which a `SendMessage` to a name no
+  pane has gets no answer from the hook (the call goes through).
+
+### spike: what SendMessage exchanges cost, from the transcripts
+
+Questions (no tokens spent: transcripts only):
+
+1. Of the SendMessage calls, how many had a reply, and how many model
+   calls did an exchange take (median, p90, p99, worst)?
+2. How often did a reply wake a sender whose cache had gone cold, and what
+   did that cost at the adapter's prices?
+3. What would the same exchanges have cost through `send --wait`?
+
+A live comparison of the two spends tokens: it waits for the user's quota.
+
+Findings:
+
+Outside: workshop's `tmux-peers` skill picks send for every message and
+stops naming `tmux-agent prompt` (send replaced it); through `workshop
+update`.
+
+## Review
+
+## Notes
