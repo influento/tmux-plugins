@@ -196,3 +196,57 @@ func TestIdleMoveDefaultLead(t *testing.T) {
 		t.Errorf("at 12:57:00: logged %+v, want the fire's skip", got)
 	}
 }
+
+// A lead of the cache's whole hour fires a move at the look of the turn's
+// end, at the moment of its last call already: the handoff tests set it so
+// that no move waits. One a second short waits that second. The fire's
+// first step finds no agent process and logs that skip.
+func TestIdleMoveLeadOfTheHour(t *testing.T) {
+	t.Parallel()
+	called := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		lead string
+		fire time.Time
+	}{
+		{"1h", called},
+		{"59m59s", called.Add(time.Second)},
+	} {
+		t.Run(tc.lead, func(t *testing.T) {
+			t.Parallel()
+			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+			pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+			s.MustTmux(t, "set-option", "-p", "-t", pane, OptHandoff, "on", ";", "set-option", "-p", "-t", pane, OptArmed, "1",
+				";", "set-option", "-p", "-t", pane, optHandoffLead, tc.lead)
+			now := called
+			e := &Env{
+				Tmux: s.Client, Pane: pane, Store: &store.Store{Dir: filepath.Join(t.TempDir(), "state")},
+				Core:   &attention.Core{Tmux: s.Client},
+				Now:    func() time.Time { return now },
+				Getenv: func(string) string { return "" },
+			}
+			a := coldAt{Generic: "fakeagent", called: called}
+			for _, at := range []time.Time{called, called.Add(time.Second)} {
+				now = at
+				l, err := e.readLive(context.Background())
+				if err != nil {
+					t.Fatal(err)
+				}
+				l.session = "s-1"
+				if err := e.armed(context.Background(), &watchState{a: a}, a, l); err != nil {
+					t.Fatal(err)
+				}
+				rows, err := store.ReadRows[store.Handoff](filepath.Join(e.Store.Dir, "handoffs.jsonl"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				fired := len(rows) == 1 && rows[0].Why == "the agent is gone"
+				if want := !at.Before(tc.fire); fired != want || len(rows) > 1 {
+					t.Fatalf("at the call +%v: logged %+v, want a fire: %v", at.Sub(called), rows, want)
+				}
+				if fired {
+					break
+				}
+			}
+		})
+	}
+}

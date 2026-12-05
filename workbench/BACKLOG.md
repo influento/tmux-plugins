@@ -5,6 +5,25 @@ section the entry to take first is first.
 
 ## tmux-agent: bugs
 
+- A second Claude Code process under a pane's name during a move (bug;
+  cause not found): in the user's `check-move.sh` run on Claude Code
+  2.1.337 (2026-12-05 04:45), a process that lived about a second held
+  the pane's name beside its agent, between 04:46:05 and 04:46:08 (the
+  prepare step's print run, or a helper the peer's SendMessage started).
+  A peer's SendMessage to that name can then fail. 19 runs after it did
+  not show it again. The script now prints the process's session file,
+  command line and variables, and those of its parents, when "one agent
+  under the pane's name during the move" fails: the next failure gives
+  the cause. Item w-move-bugs-on-claude-code-2-1-337-the-print-run-s-n-261205-0300
+  has what was read in the code.
+- A false "scheduled jobs did not move" alarm after a move (bug; cause not
+  found): the same run raised it for job 7c0bc3ad at the new session's
+  first turn end (04:52:01), though the moved cron and wakeup fired
+  there. `jobsMissing` cannot name a one-shot due by then: the job was
+  likely recurring (the yearly cron) or got a new id in the move. 19 runs
+  after it did not show it again. The script now prints the move's jobs,
+  each Stop's job list and the new session's carry rows when "no alarm
+  once the jobs fired" fails.
 - `check-move.sh`'s move can stop at `the answer has no handoff block`
   (bug; cause not found): in 2 of 6 runs of a scratch copy (one move on
   Haiku, Claude Code 2.1.336, 2026-12-04) the handoff turn's answer had
@@ -37,12 +56,10 @@ section the entry to take first is first.
   cases of `TestPromptNoRunningAgent` in parallel on one server (4 of 9
   runs, one failed); a launcher that stops itself after its TUI agent's
   Ctrl-Z may do the same. The test stays serial until this is fixed.
-- `TestHandoffFiresAtTurnEnd` fails under load (bug; flaky test): it
-  wants the handoff typed under 1 s after the turn's model call. In a full
-  `make test` at load average 35 (three items at once) it typed after
-  1.109 s: the watcher's look that read the share came 0.92 s after the
-  Stop hook. Alone on the same code it passed (0.82 s). Seen 2026-12-04 Failed again in a merge's checks at load average 35, then
-  passed on the same code (2026-12-04).
+- `check-prompt-held.sh` starts its agent with the user's MCP servers
+  (bug): `--setting-sources project,local` leaves them in, and a model that
+  calls one of their tools stops at a permission prompt. The move check
+  got `--strict-mcp-config` for this (2026-12-05).
 - The context share misses some of what sets Claude Code's compaction
   point (bug): `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which wins over every
   settings file; `modelSettings.<model>.autoCompactWindow`, which wins over

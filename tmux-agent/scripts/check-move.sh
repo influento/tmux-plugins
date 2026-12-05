@@ -53,12 +53,20 @@ run-shell 'HOME="$dir/h" "$dir/bin/tmux-agent" tmux-init || true'
 CONF
 
 hook="{\"hooks\":[{\"type\":\"command\",\"command\":\"$dir/bin/tmux-agent hook claude\",\"timeout\":10}]}"
+# Each Stop's input, one line after its time in ms, for jobs_report.
+cat > "$dir/bin/note-stop" << 'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s %s\n' "$(date +%s%3N)" "$(tr -d '\n')" >> "$1"
+SH
+chmod +x "$dir/bin/note-stop"
+note="{\"hooks\":[{\"type\":\"command\",\"command\":\"$dir/bin/note-stop $dir/stops\",\"timeout\":10}]}"
 events=
 # A turn ends only once the gate is gone: what comes meanwhile is held.
 gate="{\"hooks\":[{\"type\":\"command\",\"command\":\"while [ -e $dir/gate ]; do sleep 0.5; done\",\"timeout\":200}]}"
 for ev in SessionStart SessionEnd UserPromptSubmit PreToolUse PostToolUse PermissionRequest Notification Stop SubagentStart SubagentStop; do
   groups=$hook
-  [[ $ev == Stop ]] && groups+=,$gate
+  [[ $ev == Stop ]] && groups+=,$gate,$note
   events+=${events:+,}"\"$ev\":[$groups]"
 done
 cat > "$dir/settings.json" << JSON
@@ -142,17 +150,39 @@ label_has() { opt a @labels | grep -q "$1"; }
 # wraps a line wider than the pane, with an indent.
 # watch_named: notes each live Claude Code process that a's name addresses,
 # as its file in the sessions folder says, ten times a second: a run there
-# lasts about a second.
+# lasts about a second. Of each it keeps what tells where it came from.
 watch_named() {
+  local f files
+  mkdir -p "$dir/seen"
   while :; do
-    grep -l "\"name\": *\"$tag-a\"" "$HOME"/.claude/sessions/*.json 2> /dev/null >> "$dir/named" || true
+    mapfile -t files < <(grep -l "\"name\": *\"$tag-a\"" "$HOME"/.claude/sessions/*.json 2> /dev/null || true)
+    for f in "${files[@]}"; do
+      echo "$f" >> "$dir/named"
+      [[ -e $dir/seen/${f##*/} ]] || note_process "$(basename "$f" .json)" "$f" > "$dir/seen/${f##*/}" 2>&1 || true
+    done
     sleep 0.1
+  done
+}
+# note_process PID FILE: the process's session file, and the command line
+# and Claude Code and tmux variables (none that holds a secret) of it and
+# of the processes above it.
+note_process() {
+  local pid=$1 i
+  echo "== $2"
+  cat "$2"
+  echo
+  for i in 1 2 3 4; do
+    [[ -r /proc/$pid/cmdline ]] || return 0
+    echo "-- pid $pid: $(tr '\0' ' ' < "/proc/$pid/cmdline")"
+    tr '\0' '\n' < "/proc/$pid/environ" | grep -E '^(CLAUDE|TMUX)' | grep -viE 'token|key|secret|auth' || true
+    pid=$(sed 's/.*) //' "/proc/$pid/stat" | cut -d' ' -f2)
   done
 }
 # one_named: one process had a's name; two make a peer's message to it fail.
 one_named() {
   [[ $(sort -u "$dir/named" | wc -l) == 1 ]] && return
   sort -u "$dir/named"
+  cat "$dir"/seen/*
   return 1
 }
 one_line() { tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'; }
@@ -195,7 +225,7 @@ in_session() {
 }
 
 for n in a b; do
-  cmd="env PATH=$dir/bin:\$PATH TMUX_AGENT_DEBUG=1 $dir/bin/tmux-agent run --then-shell /bin/bash claude --setting-sources project,local --settings $dir/settings.json --permission-mode acceptEdits --model $model"
+  cmd="env PATH=$dir/bin:\$PATH TMUX_AGENT_DEBUG=1 $dir/bin/tmux-agent run --then-shell /bin/bash claude --setting-sources project,local --strict-mcp-config --settings $dir/settings.json --permission-mode acceptEdits --model $model"
   if [[ $n == a ]]; then
     tm new-session -d -s mv -n "$tag-a" -x 150 -y 44 -c "$dir/src/a" "$cmd"
   else
@@ -342,7 +372,24 @@ sleep 2 # its alarm comes after the look
 check "the moved cron fired in the new session" cron_fired
 check "the moved wakeup fired in the new session" wakeup_fired
 check "the old session got no fire" test "$(fires "$old")" = "0 1" # its own /loop
-no_alarm() { [[ $(opt a @attention) != needs-you ]] && ! label_has 'did not move'; }
+# jobs_report: what the move took along, each Stop's jobs, and the carry
+# rows of the new session.
+jobs_report() {
+  local record=$HOME/.local/state/handoff/$old/move.json ms line
+  echo "-- the move's jobs, listed at $(date -d "@$(jq -r '.answered / 1000 | floor' "$record")" +%T):"
+  jq -c '{jobs: [.jobs[]? | "\(.id) \(.schedule) recurring \(.recurring)"], new_jobs: [.new_jobs[]? | "\(.id) \(.schedule) recurring \(.recurring)"], jobs_after}' "$record"
+  echo "-- each Stop: time, session, jobs (old ${old:0:8}, new ${new:0:8}):"
+  while read -r ms line; do
+    printf '%s %s\n' "$(date -d "@${ms:0:10}" +%T)" "$(jq -c '[.session_id[0:8], [.session_crons[]? | "\(.id) \(.schedule) recurring \(.recurring)"]]' <<< "$line")"
+  done < "$dir/stops"
+  echo "-- carry rows of the new session:"
+  jq -c 'select(.attachment.type? == "session_cron_carry") | [.timestamp, [.attachment.tasks[]? | "\(.id) \(.cron) recurring \(.recurring)"], .attachment.ended]' "$(transcript "$new")"
+}
+no_alarm() {
+  [[ $(opt a @attention) != needs-you ]] && ! label_has 'did not move' && return
+  jobs_report
+  return 1
+}
 check "no alarm once the jobs fired" no_alarm
 
 grep handoff "$dir/st/tmux-agent/log" | cut -c1-200
