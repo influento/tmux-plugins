@@ -5,6 +5,13 @@ section the entry to take first is first.
 
 ## tmux-agent: bugs
 
+- `make dev` in an item's worktree leaves `~/.local/bin` pointing at
+  nothing once `workbench merge` removes the worktree (bug): every
+  tmux-agent call fails ("tmux-agent is not installed" at prefix f, and
+  every hook) until `make undev` in the main checkout. Seen 2026-12-06:
+  w-context-per-adapter-warm-compact-or-handoff-261205-0241 ran `make dev`
+  at 23:29 and merged at 00:15 without `make undev`. Fix: `make dev`
+  refuses a worktree, or the item's cleanup before merge runs `make undev`.
 - A second Claude Code process under a pane's name during a move (bug;
   cause not found): in the user's `check-move.sh` run on Claude Code
   2.1.337 (2026-12-05 04:45), a process that lived about a second held
