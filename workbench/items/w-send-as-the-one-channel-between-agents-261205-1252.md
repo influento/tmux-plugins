@@ -73,6 +73,26 @@ Checks:
   and task, and none of pick, sidebar, tokens, hook or tmux-init.
 - The same run: a new test passes in which a compaction's SessionStart
   gives the same context.
+- `make test-run PKGS=./tmux-agent/internal/cli`: a new test passes in
+  which every subcommand `tmux-agent --help` lists is either in the
+  agents' set or in the set left out, so a new or renamed command fails the
+  test until it is put in one.
+
+User (2026-12-05): approved; what agents know of their commands must
+survive a compaction, and must change whenever tmux-agent's commands do.
+
+### feature: the agent list gives no SendMessage address
+
+What changes: `tmux-agent list --json` no longer gives an agent's native
+address (`native`: `via`, `to`); agents reach each other only by `send`.
+
+Checks:
+
+- `make test-run PKGS=./tmux-agent/internal/contract`: a new test passes
+  in which `list --json`, with the stub agent's session file naming it
+  `proj-b`, gives `proj-b`'s row with no `native` key.
+
+User (2026-12-05): "go on".
 
 ### spike: what SendMessage exchanges cost, from the transcripts
 
