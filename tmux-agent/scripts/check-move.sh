@@ -20,8 +20,10 @@ cp "$repo/bin/tmux-agent" "$dir/bin/"
 projects=$HOME/.claude/projects/${dir//[^a-zA-Z0-9]/-}-src
 tag=mv$$
 
+# The user's way past dotfiles' headless-guard, set by hand for this run,
+# reaches the sessions in the private server.
 tm() {
-  env -i HOME="$HOME" USER="$USER" LANG=C.UTF-8 TERM=xterm-256color SHELL=/bin/bash XDG_RUNTIME_DIR="$dir/rt" XDG_STATE_HOME="$dir/st" PATH="$dir/bin:$PATH" tmux -S "$dir/s" -f "$dir/tmux.conf" "$@"
+  env -i CLAUDE_SCRIPTED_OK="${CLAUDE_SCRIPTED_OK:-}" HOME="$HOME" USER="$USER" LANG=C.UTF-8 TERM=xterm-256color SHELL=/bin/bash XDG_RUNTIME_DIR="$dir/rt" XDG_STATE_HOME="$dir/st" PATH="$dir/bin:$PATH" tmux -S "$dir/s" -f "$dir/tmux.conf" "$@"
 }
 
 clean_up() {
