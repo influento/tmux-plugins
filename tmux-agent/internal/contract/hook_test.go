@@ -50,22 +50,23 @@ func TestHookGonePane(t *testing.T) {
 			t.Parallel()
 			e := newEnv(t)
 			pane := e.MustTmux(t, "new-window", "-d", "-t", "proj-a:", "-n", "proj-b", "-P", "-F", "#{pane_id}")
-			hook := func(ev map[string]any) {
+			// hook sends ev; quiet: its hook prints nothing.
+			hook := func(ev map[string]any, quiet bool) {
 				t.Helper()
 				payload, err := json.Marshal(ev)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if out, errOut, code := e.tmuxAgentIn(t, pane, string(payload), "hook", "claude"); code != 0 || out != "" {
+				if out, errOut, code := e.tmuxAgentIn(t, pane, string(payload), "hook", "claude"); code != 0 || quiet && out != "" {
 					t.Fatalf("hook %s: exit %d, stdout %q, stderr %q", ev["hook_event_name"], code, out, errOut)
 				}
 			}
-			hook(hookEvent("SessionStart", sessionA, "source", "startup", "cwd", e.Home))
+			hook(hookEvent("SessionStart", sessionA, "source", "startup", "cwd", e.Home), false)
 			log := filepath.Join(e.StateHome, "tmux-agent", "log")
 			before, _ := os.ReadFile(log)
 			e.MustTmux(t, "kill-pane", "-t", pane)
 
-			hook(tc.event)
+			hook(tc.event, true)
 
 			if after, _ := os.ReadFile(log); len(after) > len(before) {
 				t.Errorf("the log got:\n%s", after[len(before):])

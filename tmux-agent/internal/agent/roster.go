@@ -34,16 +34,17 @@ type around struct {
 	roster  string // optRoster
 	oneShot bool
 	sent    string // optPromptSent: a prompt send typed
+	from    string // optPromptFrom: the window of the agent that sent it
 	peers   []peer // in other windows, by name
 	ownWin  string
 }
 
 var aroundFormat = strings.Join([]string{
 	"#{pane_id}", "#{window_id}", "#{window_name}", "#{" + optSession + "}", "#{" + optRoster + "}",
-	"#{" + optOneShot + "}", "#{" + optPromptSent + "}", "#{" + attention.OptLabels + "}",
+	"#{" + optOneShot + "}", "#{" + optPromptSent + "}", "#{" + attention.OptLabels + "}", "#{" + optPromptFrom + "}",
 }, "\x1f")
 
-const aroundFields = 8
+const aroundFields = 9
 
 // lookAround reads the live agents and the pane's own record, for an event
 // whose hook can tell the agent text.
@@ -65,7 +66,7 @@ func (e *Env) lookAround(ctx context.Context, a Agent, ev Event) (around, error)
 		}
 		rows = append(rows, f)
 		if f[0] == e.Pane {
-			ar = around{ok: true, ownWin: f[1], ownName: f[2], roster: f[4], oneShot: f[5] == "1", sent: f[6]}
+			ar = around{ok: true, ownWin: f[1], ownName: f[2], roster: f[4], oneShot: f[5] == "1", sent: f[6], from: f[8]}
 		}
 	}
 	if !ar.ok {
@@ -91,35 +92,53 @@ func (e *Env) lookAround(ctx context.Context, a Agent, ev Event) (around, error)
 	return ar, nil
 }
 
-// tellAround tells the agent, beside the event, the list of live agents
-// when it changed for the session, and for a prompt of the user's what its
-// names mean. Nothing when the event's hook told the agent something
-// already (a handoff's held prompts): one text per reply. The caller holds
-// the lock.
+// tellAround tells the agent, beside the event, at a session's start its
+// tmux-agent commands, else the list of live agents when it changed for
+// the session; with a prompt that send typed, who sent it, and with one of
+// the user's, what its names mean. Nothing when the event's hook told the
+// agent something already (a handoff's held prompts): one text per reply.
+// The caller holds the lock.
 func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) error {
-	if ev.Kind == SessionStart || ev.Kind == Compacted {
-		return e.paneOpts(ctx, map[string]string{optRoster: ""})
-	}
 	t, ok := a.(Teller)
-	if !ok || !ar.ok || ar.oneShot || e.replied {
+	tells := ok && ar.ok && !ar.oneShot && !e.replied
+	if ev.Kind == SessionStart || ev.Kind == Compacted {
+		if err := e.paneOpts(ctx, map[string]string{optRoster: ""}); err != nil || !tells || e.Tools == "" {
+			return err
+		}
+		return e.tell(t, ev, e.Tools, "tools")
+	}
+	if !tells {
 		return nil
 	}
 	var parts []string
+	sent := ev.Submitted && PromptKey(ev.Prompt) == ar.sent
+	if sent && ar.from != "" {
+		parts = append(parts, fromLine+ar.from)
+	}
 	list := rosterText(ar.peers)
 	key := PromptKey(list)
 	changed := key != ar.roster && (ar.roster != "" || len(ar.peers) > 0)
 	if changed {
 		parts = append(parts, list)
 	}
-	if ev.Submitted && !ev.Delivered && PromptKey(ev.Prompt) != ar.sent {
+	if ev.Submitted && !ev.Delivered && !sent {
 		parts = append(parts, nameLines(ev.Prompt, ar.ownName, ar.peers)...)
 	}
 	text := strings.Join(parts, "\n\n")
 	if text == "" {
 		return nil
 	}
+	if err := e.tell(t, ev, text, "roster"); err != nil || !changed || !e.replied {
+		return err
+	}
+	return e.paneOpts(ctx, map[string]string{optRoster: key})
+}
+
+// tell gives the agent text beside the event; what, for the log, names
+// it. Text longer than the agent takes from a hook is not given.
+func (e *Env) tell(t Teller, ev Event, text, what string) error {
 	if len(text) > t.ContextMax() {
-		e.logf("roster %s: %d bytes, more than the agent takes from a hook", e.Pane, len(text))
+		e.logf("%s %s: %d bytes, more than the agent takes from a hook", what, e.Pane, len(text))
 		return nil
 	}
 	out, err := t.TellReply(ev, text)
@@ -127,13 +146,13 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 		return err
 	}
 	e.reply(out)
-	if !changed {
-		return nil
-	}
-	return e.paneOpts(ctx, map[string]string{optRoster: key})
+	return nil
 }
 
 const (
+	// fromLine and the sender's window name start the context of a prompt
+	// that send typed.
+	fromLine   = "this prompt came from agent "
 	rosterHead = "tmux-agent: the other agents that run now, by window name (this list replaces any earlier one). " +
 		"`tmux-agent send NAME` reaches one; it holds the text while the agent is busy."
 	rosterNone = "tmux-agent: no other agent runs now (this replaces any earlier list)."

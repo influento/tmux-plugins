@@ -342,6 +342,7 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 		Watcher:  a.spawnWatch,
 		Getenv:   getenv,
 		NotesDir: filepath.Join(store.RuntimeDir(getenv), "agents"),
+		Tools:    agentTools(usage),
 	}
 	a.core.MoveStep = a.env.MoveStep
 	a.core.ModelParts = a.reg.ModelParts
@@ -1066,15 +1067,6 @@ func (a *app) list(ctx context.Context, args []string) error {
 	if asJSON {
 		if rows == nil {
 			rows = []attention.Row{}
-		}
-		natives, err := a.env.Natives(ctx)
-		if err != nil {
-			return err
-		}
-		for i, r := range rows {
-			if n, ok := natives[r.Pane]; ok {
-				rows[i].Native = &n
-			}
 		}
 		enc := json.NewEncoder(a.stdout)
 		enc.SetIndent("", "  ")

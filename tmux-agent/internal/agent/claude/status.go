@@ -16,8 +16,9 @@ import (
 // (seen in 2.1.330, which counts it as idle too). statusUpdatedAt is when
 // the status last changed, in Unix milliseconds. A turn the user ends
 // with Esc before the first token sends no hook and writes no transcript
-// line; only this file tells. (Seen in 2.1.325.) name is the session's name, the address that
-// SendMessage and ListAgents use. (Seen in 2.1.329.)
+// line; only this file tells. (Seen in 2.1.325.) name is the session's
+// name, the address that SendMessage and ListAgents use (2.1.329);
+// SendMessage also takes uds:<messagingSocketPath> (2.1.337).
 
 // processFile is what tmux-agent reads of the file.
 type processFile struct {
@@ -25,6 +26,7 @@ type processFile struct {
 	Status    string `json:"status"`
 	Since     int64  `json:"statusUpdatedAt"`
 	Name      string `json:"name"`
+	Socket    string `json:"messagingSocketPath"`
 }
 
 // StatusFile is the file Claude Code keeps for its process pid.
@@ -75,11 +77,23 @@ func (c Claude) IdleSince(pid int, session string, getenv func(string) string) (
 // sendMessage is Claude Code's tool that sends to another session.
 const sendMessage = "SendMessage"
 
-// PeerAddress: a session's address for SendMessage is its name.
-func (c Claude) PeerAddress(pid int, session string, getenv func(string) string) (via, to string, ok bool) {
+// udsScheme starts SendMessage's address of a session by its process's
+// socket.
+const udsScheme = "uds:"
+
+// PeerAddresses: SendMessage reaches a session by its name, or by its
+// process's socket.
+func (c Claude) PeerAddresses(pid int, session string, getenv func(string) string) []string {
 	f, ok := c.process(pid, session, getenv)
-	if !ok || f.Name == "" {
-		return "", "", false
+	if !ok {
+		return nil
 	}
-	return sendMessage, f.Name, true
+	var to []string
+	if f.Name != "" {
+		to = append(to, f.Name)
+	}
+	if f.Socket != "" {
+		to = append(to, udsScheme+f.Socket)
+	}
+	return to
 }

@@ -298,14 +298,18 @@ type hookOutput struct {
 }
 
 type hookSpecific struct {
-	Event    string `json:"hookEventName"`
-	Context  string `json:"additionalContext,omitempty"`
-	Suppress bool   `json:"suppressOriginalPrompt,omitempty"`
+	Event          string `json:"hookEventName"`
+	Context        string `json:"additionalContext,omitempty"`
+	Suppress       bool   `json:"suppressOriginalPrompt,omitempty"`
+	Decision       string `json:"permissionDecision,omitempty"`
+	DecisionReason string `json:"permissionDecisionReason,omitempty"`
 }
 
 const (
-	promptEvent  = "UserPromptSubmit"
-	toolEndEvent = "PostToolUse"
+	promptEvent    = "UserPromptSubmit"
+	toolEndEvent   = "PostToolUse"
+	toolStartEvent = "PreToolUse"
+	startEvent     = "SessionStart"
 )
 
 // HoldReply: a blocked prompt is erased from the context, and no model is
@@ -317,16 +321,28 @@ func (Claude) HoldReply(why string) ([]byte, error) {
 }
 
 // Tells: a prompt's hook adds text to its turn, also for one that joins a
-// running turn; a tool call's, after its result (2.1.335).
-func (Claude) Tells(ev agent.Event) bool { return ev.Submitted || ev.ToolEnd }
+// running turn; a tool call's, after its result (2.1.335); a session
+// start's, also a compaction's, to the new context.
+func (Claude) Tells(ev agent.Event) bool {
+	return ev.Submitted || ev.ToolEnd || ev.Kind == agent.SessionStart || ev.Kind == agent.Compacted
+}
 
-// TellReply adds text beside the prompt or the tool call's result.
+// TellReply adds text beside the prompt, the tool call's result or the
+// session's start.
 func (Claude) TellReply(ev agent.Event, text string) ([]byte, error) {
 	event := promptEvent
-	if ev.ToolEnd {
+	switch {
+	case ev.ToolEnd:
 		event = toolEndEvent
+	case ev.Kind == agent.SessionStart || ev.Kind == agent.Compacted:
+		event = startEvent
 	}
 	return json.Marshal(hookOutput{Specific: hookSpecific{Event: event, Context: text}})
+}
+
+// RefuseReply: a tool call's hook that denies the call; the model gets why.
+func (Claude) RefuseReply(_ agent.Event, why string) ([]byte, error) {
+	return json.Marshal(hookOutput{Specific: hookSpecific{Event: toolStartEvent, Decision: "deny", DecisionReason: why}})
 }
 
 // ContextMax: Claude Code gives the model the first 2 KB of a hook's

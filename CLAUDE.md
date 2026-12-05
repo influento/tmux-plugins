@@ -408,14 +408,23 @@ Rules:
   Claude Code command renames a running session from outside it. A name
   goes to `rename-window` after `--`, its `#` as `##`. `start --name N`
   exits 3 also when an agent runs under `N`.
-- An agent's own channel between its sessions (Claude Code's
-  `SendMessage`) is another way agents talk; `send` is the one for
-  any agent and any caller. Each adapter that has one gives its address
-  (`Peer`); `list --json` puts it on the pane's row as `native` (`via`,
-  `to`), and a sender uses it only for a row of its own agent type.
-  For Claude Code the address is the session's `name` in the file it
-  keeps for the agent process (`sessions/<pid>.json`), of the pane's
-  session only.
+- `send` is the one channel between agents. The hook of a prompt send
+  typed (its `PromptKey` in `@agent_prompt_sent`) tells the agent `this
+  prompt came from agent <window>` (`@agent_prompt_from`, the caller's
+  window); a prompt the user types gets no such line, whatever its text.
+  An agent's own channel between its sessions (Claude Code's
+  `SendMessage`, `Peer`) is refused to an agent in another pane: the
+  hook of the tool call (`Event.PeerTo`) denies it, naming `tmux-agent
+  send <window>`; a message to any other address (a subagent, a
+  teammate) goes through. For Claude Code a session's addresses are its
+  `name` (a `NAME [ref]` counts as `NAME`) and `uds:` with its socket,
+  both in the file it keeps for the agent process (`sessions/<pid>.json`),
+  of the pane's session only. `list --json` gives no such address.
+- What an agent knows of its commands: each session's start, a resume,
+  a `/clear` and a compaction tell it, as context, the usage of the
+  commands an agent runs (`cli/tools.go`: `agentCommands`), cut from
+  `--help`'s own text. A test fails for a command `--help` lists that is
+  neither there nor in its list of the user's, tmux's and the hooks'.
 - The live agents (`agent/roster.go`): an agent's hook tells it the
   other agents' window names (and the git label's `repo`) beside its
   prompt or after its tool call (`Teller`), whenever the list differs from
