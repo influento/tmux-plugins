@@ -42,10 +42,10 @@
   in the deepest directory that covers the fact. Change the fact in the same
   commit as its code.
 - What a domain word means lives in `workbench/GLOSSARY.md`.
-- If no commit can make a fact wrong, the fact lives in `CLAUDE.md` at the
-  project's root. Examples are the user, their machine, or how they want
-  work done. When the user corrects how you work, write the correction
-  there at once.
+- If no commit can make a fact wrong, the fact lives in `AGENTS.md` at the
+  project's root, or in its root `CLAUDE.md` when it has no `AGENTS.md`.
+  Examples are the user, their machine, or how they want work done. When
+  the user corrects how you work, write the correction there at once.
 - An idea lives in `workbench/BACKLOG.md`, as one entry. When the idea
   becomes an item or is dropped, delete the entry.
 - Work in progress lives in its open item until the item is archived.
