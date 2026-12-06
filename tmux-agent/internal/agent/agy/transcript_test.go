@@ -1,0 +1,176 @@
+package agy_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
+)
+
+func writeTranscript(t *testing.T, lines ...string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "transcript.jsonl")
+	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestTranscripts(t *testing.T) {
+	t.Parallel()
+	var a agy.Agy
+	home := t.TempDir()
+	id := "11111111-2222-4333-8444-555555555555"
+	tp := filepath.Join(home, ".gemini", "antigravity-cli", "brain", id, ".system_generated", "logs", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(tp), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tp, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := a.Transcripts(func(k string) string {
+		if k == "HOME" {
+			return home
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatalf("Transcripts: %v", err)
+	}
+	if len(got) != 1 || got[0].Session != id || got[0].Transcript != tp {
+		t.Fatalf("Transcripts = %+v", got)
+	}
+}
+
+func TestReadUsageIncremental(t *testing.T) {
+	t.Parallel()
+	var a agy.Agy
+	line1 := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-06T23:10:17Z","content":"check build"}`
+	line2 := `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T23:10:18Z","model":"gemini-4-neon-medium","input_tokens":16000,"cache_read_tokens":0,"output_tokens":500}`
+	line3 := `{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T23:10:25Z","model":"gemini-4-neon-medium","input_tokens":4000,"cache_read_tokens":16000,"output_tokens":300}`
+
+	p := writeTranscript(t, line1, line2)
+	r1, err := a.ReadUsage(p, 0, nil)
+	if err != nil {
+		t.Fatalf("ReadUsage 1: %v", err)
+	}
+	if len(r1.Calls) != 1 {
+		t.Fatalf("len(Calls) = %d, want 1", len(r1.Calls))
+	}
+	c := r1.Calls[0]
+	if c.Model != "gemini-4-neon" || c.Effort != "medium" || c.Tokens.Input != 16000 || c.Tokens.CacheRead != 0 || c.Tokens.Output != 500 {
+		t.Errorf("call 1 = %+v", c)
+	}
+
+	// Append line3 and read incrementally.
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(line3 + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	r2, err := a.ReadUsage(p, r1.To, r1.Recent)
+	if err != nil {
+		t.Fatalf("ReadUsage 2: %v", err)
+	}
+	if len(r2.Calls) != 1 || r2.Calls[0].Tokens.CacheRead != 16000 || r2.Calls[0].Tokens.Input != 4000 {
+		t.Fatalf("call 2 = %+v", r2.Calls)
+	}
+}
+
+func TestContextAndModel(t *testing.T) {
+	t.Parallel()
+	var a agy.Agy
+	p := writeTranscript(t,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","model":"gemini-2.5-pro","input_tokens":10000,"cache_read_tokens":0,"output_tokens":200}`,
+		`{"step_index":6,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":5000,"cache_read_tokens":45000,"output_tokens":400}`,
+	)
+
+	used, limit, ok := a.Context(p, "", "", 0, nil)
+	if !ok || used != 50000 || limit != 1_000_000 {
+		t.Errorf("Context = (%d, %d, %v), want (50000, 1000000, true)", used, limit, ok)
+	}
+	used, limit, ok = a.Context(p, "", "", 200_000, nil)
+	if !ok || used != 50000 || limit != 200_000 {
+		t.Errorf("Context(window=200k) = (%d, %d, %v)", used, limit, ok)
+	}
+
+	model := a.Model(p)
+	if model != "neon 4 high" {
+		t.Errorf("Model = %q, want %q", model, "neon 4 high")
+	}
+	name, level := a.ModelParts(model)
+	if name != "neon" || level != 3 {
+		t.Errorf("ModelParts(%q) = (%q, %d), want (%q, 3)", model, name, level, "neon")
+	}
+}
+
+func TestAnswers(t *testing.T) {
+	t.Parallel()
+	var a agy.Agy
+	p := writeTranscript(t,
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-06T23:10:00Z","content":"hi"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-06T23:10:01Z","content":"checking","tool_calls":[{"name":"read_file","args":{"Path":"\"a\""}}]}`,
+		`{"step_index":3,"type":"PLANNER_RESPONSE","created_at":"2026-12-06T23:10:02Z","content":"first answer"}`,
+		`{"step_index":5,"type":"PLANNER_RESPONSE","created_at":"2026-12-06T23:10:05Z","content":"second answer"}`,
+	)
+
+	got := a.Answers(p, 1)
+	if len(got) != 1 || got[0].Text != "second answer" || !got[0].At.Equal(time.Date(2026, 12, 6, 23, 10, 5, 0, time.UTC)) {
+		t.Fatalf("Answers(1) = %+v", got)
+	}
+	got = a.Answers(p, 5)
+	if len(got) != 2 || got[0].Text != "first answer" || got[1].Text != "second answer" {
+		t.Fatalf("Answers(5) = %+v", got)
+	}
+}
+
+func TestLastCommand(t *testing.T) {
+	t.Parallel()
+	var a agy.Agy
+	p := writeTranscript(t,
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"run tests"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{"Path":"\"a.go\""}},{"name":"run_command","args":{"CommandLine":"\"go test ./...\""}}]}`,
+	)
+	if got := a.LastCommand(p); got != "go test ./..." {
+		t.Errorf("LastCommand = %q, want %q", got, "go test ./...")
+	}
+
+	// Non-shell last tool call returns "".
+	p2 := writeTranscript(t,
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"read"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"ls\""}},{"name":"read_file","args":{"Path":"\"a.go\""}}]}`,
+	)
+	if got := a.LastCommand(p2); got != "" {
+		t.Errorf("LastCommand (non-shell) = %q, want empty", got)
+	}
+
+	// New user prompt with no tool calls yet returns "".
+	p3 := writeTranscript(t,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"ls\""}}]}`,
+		`{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"next"}`,
+	)
+	if got := a.LastCommand(p3); got != "" {
+		t.Errorf("LastCommand (after prompt) = %q, want empty", got)
+	}
+}
+
+func TestTitle(t *testing.T) {
+	t.Parallel()
+	var a agy.Agy
+	p := writeTranscript(t,
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"/plan"}`,
+		`{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"can you please fix the flaky test?"}`,
+	)
+	title, sure := a.Title(p)
+	if sure || title != "fix the flaky" {
+		t.Errorf("Title = (%q, %v), want (%q, false)", title, sure, "fix the flaky")
+	}
+}

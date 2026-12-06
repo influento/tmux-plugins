@@ -29,6 +29,7 @@ import (
 	"github.com/influento/tmux-plugins/internal/shell"
 	"github.com/influento/tmux-plugins/internal/tmux"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/claude"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
@@ -228,7 +229,7 @@ type app struct {
 
 // Registry is every agent tmux-agent knows: one line per adapter.
 func Registry() *agent.Registry {
-	return agent.NewRegistry(claude.Claude{})
+	return agent.NewRegistry(claude.Claude{}, agy.Agy{})
 }
 
 // marks are the panel's marks of the agents that have one, by name and by

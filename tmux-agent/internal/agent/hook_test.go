@@ -54,3 +54,28 @@ func TestWorkingKeepsAPendingDecision(t *testing.T) {
 		})
 	}
 }
+
+type emptyReplyAgent struct {
+	Generic
+	ev Event
+	ok bool
+}
+
+func (a emptyReplyAgent) ReadHook([]byte) (Event, bool, error) { return a.ev, a.ok, nil }
+func (emptyReplyAgent) EmptyReply(Event) []byte                { return []byte("{}") }
+
+func TestEmptyReplyer(t *testing.T) {
+	t.Parallel()
+	var got []byte
+	e := &Env{
+		Registry: NewRegistry(),
+		Reply:    func(b []byte) { got = append([]byte(nil), b...) },
+	}
+	// Outside tmux (Pane == ""), EmptyReplyer still emits its empty reply.
+	if err := e.Hook(context.Background(), emptyReplyAgent{Generic: "fakeagent"}, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "{}" {
+		t.Fatalf("reply = %q, want {}", got)
+	}
+}
