@@ -2,7 +2,7 @@
 # the gate writes the config it runs with at each run (check config): this
 # file, with each `# go-gate:` line filled from the project's exclude, its
 # go-gate.off.<linter> keys and go-gate-legacy.txt. Every linter is on but
-# those below, each with its reason; the counts: CLAUDE.md, "Evidence". A
+# those below, each with its reason; the counts: AGENTS.md, "Evidence". A
 # project turns a linter off with go-gate.off.<linter> in
 # .claude/workshop.conf, never here.
 version: "2"

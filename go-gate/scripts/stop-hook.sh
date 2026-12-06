@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Stop hook of every gate: its install copies this file in as
 # <gate>/scripts/stop-hook.sh, and the gate is the folder it sits in. What it
-# does and why: ecosystems/CLAUDE.md in the workshop repo, "Stop hook".
+# does and why: ecosystems/AGENTS.md in the workshop repo, "Stop hook".
 set -uo pipefail
 GATE=$(basename "$(dirname "$(dirname "$0")")")
 # shellcheck source-path=SCRIPTDIR source=lib.sh
