@@ -36,16 +36,16 @@
   lives in the code, or in a comment at that place. A comment holds only a
   fact that the code cannot show. Never write a comment or a doc comment
   that restates the code or the signature below the comment.
-- If no single place in the code can hold a fact, the fact lives in a
-  `CLAUDE.md`. Examples of such a fact are a flow across files, a contract
-  between parts, or why a simpler design was not taken. Use the `CLAUDE.md`
+- If no single place in the code can hold a fact, the fact lives in an
+  `AGENTS.md`. Examples of such a fact are a flow across files, a contract
+  between parts, or why a simpler design was not taken. Use the `AGENTS.md`
   in the deepest directory that covers the fact. Change the fact in the same
   commit as its code.
 - What a domain word means lives in `workbench/GLOSSARY.md`.
 - If no commit can make a fact wrong, the fact lives in `AGENTS.md` at the
-  project's root, or in its root `CLAUDE.md` when it has no `AGENTS.md`.
-  Examples are the user, their machine, or how they want work done. When
-  the user corrects how you work, write the correction there at once.
+  project's root. Examples are the user, their machine, or how they want
+  work done. When the user corrects how you work, write the correction
+  there at once.
 - An idea lives in `workbench/BACKLOG.md`, as one entry. When the idea
   becomes an item or is dropped, delete the entry.
 - Work in progress lives in its open item until the item is archived.
