@@ -364,6 +364,40 @@ func (e *Env) arm(ctx context.Context, a Agent, l live) error {
 	return e.paneOpts(ctx, map[string]string{OptArmed: "1"})
 }
 
+// armResumed arms the pane for a session resumed while its cache is warm:
+// the end of the run its last turn ended in disarmed the pane. That turn's
+// end is the session record's; its last call stands for it in a record
+// without one (a ping's call is later). An undone move stays disarmed, as
+// it was before the move. was is the pane before the session's start. The
+// caller holds the lock.
+func (e *Env) armResumed(ctx context.Context, a Agent, ev Event, was live) error {
+	h, ok := a.(Handoffer)
+	if !ok || !ev.Resume || ev.Transcript == "" {
+		return nil
+	}
+	if done, ok := readMove(was.moved); ok && ev.SessionID == done.Old {
+		return nil
+	}
+	last, expiry, _, ok := h.CacheExpiry(ev.Transcript)
+	if !ok || !e.now().Before(expiry) {
+		return nil
+	}
+	l, err := e.readLive(ctx) // as the session's start left it
+	if err != nil || !l.handoff.on || l.armed || e.moving(l) {
+		return err
+	}
+	ended := last.UnixMilli()
+	if e.Store != nil && store.ValidName(ev.SessionID) {
+		if r, ok, err := e.Store.Load(a.Name(), ev.SessionID); err == nil && ok && r.TurnEnded > 0 {
+			ended = r.TurnEnded
+		}
+	}
+	if err := e.paneOpts(ctx, map[string]string{optTurnEnded: strconv.FormatInt(ended, 10)}); err != nil {
+		return err
+	}
+	return e.arm(ctx, a, l)
+}
+
 // disarm ends the wait for the next move's time.
 func (e *Env) disarm(ctx context.Context) error {
 	defer e.changed(ctx)
@@ -498,11 +532,11 @@ func (e *Env) moveAnswer(ctx context.Context, a Agent, ev Event, l live, session
 	if _, ok := a.(Handoffer); !ok || ev.By != "" {
 		return nil
 	}
-	if l.handoff.on || l.moved != "" {
-		if err := e.paneOpts(ctx, map[string]string{optTurnEnded: strconv.FormatInt(e.now().UnixMilli(), 10)}); err != nil {
-			return err
-		}
+	ended := e.now().UnixMilli()
+	if err := e.paneOpts(ctx, map[string]string{optTurnEnded: strconv.FormatInt(ended, 10)}); err != nil {
+		return err
 	}
+	e.remember(a, session, func(s *store.Session) { s.TurnEnded = ended }) // for a resume in another run
 	if m, ok := readMove(l.move); ok && session == m.Old && m.underWay(e.now()) {
 		switch {
 		case m.PromptID == "":

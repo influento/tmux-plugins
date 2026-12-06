@@ -8,6 +8,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -46,18 +47,41 @@ const OptHandoffAt = "@agent_handoff_at"
 // handoffMark marks the time left to a pane's handoff.
 const handoffMark = "↻ "
 
-// OptWarm is the pane option that holds since when the pane's idle
-// session is kept warm (its last real turn's end, unix seconds), with
-// WarmColdMark after it once it is kept warm no more. The agent layer
-// keeps it, until the session's next prompt; the panel shows how long.
+// OptWarm is the pane option that holds the cache state of the pane's idle
+// session, a Warm. The agent layer keeps it, until the session's next
+// prompt; the panel shows it.
 const OptWarm = "@agent_warm"
 
-// WarmColdMark ends an OptWarm whose session is kept warm no more.
-const WarmColdMark = " cold"
+// Warm is the cache state of an idle session: since when it is idle (its
+// last real turn's end) and until when its cache is warm, unix seconds,
+// and why it is not kept warm past that, in a word or two; "" while
+// nothing said. OptWarm holds "SINCE UNTIL[ WHY]".
+type Warm struct {
+	Since, Until int64
+	Why          string
+}
 
-// WarmCold reports whether the OptWarm value v is of a session kept warm
-// no more.
-func WarmCold(v string) bool { return strings.HasSuffix(v, WarmColdMark) }
+// ParseWarm reads an OptWarm value; ok is false for none.
+func ParseWarm(v string) (w Warm, ok bool) {
+	f := strings.SplitN(v, " ", 3)
+	if len(f) < 2 {
+		return Warm{}, false
+	}
+	since, err1 := strconv.ParseInt(f[0], 10, 64)
+	until, err2 := strconv.ParseInt(f[1], 10, 64)
+	if err1 != nil || err2 != nil || since <= 0 {
+		return Warm{}, false
+	}
+	w = Warm{Since: since, Until: until}
+	if len(f) == 3 {
+		w.Why = f[2]
+	}
+	return w, true
+}
+
+func (w Warm) String() string {
+	return strings.TrimSpace(strconv.FormatInt(w.Since, 10) + " " + strconv.FormatInt(w.Until, 10) + " " + w.Why)
+}
 
 // OptMove is the pane option that names the record of the move that takes
 // the pane's agent to a new session. The agent layer keeps it; the panel

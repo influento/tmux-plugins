@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -159,5 +160,116 @@ func TestUserPromptDuringPing(t *testing.T) {
 	h.look(t)
 	if slices.Contains(h.lines(), "/rewind") {
 		t.Errorf("rewound after the user's prompt: lines %q", h.lines())
+	}
+}
+
+// A session resumed in a new run while its cache is warm is kept warm with
+// no new turn: the end of the run before disarmed the pane.
+func TestWarmResumed(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"})
+	h.write(t, "call_at", time.Now().Add(-10*time.Minute).UTC().Format("2006-01-02T15:04:05.000Z"))
+	h.say(t, "hello")
+	h.wantFlag(t, "done", "turn ended")
+	h.keys(t, "C-d")
+	tmuxtest.WaitFor(t, 10*time.Second, "the run's end", func() bool { return h.opt(t, "@agent_run") == "" })
+	h.wantOpt(t, "@agent_handoff_armed", "")
+	for _, f := range []string{"agent.pid", "agent.fifo", "agent.drawn"} {
+		h.remove(t, f)
+	}
+	// The ping's time, 50 minutes before the cache goes cold, is the first
+	// turn's.
+	h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", "50m")
+	h.launchAgent(t, "STUB_SOURCE=resume")
+	h.waitLine(t, warmPing)
+	if got, want := h.lines(), []string{"hello", warmPing}; !slices.Equal(got[:min(len(got), 2)], want) {
+		t.Errorf("lines %q, want %q first", got, want)
+	}
+}
+
+// Warming has its own floor: an idle session of 45k tokens is kept warm,
+// one of 35k is not, where a move would need 120k.
+func TestWarmFloor(t *testing.T) {
+	t.Parallel()
+	t.Run("45k", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"}, "STUB_TOKENS=44990")
+		h.pingDue(t)
+		h.waitLine(t, warmPing)
+	})
+	t.Run("35k", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"}, "STUB_TOKENS=34990")
+		h.pingDue(t)
+		h.waitLog(t, "handoff "+h.pane+": skipped: context 35000 under 40000 tokens")
+		if slices.Contains(h.lines(), warmPing) {
+			t.Error("pinged")
+		}
+		if got := h.opt(t, "@agent_warm"); !strings.HasSuffix(got, " under 40k") {
+			t.Errorf("@agent_warm = %q, want why: under 40k", got)
+		}
+	})
+}
+
+// A resume does not start @agent_warm_for again from the last ping: the
+// window counts from the session's last real turn, which its record keeps.
+func TestWarmResumedKeepsWarmFor(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"})
+	h.pingDue(t)
+	h.waitExists(t, "agent.rewound")
+	tmuxtest.WaitFor(t, 10*time.Second, "the ping's end", func() bool { return h.opt(t, "@agent_keep") == "" })
+	h.keys(t, "C-d")
+	tmuxtest.WaitFor(t, 10*time.Second, "the run's end", func() bool { return h.opt(t, "@agent_run") == "" })
+	for _, f := range []string{"agent.pid", "agent.fifo", "agent.drawn"} {
+		h.remove(t, f)
+	}
+	// The real turn ended 2 hours ago; the ping's call is new.
+	record := filepath.Join(h.Home, ".local", "state", "tmux-agent", "sessions", "claude", sessionA+".json")
+	b, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r map[string]any
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	r["turn_ended"] = time.Now().Add(-2 * time.Hour).UnixMilli()
+	if b, err = json.Marshal(r); err != nil {
+		t.Fatal(err)
+	}
+	h.write(t, "record", string(b))
+	if err := os.Rename(filepath.Join(h.dir, "record"), record); err != nil {
+		t.Fatal(err)
+	}
+	h.MustTmux(t, "set-option", "-g", "@agent_warm_for", "1h")
+	h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", "1h") // the next ping is due at once
+	h.launchAgent(t, "STUB_SOURCE=resume")
+	h.waitLog(t, "handoff "+h.pane+": skipped: kept warm for 1h0m0s")
+	if n := h.count(warmPing); n != 1 {
+		t.Errorf("%d pings, want 1", n)
+	}
+}
+
+// An undone move leaves the pane disarmed until a real turn ends: the
+// old session does not move again by itself.
+func TestHandoffUndoDisarmed(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.say(t, "turn")
+	h.waitMoved(t)
+	if _, stderr, code := h.tmuxAgent(t, "handoff", "undo", h.pane); code != 0 {
+		t.Fatalf("handoff undo: exit %d, %s", code, stderr)
+	}
+	tmuxtest.WaitFor(t, 10*time.Second, "back in session A", func() bool {
+		b, _ := os.ReadFile(filepath.Join(h.dir, "sw.done"))
+		return string(b) == sessionA
+	})
+	h.look(t)
+	h.wantOpt(t, "@agent_handoff_armed", "")
+	h.wantOpt(t, "@agent_move", "")
+	if n := h.count("/handoff auto"); n != 1 {
+		t.Errorf("typed the handoff %d times, want 1", n)
 	}
 }

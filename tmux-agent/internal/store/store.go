@@ -31,6 +31,7 @@ type Session struct {
 	Title      string `json:"title,omitempty"`  // the window title it set
 	Pane       string `json:"pane,omitempty"`   // the pane it last ran in
 	Started    int64  `json:"started,omitempty"`
+	TurnEnded  int64  `json:"turn_ended,omitempty"` // the last real turn's end, unix ms
 	Updated    int64  `json:"updated,omitempty"`
 	Ended      int64  `json:"ended,omitempty"`
 	End        string `json:"end,omitempty"`  // how it ended: exited, killed, unknown

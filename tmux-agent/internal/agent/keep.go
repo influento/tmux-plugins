@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -32,6 +32,10 @@ const (
 	// kept warm.
 	optWarmFor     = "@agent_warm_for"
 	defaultWarmFor = 24 * time.Hour
+	// optWarmMin is the least context worth keeping warm; a move keeps
+	// optHandoffMin.
+	optWarmMin     = "@agent_warm_min_tokens"
+	defaultWarmMin = 40_000
 	// HandoffMove, the value of OptHandoff, moves a session where the
 	// agent's own ways would keep it.
 	HandoffMove = "move"
@@ -143,11 +147,13 @@ func (e *Env) logKeep(k keep, what store.HandoffWhat, why string) {
 }
 
 // keepOrMove keeps the context of an armed pane at its time, the
-// adapter's way, or moves it. why is why nothing started.
-func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live, m move) (why string, err error) {
+// adapter's way, or moves it. why is why nothing started, and cold what
+// the session shows for it once its cache went cold.
+func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live, m move) (why, cold string, err error) {
 	o := l.handoff
 	if o.mode == HandoffMove {
-		return e.fire(ctx, w, h, l, o, m)
+		why, err = e.fire(ctx, w, h, l, o, m)
+		return why, coldOf(why), err
 	}
 	c, compacts := w.a.(Compactor)
 	full := m.Trigger == store.TriggerFull
@@ -156,14 +162,57 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live
 	}
 	switch wr, warms := w.a.(Warmer); {
 	case full && compacts:
-		return e.startKeep(ctx, w, l, keep{Kind: keepCompact, Before: m.Before}, c.CompactInput())
+		why, err = e.startKeep(ctx, w, l, keep{Kind: keepCompact, Before: m.Before}, c.CompactInput())
 	case !full && warms:
 		if !l.turnEnded.IsZero() && !e.now().Before(l.turnEnded.Add(o.warmFor)) {
-			return "kept warm for " + o.warmFor.String(), e.coldNow(ctx, l)
+			return "kept warm for " + o.warmFor.String(), warmForShown(o.warmFor) + " over", nil
 		}
-		return e.startKeep(ctx, w, l, keep{Kind: keepWarm, Before: m.Before}, wr.WarmPrompt())
+		why, err = e.startKeep(ctx, w, l, keep{Kind: keepWarm, Before: m.Before}, wr.WarmPrompt())
+	default:
+		why, err = e.fire(ctx, w, h, l, o, m)
 	}
-	return e.fire(ctx, w, h, l, o, m)
+	return why, coldOf(why), err
+}
+
+// warmForShown is d as @agent_warm_for is written: 24h, not 24h0m0s or
+// 1d.
+func warmForShown(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = s[:len(s)-2]
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = s[:len(s)-2]
+	}
+	return s
+}
+
+// What a session whose cache went cold shows for why, besides the
+// reasons that say it themselves.
+const (
+	coldOff      = "off"         // auto-handoff is off
+	coldShort    = "5m cache"    // the cache lasts 5 minutes
+	coldShown    = "on screen"   // a client showed the pane
+	coldLate     = "late"        // no look came before the cache went cold
+	coldBusy     = "busy"        // the agent's runs, subagents or shell
+	coldLimit    = "5h limit"    // the 5-hour limit is near
+	coldPing     = "ping failed" // the ping was not taken back
+	coldNotTyped = "not typed"   // the ping, compaction or move was not typed in
+)
+
+// coldOf is what a session shows for why, a reason that typing in gave.
+func coldOf(why string) string {
+	switch why {
+	case "":
+		return ""
+	case whyReady:
+		return "draft"
+	case whyKeys:
+		return "typing"
+	case whyMode:
+		return "in a mode"
+	}
+	return coldNotTyped
 }
 
 // startKeep types text in for k, its record set first.
@@ -265,16 +314,12 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 	if !ok || !n.Ready(w.process, l.session, screen, e.getenv) {
 		return nil
 	}
-	return e.warmed(ctx, l, k)
+	return e.warmed(ctx, k)
 }
 
 // warmed ends a ping that was taken back.
-func (e *Env) warmed(ctx context.Context, l live, k keep) error {
-	opts := map[string]string{OptKeep: ""}
-	if l.warm == "" {
-		opts[attention.OptWarm] = strconv.FormatInt(l.turnEnded.Unix(), 10)
-	}
-	if err := e.paneOpts(ctx, opts); err != nil {
+func (e *Env) warmed(ctx context.Context, k keep) error {
+	if err := e.paneOpts(ctx, map[string]string{OptKeep: ""}); err != nil {
 		return err
 	}
 	e.logf("keep %s: warmed session %s", e.Pane, k.Session)
@@ -293,17 +338,48 @@ func (e *Env) stopWarm(ctx context.Context, l live, k keep, why string) error {
 	}
 	e.logf("keep %s: warming stopped: %s", e.Pane, why)
 	e.logKeep(k, warmStopped, why)
-	err := errors.Join(e.paneOpts(ctx, map[string]string{OptKeep: ""}), e.disarm(ctx), e.coldNow(ctx, l))
+	err := errors.Join(e.paneOpts(ctx, map[string]string{OptKeep: ""}), e.disarm(ctx), e.coldWhy(ctx, l, coldPing))
 	return errors.Join(err, e.Core.Report(ctx, e.Pane, e.stopLabel(why)))
 }
 
-// coldNow marks a session that was kept warm as one kept no more.
-func (e *Env) coldNow(ctx context.Context, l live) error {
-	if l.warm == "" || attention.WarmCold(l.warm) {
+// coldWhy notes why the idle session is not kept warm past its cache's
+// time: the panel shows it once the cache went cold.
+func (e *Env) coldWhy(ctx context.Context, l live, why string) error {
+	w, ok := attention.ParseWarm(l.warm)
+	if !ok || w.Why == why {
 		return nil
 	}
+	w.Why = why
 	defer e.changed(ctx)
-	return e.paneOpts(ctx, map[string]string{attention.OptWarm: l.warm + attention.WarmColdMark})
+	return e.paneOpts(ctx, map[string]string{attention.OptWarm: w.String()})
+}
+
+// cacheStep keeps the pane's attention.Warm current while its session
+// idles: since its last real turn's end, until its cache goes cold. It
+// returns the option's value now. The caller holds the lock.
+func (e *Env) cacheStep(ctx context.Context, w *watchState, l live) (string, error) {
+	h, ok := w.a.(Handoffer)
+	if !ok || l.inTurn() || l.held || e.moving(l) || !h.LastCallWritten(l.transcript, l.turnEnded) {
+		return l.warm, nil
+	}
+	last, until, _, ok := h.CacheExpiry(l.transcript)
+	if !ok {
+		return l.warm, nil
+	}
+	was, _ := attention.ParseWarm(l.warm)
+	now := attention.Warm{Since: cmp.Or(l.turnEnded, last).Unix(), Until: until.Unix(), Why: was.Why}
+	if !l.handoff.on && now.Why == "" {
+		now.Why = coldOff
+	}
+	if now == was {
+		return l.warm, nil
+	}
+	v := now.String()
+	if err := e.paneOpts(ctx, map[string]string{attention.OptWarm: v}); err != nil {
+		return l.warm, err
+	}
+	e.changed(ctx)
+	return v, nil
 }
 
 // compacted ends a compaction that the agent ended.
@@ -330,7 +406,7 @@ func (e *Env) compactFailed(ctx context.Context, w *watchState, h Handoffer, l l
 	if err != nil || why == "" {
 		return err
 	}
-	return e.skip(ctx, m, why)
+	return e.skip(ctx, l, m, why, coldOf(why))
 }
 
 // warmTurn takes the events of the pane's ping: the agent's, not the

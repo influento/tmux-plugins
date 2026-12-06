@@ -761,7 +761,9 @@ Rules:
   Fire below), an agent that compacts its own context compacts a session
   that ended a turn full (Claude Code: `/compact` typed in), and one that
   keeps warm gets a ping before its idle session's cache goes cold, for
-  up to `@agent_warm_for` (24h) after its last real turn. A ping (`Reply
+  up to `@agent_warm_for` (24h) after its last real turn, from a context
+  of `@agent_warm_min_tokens` (40000; a move's is
+  `@agent_handoff_min_tokens`, 120000). A ping (`Reply
   with only: ok`) is the agent's, not the user's: its hooks change nothing
   of the pane (`warmTurn`), and once it is answered the watcher takes it
   back with the agent's rewind (`/rewind`, read from the screen a key at a
@@ -771,10 +773,15 @@ Rules:
   (`read`, `send --wait`) leave out the ping's. A ping not taken back in
   `@agent_handoff_timeout` stops the warming (`↻ stopped: …`). One record
   in `@agent_keep` says what is under way; meanwhile `send` holds its text
-  and no rename or held prompt is typed. `@agent_warm` holds since when
-  the session is kept warm (` cold` after it once no more), until its next
-  prompt; the panel shows `♨ 5h` on the row's second line, Peach from 4 h,
-  Red from 12 h and once cold. A move stays for an agent with neither, for
+  and no rename or held prompt is typed. `@agent_warm` holds an idle
+  session's cache state, `SINCE UNTIL[ WHY]`, until its next prompt: the
+  watcher keeps since (the last real turn's end) and until (when the cache
+  goes cold) at each look, for every agent with a `Handoffer`, `@agent_handoff`
+  on or not; a skip, a stop or the option off writes why the session is
+  not kept warm past until, in a word or two (`on screen`, `under 40k`,
+  `24h over`). The panel shows `♨ 5h` on the row's second line while the
+  cache is warm, Peach from 4 h, Red from 12 h, and `cold · WHY` in Red
+  once it went cold (`cold` with no why). A move stays for an agent with neither, for
   a compaction that does not end, and for every agent with
   `@agent_handoff move`. `tmux-agent compact [PANE]` is the same
   compaction at the user's word, which waits for its end.
@@ -786,7 +793,10 @@ Rules:
   ends up in a new session with the handoff, every message and every
   session job, or stays in the old one with a label that says why
   (`↻ stopped: …`) or, when the switch was typed and not seen, an alarm.
-  - Fire: a real turn's end arms the pane; a prompt disarms it. The
+  - Fire: a real turn's end arms the pane, and so does the resume of a
+    session whose cache is still warm, but an undo (the turn's end is the
+    session record's `turn_ended`; its last call stands for it in an
+    older record); a prompt disarms it. The
     watcher fires `@agent_handoff_lead` (3m) before the cache goes cold
     (an hour from the last call's request),
     or at once at a context share of `@agent_handoff_full` (90). Either

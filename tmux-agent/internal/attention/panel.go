@@ -299,14 +299,17 @@ const (
 	warmTooLong  = 12 * 60 * 60
 	warmMark     = "♨  " // two spaces: terminals draw ♨ wide over the next cell
 	warmColdText = "cold"
+	warmColdWhy  = " · "
 )
 
-// warmLabel tells that the row's idle session is kept warm, and for how
-// long, or that it is kept warm no more.
+// warmLabel tells that the row's idle session is warm, and for how long,
+// or that it went cold, and why.
 func warmLabel(r Row, col Colours) LabelText {
 	switch {
+	case r.Cold && r.ColdWhy != "":
+		return LabelText{Text: warmColdText + warmColdWhy + r.ColdWhy, Colour: ansiFg(col.Cold)}
 	case r.Cold:
-		return LabelText{Text: warmMark + warmColdText, Colour: ansiFg(col.Cold)}
+		return LabelText{Text: warmColdText, Colour: ansiFg(col.Cold)}
 	case r.WarmAge >= warmTooLong:
 		return LabelText{Text: warmMark + Humanize(r.WarmAge), Colour: ansiFg(col.Cold)}
 	case r.WarmAge >= warmLong:

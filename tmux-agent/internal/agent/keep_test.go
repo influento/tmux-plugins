@@ -225,3 +225,18 @@ func TestCompactWithoutOwn(t *testing.T) {
 		t.Error("no move record")
 	}
 }
+
+// The window a session was kept warm for shows as the option sets it.
+func TestWarmForShown(t *testing.T) {
+	t.Parallel()
+	for d, want := range map[time.Duration]string{
+		24 * time.Hour:   "24h",
+		90 * time.Minute: "1h30m",
+		5 * time.Minute:  "5m",
+		30 * time.Second: "30s",
+	} {
+		if got := warmForShown(d); got != want {
+			t.Errorf("warmForShown(%v) = %q, want %q", d, got, want)
+		}
+	}
+}

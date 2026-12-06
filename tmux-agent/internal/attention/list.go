@@ -90,12 +90,14 @@ type Row struct {
 	// (OptHandoffAt); 0 for none. HandoffIn is the time left to it.
 	HandoffAt int64  `json:"handoff_at,omitempty"`
 	HandoffIn string `json:"-"`
-	// WarmSince is since when the pane's idle session is kept warm, unix
-	// seconds (OptWarm); 0 for none. Cold: it is kept warm no more.
-	// WarmAge is the time since, in seconds.
-	WarmSince int64 `json:"warm_since,omitempty"`
-	Cold      bool  `json:"cold,omitempty"`
-	WarmAge   int64 `json:"-"`
+	// WarmSince and WarmUntil are the pane's idle session's Warm; 0 for
+	// none. Cold: its cache went cold, for ColdWhy. WarmAge is the time
+	// since, in seconds.
+	WarmSince int64  `json:"warm_since,omitempty"`
+	WarmUntil int64  `json:"warm_until,omitempty"`
+	Cold      bool   `json:"cold,omitempty"`
+	ColdWhy   string `json:"cold_why,omitempty"`
+	WarmAge   int64  `json:"-"`
 	// Move is the step of the move that takes the pane's agent to a new
 	// session, in a word; "" for none under way.
 	Move string `json:"move,omitempty"`
@@ -213,6 +215,7 @@ func NextChange(rows []Row, now int64) (at int64, ok bool) {
 		}
 		if r.WarmSince != 0 && !r.Cold {
 			take(now + AgeChange(r.WarmAge))
+			take(r.WarmUntil)
 		}
 		for _, l := range r.Labels {
 			if l.Until != 0 {
@@ -305,8 +308,11 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		if at, err := strconv.ParseInt(f[28], 10, 64); err == nil && r.IsAgent && at > now {
 			r.HandoffAt, r.HandoffIn = at, Humanize(at-now)
 		}
-		if since, err := strconv.ParseInt(strings.TrimSuffix(f[31], WarmColdMark), 10, 64); err == nil && r.IsAgent && since > 0 {
-			r.WarmSince, r.Cold, r.WarmAge = since, WarmCold(f[31]), max(now-since, 0)
+		if w, ok := ParseWarm(f[31]); ok && r.IsAgent {
+			r.WarmSince, r.WarmUntil, r.WarmAge = w.Since, w.Until, max(now-w.Since, 0)
+			if now >= w.Until {
+				r.Cold, r.ColdWhy = true, w.Why
+			}
 		}
 		if r.Model != "" && c.ModelParts != nil {
 			r.ModelName, r.Effort = c.ModelParts(r.Agent, r.Model)

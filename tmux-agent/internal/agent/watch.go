@@ -260,7 +260,9 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 			l = now
 		}
 	}
-	err = errors.Join(err, e.moveStep(ctx, w, l))
+	warm, cerr := e.cacheStep(ctx, w, l)
+	l.warm = warm
+	err = errors.Join(err, cerr, e.moveStep(ctx, w, l))
 	if w.next > 0 {
 		w.handoff.Reset(w.next)
 	}

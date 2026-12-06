@@ -39,6 +39,10 @@ Checks:
   in which a resumed stub session, its last model call 10 min before the
   resume, gets `Reply with only: ok` typed at its fire time with no new
   turn.
+  pass 2026-12-06, 7cb03ae
+
+Failed before: `keep_test.go:183: timed out after 10s waiting for the line Reply with only: ok`
+Old test: tmux-agent/internal/contract/launcher_test.go — the stub agent's SessionStart source comes from `STUB_SOURCE`, `startup` by default, so a test can start it as a resume.
 
 ### feature: warming has its own floor, 40k
 
@@ -50,8 +54,12 @@ Checks:
 
 - A new test passes in which an idle 45k session of an agent that keeps
   warm gets a ping at its fire time.
+  pass 2026-12-06, 7cb03ae
 - A new test passes in which an idle 35k session of such an agent is
   skipped with `context 35000 under 40000 tokens`.
+  pass 2026-12-06, 7cb03ae
+
+Failed before: `keep_test.go:197: timed out after 10s waiting for the line Reply with only: ok`; `keep_test.go:203: timed out after 10s waiting for the log to say handoff %0: skipped: context 35000 under 40000 tokens`
 
 ### feature: the panel shows every idle agent's cache state
 
@@ -66,9 +74,23 @@ Checks:
 - `make test-run PKGS=./tmux-agent/internal/attention`: a new test passes
   in which an idle agent in its first hour shows `♨` on its row's second
   line, and one whose cache expired without a ping shows `cold · <why>`.
+  pass 2026-12-06, 7cb03ae
 - The user, in the live demo: warm and cold sessions are told apart at a
   glance.
+  User (2026-12-06): "Yes, keep this look" (♨ with its age while warm; Red `cold · why` once the cache expired).
+
+Failed before: `warm_test.go:45: warm in its first hour: "", want ♨  10m`; `warm_test.go:48: gone cold: "", want "\x1b[38;2;243;139;168mcold · on screen"`
+Old test: tmux-agent/internal/attention/pick_test.go — TestRowWarm expected `♨  cold` for a session kept warm no more; it expects `cold`, and `cold · 24h over` with a why: a cold session shows cold and why, no ♨.
+Decision: the watcher keeps `@agent_warm` for every idle agent with a `Handoffer`, auto-handoff on or not; with it off the why is `off`. A session whose why nobody wrote (a stopped move, a cold resume) shows `cold` alone.
 
 ## Review
+
+Review 1 (c932da2):
+
+- Real, fixed: a restart counted `@agent_warm_for` again from the last ping (armResumed took the last call, the ping's, for the turn's end). The session record now keeps the last real turn's end (`turn_ended`), and a resume takes it. Guard: `TestWarmResumedKeepsWarmFor`; failed before: `keep_test.go:248: timed out after 10s waiting for the log to say handoff %0: skipped: kept warm for 1h0m0s`.
+- Real, fixed: `handoff undo` armed the pane, and the old session moved again with no new turn. A resume that undoes a move no longer arms. Guard: `TestHandoffUndoDisarmed`; failed before: `keep_test.go:271: @agent_move = ".../move.json", want ""`.
+- Edge, fixed: at the default 24h the cold reason read `1d over`, not the approved `24h over`. It now shows the window as the option writes it (`warmForShown`, unit test `TestWarmForShown`).
+
+User (2026-12-06), on the merge: "yes"
 
 ## Notes
