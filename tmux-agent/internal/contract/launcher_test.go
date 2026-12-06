@@ -348,7 +348,7 @@ case ${STUB_MODE:-exit} in
         tmux-agent hook claude <<< "$ev"
       fi
     }
-    hk SessionStart ',"source":"startup"'
+    hk SessionStart ",\"source\":\"${STUB_SOURCE:-startup}\""
     name=
     args=("$@")
     for ((i = 0; i < ${#args[@]}; i++)); do

@@ -39,7 +39,8 @@ import (
 // prompt it takes, which the watcher types when there are any (wakeStep). A
 // step that cannot go on ends the move: a skip before the prompt, a stop
 // after it, with the pane in its old session, an alarm when the switch was
-// typed and not seen. Nothing arms again until a real turn ends.
+// typed and not seen. Nothing arms again until a real turn ends, or a
+// resume (armResumed).
 
 // The options that set auto-handoff up: tmux options, global or per pane.
 const (
@@ -120,7 +121,7 @@ type handoffOpts struct {
 	lead, timeout time.Duration
 	warmFor       time.Duration
 	full          int
-	min           int64
+	min, warmMin  int64
 	prompt        string
 	at            string // attention.OptHandoffAt
 }
@@ -128,22 +129,25 @@ type handoffOpts struct {
 var handoffFormat = strings.Join([]string{
 	"#{" + OptHandoff + "}", "#{" + optHandoffLead + "}", "#{" + optHandoffTimeout + "}",
 	"#{" + optHandoffFull + "}", "#{" + optHandoffMin + "}", "#{" + optHandoffPrompt + "}",
-	"#{" + attention.OptHandoffAt + "}", "#{" + optWarmFor + "}",
+	"#{" + attention.OptHandoffAt + "}", "#{" + optWarmFor + "}", "#{" + optWarmMin + "}",
 }, "\x1f")
 
-const handoffFields = 8
+const handoffFields = 9
 
 // parseHandoffOpts reads the fields of handoffFormat.
 func parseHandoffOpts(f []string) handoffOpts {
 	o := handoffOpts{
 		on: f[0] == "on" || f[0] == HandoffMove, mode: f[0], lead: duration(f[1], defaultLead), timeout: duration(f[2], defaultTimeout),
-		full: defaultFull, min: defaultMin, prompt: f[5], at: f[6], warmFor: duration(f[7], defaultWarmFor),
+		full: defaultFull, min: defaultMin, warmMin: defaultWarmMin, prompt: f[5], at: f[6], warmFor: duration(f[7], defaultWarmFor),
 	}
 	if n, err := strconv.Atoi(f[3]); err == nil && n > 0 {
 		o.full = n
 	}
 	if n, err := strconv.ParseInt(f[4], 10, 64); err == nil && n >= 0 {
 		o.min = n
+	}
+	if n, err := strconv.ParseInt(f[8], 10, 64); err == nil && n >= 0 {
+		o.warmMin = n
 	}
 	return o
 }
@@ -235,7 +239,7 @@ func (w *watchState) dropRun(m move, has bool) {
 func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) error {
 	o := l.handoff
 	if !o.on {
-		return e.disarm(ctx)
+		return errors.Join(e.disarm(ctx), e.coldWhy(ctx, l, coldOff))
 	}
 	// Asked before what the call tells is read: it can be written meanwhile.
 	if !h.LastCallWritten(l.transcript, l.turnEnded) {
@@ -251,12 +255,12 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	if share, err := strconv.Atoi(l.context); err == nil && share >= o.full {
 		full, m.Trigger = true, store.TriggerFull
 	}
-	skip := func(why string) error {
+	skip := func(why, cold string) error {
 		m.Before = e.contextOf(w.a, l)
-		return e.skip(ctx, m, why)
+		return e.skip(ctx, l, m, why, cold)
 	}
 	if short {
-		return skip("the cache lasts 5 minutes")
+		return skip("the cache lasts 5 minutes", coldShort)
 	}
 	fire := expiry.Add(-o.lead)
 	cold := !now.Before(expiry)
@@ -281,9 +285,9 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	case err != nil:
 		return err
 	case cold && shown:
-		return skip("a client showed the pane until the cache went cold")
+		return skip("a client showed the pane until the cache went cold", coldShown)
 	case cold:
-		return skip("the cache is cold already")
+		return skip("the cache is cold already", coldLate)
 	case shown:
 		e.debugf("handoff %s: waits: a client shows the pane", e.Pane)
 		w.in(min(shownLookEvery, expiry.Sub(now)))
@@ -293,25 +297,30 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		return nil // its other turn-end hooks run; its status file looks again
 	}
 	if why, _ := e.hindrance(w, h, l); why != "" {
-		return skip(why)
+		return skip(why, coldBusy)
 	}
 	if used, ok := l.fiveHour(now); ok && used >= limitFull {
-		return skip(fmt.Sprintf("the 5-hour limit is at %g%%", used))
+		return skip(fmt.Sprintf("the 5-hour limit is at %g%%", used), coldLimit)
 	}
 	m.Before = e.contextOf(w.a, l)
-	if _, ok := w.a.(ContextGauge); ok && m.Before < max(o.min, 1) {
-		return skip(fmt.Sprintf("context %d under %d tokens", m.Before, o.min))
+	floor := o.min
+	if _, warms := w.a.(Warmer); warms && !full && o.mode != HandoffMove {
+		floor = o.warmMin
 	}
-	why, err := e.keepOrMove(ctx, w, h, l, m)
+	if _, ok := w.a.(ContextGauge); ok && m.Before < max(floor, 1) {
+		return skip(fmt.Sprintf("context %d under %d tokens", m.Before, floor), fmt.Sprintf("under %dk", floor/1000))
+	}
+	why, word, err := e.keepOrMove(ctx, w, h, l, m)
 	if err != nil || why == "" {
 		return err
 	}
-	return skip(why)
+	return skip(why, word)
 }
 
-// skip ends the wait for the time of m, which does not begin, and logs why.
-func (e *Env) skip(ctx context.Context, m move, why string) error {
-	err := e.disarm(ctx) // first: who reads the log finds the pane disarmed
+// skip ends the wait for the time of m, which does not begin, and logs why;
+// the session shows cold once its cache went cold.
+func (e *Env) skip(ctx context.Context, l live, m move, why, cold string) error {
+	err := errors.Join(e.disarm(ctx), e.coldWhy(ctx, l, cold)) // first: who reads the log finds the pane disarmed
 	e.logf("handoff %s: skipped: %s", e.Pane, why)
 	e.logEnd(m, store.HandoffSkipped, why)
 	return err

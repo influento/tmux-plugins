@@ -417,6 +417,9 @@ func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
 		if err := e.moveStart(ctx, a, ev, l); err != nil {
 			return err
 		}
+		if err := e.armResumed(ctx, a, ev, l); err != nil {
+			return err
+		}
 		return e.refresh(ctx, a, ev, l, ev.SessionID)
 	case SessionEnd:
 		return e.end(ctx, a, ev, l)
