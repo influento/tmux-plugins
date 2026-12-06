@@ -1,7 +1,7 @@
 # Run as <gate>/scripts/legacy-list.py from the project root: the gate's
 # install copies this file there. <gate>-legacy.txt, the files that failed
 # the gate when it came into an existing project, only gets shorter (each
-# gate's CLAUDE.md, "Legacy list"):
+# gate's AGENTS.md, "Legacy list"):
 #
 #   python3 -I <gate>/scripts/legacy-list.py <gate>
 #

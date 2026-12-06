@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Each gate's install copies this file to <gate>/scripts/test-lock.sh; its
-# gate.sh sources it from the project root. What and why: ecosystems/CLAUDE.md in the workshop repo, "Test load".
+# gate.sh sources it from the project root. What and why: ecosystems/AGENTS.md in the workshop repo, "Test load".
 
 # How long --local, the Stop hook's run, waits for the lock: the hook's own
 # timeout is 600 s, and a hook that the timeout kills cannot block the stop.

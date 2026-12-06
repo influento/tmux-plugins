@@ -64,7 +64,7 @@ merge_base() {
 
 # On the default branch, --local diffs from the commit that the gate's last
 # passing run in this checkout saw, so a commit made on main is checked too.
-# Why and the edge cases: ecosystems/CLAUDE.md in the workshop repo, "What
+# Why and the edge cases: ecosystems/AGENTS.md in the workshop repo, "What
 # --local diffs against".
 
 # green_file <gate>: the record, <gate>-green under the checkout's own git dir:
@@ -117,7 +117,7 @@ seed_green() {
 # tree_key: the current folder, HEAD, the changes since HEAD, and each file
 # git does not track with its content, as one hash: the same key, the same
 # files for --local. The Stop hook skips a gate folder whose key its last
-# passing run recorded (ecosystems/CLAUDE.md in the workshop repo, "Stop
+# passing run recorded (ecosystems/AGENTS.md in the workshop repo, "Stop
 # hook"). Nothing, so the gate runs, when any part cannot be read, before
 # the first commit, with submodules (a change inside one shows only as
 # "-dirty") and for an untracked name with a newline. hash-object without -w
@@ -188,7 +188,7 @@ legacy_reminder() {
 # that light_skip names; the full run runs every test. A test is e2e when its
 # file or classname, as the runner's JUnit report names them, matches a glob
 # of test_type.e2e; else integration when one matches a glob of
-# test_type.integration; else unit. The keys and why: ecosystems/CLAUDE.md in
+# test_type.integration; else unit. The keys and why: ecosystems/AGENTS.md in
 # the workshop repo, "Light and full runs". A gate gives its tests to
 # light_left_out by the names its runner reports, and leaves out what it
 # prints.

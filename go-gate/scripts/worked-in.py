@@ -1,6 +1,6 @@
 # Run by each gate's Stop hook as <gate>/scripts/worked-in.py: the gate's
 # install copies this file there. Reads the hook's input on stdin and prints
-# the gate folders this session worked in, one per line. What and why: ecosystems/CLAUDE.md in the workshop repo, "Whose work".
+# the gate folders this session worked in, one per line. What and why: ecosystems/AGENTS.md in the workshop repo, "Whose work".
 #
 #   python3 -I worked-in.py <gate> [--why]
 #
