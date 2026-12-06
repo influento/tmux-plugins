@@ -305,11 +305,22 @@ func (e *Env) flag(ctx context.Context, a Agent, s attention.State, reason strin
 // an agent without hooks, or for a hook of an agent nested in another, it
 // does nothing.
 func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
+	var ev Event
+	if er, ok := a.(EmptyReplyer); ok && e.Reply != nil {
+		defer func() {
+			if !e.replied {
+				if out := er.EmptyReply(ev); len(out) > 0 {
+					e.reply(out)
+				}
+			}
+		}()
+	}
 	hr, ok := a.(HookReader)
 	if !ok || e.Pane == "" {
 		return nil
 	}
-	ev, ok, err := hr.ReadHook(payload)
+	var err error
+	ev, ok, err = hr.ReadHook(payload)
 	if err != nil {
 		return err
 	}

@@ -197,6 +197,11 @@ Packages in `tmux-agent/internal/`:
   the transcript, cut at a word to 24 characters; the first prompt until
   then), the interrupt line of a turn cut short, the context used, the
   turn's last shell command, `/compact` and the warm ping with its rewind.
+- `agent/agy`: the Antigravity CLI (`agy`) adapter: `hooks.json` mapping
+  (including `EmptyReplyer` emitting `{}` on hook stdout and `Teller` via
+  `injectSteps`), one-shot/resume/role arguments, panel mark (`✦`), and
+  `transcript.jsonl` readers (usage, context, model/effort, answers, last
+  `run_command`, stand-in title).
 - `git`: the one place that runs git: a folder's branch and whether it is
   a linked worktree, in one `rev-parse` (a second for a detached HEAD).
 - `store`: one JSON record per session in
@@ -216,8 +221,10 @@ Packages in `tmux-agent/internal/`:
 Rules:
 
 - `tmux-agent hook <agent>` prints nothing on stdout (Claude Code adds hook
-  stdout to the model's context), but what a move holds and hands on
-  (`Env.Reply`), recovers panics and exits 0 (exit 2 from
+  stdout to the model's context), but what it means to tell the agent
+  (`Env.Reply`: a move's held prompts, the adapter's `Teller` lines) or,
+  with nothing to tell, the adapter's `EmptyReplyer` text (agy's `{}`: agy
+  reads every hook's stdout as JSON), recovers panics and exits 0 (exit 2 from
   PreToolUse blocks the tool call), and has a timeout on its lock and on
   every tmux call. `tmux-agent statusline <agent>` runs the same way:
   Claude Code shows a status line command's stdout, and keeps an empty row

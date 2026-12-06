@@ -109,6 +109,13 @@ type Teller interface {
 	ContextMax() int
 }
 
+// EmptyReplyer gives the hook stdout an agent expects when the hook has
+// nothing else to say (for example "{}" when the agent parses every hook's
+// stdout as JSON). Without it, a hook prints nothing unless it replies.
+type EmptyReplyer interface {
+	EmptyReply(ev Event) []byte
+}
+
 // Interrupter reads from the agent's transcript when the user last cut a
 // turn short (declined a permission, pressed Esc). The agent sends no hook
 // for that, so without it a working or needs-you flag stays until the next

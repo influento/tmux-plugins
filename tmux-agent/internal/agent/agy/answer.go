@@ -1,0 +1,67 @@
+package agy
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+)
+
+// answerTail is how much of a transcript's end Answers reads first.
+const answerTail = 8 << 20
+
+// Answers returns the last n turn-ending model responses (PLANNER_RESPONSE
+// lines with no tool_calls and non-empty text content), oldest first.
+func (Agy) Answers(transcript string, n int) []agent.Answer {
+	if transcript == "" || n < 1 {
+		return nil
+	}
+	f, err := os.Open(transcript)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	if off := st.Size() - answerTail; off > 0 {
+		r := bufio.NewReader(io.NewSectionReader(f, off, answerTail))
+		_, _ = r.ReadBytes('\n') // first line may be partial
+		if as := answers(r, n+1); len(as) == n+1 {
+			return as[1:]
+		}
+	}
+	return answers(bufio.NewReader(io.NewSectionReader(f, 0, st.Size())), n)
+}
+
+func answers(r *bufio.Reader, n int) []agent.Answer {
+	var out []agent.Answer
+	_ = eachLine(r, func(line []byte) {
+		if !bytes.Contains(line, plannerMark) {
+			return
+		}
+		var e struct {
+			Type      string            `json:"type"`
+			CreatedAt time.Time         `json:"created_at"`
+			Content   string            `json:"content"`
+			ToolCalls []json.RawMessage `json:"tool_calls"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.Type != "PLANNER_RESPONSE" || len(e.ToolCalls) > 0 {
+			return
+		}
+		if strings.TrimSpace(e.Content) == "" {
+			return
+		}
+		out = append(out, agent.Answer{Text: e.Content, At: e.CreatedAt})
+		if len(out) > n {
+			out = out[1:]
+		}
+	})
+	return out
+}
