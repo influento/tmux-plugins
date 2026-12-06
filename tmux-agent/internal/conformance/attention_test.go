@@ -1,7 +1,7 @@
 package conformance
 
 // Flags, counts, the list, the pickers' rows, jump and borders: what
-// tmux-attention does today (dotfiles common/scripts/CLAUDE.md, "The
+// tmux-attention does today (dotfiles common/scripts/AGENTS.md, "The
 // attention model").
 
 import (

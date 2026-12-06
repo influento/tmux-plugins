@@ -1,7 +1,7 @@
 package conformance
 
 // Agent hook events → flags, records and window names: what claude-tmux does
-// today (dotfiles common/scripts/CLAUDE.md, "claude-tmux"), with the
+// today (dotfiles common/scripts/AGENTS.md, "claude-tmux"), with the
 // filtering settings.json's matchers do.
 
 import (
