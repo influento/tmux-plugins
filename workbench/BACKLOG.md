@@ -136,7 +136,7 @@ section the entry to take first is first.
   (feature; the user agreed 2026-12-06, through workshop): beside the
   commands' usage (`cli/tools.go`), tmux-agent tells every agent what the
   skill still holds, then workshop deletes the skill. The text is
-  workshop's `skills/tmux-peers/SKILL.md` at d131154; its commit message
+  workshop's `skills/tmux-peers/SKILL.md` at 534ff98; its commit message
   has the blind runs per sentence. Only the sentences that changed
   behaviour move: a `--timeout` on `--wait`, and `--wait` in the
   background for a long turn; no text that starts with `/` or `!`, never
