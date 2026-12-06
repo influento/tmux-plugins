@@ -2,7 +2,7 @@
 
 ## Why
 
-The user names another agent in a prompt ("wlproxy-split agent builds it")
+The user names another agent in a prompt ("proj-x agent builds it")
 and the agent must reach that agent, every time. Today it often does not:
 whether the `tmux-peers` skill fires is the model's judgment, the agent does
 not know which names are live agents, and a busy peer refuses `prompt`, so
@@ -184,12 +184,12 @@ Review 1 (2026-12-03), one finding, marked real, and no wrong old test:
 ## Notes
 
 The case that started it (2026-12-03, 00:40Z, a project's coordinator): the
-user named a new session `wlproxy-split` at 00:40:42 and sent
-"wlproxy-split agent builds it" at 00:40:46. Coordinator was busy: the line
+user named a new session `proj-x` at 00:40:42 and sent
+"proj-x agent builds it" at 00:40:46. Coordinator was busy: the line
 came as the 6th of six queued messages mid-turn (peers, a subagent, a task
 notification). Coordinator had just asked "who builds it? Hand, a
 background agent of mine, or a new session?", read the line as its option
-2, and spawned a background subagent "You are the wlproxy-split agent".
+2, and spawned a background subagent "You are the proj-x agent".
 
 Concepts the user likes (2026-12-03), entries still to propose:
 
