@@ -224,12 +224,21 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 			return err
 		}
 	}
-	took, err := a.receipt(waitCtx, p, text, claimedAt, channel)
+	took, now, err := a.receipt(waitCtx, p, text, claimedAt, channel)
 	if err != nil {
 		if sigCtx.Err() != nil {
 			return exitWith(exitSignal, "interrupted")
 		}
 		return err
+	}
+	// A lazy-start agent registers its session and transcript on its first
+	// prompt, so refresh them from the receipt's read before waiting or
+	// reading the answer.
+	if now.Session != "" {
+		p.Session = now.Session
+	}
+	if now.Transcript != "" {
+		p.Transcript = now.Transcript
 	}
 	out := promptedJSON{
 		Version: contractVersion, Pane: p.Pane, Window: p.Window, Session: p.TmuxSession,
@@ -375,7 +384,7 @@ func (a *app) typePrompt(ctx context.Context, pane, text, channel string) error 
 // back; with none, or one of other text (a draft in the input box joined
 // it), it labels the pane, logs, and ends with exitNoTurn. A wait that
 // ends, by ctx or by an error, takes channel off the pane.
-func (a *app) receipt(ctx context.Context, p agent.AgentPane, text string, claimed time.Time, channel string) (time.Time, error) {
+func (a *app) receipt(ctx context.Context, p agent.AgentPane, text string, claimed time.Time, channel string) (time.Time, agent.AgentPane, error) {
 	rctx, cancel := context.WithTimeout(ctx, receiptWait)
 	defer cancel()
 	for {
@@ -385,27 +394,27 @@ func (a *app) receipt(ctx context.Context, p agent.AgentPane, text string, claim
 		switch {
 		case err != nil:
 			a.dropWait(ctx, p.Pane, channel)
-			return time.Time{}, err
+			return time.Time{}, agent.AgentPane{}, err
 		case !ok:
-			return time.Time{}, exitWith(exitNoAnswer, "%s closed", p.Pane)
+			return time.Time{}, agent.AgentPane{}, exitWith(exitNoAnswer, "%s closed", p.Pane)
 		case !now.PromptGot.Before(claimed) && (now.PromptGotKey == "-" || now.PromptGotKey == agent.PromptKey(text)):
 			a.logf("prompt %s (%s): taken", p.Pane, p.WindowName)
-			return now.PromptGot, nil
+			return now.PromptGot, now, nil
 		case !now.PromptGot.Before(claimed):
 			a.dropWait(ctx, p.Pane, channel)
 			if err := a.env.Report(ctx, p.Pane, promptLabel("⚠ prompt: the agent got other text")); err != nil {
 				a.logf("prompt %s: label: %v", p.Pane, err)
 			}
 			a.logf("prompt %s (%s): the agent got other text than was sent", p.Pane, p.WindowName)
-			return time.Time{}, exitWith(exitNoTurn, "%s got other text than was sent: text in its input box joined it?", p.WindowName)
+			return time.Time{}, agent.AgentPane{}, exitWith(exitNoTurn, "%s got other text than was sent: text in its input box joined it?", p.WindowName)
 		}
 		select {
 		case <-rctx.Done():
 			a.dropWait(ctx, p.Pane, channel)
 			if ctx.Err() != nil { // --timeout or a signal came first: no receipt all the same
-				return time.Time{}, a.noReceipt(ctx, p, claimed, time.Since(claimed).Round(time.Second), 1)
+				return time.Time{}, agent.AgentPane{}, a.noReceipt(ctx, p, claimed, time.Since(claimed).Round(time.Second), 1)
 			}
-			return time.Time{}, a.noReceipt(ctx, p, claimed, receiptWait, exitNoTurn)
+			return time.Time{}, agent.AgentPane{}, a.noReceipt(ctx, p, claimed, receiptWait, exitNoTurn)
 		case <-time.After(answerPoll):
 		}
 	}
