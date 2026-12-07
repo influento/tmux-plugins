@@ -5,7 +5,11 @@
     ".claude/agents/wb-worker.md",
     ".claude/hooks/workbench-review",
     ".agents/rules/workbench.md",
-    ".agents/agents/wb-reviewer.md"
+    ".agents/agents/wb-reviewer.md",
+    ".claude/rules/workshop.md",
+    ".agents/rules/workshop.md",
+    ".claude/rules/workshop-tests.md",
+    ".agents/rules/workshop-tests.md"
   ],
   "ask": [
     ".workshop/guard.json",
