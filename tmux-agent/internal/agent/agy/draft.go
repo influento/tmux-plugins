@@ -32,21 +32,15 @@ func (Agy) Draft(screen string) (draft, ok bool) {
 	for i, l := range lines {
 		plain[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace)
 	}
-	low := len(plain) - 1
-	for low >= 0 && !isRule(plain[low]) {
-		low--
-	}
-	up := low - 1
-	for up >= 0 && !isRule(plain[up]) {
-		up--
-	}
-	if up < 0 || low-up < 2 {
+	up, ok := inputBox(plain)
+	if !ok {
 		return false, false
 	}
-	first, hasMark := strings.CutPrefix(plain[up+1], promptMark)
-	if !hasMark {
-		return false, false
+	low := up + 1
+	for !isRule(plain[low]) {
+		low++
 	}
+	first, _ := strings.CutPrefix(plain[up+1], promptMark)
 	if low-up > 2 {
 		return true, true
 	}
@@ -59,6 +53,23 @@ func (Agy) Draft(screen string) (draft, ok bool) {
 		return false, true
 	}
 	return true, true
+}
+
+// inputBox finds agy's input box in the screen's lines without escapes:
+// the index of its upper rule.
+func inputBox(plain []string) (up int, ok bool) {
+	low := len(plain) - 1
+	for low >= 0 && !isRule(plain[low]) {
+		low--
+	}
+	up = low - 1
+	for up >= 0 && !isRule(plain[up]) {
+		up--
+	}
+	if up < 0 || low-up < 2 || !strings.HasPrefix(plain[up+1], promptMark) {
+		return 0, false
+	}
+	return up, true
 }
 
 func isRule(s string) bool {

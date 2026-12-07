@@ -149,6 +149,14 @@ type LazyStarter interface {
 	StartupReady(screen string) bool
 }
 
+// EmptyChatReader is an agent whose new conversation (agy's /new or /clear)
+// sends no hook until its first prompt, so only the screen (capture-pane -p
+// -e) tells that the pane's session is over. The agent's FileWatcher must
+// name a file the agent writes at the command: it wakes the watcher.
+type EmptyChatReader interface {
+	EmptyChat(screen string) bool
+}
+
 // Interrupter reads from the agent's transcript when the user last cut a
 // turn short (declined a permission, pressed Esc). The agent sends no hook
 // for that, so without it a working or needs-you flag stays until the next

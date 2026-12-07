@@ -181,6 +181,10 @@ func lines(out string) []string {
 // it cannot be told from.
 const OptAtMs = "@attention_at_ms"
 
+// OptIdleAt is when the pane's last flag was set, unix seconds: an idle
+// agent's age counts from it.
+const OptIdleAt = "@attention_idle_at"
+
 // OptWait holds, on a pane, the tmux wait-for channel of a program that
 // waits for the pane's turn to end (tmux-agent send --wait). The flag's
 // next change to anything but working signals it, once.
@@ -422,7 +426,7 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 // unflagArgs unsets a pane's flag options. The time the flag was set
 // stays in @attention_idle_at: for a done flag, when the turn ended.
 func unflagArgs(pane string) []string {
-	args := []string{"set-option", "-pF", "-t", pane, "@attention_idle_at", "#{@attention_at}", ";"}
+	args := []string{"set-option", "-pF", "-t", pane, OptIdleAt, "#{@attention_at}", ";"}
 	for _, o := range []string{"@attention", "@attention_reason", "@attention_at", OptAtMs, "@attention_owner", "@attention_failed", "@attention_mark"} {
 		args = append(args, "set-option", "-pu", "-t", pane, o, ";")
 	}
