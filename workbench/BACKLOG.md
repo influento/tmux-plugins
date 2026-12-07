@@ -296,10 +296,6 @@ section the entry to take first is first.
 Follow-up work to bring the Antigravity CLI (`agy`) adapter closer to Claude
 Code's feature set.
 
-- Subagent counts (`SubagentReader` / `SubagentEnder`) (feature): track
-  running and completed subagents (`invoke_subagent` child conversations
-  under `brain/<child-id>/`) so the panel shows `⑂N` and `tokens` includes
-  subagent usage.
 - Model list prices (`Pricer`) (feature): add Gemini model prices in
   `agy/price.go` so `tokens spenders` reports dollar estimates instead of `?`.
 - In-process session switch (`ResumeInputer`) (feature): support `/resume

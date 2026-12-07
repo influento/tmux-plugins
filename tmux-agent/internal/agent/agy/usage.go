@@ -26,7 +26,9 @@ func configDir(getenv func(string) string) string {
 	return filepath.Join(getenv("HOME"), ".gemini", "antigravity-cli")
 }
 
-// Transcripts lists every conversation's transcript in agy's brain folder.
+// Transcripts lists every top-level conversation's transcript in agy's brain
+// folder, skipping child subagent conversations (whose usage is counted via
+// SubagentReader so tokens does not double-count them).
 func (Agy) Transcripts(getenv func(string) string) ([]agent.SessionFiles, error) {
 	pattern := filepath.Join(configDir(getenv), "brain", "*", ".system_generated", "logs", "transcript.jsonl")
 	names, err := filepath.Glob(pattern)
@@ -37,7 +39,7 @@ func (Agy) Transcripts(getenv func(string) string) ([]agent.SessionFiles, error)
 	for _, n := range names {
 		// .../brain/<session>/.system_generated/logs/transcript.jsonl
 		session := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(n))))
-		if session == "" || session == "." || session == "/" {
+		if session == "" || session == "." || session == "/" || isSubagentTranscript(n) {
 			continue
 		}
 		out = append(out, agent.SessionFiles{Session: session, Transcript: n})
