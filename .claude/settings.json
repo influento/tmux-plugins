@@ -31,7 +31,9 @@
       "Edit(/.claude/rules/workshop.md)",
       "Edit(/.claude/rules/workshop-tests.md)",
       "Edit(/.agents/rules/workbench.md)",
-      "Edit(/.agents/agents/wb-reviewer.md)"
+      "Edit(/.agents/agents/wb-reviewer.md)",
+      "Edit(/.agents/rules/workshop.md)",
+      "Edit(/.agents/rules/workshop-tests.md)"
     ]
   },
   "hooks": {
