@@ -45,6 +45,7 @@ var (
 	_ agent.Marker         = Agy{}
 	_ agent.Teller         = Agy{}
 	_ agent.EmptyReplyer   = Agy{}
+	_ agent.SessionRenamer = Agy{}
 	_ agent.Titler         = Agy{}
 	_ agent.Answerer       = Agy{}
 	_ agent.LastCommander  = Agy{}
@@ -163,10 +164,19 @@ func (Agy) TellReply(_ agent.Event, text string) ([]byte, error) {
 	})
 }
 
-// EmptyReply returns "{}" so agy always receives valid JSON on hook stdout.
-// For PreToolUse, omitting "decision" fails open to agy's normal permission
-// rules without auto-allowing.
-func (Agy) EmptyReply(_ agent.Event) []byte { return []byte("{}") }
+// EmptyReply returns the default hook stdout when no Teller reply was emitted.
+// For PreToolUse, agy treats "{}" (empty decision) as deny: allow ask_question
+// (which prompts the user itself) and return nil for any other PreToolUse so
+// agy fails open without auto-allowing. All other events take "{}".
+func (Agy) EmptyReply(ev agent.Event) []byte {
+	if strings.HasPrefix(ev.Name, "PreToolUse") {
+		if ev.Kind == agent.NeedsInput {
+			return []byte(`{"decision":"allow"}`)
+		}
+		return nil
+	}
+	return []byte("{}")
+}
 
 // fields is a JSON object read leniently: a field of another type than
 // expected reads as empty, never as an error.
@@ -235,7 +245,7 @@ func (Agy) ReadHook(payload []byte) (agent.Event, bool, error) {
 		ev.Kind = agent.SessionStart
 	case "PreInvocation":
 		ev.Kind = agent.Working
-		if n, ok := f.num("invocationNum"); (!ok || n <= 1) && f.rawStr("lastUserInput") != "" {
+		if n, ok := f.num("invocationNum"); (!ok || n == 0) && f.rawStr("lastUserInput") != "" {
 			ev.Submitted = true
 			ev.Prompt = f.rawStr("lastUserInput")
 		}
@@ -297,7 +307,10 @@ func toolKey(tc fields) string {
 		dec.UseNumber()
 		_ = dec.Decode(&args)
 	}
-	canon, _ := json.Marshal(args)
+	canon, err := json.Marshal(args)
+	if err != nil {
+		canon = nil
+	}
 	sum := sha256.Sum256(append([]byte(tc.str("name")+"\x00"), canon...))
 	return hex.EncodeToString(sum[:8])
 }

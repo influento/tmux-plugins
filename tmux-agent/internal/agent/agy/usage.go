@@ -65,7 +65,7 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 	if err != nil {
 		return read, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	end, err := lastLineEnd(f, from)
 	if err != nil || end <= from {
 		return read, err
@@ -170,7 +170,7 @@ func tailLines(transcript string, n int64) [][]byte {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	st, err := f.Stat()
 	if err != nil {
 		return nil

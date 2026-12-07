@@ -291,6 +291,35 @@ section the entry to take first is first.
   with `prefix x`, loses nothing; a tinted background marks it. tmux-revive
   must leave such panes out of the save, which `@revive_skip` already does.
 
+## tmux-agent: agy
+
+Follow-up work to bring the Antigravity CLI (`agy`) adapter closer to Claude
+Code's feature set.
+
+- Compaction (`Compactor`: `/compact`) (feature): type `/compact` and detect
+  compaction completion in `transcript.jsonl`.
+- Subagent counts (`SubagentReader` / `SubagentEnder`) (feature): track
+  running and completed subagents (`invoke_subagent` child conversations
+  under `brain/<child-id>/`) so the panel shows `⑂N` and `tokens` includes
+  subagent usage.
+- Model list prices (`Pricer`) (feature): add Gemini model prices in
+  `agy/price.go` so `tokens spenders` reports dollar estimates instead of `?`.
+- In-process session switch (`ResumeInputer`) (feature): support `/resume
+  <id>` in-process if `agy` accepts a conversation ID directly.
+- Hold `send` behind an unsent draft (`DraftReader`) (feature): inspect
+  `capture-pane -e` for `agy`'s input box chrome to distinguish the faint
+  placeholder from typed user text.
+- Permission prompt `needs-you` notifications (feature): `agy` has no
+  `PermissionRequest` hook; detect `agy`'s approval prompt in the watcher
+  via `capture-pane` when `working` and quiet, and flag `needs-you`.
+- Live idle detection (`Idler`) (feature): query
+  `ConversationService/GetConversation` (`state.runState`) as the equivalent
+  of Claude Code's `sessions/<pid>.json`, and handle `Stop:USER_CANCELED`
+  clearing the flag cleanly.
+- Account quota / rate limits (`StatusReader`), cache warming (`Warmer`),
+  auto-handoff (`Handoffer`), and cross-session channel blocking (`Peer`)
+  (parked): Claude-specific features without direct `agy` equivalents today.
+
 ## Cross-machine
 
 Moving a conversation and the shared agent list wait for the second

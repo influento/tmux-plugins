@@ -263,10 +263,16 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 		e.logf("register run: %v", err)
 		return ""
 	}
-	if n, ok := a.(Namer); ok && !oneShot {
-		var err error
-		if name, err = e.nameRun(ctx, a, n.Named(args), resume); err != nil {
-			e.logf("name run: %v", err)
+	if !oneShot {
+		if n, ok := a.(Namer); ok {
+			var err error
+			if name, err = e.nameRun(ctx, a, n.Named(args), resume, true); err != nil {
+				e.logf("name run: %v", err)
+			}
+		} else if _, ok := a.(SessionRenamer); ok {
+			if _, err := e.nameRun(ctx, a, "", resume, false); err != nil {
+				e.logf("name run: %v", err)
+			}
 		}
 	}
 	if oneShot {

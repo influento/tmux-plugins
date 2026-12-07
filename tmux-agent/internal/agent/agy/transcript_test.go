@@ -123,7 +123,7 @@ func TestAnswers(t *testing.T) {
 	)
 
 	got := a.Answers(p, 1)
-	if len(got) != 1 || got[0].Text != "second answer" || !got[0].At.Equal(time.Date(2026, 12, 6, 23, 10, 5, 0, time.UTC)) {
+	if len(got) != 1 || got[0].Text != "second answer" || !got[0].At.Equal(time.Date(2026, 12, 6, 23, 10, 5, 999_000_000, time.UTC)) {
 		t.Fatalf("Answers(1) = %+v", got)
 	}
 	got = a.Answers(p, 5)
