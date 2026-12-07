@@ -7,10 +7,110 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 const apiTimeout = 500 * time.Millisecond
+
+type lsEndpoint struct {
+	Addr  string `json:"addr"`
+	Token string `json:"token"`
+}
+
+func lsEndpointPath(session string, getenv func(string) string) string {
+	if getenv == nil || !store.ValidName(session) {
+		return ""
+	}
+	return filepath.Join(store.RuntimeDir(getenv), "agy-ls-"+session+".json")
+}
+
+// saveLSEndpoint caches ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN for
+// session in tmux-agent's runtime folder (mode 0600) so out-of-band callers
+// like the watcher or tmux-agent send can query ConversationService without
+// inheriting the hook's environment.
+func saveLSEndpoint(session string, getenv func(string) string) {
+	if getenv == nil {
+		return
+	}
+	addr := getenv("ANTIGRAVITY_LS_ADDRESS")
+	token := getenv("ANTIGRAVITY_CSRF_TOKEN")
+	if addr == "" || token == "" {
+		return
+	}
+	path := lsEndpointPath(session, getenv)
+	if path == "" {
+		return
+	}
+	data, err := json.Marshal(lsEndpoint{Addr: addr, Token: token})
+	if err != nil {
+		return
+	}
+	if prev, err := os.ReadFile(path); err == nil && bytes.Equal(prev, data) {
+		return
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".agy-ls-*")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+	}
+}
+
+// lsEnv returns a getenv backed by getenv first, falling back to the cached
+// language server endpoint saved by hooks for session.
+func lsEnv(session string, getenv func(string) string) func(string) string {
+	if getenv != nil && getenv("ANTIGRAVITY_LS_ADDRESS") != "" && getenv("ANTIGRAVITY_CSRF_TOKEN") != "" {
+		return getenv
+	}
+	path := lsEndpointPath(session, getenv)
+	if path == "" {
+		return getenv
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return getenv
+	}
+	var ep lsEndpoint
+	if json.Unmarshal(raw, &ep) != nil || ep.Addr == "" || ep.Token == "" {
+		return getenv
+	}
+	return func(k string) string {
+		switch k {
+		case "ANTIGRAVITY_LS_ADDRESS":
+			return ep.Addr
+		case "ANTIGRAVITY_CSRF_TOKEN":
+			return ep.Token
+		}
+		if getenv != nil {
+			return getenv(k)
+		}
+		return ""
+	}
+}
 
 type conversation struct {
 	ID       string `json:"id"`

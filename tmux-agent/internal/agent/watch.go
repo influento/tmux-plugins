@@ -27,6 +27,29 @@ import (
 // its transcript in pieces.
 const watchDelay = 100 * time.Millisecond
 
+// startupPoll is how often the watcher checks a LazyStarter's screen while
+// `tmux-agent start` waits for its TUI to be ready.
+const startupPoll = 100 * time.Millisecond
+
+// checkStartup signals a waiting `tmux-agent start` once a LazyStarter's TUI
+// renders its input box. The caller holds the lock.
+func (e *Env) checkStartup(ctx context.Context, w *watchState, l live) error {
+	ls, ok := w.a.(LazyStarter)
+	if !ok || l.starting == "" {
+		return nil
+	}
+	screen, err := e.Tmux.Output(ctx, "capture-pane", "-p", "-t", e.Pane)
+	if err != nil {
+		return err
+	}
+	if ls.StartupReady(screen) {
+		e.signalStart(ctx, l.starting)
+		return nil
+	}
+	w.again.Reset(startupPoll)
+	return nil
+}
+
 // Watch follows the pane's agent until ctx ends, the pane goes, or, when
 // agentPid is not 0, that process exits: its session then ends as one gone
 // without a word. It returns ErrWatched, at once, when the pane has a live
@@ -219,10 +242,20 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 		// No session of this agent yet, or no more: or the pane is on its
 		// way to a new one, which only the process's file tells when the
 		// start hook fails.
-		w.follow(e, ctx, "", "")
+		cwd := ""
+		if l.agent == w.a.Name() {
+			cwd = l.cwd
+		}
+		w.follow(e, ctx, "", cwd)
 		var err error
+		if l.agent == w.a.Name() && l.starting != "" {
+			err = e.checkStartup(ctx, w, l)
+		}
+		if l.agent == w.a.Name() && git && cwd != "" {
+			err = errors.Join(err, e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, cwd, func() string { return w.start })))
+		}
 		if l.move != "" {
-			err = e.moveStep(ctx, w, l)
+			err = errors.Join(err, e.moveStep(ctx, w, l))
 			if w.next > 0 {
 				w.handoff.Reset(w.next)
 			}
@@ -338,7 +371,17 @@ func (e *Env) wentIdle(ctx context.Context, w *watchState, l live) error {
 	case "":
 		return e.endTurnAt(ctx, e.Pane, w.a, l.session, idle, attention.Working)
 	case heldHooks:
-		return e.endHooksHeld(ctx, e.Pane, w.a, l, idle)
+		ended, err := e.endedSinceFlag(ctx, e.Pane, idle, []attention.State{attention.Working})
+		if err != nil {
+			return err
+		}
+		if !ended {
+			if id.StatusFile(w.process, e.getenv) == "" {
+				w.again.Reset(time.Second)
+			}
+			return nil
+		}
+		return e.markTurnEnd(ctx, w.a, Event{Kind: TurnEnd}, l, l.session)
 	}
 	return nil
 }

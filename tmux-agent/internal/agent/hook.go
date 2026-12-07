@@ -570,6 +570,11 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live) error {
 		if st, reason, err = e.Core.FlagOf(ctx, e.Pane); err == nil && st == attention.NeedsYou && strings.HasPrefix(reason, OrphanPrefix) {
 			// The owner ended before this session started: the flag stays.
 			state = st
+		} else if err == nil && l.promptSent != "" && st == attention.Working {
+			// A prompt from `tmux-agent send` started this session (lazy
+			// SessionStart): keep the working flag and @attention_wait until
+			// the prompt's receipt and turn end.
+			state = st
 		} else if err == nil {
 			reason = ""
 			err = e.Core.Clear(ctx, e.Pane)
@@ -702,11 +707,11 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 		return err
 	}
 	l.asks = ""
-	if !e.moving(l) {
+	if !ev.Canceled && !e.moving(l) {
 		// The handoff turn's end is no news for the user.
 		l.asks = e.asksOf(a, ev, l)
 	}
-	if len(ev.Subagents) == 0 && e.otherHooks(a) {
+	if !ev.Canceled && len(ev.Subagents) == 0 && e.otherHooks(a) {
 		// The agent's other turn-end hooks still run (a review that
 		// runs an agent of its own, say), and one can take the turn on:
 		// the turn ends when the agent goes idle (wentIdle).
@@ -769,6 +774,16 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 		if err := e.paneOpts(ctx, map[string]string{optHeld: "", attention.OptNested: "", attention.OptNestedRoles: ""}); err != nil {
 			return err
 		}
+	}
+	if ev.Canceled {
+		if err := e.Core.Clear(ctx, e.Pane); err != nil {
+			return err
+		}
+		if err := e.paneOpts(ctx, map[string]string{optState: "", optReason: "", optWait: "", optWaitBy: "", optAsks: ""}); err != nil {
+			return err
+		}
+		e.remember(a, session, func(s *store.Session) { s.State, s.Reason = "", "" })
+		return nil
 	}
 	state, reason := attention.Done, "turn ended"
 	if l.asks != "" {

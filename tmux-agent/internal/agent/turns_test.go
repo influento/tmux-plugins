@@ -79,3 +79,30 @@ func TestSweepTurnsClearsCutTurns(t *testing.T) {
 		})
 	}
 }
+
+func TestCanceledTurnEndClearsFlag(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	ctx := context.Background()
+	pane := agentWindow(t, s)
+	core := &attention.Core{Tmux: s.Client}
+	a := fakeAgent{}
+	e := &Env{Tmux: s.Client, Core: core, Registry: NewRegistry(a), Pane: pane}
+
+	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Apply(ctx, a, Event{Kind: TurnEnd, SessionID: "sess-1", Canceled: true}); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := core.FlagOf(ctx, pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != attention.Idle {
+		t.Errorf("flag after canceled TurnEnd = %s, want idle", got)
+	}
+	if state := s.Display(t, pane, "#{"+optState+"}"); state != "" {
+		t.Errorf("%s = %q after canceled TurnEnd, want unset", optState, state)
+	}
+}

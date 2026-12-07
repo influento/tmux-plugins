@@ -133,6 +133,14 @@ type EmptyReplyer interface {
 	EmptyReply(ev Event) []byte
 }
 
+// LazyStarter is an agent whose SessionStart hook does not fire when its
+// TUI opens, only when its first prompt runs. The launcher's watcher checks
+// the pane's screen (capture-pane -p) with StartupReady and signals start
+// once the TUI's input box is ready, instead of waiting for SessionStart.
+type LazyStarter interface {
+	StartupReady(screen string) bool
+}
+
 // Interrupter reads from the agent's transcript when the user last cut a
 // turn short (declined a permission, pressed Esc). The agent sends no hook
 // for that, so without it a working or needs-you flag stays until the next
@@ -571,6 +579,9 @@ type Event struct {
 	// Subagents are, on a TurnEnd, the subagents still running, by the ids
 	// their events carry in By. Each one's report starts another turn.
 	Subagents []string
+	// Canceled is true on a TurnEnd when the user cut the turn short: the
+	// flag clears instead of marking the pane done.
+	Canceled bool
 	// End is how a SessionEnd ended.
 	End End
 	// Submitted marks the Working event of a prompt the agent took, and

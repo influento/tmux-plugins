@@ -184,8 +184,21 @@ func TestReadHook(t *testing.T) {
 			"terminationReason": "NO_TOOL_CALL",
 			"fullyIdle": true
 		}`))
-		if err != nil || !ok || ev.Kind != agent.TurnEnd || ev.Name != "Stop:NO_TOOL_CALL" {
+		if err != nil || !ok || ev.Kind != agent.TurnEnd || ev.Canceled || ev.Name != "Stop:NO_TOOL_CALL" {
 			t.Errorf("Stop = %+v, %v, %v", ev, ok, err)
+		}
+	})
+
+	t.Run("Stop USER_CANCELED sets Canceled", func(t *testing.T) {
+		t.Parallel()
+		ev, ok, err := a.ReadHook([]byte(`{
+			"hookEventName": "Stop",
+			"conversationId": "sess-1",
+			"terminationReason": "USER_CANCELED",
+			"fullyIdle": true
+		}`))
+		if err != nil || !ok || ev.Kind != agent.TurnEnd || !ev.Canceled || ev.Name != "Stop:USER_CANCELED" {
+			t.Errorf("Stop USER_CANCELED = %+v, %v, %v", ev, ok, err)
 		}
 	})
 

@@ -44,10 +44,12 @@ var (
 	_ agent.Roler          = Agy{}
 	_ agent.ProcessNamer   = Agy{}
 	_ agent.DraftReader    = Agy{}
+	_ agent.Idler          = Agy{}
 	_ agent.InputCommander = Agy{}
 	_ agent.Marker         = Agy{}
 	_ agent.Teller         = Agy{}
 	_ agent.EmptyReplyer   = Agy{}
+	_ agent.LazyStarter    = Agy{}
 	_ agent.SessionRenamer = Agy{}
 	_ agent.Titler         = Agy{}
 	_ agent.Answerer       = Agy{}
@@ -255,6 +257,7 @@ func (a Agy) ReadHookEnv(ctx context.Context, payload []byte, getenv func(string
 	}
 	if conv, has := getConversation(ctx, ev.SessionID, getenv); has && conv.Metadata.ParentConversationID != "" {
 		root := or(conv.Metadata.RootConversationID, conv.Metadata.ParentConversationID)
+		saveLSEndpoint(root, getenv)
 		childID := ev.SessionID
 		childTranscript := ev.Transcript
 		ev.SessionID = root
@@ -272,6 +275,7 @@ func (a Agy) ReadHookEnv(ctx context.Context, payload []byte, getenv func(string
 		}
 		return ev, true, nil
 	}
+	saveLSEndpoint(ev.SessionID, getenv)
 	if ev.Kind == agent.TurnEnd {
 		var f fields
 		if json.Unmarshal(payload, &f) == nil {
@@ -326,6 +330,7 @@ func (Agy) ReadHook(payload []byte) (agent.Event, bool, error) {
 		ev.Kind, ev.ToolEnd, ev.Tool = agent.Working, true, toolKey(tc)
 	case "Stop":
 		ev.Kind = agent.TurnEnd
+		ev.Canceled = f.str("terminationReason") == "USER_CANCELED"
 	default:
 		return dropped, false, nil
 	}
