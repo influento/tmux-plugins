@@ -101,6 +101,30 @@ func TestContextAndModel(t *testing.T) {
 	if !ok || used != 50000 || limit != 200_000 {
 		t.Errorf("Context(window=200k) = (%d, %d, %v)", used, limit, ok)
 	}
+	for _, tc := range []struct {
+		override string
+		window   int64
+		want     int64
+	}{
+		{"400000", 0, 400_000},
+		{"400K", 0, 400_000},
+		{"0.5M", 0, 500_000},
+		{"80%", 0, 800_000},
+		{"2M", 0, 1_000_000},       // capped by window
+		{"400K", 200_000, 200_000}, // capped by smaller window
+		{"bogus", 0, 1_000_000},    // invalid falls back to window
+	} {
+		getenv := func(k string) string {
+			if k == "AGY_CLI_AUTO_COMPACT_OVERRIDE" {
+				return tc.override
+			}
+			return ""
+		}
+		_, got, ok := a.Context(p, "", "", tc.window, getenv)
+		if !ok || got != tc.want {
+			t.Errorf("Context(override=%q, window=%d) = (%d, %v), want (%d, true)", tc.override, tc.window, got, ok, tc.want)
+		}
+	}
 
 	model := a.Model(p)
 	if model != "neon 4 high" {
@@ -172,5 +196,53 @@ func TestTitle(t *testing.T) {
 	title, sure := a.Title(p)
 	if sure || title != "fix the flaky" {
 		t.Errorf("Title = (%q, %v), want (%q, false)", title, sure, "fix the flaky")
+	}
+}
+
+func TestCompact(t *testing.T) {
+	t.Parallel()
+	var a agy.Agy
+
+	if got := a.CompactInput(); got != "/compact" {
+		t.Fatalf("CompactInput = %q, want /compact", got)
+	}
+
+	since := time.Date(2026, 12, 7, 10, 44, 19, 450_000_000, time.UTC)
+
+	// No checkpoint yet.
+	pNone := writeTranscript(t,
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T10:44:10Z","content":"hi"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T10:44:12Z","content":"hello"}`,
+	)
+	if a.Compacted(pNone, since) {
+		t.Errorf("Compacted = true with no checkpoint")
+	}
+
+	// Whole-second checkpoint in the same second as ms since counts as done.
+	pSameSec := writeTranscript(t,
+		`{"step_index":3,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T10:44:19Z","content":"/compact"}`,
+		`{"step_index":4,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","created_at":"2026-12-07T10:44:19Z","input_tokens":3013,"cache_read_tokens":8731,"output_tokens":355,"content":"summary"}`,
+	)
+	if !a.Compacted(pSameSec, since) {
+		t.Errorf("Compacted = false for same-second whole-second checkpoint")
+	}
+	if a.Compacted(pSameSec, time.Date(2026, 12, 7, 10, 44, 20, 0, time.UTC)) {
+		t.Errorf("Compacted = true for older checkpoint")
+	}
+
+	// Non-DONE checkpoint does not count.
+	pCanceled := writeTranscript(t,
+		`{"step_index":4,"source":"SYSTEM","type":"CHECKPOINT","status":"CANCELED","created_at":"2026-12-07T10:44:25Z","content":""}`,
+	)
+	if a.Compacted(pCanceled, since) {
+		t.Errorf("Compacted = true for canceled checkpoint")
+	}
+
+	// Sub-second timestamp is compared precisely without rounding.
+	pSubSec := writeTranscript(t,
+		`{"step_index":4,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","created_at":"2026-12-07T10:44:19.200Z","content":"summary"}`,
+	)
+	if a.Compacted(pSubSec, since) {
+		t.Errorf("Compacted = true for earlier sub-second checkpoint")
 	}
 }

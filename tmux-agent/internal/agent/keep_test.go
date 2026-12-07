@@ -226,6 +226,85 @@ func TestCompactWithoutOwn(t *testing.T) {
 	}
 }
 
+// compacterOnly compacts its own context without implementing Handoffer.
+type compacterOnly struct {
+	Generic
+	done bool
+}
+
+func (compacterOnly) CompactInput() string               { return "compact-now" }
+func (c compacterOnly) Compacted(string, time.Time) bool { return c.done }
+func (compacterOnly) Context(string, string, string, int64, func(string) string) (used, limit int64, ok bool) {
+	return 200_000, 400_000, true
+}
+
+// A Compactor-only adapter (no Handoffer) auto-compacts when full, disarms
+// when below full or already compacted, and logs compact-failed without
+// attempting a move on timeout.
+func TestCompactorOnlyAutoCompacts(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+
+	t.Run("full compacts", func(t *testing.T) {
+		t.Parallel()
+		s, e := keepPane(t, now)
+		a := compacterOnly{Generic: "fakeagent"}
+		l := liveNow(t, e, a, "92", now)
+		if err := e.moveStep(context.Background(), &watchState{a: a, process: os.Getpid()}, l); err != nil {
+			t.Fatal(err)
+		}
+		waitTyped(t, s, e.Pane, "compact-now")
+		if k, ok := readKeep(s.Display(t, e.Pane, "#{"+OptKeep+"}")); !ok || k.Kind != keepCompact {
+			t.Errorf("record %+v, want a compaction", k)
+		}
+		if moveRecorded(e) {
+			t.Error("a move record was written")
+		}
+	})
+
+	t.Run("below full disarms", func(t *testing.T) {
+		t.Parallel()
+		s, e := keepPane(t, now)
+		a := compacterOnly{Generic: "fakeagent"}
+		l := liveNow(t, e, a, "85", now)
+		if err := e.moveStep(context.Background(), &watchState{a: a, process: os.Getpid()}, l); err != nil {
+			t.Fatal(err)
+		}
+		typedNone(t, s, e.Pane, "compact-now")
+		if armed := s.Display(t, e.Pane, "#{"+OptArmed+"}"); armed != "" {
+			t.Errorf("OptArmed = %q, want empty", armed)
+		}
+	})
+
+	t.Run("timeout logs failure and disarms", func(t *testing.T) {
+		t.Parallel()
+		s, e := keepPane(t, now)
+		a := compacterOnly{Generic: "fakeagent"}
+		l := liveNow(t, e, a, "92", now.Add(-6*time.Minute))
+		p, err := readProc(os.Getpid())
+		if err != nil {
+			t.Fatal(err)
+		}
+		k := keep{
+			Kind: keepCompact, Step: keepIsTyped, Typed: now.Add(-5 * time.Minute).UnixMilli(), Deadline: now.UnixMilli(),
+			Pid: os.Getpid(), Start: p.start, Session: "s-1", Agent: a.Name(),
+		}
+		if err := e.keepStep(context.Background(), &watchState{a: a, process: os.Getpid()}, nil, l, k); err != nil {
+			t.Fatal(err)
+		}
+		if moveRecorded(e) {
+			t.Error("a move record was written")
+		}
+		if armed := s.Display(t, e.Pane, "#{"+OptArmed+"}"); armed != "" {
+			t.Errorf("OptArmed = %q, want empty", armed)
+		}
+		got := handoffLog(t, e)
+		if len(got) == 0 || got[0].What != compactFailed {
+			t.Errorf("logged %+v, want %s", got, compactFailed)
+		}
+	})
+}
+
 // The window a session was kept warm for shows as the option sets it.
 func TestWarmForShown(t *testing.T) {
 	t.Parallel()

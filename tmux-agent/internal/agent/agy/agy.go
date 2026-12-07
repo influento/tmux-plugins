@@ -53,6 +53,7 @@ var (
 	_ agent.ModelTeller    = Agy{}
 	_ agent.ModelSplitter  = Agy{}
 	_ agent.UsageReader    = Agy{}
+	_ agent.Compactor      = Agy{}
 )
 
 // Name is the registry name.

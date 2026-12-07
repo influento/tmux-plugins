@@ -296,8 +296,6 @@ section the entry to take first is first.
 Follow-up work to bring the Antigravity CLI (`agy`) adapter closer to Claude
 Code's feature set.
 
-- Compaction (`Compactor`: `/compact`) (feature): type `/compact` and detect
-  compaction completion in `transcript.jsonl`.
 - Subagent counts (`SubagentReader` / `SubagentEnder`) (feature): track
   running and completed subagents (`invoke_subagent` child conversations
   under `brain/<child-id>/`) so the panel shows `⑂N` and `tokens` includes
