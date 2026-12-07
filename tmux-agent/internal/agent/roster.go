@@ -42,9 +42,10 @@ type around struct {
 var aroundFormat = strings.Join([]string{
 	"#{pane_id}", "#{window_id}", "#{window_name}", "#{" + optSession + "}", "#{" + optRoster + "}",
 	"#{" + optOneShot + "}", "#{" + optPromptSent + "}", "#{" + attention.OptLabels + "}", "#{" + optPromptFrom + "}",
+	"#{" + optRun + "}",
 }, "\x1f")
 
-const aroundFields = 9
+const aroundFields = 10
 
 // lookAround reads the live agents and the pane's own record, for an event
 // whose hook can tell the agent text.
@@ -75,7 +76,8 @@ func (e *Env) lookAround(ctx context.Context, a Agent, ev Event) (around, error)
 	now := e.now().Unix()
 	seen := map[string]bool{ar.ownWin: true} // a window in two sessions is one
 	for _, f := range rows {
-		if f[3] == "" || seen[f[1]] {
+		live := f[3] != "" || (f[9] != "" && f[5] != "1")
+		if !live || seen[f[1]] {
 			continue
 		}
 		seen[f[1]] = true

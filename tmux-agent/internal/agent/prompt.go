@@ -35,6 +35,17 @@ type AgentPane struct {
 	// a move to a new one (a handoff), a ping that keeps it warm, a
 	// compaction.
 	Moving bool
+	// Run is the launcher's pid when a launcher runs the agent, and OneShot
+	// tells a one-turn run.
+	Run     string
+	OneShot bool
+}
+
+// live reports whether the pane holds a live interactive agent: either a
+// session is registered, or an interactive launcher runs an agent whose
+// SessionStart has not fired yet.
+func (p AgentPane) live() bool {
+	return p.Session != "" || (p.Run != "" && !p.OneShot)
 }
 
 var agentPaneFormat = strings.Join([]string{
@@ -42,10 +53,10 @@ var agentPaneFormat = strings.Join([]string{
 	"#{" + optAgent + "}", "#{" + optSession + "}", "#{" + optTranscript + "}",
 	"#{@attention}", "#{@attention_reason}", "#{" + attention.OptWait + "}", "#{pane_pid}",
 	"#{" + optPromptGot + "}", "#{" + OptMove + "}", "#{" + optState + "}", "#{" + optReason + "}",
-	"#{" + OptKeep + "}",
+	"#{" + OptKeep + "}", "#{" + optRun + "}", "#{" + optOneShot + "}",
 }, "\x1f")
 
-const agentPaneFields = 16
+const agentPaneFields = 18
 
 func parseAgentPane(line string) AgentPane {
 	f := strings.SplitN(line, "\x1f", agentPaneFields)
@@ -58,6 +69,7 @@ func parseAgentPane(line string) AgentPane {
 		Agent: f[4], Session: f[5], Transcript: f[6],
 		Flag: attention.State(f[7]), Reason: f[8], Wait: f[9], Pid: pid, Moving: movingAt(f[12], time.Now()) || keepingAt(f[15], time.Now()),
 		State: f[13], StateReason: f[14],
+		Run: f[16], OneShot: f[17] == "1",
 	}
 	if ms, key, ok := strings.Cut(f[11], " "); ok {
 		if n, err := strconv.ParseInt(ms, 10, 64); err == nil {
@@ -67,7 +79,7 @@ func parseAgentPane(line string) AgentPane {
 	return p
 }
 
-// AgentPanes lists every pane of the server whose agent has a session.
+// AgentPanes lists every pane of the server with a live interactive agent.
 func (e *Env) AgentPanes(ctx context.Context) ([]AgentPane, error) {
 	out, err := e.Tmux.Output(ctx, "list-panes", "-a", "-F", agentPaneFormat)
 	if err != nil {
@@ -75,7 +87,7 @@ func (e *Env) AgentPanes(ctx context.Context) ([]AgentPane, error) {
 	}
 	var ps []AgentPane
 	for l := range strings.SplitSeq(out, "\n") {
-		if p := parseAgentPane(l); p.Session != "" {
+		if p := parseAgentPane(l); p.live() {
 			ps = append(ps, p)
 		}
 	}
@@ -124,7 +136,7 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane, text, from, wait string)
 		return promptNone, "", err
 	}
 	tree := processTree()
-	if !ok || p.Session == "" || p.Pid == 0 || tree == nil || !runsAgentBelow(p.Pid, e.Registry.ProcessNames(), tree) {
+	if !ok || !p.live() || p.Pid == 0 || tree == nil || !runsAgentBelow(p.Pid, e.Registry.ProcessNames(), tree) {
 		return promptNone, "", ErrNoAgentRuns
 	}
 	l, err := e.liveOf(ctx, pane)

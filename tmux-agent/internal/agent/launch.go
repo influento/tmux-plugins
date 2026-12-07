@@ -243,10 +243,11 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	if err := errors.Join(e.dropMove(ctx, e.Pane), e.Core.Report(ctx, e.Pane, attention.Label{Source: HandoffSource})); err != nil {
 		e.logf("move: %v", err)
 	}
+	cwd, _ := os.Getwd()
 	opts := map[string]string{
 		optAgent: a.Name(), optRun: strconv.Itoa(os.Getpid()), optOneShot: shot, optResume: resume,
 		optStarted: strconv.FormatInt(e.now().Unix(), 10),
-		optSession: "", optTranscript: "", optCwd: "", optState: "", optReason: "", optWait: "", optWaitBy: "", optAsks: "", OptRevive: "",
+		optSession: "", optTranscript: "", optCwd: cwd, optState: "", optReason: "", optWait: "", optWaitBy: "", optAsks: "", OptRevive: "",
 		attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: "",
 		attention.OptAfterTurn: "", attention.OptAfterTurnOwner: "",
 	}
@@ -255,13 +256,18 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	}
 	channel := e.startChannel()
 	if _, hooks := a.(HookReader); hooks {
-		opts[OptStarting] = channel // the session's start signals it
+		opts[OptStarting] = channel // the session's start signals it (or the watcher for a LazyStarter)
 	} else {
 		defer e.signalStart(ctx, channel) // no hook tells more than this
 	}
 	if err := e.paneOpts(ctx, opts); err != nil {
 		e.logf("register run: %v", err)
 		return ""
+	}
+	if !oneShot && cwd != "" {
+		if err := e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, cwd, func() string { return cwd })); err != nil {
+			e.logf("git label: %v", err)
+		}
 	}
 	if !oneShot {
 		if n, ok := a.(Namer); ok {
