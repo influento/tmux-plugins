@@ -1,5 +1,12 @@
 {
-  "lock": [],
+  "lock": [
+    ".claude/rules/workbench.md",
+    ".claude/agents/wb-reviewer.md",
+    ".claude/agents/wb-worker.md",
+    ".claude/hooks/workbench-review",
+    ".agents/rules/workbench.md",
+    ".agents/agents/wb-reviewer.md"
+  ],
   "ask": [
     ".workshop/guard.json",
     ".agents/hooks.json",
