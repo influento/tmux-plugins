@@ -30,7 +30,10 @@ type settings struct {
 func readConf() settings {
 	s := settings{off: map[string][]*regexp.Regexp{}, offGlob: map[string][]string{}}
 	kv := map[string]string{}
-	f, err := os.Open(filepath.Join(".claude", "workshop.conf"))
+	f, err := os.Open(filepath.Join(".workshop", "workshop.conf"))
+	if err != nil {
+		f, err = os.Open(filepath.Join(".claude", "workshop.conf"))
+	}
 	if err == nil {
 		sc := bufio.NewScanner(f)
 		for sc.Scan() {
