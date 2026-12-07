@@ -11,7 +11,8 @@
       "Edit(/go.sum)",
       "Edit(/go.work)",
       "Edit(/go.work.sum)",
-      "Edit(/vendor/**)"
+      "Edit(/vendor/**)",
+      "Edit(/.workshop/workshop.conf)"
     ],
     "allow": [
       "Bash(bash go-gate/scripts/gate.sh)",

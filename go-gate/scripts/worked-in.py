@@ -28,12 +28,21 @@ import sys
 import time
 from datetime import datetime
 
-EDITS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+EDITS = {
+    "Edit": "file_path",
+    "Write": "file_path",
+    "MultiEdit": "file_path",
+    "NotebookEdit": "notebook_path",
+    "edit_file": "Path",
+    "write_file": "Path",
+}
 # Tools that never write a file of the project.
 READS = {
     "Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "ToolSearch", "AskUserQuestion", "SendMessage",
     "ListAgents", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskOutput", "Skill",
     "ExitPlanMode", "EnterPlanMode", "ScheduleWakeup", "Agent", "Task",
+    "read_file", "search_web", "ask_question", "update_steps", "manage_task", "manage_subagents",
+    "invoke_subagent", "send_message", "schedule",
 }
 # The files each gate's --local takes as a change (its gate.sh): its
 # languages by suffix, test data at any depth, and from the gate's folder,
@@ -46,28 +55,27 @@ CODE = {
         {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"},
         None,
         r"package(-lock)?\.json|tsconfig[^/]*\.json|biome\.jsonc?|oxlint\.config\.[a-z]+|vite(st)?\.[a-z.]+"
-        r"|ts-gate-legacy\.txt|ts-gate/.*|\.claude/oxlint/.*|\.claude/workshop\.conf",
+        r"|ts-gate-legacy\.txt|ts-gate/.*|(?:\.workshop|\.claude)/oxlint/.*|(?:\.workshop|\.claude)/workshop\.conf",
     ),
     "py-gate": (
         {".py", ".pyi"},
         None,
         r"pyproject\.toml|uv\.lock|\.python-version|ruff\.toml|pyrightconfig\.json|pytest\.toml"
-        r"|py-gate-legacy\.txt|py-gate/.*|\.claude/workshop\.conf",
+        r"|py-gate-legacy\.txt|py-gate/.*|(?:\.workshop|\.claude)/workshop\.conf",
     ),
     "go-gate": (
         {".go"},
         r"testdata/",
-        r"go\.(mod|sum|work|work\.sum)|go-gate-legacy\.txt|go-gate/.*|vendor/.*|\.claude/workshop\.conf",
+        r"go\.(mod|sum|work|work\.sum)|go-gate-legacy\.txt|go-gate/.*|vendor/.*|(?:\.workshop|\.claude)/workshop\.conf",
     ),
 }
 # A clock step between the transcript's stamp and the file system's.
 SLACK = 2.0
 PATH_IN_COMMAND = re.compile(r"""(?:^|[\s'"=:(])((?:/|~/)[^\s'";|&<>()`$]+)""")
 LEADING_CD = re.compile(r"""^\s*cd\s+(?:'([^']+)'|"([^"]+)"|([^\s;&|]+))\s*(?:&&|;|$)""")
-# .claude/ holds the agent's settings and memory, never the project's code:
-# the gates read only workshop.conf there, and ts-gate the rules in oxlint/.
-# In a project in a subfolder of its repository, it is under that folder.
-AGENT_FILE = re.compile(r"(?:^|/)\.claude/(?!workshop\.conf$|oxlint/)")
+# .claude/ and .agents/ hold the agent's settings and memory, never the project's
+# code: the gates read only workshop.conf and oxlint/.
+AGENT_FILE = re.compile(r"(?:^|/)(?:\.claude/(?!workshop\.conf$|oxlint/)|\.agents/)")
 
 
 def stamp(text):
@@ -136,9 +144,9 @@ def calls(transcript):
 
 def dirs_of(name, args, cwd):
     """The directories a tool call may have written in."""
-    if name != "Bash":
+    if name not in ("Bash", "run_command"):
         return [cwd] if cwd else []
-    command = str(args.get("command") or "")
+    command = str(args.get("command") or args.get("CommandLine") or "")
     out = []
     m = LEADING_CD.match(command)
     if m and cwd:
@@ -231,7 +239,9 @@ def main():
         hook = json.load(sys.stdin)
     except ValueError:
         hook = {}
-    project = os.environ.get("CLAUDE_PROJECT_DIR") or hook.get("cwd") or os.getcwd()
+    wp = hook.get("workspacePaths")
+    wp0 = wp[0] if isinstance(wp, list) and wp and isinstance(wp[0], str) else ""
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or wp0 or hook.get("cwd") or os.getcwd()
     transcript = hook.get("transcript_path") or ""
     if not os.path.isfile(transcript):
         print(project)

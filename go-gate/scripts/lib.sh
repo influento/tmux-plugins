@@ -4,22 +4,31 @@
 # repository, so a change here reaches them at once; it names nothing outside
 # itself.
 
-# conf_value <key>: its value in .claude/workshop.conf, else nothing. The
-# format: AGENTS.md in the workshop repo, ".claude/workshop.conf".
+# conf_file: the project's workshop.conf path (.workshop/workshop.conf, or
+# .claude/workshop.conf while an older project has not migrated), else nothing.
+conf_file() {
+  if [ -f .workshop/workshop.conf ]; then echo .workshop/workshop.conf
+  elif [ -f .claude/workshop.conf ]; then echo .claude/workshop.conf
+  fi
+}
+
+# conf_value <key>: its value in workshop.conf, else nothing. The format:
+# AGENTS.md in the workshop repo, ".workshop/workshop.conf".
 conf_value() { conf_lookup "$1" || true; }
 
 # conf_lookup <key>: as conf_value, and fails when no line sets the key: a key
 # set to nothing is not a key left out.
 conf_lookup() {
-  local line k v="" found=1
-  if [ -f .claude/workshop.conf ]; then
+  local f line k v="" found=1
+  f=$(conf_file)
+  if [ -n "$f" ]; then
     while IFS= read -r line || [ -n "$line" ]; do
       line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
       case "$line" in '#'*) continue ;; *=*) ;; *) continue ;; esac
       k=${line%%=*}; k="${k%"${k##*[![:space:]]}"}"
       [ "$k" = "$1" ] || continue
       v=${line#*=}; v="${v#"${v%%[![:space:]]*}"}"; found=0
-    done < .claude/workshop.conf
+    done < "$f"
   fi
   printf '%s' "$v"
   return "$found"
@@ -44,6 +53,18 @@ conf_count() {
   v=$(conf_value "$1")
   if [[ "$v" =~ ^[1-9][0-9]{0,8}$ ]]; then echo "$v"; elif [ -n "${2:-}" ]; then echo "$2"; fi
   return 0
+}
+
+# has_host <name>: true when hosts= in workshop.conf includes <name>.
+# Default when hosts= is unset or empty: claude-code only.
+has_host() {
+  local want="$1" h any=0
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    any=1
+    [ "$h" = "$want" ] && return 0
+  done < <(conf_list hosts)
+  [ "$any" -eq 0 ] && [ "$want" = claude-code ]
 }
 
 # default_branch: the default branch of the repository in the current

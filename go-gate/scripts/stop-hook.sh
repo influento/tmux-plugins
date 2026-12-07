@@ -3,10 +3,48 @@
 # <gate>/scripts/stop-hook.sh, and the gate is the folder it sits in. What it
 # does and why: ecosystems/AGENTS.md in the workshop repo, "Stop hook".
 set -uo pipefail
+HOST=claude-code
+[ "${1:-}" != "--agy" ] || { HOST=agy; shift; }
 GATE=$(basename "$(dirname "$(dirname "$0")")")
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
-cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+
+allow_stop() {
+  [ "$HOST" = agy ] && printf '{}\n'
+  exit 0
+}
+
+block_stop() {
+  if [ "$HOST" = agy ]; then
+    printf '%s' "$1" | python3 -I -c 'import json,sys; print(json.dumps({"decision":"continue","reason":sys.stdin.read()}))'
+    exit 0
+  fi
+  printf '%s\n' "$1" >&2
+  exit 2
+}
+
+IN=$(cat)
+if [ "$HOST" = agy ]; then
+  AGY_META=$(printf '%s' "$IN" | python3 -I -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    d = {}
+tr = d.get("terminationReason") or ""
+wp = d.get("workspacePaths") or []
+cwd = (wp[0] if isinstance(wp, list) and wp and isinstance(wp[0], str) else "") or (d.get("cwd") or "")
+cid = d.get("conversationId") or ""
+print(tr); print(cwd); print(cid)
+' 2>/dev/null || true)
+  TERM_REASON=$(printf '%s\n' "$AGY_META" | sed -n '1p')
+  PROJ_DIR=$(printf '%s\n' "$AGY_META" | sed -n '2p')
+  AGY_SID=$(printf '%s\n' "$AGY_META" | sed -n '3p')
+  [ -z "$TERM_REASON" ] || [ "$TERM_REASON" = "NO_TOOL_CALL" ] || allow_stop
+  cd "${PROJ_DIR:-$(cd "$(dirname "$0")/../.." && pwd -P)}" || allow_stop
+else
+  cd "${CLAUDE_PROJECT_DIR:-.}" || allow_stop
+fi
 # Per gate: FINDING, the lines a failure prints, one of which the last block
 # quotes; KEEP, the lines the repeat count compares; NORMALIZE, a sed -E script
 # that drops from them what changes between two runs of the same failure; ALL,
@@ -44,14 +82,13 @@ case "$GATE" in
   *) echo "stop-hook.sh: no gate named $GATE" >&2; exit 1 ;;
 esac
 
-IN=$(cat)
 PAUSE=$(conf_value pause_file)
 # shellcheck disable=SC2016,SC2088  # the conf's literal ~/ and $XDG_RUNTIME_DIR/
 case "$PAUSE" in
   '~/'*) PAUSE=$HOME/${PAUSE#'~/'} ;;
   '$XDG_RUNTIME_DIR/'*) PAUSE=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/${PAUSE#'$XDG_RUNTIME_DIR/'} ;;
 esac
-[ -z "$PAUSE" ] || [ ! -e "$PAUSE" ] || exit 0
+[ -z "$PAUSE" ] || [ ! -e "$PAUSE" ] || allow_stop
 seed_green "$GATE"
 # When worked-in.py fails: this checkout.
 HERE=$(pwd -P)
@@ -66,11 +103,15 @@ for TOP in "${TOPS[@]}"; do
   [ "$TOP" = "$HERE" ] || RUN="== in $TOP =="$'\n'"$RUN"
   OUT+="${OUT:+$'\n'}$RUN"
 done
-[ "$RED" -eq 1 ] || exit 0
+[ "$RED" -eq 1 ] || allow_stop
 CAP=$(conf_count "$GATE.repeat_cap" 3)
 MAX_LINES=$(conf_count "$GATE.output_lines" 80)
 
-SID=$(printf '%s' "$IN" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+if [ "$HOST" = agy ]; then
+  SID="$AGY_SID"
+else
+  SID=$(printf '%s' "$IN" | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+fi
 SAME=1
 if [ -n "$SID" ]; then
   MARK="${TMPDIR:-/tmp}/$GATE-stop-$SID"
@@ -83,18 +124,19 @@ if [ -n "$SID" ]; then
   [ "$HASH" = "$LAST" ] && SAME=$((N + 1))
   printf '%s %s\n' "$HASH" "$SAME" > "$MARK"
 fi
-[ "$SAME" -le "$CAP" ] || exit 0
+[ "$SAME" -le "$CAP" ] || allow_stop
 
 LINES=$(printf '%s\n' "$OUT" | wc -l)
 if [ "$LINES" -gt "$MAX_LINES" ]; then
   OUT=$(printf '%s\n' "$OUT" | head -n "$MAX_LINES"; echo "… $((LINES - MAX_LINES)) more lines; run $ALL for all of it")
 fi
+MSG=""
 if [ "$SAME" -eq "$CAP" ]; then
   # A message no FINDING names (the dependency check's) gets the output's first
   # line, not an empty quote.
   QUOTE=$(printf '%s\n' "$OUT" | LC_ALL=C grep -m1 -iE "$FINDING" || printf '%s\n' "$OUT" | LC_ALL=C grep -m1 -v '^== in .* ==$')
-  printf 'The gate failed the same way %s times. Do not try again. Ask the user what to do, through the question prompt of your environment. Quote this line to the user:\n%s\nThe next stop is allowed.\n' \
-    "$CAP" "$(printf '%s\n' "$QUOTE" | cut -c1-120)" >&2
+  MSG=$(printf 'The gate failed the same way %s times. Do not try again. Ask the user what to do, through the question prompt of your environment. Quote this line to the user:\n%s\nThe next stop is allowed.\n' \
+    "$CAP" "$(printf '%s\n' "$QUOTE" | cut -c1-120)")
 fi
-printf '%s\n' "$OUT" >&2
-exit 2
+MSG+="${MSG:+$'\n'}$OUT"
+block_stop "$MSG"

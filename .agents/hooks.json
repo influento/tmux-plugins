@@ -1,0 +1,25 @@
+{
+  "workshop-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I ./hooks/workshop-guard.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "go-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "bash ../go-gate/scripts/stop-hook.sh --agy",
+        "timeout": 600
+      }
+    ]
+  }
+}

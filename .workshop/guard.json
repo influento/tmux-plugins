@@ -1,0 +1,21 @@
+{
+  "lock": [],
+  "ask": [
+    ".workshop/guard.json",
+    ".agents/hooks.json",
+    ".agents/hooks/workshop-guard.py",
+    ".workshop/workshop.conf",
+    ".claude/workshop.conf",
+    "go-gate/",
+    "go.mod",
+    "go.sum",
+    "go.work",
+    "go.work.sum",
+    "vendor/"
+  ],
+  "deny_cmd": [
+    "go get",
+    "go install"
+  ],
+  "ask_cmd": []
+}
