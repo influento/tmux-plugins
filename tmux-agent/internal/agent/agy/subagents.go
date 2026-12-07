@@ -400,9 +400,15 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 					}
 				}
 				if !dup {
-					totals.Input += e.InputTokens
-					totals.CacheRead += e.CacheReadTokens
-					totals.Output += e.OutputTokens
+					call := agent.Tokens{
+						Input:     e.InputTokens,
+						CacheRead: e.CacheReadTokens,
+						Output:    e.OutputTokens,
+					}
+					if longContext(sub.Model, call.Context()) {
+						call = call.AsLong()
+					}
+					totals = totals.Plus(call)
 					hasTokens = true
 				}
 			}
