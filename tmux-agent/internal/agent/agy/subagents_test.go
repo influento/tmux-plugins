@@ -25,7 +25,7 @@ func TestReadHookEnvSubagents(t *testing.T) {
 	)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-antigravity-csrf-token") != csrfTok {
+		if r.Header.Get("X-Antigravity-Csrf-Token") != csrfTok {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}

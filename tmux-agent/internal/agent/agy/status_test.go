@@ -47,7 +47,7 @@ func TestIdleSince(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		if r.Header.Get("x-antigravity-csrf-token") != wantToken {
+		if r.Header.Get("X-Antigravity-Csrf-Token") != wantToken {
 			http.Error(w, "bad token", http.StatusForbidden)
 			return
 		}

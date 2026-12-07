@@ -127,74 +127,77 @@ type conversation struct {
 // callConversationService invokes one method on the local Antigravity
 // language server's ConversationService over Connect HTTP+JSON. ok is false
 // when the server address or CSRF token is absent from getenv.
-func callConversationService(ctx context.Context, method string, timeout time.Duration, getenv func(string) string, reqBody, respBody any) (ok bool, err error) {
+func callConversationService(ctx context.Context, method string, timeout time.Duration, getenv func(string) string, reqBody []byte) (respBody []byte, ok bool, err error) {
 	if getenv == nil {
-		return false, nil
+		return nil, false, nil
 	}
 	addr := getenv("ANTIGRAVITY_LS_ADDRESS")
 	token := getenv("ANTIGRAVITY_CSRF_TOKEN")
 	if addr == "" || token == "" {
-		return false, nil
-	}
-	body, err := json.Marshal(reqBody)
-	if err != nil {
-		return false, err
+		return nil, false, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	url := "http://" + addr + "/product.v1.ConversationService/" + method
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(reqBody))
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Connect-Protocol-Version", "1")
-	req.Header.Set("x-antigravity-csrf-token", token)
+	req.Header.Set("X-Antigravity-Csrf-Token", token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		_ = resp.Body.Close()
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("%s: status %d", method, resp.StatusCode)
+		return nil, false, fmt.Errorf("%s: status %d", method, resp.StatusCode)
 	}
-	if respBody != nil {
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(respBody); err != nil {
-			return false, err
-		}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, false, err
 	}
-	return true, nil
+	return body, true, nil
 }
 
 func getConversation(ctx context.Context, id string, getenv func(string) string) (conversation, bool) {
-	var conv conversation
-	ok, err := callConversationService(ctx, "GetConversation", apiTimeout, getenv,
-		struct {
-			ConversationID string `json:"conversationId"`
-		}{ConversationID: id},
-		&conv,
-	)
+	body, err := json.Marshal(struct {
+		ConversationID string `json:"conversationId"`
+	}{ConversationID: id})
+	if err != nil {
+		return conversation{}, false
+	}
+	raw, ok, err := callConversationService(ctx, "GetConversation", apiTimeout, getenv, body)
 	if err != nil || !ok {
+		return conversation{}, false
+	}
+	var conv conversation
+	if json.Unmarshal(raw, &conv) != nil {
 		return conversation{}, false
 	}
 	return conv, true
 }
 
 func listChildConversations(ctx context.Context, parentID string, getenv func(string) string) ([]conversation, bool) {
+	body, err := json.Marshal(struct {
+		ParentConversationID string `json:"parentConversationId"`
+		PageSize             int    `json:"pageSize"`
+	}{ParentConversationID: parentID, PageSize: 100})
+	if err != nil {
+		return nil, false
+	}
+	raw, ok, err := callConversationService(ctx, "ListConversations", apiTimeout, getenv, body)
+	if err != nil || !ok {
+		return nil, false
+	}
 	var resp struct {
 		Conversations []conversation `json:"conversations"`
 	}
-	ok, err := callConversationService(ctx, "ListConversations", apiTimeout, getenv,
-		struct {
-			ParentConversationID string `json:"parentConversationId"`
-			PageSize             int    `json:"pageSize"`
-		}{ParentConversationID: parentID, PageSize: 100},
-		&resp,
-	)
-	if err != nil || !ok {
+	if json.Unmarshal(raw, &resp) != nil {
 		return nil, false
 	}
 	return resp.Conversations, true
