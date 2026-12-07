@@ -29,7 +29,9 @@
       "Edit(/.claude/agents/wb-worker.md)",
       "Edit(/.claude/hooks/workbench-review)",
       "Edit(/.claude/rules/workshop.md)",
-      "Edit(/.claude/rules/workshop-tests.md)"
+      "Edit(/.claude/rules/workshop-tests.md)",
+      "Edit(/.agents/rules/workbench.md)",
+      "Edit(/.agents/agents/wb-reviewer.md)"
     ]
   },
   "hooks": {
