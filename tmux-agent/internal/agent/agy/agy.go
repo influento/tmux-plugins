@@ -55,6 +55,7 @@ var (
 	_ agent.ModelTeller    = Agy{}
 	_ agent.ModelSplitter  = Agy{}
 	_ agent.UsageReader    = Agy{}
+	_ agent.Pricer         = Agy{}
 	_ agent.Compactor      = Agy{}
 	_ agent.SubagentReader = Agy{}
 	_ agent.SubagentEnder  = Agy{}

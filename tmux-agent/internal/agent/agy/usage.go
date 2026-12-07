@@ -102,15 +102,19 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 			return
 		}
 		model, effort := splitModelEffort(l.Model)
+		tok := agent.Tokens{
+			Input:     l.InputTokens,
+			CacheRead: l.CacheReadTokens,
+			Output:    l.OutputTokens,
+		}
+		if longContext(model, tok.Context()) {
+			tok = tok.AsLong()
+		}
 		read.Calls = append(read.Calls, agent.Call{
 			At:     at,
 			Model:  model,
 			Effort: effort,
-			Tokens: agent.Tokens{
-				Input:     l.InputTokens,
-				CacheRead: l.CacheReadTokens,
-				Output:    l.OutputTokens,
-			},
+			Tokens: tok,
 		})
 	})
 	if err != nil {
