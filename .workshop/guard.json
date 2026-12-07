@@ -17,5 +17,8 @@
     "go get",
     "go install"
   ],
-  "ask_cmd": []
+  "ask_cmd": [
+    "stack add",
+    "stack rm"
+  ]
 }
