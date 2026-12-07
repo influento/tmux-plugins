@@ -111,6 +111,14 @@ type DraftReader interface {
 	Draft(screen string) (draft, ok bool)
 }
 
+// ApprovalReader reads, from the pane's screen (capture-pane -e), whether
+// the agent is showing a permission/approval prompt waiting on the user,
+// and returns a short reason for the needs-you flag. Used for agents that
+// have no PermissionRequest hook.
+type ApprovalReader interface {
+	ApprovalPrompt(screen string) (reason string, waiting bool)
+}
+
 // InputCommander tells text that the agent's input box takes as a command
 // of its own, not as a prompt: typed in, it starts no turn.
 type InputCommander interface {

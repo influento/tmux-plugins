@@ -106,3 +106,59 @@ func TestCanceledTurnEndClearsFlag(t *testing.T) {
 		t.Errorf("%s = %q after canceled TurnEnd, want unset", optState, state)
 	}
 }
+
+type fakeApprovalAgent struct {
+	fakeAgent
+	reason  string
+	waiting bool
+}
+
+func (f *fakeApprovalAgent) ApprovalPrompt(string) (string, bool) {
+	return f.reason, f.waiting
+}
+
+func TestApprovalCheckFlagsAndClears(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	ctx := context.Background()
+	pane := agentWindow(t, s)
+	core := &attention.Core{Tmux: s.Client}
+	a := &fakeApprovalAgent{reason: "confirm edit", waiting: true}
+	e := &Env{Tmux: s.Client, Core: core, Registry: NewRegistry(a), Pane: pane}
+
+	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	w := &watchState{a: a, approvalChecks: 3}
+	l, err := e.readLive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.approvalCheck(ctx, w, l); err != nil {
+		t.Fatal(err)
+	}
+	flag, reason, err := core.FlagOf(ctx, pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flag != attention.NeedsYou || reason != "confirm edit" || !w.approvalWait {
+		t.Fatalf("after approval prompt: flag=%s reason=%q approvalWait=%v", flag, reason, w.approvalWait)
+	}
+
+	// Once the approval prompt disappears from the screen, approvalCheck flips back to working.
+	a.waiting = false
+	l, err = e.readLive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.approvalCheck(ctx, w, l); err != nil {
+		t.Fatal(err)
+	}
+	flag, _, err = core.FlagOf(ctx, pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flag != attention.Working || w.approvalWait {
+		t.Fatalf("after approval cleared: flag=%s approvalWait=%v", flag, w.approvalWait)
+	}
+}

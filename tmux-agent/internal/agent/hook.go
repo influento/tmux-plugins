@@ -392,6 +392,12 @@ func (e *Env) keepWatched(a Agent, ev Event) {
 		return
 	case SessionStart, SubagentStart, TurnEnd, Compacted:
 		word = wakeScan
+	case Working:
+		if ev.Tool != "" && !ev.ToolEnd {
+			if _, ok := a.(ApprovalReader); ok {
+				word = wakeLook
+			}
+		}
 	}
 	if e.wake(e.Pane, word) || e.Watcher == nil {
 		return
