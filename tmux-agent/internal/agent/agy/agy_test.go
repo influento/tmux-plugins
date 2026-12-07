@@ -25,6 +25,9 @@ func TestCLIArgs(t *testing.T) {
 	if !a.InputCommand("/compact") || a.InputCommand("hello") {
 		t.Fatalf("InputCommand unexpected")
 	}
+	if got := a.ResumeInput("sess-1"); got != "/resume sess-1" {
+		t.Fatalf("ResumeInput = %q, want %q", got, "/resume sess-1")
+	}
 
 	oneShotCases := []struct {
 		args []string

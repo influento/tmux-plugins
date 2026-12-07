@@ -53,6 +53,17 @@ func TestDraft(t *testing.T) {
 			wantOK:    true,
 		},
 		{
+			name: "empty box with gray auto-mode placeholder",
+			screen: strings.Join([]string{
+				rule,
+				"\x1b[94m>\x1b[39m \x1b[90mAuto mode: edits & safe commands auto-approved (shift+tab to cycle)\x1b[39m",
+				rule,
+				"? for shortcuts",
+			}, "\n"),
+			wantDraft: false,
+			wantOK:    true,
+		},
+		{
 			name: "single-line draft",
 			screen: strings.Join([]string{
 				rule,

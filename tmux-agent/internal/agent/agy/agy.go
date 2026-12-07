@@ -41,6 +41,7 @@ var (
 	_ agent.HookEnvReader  = Agy{}
 	_ agent.OneShotter     = Agy{}
 	_ agent.Resumer        = Agy{}
+	_ agent.ResumeInputer  = Agy{}
 	_ agent.Roler          = Agy{}
 	_ agent.ProcessNamer   = Agy{}
 	_ agent.DraftReader    = Agy{}
@@ -120,6 +121,9 @@ func (Agy) Role(args []string) string {
 
 // ResumeArgs resume a conversation by ID.
 func (Agy) ResumeArgs(session string) []string { return []string{"--resume", session} }
+
+// ResumeInput switches the running agy process to session in place.
+func (Agy) ResumeInput(session string) string { return "/resume " + session }
 
 // ResumedSession is the conversation ID --resume, --conversation or -r names;
 // "" for none.
