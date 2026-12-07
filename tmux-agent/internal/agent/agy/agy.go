@@ -43,6 +43,7 @@ var (
 	_ agent.Resumer        = Agy{}
 	_ agent.Roler          = Agy{}
 	_ agent.ProcessNamer   = Agy{}
+	_ agent.DraftReader    = Agy{}
 	_ agent.InputCommander = Agy{}
 	_ agent.Marker         = Agy{}
 	_ agent.Teller         = Agy{}
