@@ -172,36 +172,38 @@ func (w *watchState) in(d time.Duration) {
 // moveStep takes the pane's move on, at a look of its watcher, who holds
 // the lock; with none under way, it hands on what was held, or fires.
 func (e *Env) moveStep(ctx context.Context, w *watchState, l live) error {
-	h, ok := w.a.(Handoffer)
-	if !ok || w.process <= 0 {
+	if !keepsContext(w.a) || w.process <= 0 {
 		return nil
 	}
+	h, hands := w.a.(Handoffer)
 	w.next = 0
-	m, has := readMove(l.move)
-	w.dropRun(m, has)
-	if has && m.Step != moveLost && m.Step != moveStopped {
-		if !m.processLives() {
-			return nil // the end of its agent ends it
+	if hands {
+		m, has := readMove(l.move)
+		w.dropRun(m, has)
+		if has && m.Step != moveLost && m.Step != moveStopped {
+			if !m.processLives() {
+				return nil // the end of its agent ends it
+			}
+			if m.Step == moveSwitching {
+				return e.switchingStep(ctx, w, h, l, m) // also past its deadline
+			}
+			if l.session != m.Old {
+				return nil // on its way to a session whose start ends it
+			}
+			o := l.handoff
+			left := time.UnixMilli(m.Deadline).Sub(e.now())
+			switch {
+			case left <= 0:
+				return e.stopMove(ctx, m, "not done in "+o.timeout.String())
+			case !o.on:
+				return e.stopMove(ctx, m, "auto-handoff was turned off")
+			}
+			w.in(left)
+			if m.Step == moveTyped {
+				return e.typedStep(ctx, w, h, l, m)
+			}
+			return e.preparingStep(ctx, w, h, l, m)
 		}
-		if m.Step == moveSwitching {
-			return e.switchingStep(ctx, w, h, l, m) // also past its deadline
-		}
-		if l.session != m.Old {
-			return nil // on its way to a session whose start ends it
-		}
-		o := l.handoff
-		left := time.UnixMilli(m.Deadline).Sub(e.now())
-		switch {
-		case left <= 0:
-			return e.stopMove(ctx, m, "not done in "+o.timeout.String())
-		case !o.on:
-			return e.stopMove(ctx, m, "auto-handoff was turned off")
-		}
-		w.in(left)
-		if m.Step == moveTyped {
-			return e.typedStep(ctx, w, h, l, m)
-		}
-		return e.preparingStep(ctx, w, h, l, m)
 	}
 	if l.agent == "" {
 		return nil
@@ -209,13 +211,17 @@ func (e *Env) moveStep(ctx context.Context, w *watchState, l live) error {
 	if k, ok := readKeep(l.keep); ok && k.Step != keepIsDone {
 		return e.keepStep(ctx, w, h, l, k)
 	}
-	if done, ok := readMove(l.moved); ok {
-		if err := e.firstTurnOver(w.a, l, done, false); err != nil {
+	if hands {
+		if done, ok := readMove(l.moved); ok {
+			if err := e.firstTurnOver(w.a, l, done, false); err != nil {
+				return err
+			}
+		}
+		if waits, err := e.wakeStep(ctx, w, h, l); err != nil || waits || !l.armed {
 			return err
 		}
-	}
-	if waits, err := e.wakeStep(ctx, w, h, l); err != nil || waits || !l.armed {
-		return err
+	} else if !l.armed {
+		return nil
 	}
 	return e.armed(ctx, w, h, l)
 }
@@ -239,15 +245,10 @@ func (w *watchState) dropRun(m move, has bool) {
 func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) error {
 	o := l.handoff
 	if !o.on {
+		if h == nil {
+			return e.disarm(ctx)
+		}
 		return errors.Join(e.disarm(ctx), e.coldWhy(ctx, l, coldOff))
-	}
-	// Asked before what the call tells is read: it can be written meanwhile.
-	if !h.LastCallWritten(l.transcript, l.turnEnded) {
-		return nil // its write looks again
-	}
-	_, expiry, short, ok := h.CacheExpiry(l.transcript)
-	if !ok {
-		return nil
 	}
 	now := e.now()
 	m := move{Version: moveVersion, Agent: w.a.Name(), Pane: e.Pane, Old: l.session, Trigger: store.TriggerIdle}
@@ -255,29 +256,48 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	if share, err := strconv.Atoi(l.context); err == nil && share >= o.full {
 		full, m.Trigger = true, store.TriggerFull
 	}
+	if k, ok := readKeep(l.keep); ok && k.Kind == keepCompact && k.Step == keepIsDone && k.Typed >= l.turnEnded.UnixMilli() {
+		full, m.Trigger = false, store.TriggerIdle // compacted since the turn ended: the share read before it can be still the old one
+	}
+	if h == nil && (!full || o.mode == HandoffMove) {
+		return e.disarm(ctx)
+	}
 	skip := func(why, cold string) error {
 		m.Before = e.contextOf(w.a, l)
 		return e.skip(ctx, l, m, why, cold)
 	}
-	if short {
-		return skip("the cache lasts 5 minutes", coldShort)
-	}
-	fire := expiry.Add(-o.lead)
-	cold := !now.Before(expiry)
-	if !cold {
-		at := strconv.FormatInt(fire.Unix(), 10)
-		if _, warms := w.a.(Warmer); warms && o.mode != HandoffMove {
-			at = "" // the panel shows the time to a move, not to a ping
+	var expiry time.Time
+	cold := false
+	if h != nil {
+		// Asked before what the call tells is read: it can be written meanwhile.
+		if !h.LastCallWritten(l.transcript, l.turnEnded) {
+			return nil // its write looks again
 		}
-		if at != o.at {
-			if err := e.paneOpts(ctx, map[string]string{attention.OptHandoffAt: at}); err != nil {
-				return err
-			}
-			e.changed(ctx)
-		}
-		if now.Before(fire) && !full {
-			w.in(fire.Sub(now))
+		var short, ok bool
+		_, expiry, short, ok = h.CacheExpiry(l.transcript)
+		if !ok {
 			return nil
+		}
+		if short {
+			return skip("the cache lasts 5 minutes", coldShort)
+		}
+		fire := expiry.Add(-o.lead)
+		cold = !now.Before(expiry)
+		if !cold {
+			at := strconv.FormatInt(fire.Unix(), 10)
+			if _, warms := w.a.(Warmer); warms && o.mode != HandoffMove {
+				at = "" // the panel shows the time to a move, not to a ping
+			}
+			if at != o.at {
+				if err := e.paneOpts(ctx, map[string]string{attention.OptHandoffAt: at}); err != nil {
+					return err
+				}
+				e.changed(ctx)
+			}
+			if now.Before(fire) && !full {
+				w.in(fire.Sub(now))
+				return nil
+			}
 		}
 	}
 	shown, err := e.shown(ctx, l.windowID)
@@ -290,7 +310,11 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		return skip("the cache is cold already", coldLate)
 	case shown:
 		e.debugf("handoff %s: waits: a client shows the pane", e.Pane)
-		w.in(min(shownLookEvery, expiry.Sub(now)))
+		wait := shownLookEvery
+		if h != nil {
+			wait = min(shownLookEvery, expiry.Sub(now))
+		}
+		w.in(wait)
 		return nil
 	}
 	if !e.idle(w, l) {
@@ -382,7 +406,7 @@ func (e *Env) hindrance(w *watchState, h Handoffer, l live) (why string, passes 
 		return "subagents run", true
 	case len(l.nested) > 0 || l.held:
 		return "nested runs run", true
-	case h.BackgroundWork(w.process, l.session, e.getenv):
+	case h != nil && h.BackgroundWork(w.process, l.session, e.getenv):
 		return "a background shell runs", false
 	}
 	return "", false

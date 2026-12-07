@@ -352,9 +352,17 @@ func (e *Env) closedMove(ctx context.Context, path string) {
 // closeTimeout bounds what is left to do for a pane that is gone.
 const closeTimeout = 2 * time.Second
 
+// keepsContext reports whether a keeps its context between turns: either by
+// handing off or by compacting itself when full.
+func keepsContext(a Agent) bool {
+	_, hands := a.(Handoffer)
+	_, compacts := a.(Compactor)
+	return hands || compacts
+}
+
 // arm arms the pane at the end of a real turn. The caller holds the lock.
 func (e *Env) arm(ctx context.Context, a Agent, l live) error {
-	if _, ok := a.(Handoffer); !ok || !l.handoff.on || l.armed || e.moving(l) {
+	if !keepsContext(a) || !l.handoff.on || l.armed || e.moving(l) {
 		return nil
 	}
 	rest, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+optRest+"}")
@@ -410,22 +418,24 @@ func (e *Env) disarm(ctx context.Context) error {
 // session; the messages held for the session go with it. The caller holds
 // the lock.
 func (e *Env) moveTurn(ctx context.Context, a Agent, ev Event, l live, session string) error {
-	h, ok := a.(Handoffer)
-	if !ok {
+	if !keepsContext(a) {
 		return nil
 	}
-	if m, ok := readMove(l.move); ok && m.underWay(e.now()) && session == m.Old && m.Step != moveSwitching {
-		switch {
-		case ev.Kind == NeedsInput:
-			return e.stopMove(ctx, m, "the agent asked: "+ev.Reason)
-		case ev.Alters != "":
-			return e.stopMove(ctx, m, "the handoff turn called "+ev.Alters)
+	h, hands := a.(Handoffer)
+	if hands {
+		if m, ok := readMove(l.move); ok && m.underWay(e.now()) && session == m.Old && m.Step != moveSwitching {
+			switch {
+			case ev.Kind == NeedsInput:
+				return e.stopMove(ctx, m, "the agent asked: "+ev.Reason)
+			case ev.Alters != "":
+				return e.stopMove(ctx, m, "the handoff turn called "+ev.Alters)
+			}
 		}
 	}
 	if !ev.Submitted || ev.By != "" {
 		return nil
 	}
-	if !e.moving(l) { // not with the handoff's own prompt
+	if hands && !e.moving(l) { // not with the handoff's own prompt
 		e.deliver(h, ev, session)
 	}
 	opts := map[string]string{optRest: ""}
@@ -529,7 +539,7 @@ func (e *Env) contextOf(a Agent, l live) int64 {
 // turn on. The end of another turn means that a message got past the hold.
 // The caller holds the lock.
 func (e *Env) moveAnswer(ctx context.Context, a Agent, ev Event, l live, session string) error {
-	if _, ok := a.(Handoffer); !ok || ev.By != "" {
+	if !keepsContext(a) || ev.By != "" {
 		return nil
 	}
 	ended := e.now().UnixMilli()
@@ -582,7 +592,7 @@ func (e *Env) jobsCame(ctx context.Context, a Agent, ev Event, l live, session s
 // way. The messages held go to the session the pane is in. The caller
 // holds the lock.
 func (e *Env) moveStart(ctx context.Context, a Agent, ev Event, l live) error {
-	if _, ok := a.(Handoffer); !ok {
+	if !keepsContext(a) {
 		return nil
 	}
 	m, under := readMove(l.move)

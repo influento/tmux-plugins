@@ -152,6 +152,9 @@ func (e *Env) logKeep(k keep, what store.HandoffWhat, why string) {
 func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live, m move) (why, cold string, err error) {
 	o := l.handoff
 	if o.mode == HandoffMove {
+		if h == nil {
+			return "", "", e.disarm(ctx)
+		}
 		why, err = e.fire(ctx, w, h, l, o, m)
 		return why, coldOf(why), err
 	}
@@ -168,8 +171,10 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live
 			return "kept warm for " + o.warmFor.String(), warmForShown(o.warmFor) + " over", nil
 		}
 		why, err = e.startKeep(ctx, w, l, keep{Kind: keepWarm, Before: m.Before}, wr.WarmPrompt())
-	default:
+	case h != nil:
 		why, err = e.fire(ctx, w, h, l, o, m)
+	default:
+		return "", "", e.disarm(ctx)
 	}
 	return why, coldOf(why), err
 }
@@ -394,13 +399,17 @@ func (e *Env) compacted(ctx context.Context, k keep) error {
 	return nil
 }
 
-// compactFailed ends a compaction that did not end, and moves the session.
+// compactFailed ends a compaction that did not end, and moves the session
+// when the adapter hands off.
 func (e *Env) compactFailed(ctx context.Context, w *watchState, h Handoffer, l live, k keep, why string) error {
 	if err := e.paneOpts(ctx, map[string]string{OptKeep: ""}); err != nil {
 		return err
 	}
 	e.logf("keep %s: compaction failed: %s", e.Pane, why)
 	e.logKeep(k, compactFailed, why)
+	if h == nil {
+		return e.disarm(ctx)
+	}
 	m := move{Version: moveVersion, Agent: w.a.Name(), Pane: e.Pane, Old: l.session, Trigger: store.TriggerFull, Before: k.Before}
 	why, err := e.fire(ctx, w, h, l, l.handoff, m)
 	if err != nil || why == "" {

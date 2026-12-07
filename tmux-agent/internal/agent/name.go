@@ -333,19 +333,35 @@ func (e *Env) typeIn(ctx context.Context, a Agent, pid int, l live, text string,
 // dialog or queue behind a turn. Nothing ("") when the agent idles at an
 // empty box, the pane is in no mode, and the user's keys there pause.
 func (e *Env) readyFor(ctx context.Context, a Agent, pid int, l live) (why string, err error) {
-	n, ok := a.(Namer)
-	if !ok || pid <= 0 {
+	if pid <= 0 {
 		return whyReady, nil
 	}
 	if l.inMode {
 		return whyMode, nil
 	}
-	screen, err := e.screen(ctx, e.Pane)
-	if err != nil {
-		return "", err
-	}
-	if !n.Ready(pid, l.session, screen, e.getenv) {
-		return whyReady, nil
+	if n, ok := a.(Namer); ok {
+		screen, err := e.screen(ctx, e.Pane)
+		if err != nil {
+			return "", err
+		}
+		if !n.Ready(pid, l.session, screen, e.getenv) {
+			return whyReady, nil
+		}
+	} else {
+		if id, ok := a.(Idler); ok {
+			if _, idle := id.IdleSince(pid, l.session, e.getenv); !idle {
+				return whyReady, nil
+			}
+		}
+		if dr, ok := a.(DraftReader); ok {
+			screen, err := e.screen(ctx, e.Pane)
+			if err != nil {
+				return "", err
+			}
+			if draft, ok := dr.Draft(screen); ok && draft {
+				return whyReady, nil
+			}
+		}
 	}
 	if typing, err := e.typing(ctx, e.Pane); err != nil || typing {
 		return whyKeys, err
