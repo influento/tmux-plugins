@@ -2,6 +2,7 @@ package agy
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -23,8 +24,13 @@ func (Agy) RenameSession(ctx context.Context, session, name string, getenv func(
 	if session == "" || name == "" {
 		return false, nil
 	}
-	return callConversationService(ctx, "UpdateConversation", renameTimeout, getenv, updateConversationReq{
+	body, err := json.Marshal(updateConversationReq{
 		ConversationID: session,
 		Annotations:    updateConversationTitle{Title: name},
-	}, nil)
+	})
+	if err != nil {
+		return false, err
+	}
+	_, ok, err := callConversationService(ctx, "UpdateConversation", renameTimeout, getenv, body)
+	return ok, err
 }

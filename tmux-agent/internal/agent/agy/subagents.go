@@ -258,7 +258,7 @@ func (Agy) SubagentEnded(transcript, id string) agent.Outcome {
 		return ""
 	}
 	outcome := agent.Outcome("")
-	for _, line := range tailLines(childPath, contextTail) {
+	for _, line := range tailLines(childPath) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
@@ -334,8 +334,8 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 			if m.id == id {
 				sub.Type = m.typ
 				sub.Description = m.role
-				sub.Prompt = truncBytes(m.prompt, maxSubagentText)
-				sub.Result = truncBytes(m.result, maxSubagentText)
+				sub.Prompt = truncBytes(m.prompt)
+				sub.Result = truncBytes(m.result)
 				break
 			}
 		}
@@ -382,7 +382,7 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 		case "SYSTEM_MESSAGE":
 			if sub.Prompt == "" {
 				if matches := msgHeaderRe.FindStringSubmatch(e.Content); len(matches) == 3 {
-					sub.Prompt = truncBytes(strings.TrimSpace(matches[2]), maxSubagentText)
+					sub.Prompt = truncBytes(strings.TrimSpace(matches[2]))
 				}
 			}
 		case "PLANNER_RESPONSE":
@@ -432,17 +432,17 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 	}
 	if sub.Result == "" {
 		if lastMsg != "" {
-			sub.Result = truncBytes(lastMsg, maxSubagentText)
+			sub.Result = truncBytes(lastMsg)
 		} else if lastAnswer != "" {
-			sub.Result = truncBytes(lastAnswer, maxSubagentText)
+			sub.Result = truncBytes(lastAnswer)
 		}
 	}
 	return sub, nil
 }
 
-func truncBytes(s string, max int) string {
-	if len(s) <= max {
+func truncBytes(s string) string {
+	if len(s) <= maxSubagentText {
 		return s
 	}
-	return s[:max]
+	return s[:maxSubagentText]
 }

@@ -11,7 +11,7 @@ var userInputMark = []byte(`"USER_INPUT"`)
 // LastCommand returns the CommandLine of the last tool call made since the
 // user's last prompt, when that tool call is run_command.
 func (Agy) LastCommand(transcript string) string {
-	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
+	for _, line := range slices.Backward(tailLines(transcript)) {
 		if !bytes.Contains(line, plannerMark) && !bytes.Contains(line, userInputMark) {
 			continue
 		}

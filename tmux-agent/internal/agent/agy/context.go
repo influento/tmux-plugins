@@ -20,7 +20,7 @@ const defaultContextWindow int64 = 1_000_000
 // capped by AGY_CLI_AUTO_COMPACT_OVERRIDE when set (tokens, K/M shorthand,
 // or percentage, matching agy's own auto-compaction override).
 func (Agy) Context(transcript, _, _ string, window int64, getenv func(string) string) (used, limit int64, ok bool) {
-	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
+	for _, line := range slices.Backward(tailLines(transcript)) {
 		if !bytes.Contains(line, plannerMark) {
 			continue
 		}

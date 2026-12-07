@@ -18,7 +18,7 @@ func (Agy) CompactInput() string { return "/compact" }
 // /compact started), so whole-second timestamps are rounded to the end of
 // that second just like Answers.
 func (Agy) Compacted(transcript string, since time.Time) bool {
-	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
+	for _, line := range slices.Backward(tailLines(transcript)) {
 		if !bytes.Contains(line, checkpointMark) {
 			continue
 		}

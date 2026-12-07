@@ -166,9 +166,9 @@ func eachLine(r *bufio.Reader, fn func([]byte)) error {
 	}
 }
 
-// tailLines are the whole lines in the last n bytes of a transcript; none
-// when it cannot be read.
-func tailLines(transcript string, n int64) [][]byte {
+// tailLines are the whole lines in the last contextTail bytes of a transcript;
+// none when it cannot be read.
+func tailLines(transcript string) [][]byte {
 	if transcript == "" {
 		return nil
 	}
@@ -181,7 +181,7 @@ func tailLines(transcript string, n int64) [][]byte {
 	if err != nil {
 		return nil
 	}
-	off := max(0, st.Size()-n)
+	off := max(0, st.Size()-contextTail)
 	buf := make([]byte, st.Size()-off)
 	if _, err := f.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
 		return nil

@@ -35,7 +35,7 @@ func splitModelEffort(id string) (model, effort string) {
 // Model is the model and effort of the last PLANNER_RESPONSE in transcript,
 // formatted for the panel (e.g. "neon 4 medium"). "" before the first call.
 func (Agy) Model(transcript string) string {
-	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
+	for _, line := range slices.Backward(tailLines(transcript)) {
 		if !bytes.Contains(line, plannerMark) {
 			continue
 		}

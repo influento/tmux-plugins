@@ -35,7 +35,7 @@ func TestRenameSession(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			gotPath = r.URL.Path
 			gotProto = r.Header.Get("Connect-Protocol-Version")
-			gotCSRF = r.Header.Get("x-antigravity-csrf-token")
+			gotCSRF = r.Header.Get("X-Antigravity-Csrf-Token")
 			_ = json.NewDecoder(r.Body).Decode(&gotBody)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{}`))
