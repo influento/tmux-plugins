@@ -32,6 +32,13 @@ type HookReader interface {
 	ReadHook(payload []byte) (ev Event, ok bool, err error)
 }
 
+// HookEnvReader, when implemented, reads a hook payload with access to the
+// hook's context and environment (for example to resolve child subagent
+// conversations via a local API).
+type HookEnvReader interface {
+	ReadHookEnv(ctx context.Context, payload []byte, getenv func(string) string) (ev Event, ok bool, err error)
+}
+
 // OneShotter tells a run that is one turn (claude -p) from an interactive
 // one. Without it every run is interactive.
 type OneShotter interface {

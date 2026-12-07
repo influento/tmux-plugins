@@ -1,0 +1,251 @@
+package agy_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
+)
+
+func TestReadHookEnvSubagents(t *testing.T) {
+	t.Parallel()
+	const (
+		rootID  = "11111111-2222-4333-8444-555555555555"
+		childA  = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+		childB  = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
+		csrfTok = "test-token"
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("x-antigravity-csrf-token") != csrfTok {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/product.v1.ConversationService/GetConversation":
+			var req struct {
+				ConversationID string `json:"conversationId"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.ConversationID == childA {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id": childA,
+					"metadata": map[string]any{
+						"parentConversationId": rootID,
+						"rootConversationId":   rootID,
+					},
+					"state": map[string]any{"runState": "RUN_STATE_RUNNING"},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":       req.ConversationID,
+				"metadata": map[string]any{},
+				"state":    map[string]any{"runState": "RUN_STATE_IDLE"},
+			})
+		case "/product.v1.ConversationService/ListConversations":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"conversations": []map[string]any{
+					{"id": childA, "state": map[string]any{"runState": "RUN_STATE_RUNNING"}},
+					{"id": childB, "state": map[string]any{"runState": "RUN_STATE_IDLE"}},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	getenv := func(k string) string {
+		switch k {
+		case "ANTIGRAVITY_LS_ADDRESS":
+			return addr
+		case "ANTIGRAVITY_CSRF_TOKEN":
+			return csrfTok
+		}
+		return ""
+	}
+
+	var a agy.Agy
+	ctx := context.Background()
+
+	t.Run("child SessionStart becomes SubagentStart", func(t *testing.T) {
+		t.Parallel()
+		ev, ok, err := a.ReadHookEnv(ctx, []byte(`{
+			"hookEventName": "SessionStart",
+			"conversationId": "`+childA+`",
+			"transcriptPath": "/brain/`+childA+`/transcript.jsonl"
+		}`), getenv)
+		if err != nil || !ok {
+			t.Fatalf("ReadHookEnv = %+v, %v, %v", ev, ok, err)
+		}
+		if ev.Kind != agent.SubagentStart || ev.SessionID != rootID || ev.By != childA || ev.Transcript != "" {
+			t.Errorf("unexpected event: %+v", ev)
+		}
+		if ev.Subagent == nil || ev.Subagent.ID != childA || ev.Subagent.Transcript != "/brain/"+childA+"/transcript.jsonl" {
+			t.Errorf("unexpected subagent: %+v", ev.Subagent)
+		}
+	})
+
+	t.Run("child PreInvocation does not submit or clobber parent", func(t *testing.T) {
+		t.Parallel()
+		ev, ok, err := a.ReadHookEnv(ctx, []byte(`{
+			"hookEventName": "PreInvocation",
+			"conversationId": "`+childA+`",
+			"invocationNum": 0,
+			"lastUserInput": "subagent task"
+		}`), getenv)
+		if err != nil || !ok {
+			t.Fatalf("ReadHookEnv = %+v, %v, %v", ev, ok, err)
+		}
+		if ev.Kind != agent.Working || ev.SessionID != rootID || ev.By != childA || ev.Submitted || ev.Prompt != "" {
+			t.Errorf("unexpected event: %+v", ev)
+		}
+	})
+
+	t.Run("child Stop becomes SubagentEnd", func(t *testing.T) {
+		t.Parallel()
+		ev, ok, err := a.ReadHookEnv(ctx, []byte(`{
+			"hookEventName": "Stop",
+			"conversationId": "`+childA+`",
+			"transcriptPath": "/brain/`+childA+`/transcript.jsonl",
+			"terminationReason": "NO_TOOL_CALL"
+		}`), getenv)
+		if err != nil || !ok {
+			t.Fatalf("ReadHookEnv = %+v, %v, %v", ev, ok, err)
+		}
+		if ev.Kind != agent.SubagentEnd || ev.SessionID != rootID || ev.By != childA || ev.Subagent == nil || ev.Subagent.ID != childA {
+			t.Errorf("unexpected event: %+v", ev)
+		}
+	})
+
+	t.Run("parent Stop with fullyIdle=false lists running children", func(t *testing.T) {
+		t.Parallel()
+		ev, ok, err := a.ReadHookEnv(ctx, []byte(`{
+			"hookEventName": "Stop",
+			"conversationId": "`+rootID+`",
+			"terminationReason": "NO_TOOL_CALL",
+			"fullyIdle": false
+		}`), getenv)
+		if err != nil || !ok {
+			t.Fatalf("ReadHookEnv = %+v, %v, %v", ev, ok, err)
+		}
+		if ev.Kind != agent.TurnEnd || !slices.Equal(ev.Subagents, []string{childA}) {
+			t.Errorf("unexpected event: %+v (want Subagents=[%s])", ev, childA)
+		}
+	})
+}
+
+func TestSubagentFilesAndReader(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	const (
+		parentID = "11111111-2222-4333-8444-555555555555"
+		childID  = "d677d80e-120d-4204-bd82-e4d767e596c5"
+	)
+	brain := filepath.Join(home, ".gemini", "antigravity-cli", "brain")
+	parentPath := filepath.Join(brain, parentID, ".system_generated", "logs", "transcript.jsonl")
+	childPath := filepath.Join(brain, childID, ".system_generated", "logs", "transcript.jsonl")
+	for _, p := range []string{parentPath, childPath} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	parentLines := []string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T11:10:00Z","content":"check tests"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T11:12:26Z","model":"gemini-4-neon-medium","input_tokens":5000,"cache_read_tokens":0,"output_tokens":100,"tool_calls":[{"name":"invoke_subagent","args":{"Model":"\"flash_lite\"","Prompt":"\"Reply with only the word: ok\"","Role":"\"Subagent Probe\"","TypeName":"\"research\""}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-07T11:12:38Z","content":"Created the following subagent:\n{\n  \"conversationId\":  \"` + childID + `\",\n  \"logAbsoluteUri\":  \"file://` + childPath + `\"\n}"}`,
+		`{"step_index":3,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-07T11:12:40Z","content":"[Message] timestamp=2026-12-07T11:12:39Z sender=` + childID + ` priority=MESSAGE_PRIORITY_HIGH content=ok"}`,
+	}
+	if err := os.WriteFile(parentPath, []byte(strings.Join(parentLines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Child starts running (only incoming message + tool call, no final response yet).
+	childRunning := []string{
+		`{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-07T11:12:38Z","content":"[Message] timestamp=2026-12-07T11:12:38Z sender=` + parentID + ` priority=MESSAGE_PRIORITY_HIGH content=Reply with only the word: ok"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T11:12:38Z","model":"gemini-3.5-flash-lite","input_tokens":10871,"cache_read_tokens":0,"output_tokens":349,"tool_calls":[{"name":"send_message","args":{"Message":"\"ok\"","Recipient":"\"` + parentID + `\""}}]}`,
+	}
+	if err := os.WriteFile(childPath, []byte(strings.Join(childRunning, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var a agy.Agy
+	getenv := func(k string) string {
+		if k == "HOME" {
+			return home
+		}
+		return ""
+	}
+
+	// Transcripts skips child subagent conversations so tokens does not double-count.
+	tfs, err := a.Transcripts(getenv)
+	if err != nil {
+		t.Fatalf("Transcripts: %v", err)
+	}
+	if len(tfs) != 1 || tfs[0].Session != parentID {
+		t.Fatalf("Transcripts = %+v, want only parent %s", tfs, parentID)
+	}
+
+	// SubagentSessions lists the parent session.
+	sfs, err := a.SubagentSessions(getenv)
+	if err != nil {
+		t.Fatalf("SubagentSessions: %v", err)
+	}
+	if len(sfs) != 1 || sfs[0].Session != parentID {
+		t.Fatalf("SubagentSessions = %+v, want parent %s", sfs, parentID)
+	}
+
+	// SubagentIDs extracts childID from parent transcript.
+	ids, err := a.SubagentIDs(parentPath)
+	if err != nil || !slices.Equal(ids, []string{childID}) {
+		t.Fatalf("SubagentIDs = %v, %v; want [%s]", ids, err, childID)
+	}
+
+	// While running: SubagentEnded is "" and ReadSubagent returns Outcome == "".
+	if got := a.SubagentEnded(parentPath, childID); got != "" {
+		t.Fatalf("SubagentEnded(running) = %q, want empty", got)
+	}
+	if sub, err := a.ReadSubagent(parentPath, childID); err != nil || sub.Outcome != "" {
+		t.Fatalf("ReadSubagent(running) = %+v, %v; want empty Outcome", sub, err)
+	}
+
+	// Child finishes with final PLANNER_RESPONSE (no tool_calls).
+	childDone := append(childRunning,
+		`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T11:12:39Z","model":"gemini-3.5-flash-lite","input_tokens":3129,"cache_read_tokens":8142,"output_tokens":1,"content":"ok"}`,
+	)
+	if err := os.WriteFile(childPath, []byte(strings.Join(childDone, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := a.SubagentEnded(parentPath, childID); got != agent.OutcomeDone {
+		t.Fatalf("SubagentEnded(done) = %q, want %q", got, agent.OutcomeDone)
+	}
+	size, err := a.SubagentSize(parentPath, childID)
+	if err != nil || size <= 0 {
+		t.Fatalf("SubagentSize = %d, %v; want > 0", size, err)
+	}
+
+	sub, err := a.ReadSubagent(parentPath, childID)
+	if err != nil {
+		t.Fatalf("ReadSubagent(done): %v", err)
+	}
+	if sub.ID != childID || sub.Type != "research" || sub.Description != "Subagent Probe" ||
+		sub.Prompt != "Reply with only the word: ok" || sub.Result != "ok" ||
+		sub.Model != "gemini-3.5-flash-lite" || sub.Outcome != agent.OutcomeDone || sub.Depth != 1 || sub.Size != size {
+		t.Errorf("ReadSubagent metadata = %+v", sub)
+	}
+	if sub.Tokens == nil || sub.Tokens.Input != 14000 || sub.Tokens.CacheRead != 8142 || sub.Tokens.Output != 350 {
+		t.Errorf("ReadSubagent tokens = %+v, want Input=14000 CacheRead=8142 Output=350", sub.Tokens)
+	}
+}

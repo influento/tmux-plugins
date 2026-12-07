@@ -20,6 +20,7 @@
 package agy
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -37,6 +38,7 @@ type Agy struct{}
 var (
 	_ agent.Agent          = Agy{}
 	_ agent.HookReader     = Agy{}
+	_ agent.HookEnvReader  = Agy{}
 	_ agent.OneShotter     = Agy{}
 	_ agent.Resumer        = Agy{}
 	_ agent.Roler          = Agy{}
@@ -54,6 +56,9 @@ var (
 	_ agent.ModelSplitter  = Agy{}
 	_ agent.UsageReader    = Agy{}
 	_ agent.Compactor      = Agy{}
+	_ agent.SubagentReader = Agy{}
+	_ agent.SubagentEnder  = Agy{}
+	_ agent.SubagentSizer  = Agy{}
 )
 
 // Name is the registry name.
@@ -225,6 +230,61 @@ func (f fields) obj(key string) fields {
 		_ = json.Unmarshal(raw, &o)
 	}
 	return o
+}
+
+func (f fields) boolean(key string) (val, ok bool) {
+	raw, exists := f[key]
+	if !exists {
+		return false, false
+	}
+	if err := json.Unmarshal(raw, &val); err != nil {
+		return false, false
+	}
+	return val, true
+}
+
+// ReadHookEnv maps one agy hooks.json payload to a neutral event and uses
+// ConversationService (when reachable) to route child subagent hooks to
+// their root session and populate still-running subagents on non-idle Stops.
+func (a Agy) ReadHookEnv(ctx context.Context, payload []byte, getenv func(string) string) (agent.Event, bool, error) {
+	ev, ok, err := a.ReadHook(payload)
+	if err != nil || !ok || ev.SessionID == "" || getenv == nil {
+		return ev, ok, err
+	}
+	if conv, has := getConversation(ctx, ev.SessionID, getenv); has && conv.Metadata.ParentConversationID != "" {
+		root := or(conv.Metadata.RootConversationID, conv.Metadata.ParentConversationID)
+		childID := ev.SessionID
+		childTranscript := ev.Transcript
+		ev.SessionID = root
+		ev.By = childID
+		ev.Submitted = false
+		ev.Prompt = ""
+		ev.Transcript = ""
+		switch ev.Kind {
+		case agent.SessionStart:
+			ev.Kind = agent.SubagentStart
+			ev.Subagent = &agent.Subagent{ID: childID, Transcript: childTranscript}
+		case agent.TurnEnd:
+			ev.Kind = agent.SubagentEnd
+			ev.Subagent = &agent.Subagent{ID: childID, Transcript: childTranscript}
+		}
+		return ev, true, nil
+	}
+	if ev.Kind == agent.TurnEnd {
+		var f fields
+		if json.Unmarshal(payload, &f) == nil {
+			if idle, has := f.boolean("fullyIdle"); has && !idle {
+				if children, ok := listChildConversations(ctx, ev.SessionID, getenv); ok {
+					for _, c := range children {
+						if c.ID != "" && c.State.RunState != "" && c.State.RunState != "RUN_STATE_IDLE" {
+							ev.Subagents = append(ev.Subagents, c.ID)
+						}
+					}
+				}
+			}
+		}
+	}
+	return ev, true, nil
 }
 
 // ReadHook maps one agy hooks.json payload to a neutral event.
