@@ -201,7 +201,8 @@ Packages in `tmux-agent/internal/`:
   (including `EmptyReplyer` emitting `{}` on hook stdout and `Teller` via
   `injectSteps`), one-shot/resume/role arguments, panel mark (`✦`), and
   `transcript.jsonl` readers (usage, context, model/effort, answers, last
-  `run_command`, stand-in title).
+  `run_command`, stand-in title), and the empty chat `/new` and `/clear`
+  leave on screen (`EmptyChat`; agy writes its `history.jsonl` then).
 - `git`: the one place that runs git: a folder's branch and whether it is
   a linked worktree, in one `rev-parse` (a second for a detached HEAD).
 - `store`: one JSON record per session in
@@ -250,6 +251,10 @@ Rules:
   process left below the pane's shell (a stopped one counts). The resume
   command, the `@agent*` options and the agent's title go. A pane whose
   launcher runs, or whose run was killed (the record's end), keeps them.
+  The other way round, a pane named after an agent's command, with no
+  `@agent` and no launcher, becomes the agent's as a launcher's pane does
+  (`@agent`, the folder its process runs in, the git label): agy sends its
+  first hook only at the first prompt.
 - A client has focus when `#{client_flags}` contains `focused`; tmux 3.8 has
   no `client_focused`.
 - The launcher re-execs itself with the agent's name as argv[0]: tmux names
@@ -272,7 +277,11 @@ Rules:
   Code's status file goes idle. Hooks of one event start within a second.
 - A watcher keeps a pane live from what no hook tells, while
   its agent runs: a turn cut short, a subagent stopped, the context share,
-  a new name to type in, the branch, the nested runs. It waits on inotify (the
+  a new name to type in, the branch, the nested runs, a new empty chat
+  (`EmptyChatReader`, agy's `/new`: the session's options, flag, age and
+  record end; `@agent`, the folder and the git label stay; agy draws it
+  after the write that wakes the watcher, so a file change brings a few
+  more looks). It waits on inotify (the
   transcript, or its folder until Claude Code writes it at the first
   prompt; the adapter's `WatchedFiles`; the git folder's HEAD), pidfds
   (the runs, and the agent when it watches one the launcher did not

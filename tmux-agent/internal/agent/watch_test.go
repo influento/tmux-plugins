@@ -528,3 +528,148 @@ func TestFollowANewTranscript(t *testing.T) {
 	write(t, filepath.Join(dir, "other.jsonl"), "{}")
 	quiet("another session's file, the transcript there")
 }
+
+// chatAgent is fileAgent whose screen shows a new, empty chat: one that
+// sends no hook before its first prompt, as agy's /new. Each screen it
+// reads goes to read, when the test listens.
+type chatAgent struct {
+	fileAgent
+	read chan bool
+}
+
+const emptyChatMark = "EMPTY-CHAT"
+
+func (c chatAgent) EmptyChat(screen string) bool {
+	empty := strings.Contains(screen, emptyChatMark)
+	select {
+	case c.read <- empty:
+	default:
+	}
+	return empty
+}
+
+// An idle agent's new chat sends no hook: the watcher, woken by a file the
+// agent writes, sees it on the screen and lets the old session's state go.
+// The pane stays the agent's, in its repository.
+func TestWatchClearsEmptyChat(t *testing.T) {
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	ctx := context.Background()
+	// The agent is a shell named fakeagent: tmux names the pane after it,
+	// and its screen is what the test prints.
+	pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "exec bash -c 'exec -a fakeagent bash --norc --noprofile -i'")
+	dir := filepath.Join(s.Dir, "proj-a")
+	if err := os.MkdirAll(filepath.Join(dir, "subagents"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(dir, sessionA+".jsonl")
+	state := func(used int64) {
+		t.Helper()
+		data, err := json.Marshal(fileState{Used: used, Limit: 200_000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, transcript+".tmp", string(data))
+		if err := os.Rename(transcript+".tmp", transcript); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state(20_000)
+	getenv := func(k string) string {
+		return map[string]string{"TMUX": s.Socket + "," + s.Display(t, pane, "#{pid}") + ",0", "XDG_RUNTIME_DIR": s.RuntimeDir}[k]
+	}
+	a := chatAgent{read: make(chan bool)}
+	e := &Env{
+		Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: pane,
+		OtherHooks: func([]string, int) bool { return false },
+		Store:      &store.Store{Dir: s.StateHome},
+		LockPath:   filepath.Join(s.RuntimeDir, "lock"),
+		Getenv:     getenv,
+		Git: func(_ context.Context, d string) (git.Head, error) {
+			if d != dir {
+				return git.Head{}, git.ErrNotARepo
+			}
+			return git.Head{Branch: "main", Repo: "proj-a"}, nil
+		},
+	}
+	for _, ev := range []Event{
+		{Kind: SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: dir},
+		{Kind: Working, SessionID: sessionA, Submitted: true},
+	} {
+		if err := e.Apply(ctx, a, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	show := func(format string) string { return s.Display(t, pane, format) }
+	shows := func(what, format, want string) {
+		t.Helper()
+		tmuxtest.WaitFor(t, 5*time.Second, what, func() bool { return show(format) == want })
+	}
+	// screen prints text alone on the pane's screen; the mark goes in two
+	// parts, so the command line typed never shows it.
+	screen := func(text string) {
+		t.Helper()
+		head, tail, _ := strings.Cut(text, "-")
+		s.MustTmux(t, "send-keys", "-t", pane, "clear; printf '%s-%s\\n' "+head+" "+tail, "Enter")
+		tmuxtest.WaitFor(t, 5*time.Second, "the screen", func() bool {
+			out := s.MustTmux(t, "capture-pane", "-p", "-t", pane)
+			return strings.HasPrefix(strings.TrimSpace(out), text)
+		})
+	}
+
+	watchCtx, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- e.Watch(watchCtx, a, 0) }()
+	defer func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Errorf("watch: %v", err)
+		}
+	}()
+	tmuxtest.WaitFor(t, 5*time.Second, "the watcher to take wakes", func() bool { return e.wake(pane, wakePing) })
+
+	// While a turn works, the screen tells nothing: a look leaves the
+	// session.
+	screen(emptyChatMark)
+	state(30_000)
+	shows("the share in the turn", "#{"+attention.OptContext+"}", "15")
+	if got := show("#{" + optSession + "}|#{@attention}"); got != sessionA+"|working" {
+		t.Fatalf("session|flag %q after a look in a working turn, want %s|working", got, sessionA)
+	}
+
+	// Idle, with the conversation on the screen: the session stays.
+	screen("a-conversation")
+	if err := e.Apply(ctx, a, Event{Kind: TurnEnd, SessionID: sessionA}); err != nil {
+		t.Fatal(err)
+	}
+	state(40_000)
+	shows("the share after the turn", "#{"+attention.OptContext+"}", "20")
+	if got := show("#{" + optSession + "}|#{@attention}"); got != sessionA+"|done" {
+		t.Fatalf("session|flag %q with a conversation on screen, want %s|done", got, sessionA)
+	}
+
+	// The new chat: the agent writes a file of its own, and no hook, and
+	// draws the empty chat only after the look that write woke.
+	write(t, filepath.Join(dir, "subagents", "history"), "/new")
+	select {
+	case empty := <-a.read:
+		if empty {
+			t.Fatal("the look before the new chat was drawn read an empty chat")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no look read the screen after the write")
+	}
+	screen(emptyChatMark)
+	keep := "#{" + optAgent + "}|#{" + optCwd + "}"
+	gone := "#{" + optSession + "}|#{" + optTranscript + "}|#{" + attention.OptContext + "}|#{" +
+		attention.OptContextTokens + "}|#{" + attention.OptModel + "}|#{" + optState + "}|#{@attention}|#{@attention_at}|#{@attention_idle_at}"
+	shows("the old session's state gone", gone, "||||||||")
+	if got := show(keep); got != "fakeagent|"+dir {
+		t.Errorf("agent|folder %q, want fakeagent|%s", got, dir)
+	}
+	if got := show("#{@labels}"); !strings.Contains(got, `"repo":"proj-a"`) {
+		t.Errorf("labels %q, want the git label of proj-a", got)
+	}
+	if r, ok, err := e.Store.Load("fakeagent", sessionA); err != nil || !ok || r.End != string(EndExited) {
+		t.Errorf("the old session's record: end %q (found %v, %v), want %s", r.End, ok, err, EndExited)
+	}
+}

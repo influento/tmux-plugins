@@ -145,6 +145,7 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 			if w.gitDir != "" && p == w.gitDir {
 				git = true
 			}
+			w.chatChecks = chatChecks
 		case pid := <-exits.exited:
 			if pid == agentPid {
 				return e.watchEnded(ctx, w)
@@ -197,6 +198,7 @@ type watchState struct {
 	given          []held        // given to the session; the box can still hold their text
 	next           time.Duration // when the look's steps are due again; 0 for never
 	approvalChecks int           // remaining delayed checks after PreToolUse for ApprovalReader
+	chatChecks     int           // remaining looks for an EmptyChatReader's new chat after a file changed
 	approvalWait   bool          // true while NeedsYou was set by ApprovalReader
 }
 
@@ -271,6 +273,11 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 		return err
 	}
 	w.record = l.move
+	if ended, err := e.newChat(ctx, w, l); err != nil || ended {
+		unlock()
+		w.follow(e, ctx, "", l.cwd)
+		return err
+	}
 	w.follow(e, ctx, l.transcript, l.cwd)
 	err = errors.Join(
 		e.cutShort(ctx, e.Pane, w.a, l.session, l.transcript),
@@ -392,6 +399,66 @@ func (e *Env) wentIdle(ctx context.Context, w *watchState, l live) error {
 		return e.markTurnEnd(ctx, w.a, Event{Kind: TurnEnd}, l, l.session)
 	}
 	return nil
+}
+
+// After a file change, newChat looks at the screen again chatChecks times,
+// chatRecheck apart, for a new chat the agent draws after its write.
+const (
+	chatChecks  = 6
+	chatRecheck = 500 * time.Millisecond
+)
+
+// newChat ends the pane's session when its idle agent opened a new, empty
+// chat, which sends no hook (EmptyChatReader): what the panel shows of the
+// old session goes, and the old session's record ends as one the user
+// ended. The pane stays the agent's, in its folder and checkout, until the
+// new chat's first prompt starts its session. A working turn's screen is
+// not looked at. Held prompts stay, as at a SessionEnd. The caller holds
+// the lock.
+func (e *Env) newChat(ctx context.Context, w *watchState, l live) (bool, error) {
+	ec, ok := w.a.(EmptyChatReader)
+	if !ok || l.flag == attention.Working {
+		w.chatChecks = 0
+		return false, nil
+	}
+	screen, err := e.screen(ctx, e.Pane)
+	if err != nil {
+		return false, err
+	}
+	if !ec.EmptyChat(screen) {
+		// The agent writes the file that woke this look before it draws
+		// the new chat.
+		if w.chatChecks > 0 {
+			w.chatChecks--
+			w.again.Reset(chatRecheck)
+		}
+		return false, nil
+	}
+	w.chatChecks = 0
+	if err := e.dropAfterTurn(ctx, e.Pane); err != nil {
+		return false, err
+	}
+	if err := e.Core.Clear(ctx, e.Pane); err != nil {
+		return false, err
+	}
+	opts := map[string]string{attention.OptIdleAt: "", attention.OptWarm: "", attention.OptHandoffAt: "", OptArmed: ""}
+	for _, o := range sessionOpts {
+		if o != optAgent && o != optCwd {
+			opts[o] = ""
+		}
+	}
+	if l.name == "" {
+		if err := e.releaseTitle(ctx, e.Pane, l); err != nil {
+			return false, err
+		}
+		opts[optNamed] = ""
+	}
+	if err := e.paneOpts(ctx, opts); err != nil {
+		return false, err
+	}
+	e.markEnded(w.a, l.session, EndExited, "")
+	e.changed(ctx)
+	return true, nil
 }
 
 const (

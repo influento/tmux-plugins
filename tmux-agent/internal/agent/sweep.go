@@ -97,10 +97,13 @@ func (e *Env) recordedTitle(agent, session string) string {
 // session's pane options and the window title its agent set. The launcher
 // ends its own runs: a pane whose launcher still runs, or whose run was
 // killed (the session's record says so), keeps its session. A stopped agent
-// is not gone. Flags are left to the core's sweep.
+// is not gone. Flags are left to the core's sweep. A pane where an agent
+// started without the launcher runs, before its first hook, becomes the
+// agent's (adoptDirect).
 func (e *Env) SweepAgents(ctx context.Context) error {
 	format := strings.Join([]string{
 		"#{pane_id}", "#{pane_pid}", "#{" + optAgent + "}", "#{" + optRun + "}", "#{" + optSession + "}",
+		"#{pane_current_command}",
 	}, "\x1f")
 	out, err := e.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
 	if err != nil {
@@ -110,19 +113,25 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		id, agent, session string
 		pid                int
 	}
-	var maybe []pane
+	var maybe, direct []pane
 	for _, l := range strings.Split(out, "\n") {
-		f := strings.SplitN(l, "\x1f", 5)
-		if len(f) < 5 || f[2] == "" || f[3] != "" {
+		f := strings.SplitN(l, "\x1f", 6)
+		if len(f) < 6 || f[3] != "" {
 			continue
 		}
 		pid, err := strconv.Atoi(f[1])
 		if err != nil {
 			pid = 0 // a dead pane kept (remain-on-exit): no process left
 		}
+		if f[2] == "" {
+			if a, ok := e.byCommand(f[5]); ok && pid > 0 {
+				direct = append(direct, pane{id: f[0], pid: pid, agent: a.Name()})
+			}
+			continue
+		}
 		maybe = append(maybe, pane{id: f[0], pid: pid, agent: f[2], session: f[4]})
 	}
-	if len(maybe) == 0 {
+	if len(maybe) == 0 && len(direct) == 0 {
 		return nil
 	}
 	// The processes are read under the lock: an agent that starts in the
@@ -133,6 +142,11 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		return nil // no process table to tell a gone agent by
 	}
 	names := e.Registry.ProcessNames()
+	for _, p := range direct {
+		if err := e.adoptDirect(ctx, p.id, p.agent, firstAgentBelow(p.pid, names, tree)); err != nil && !isGone(err) {
+			return err
+		}
+	}
 	for _, p := range maybe {
 		if p.pid > 0 && hasAgentBelow(p.pid, names, tree) || e.wasKilled(p.agent, p.session) {
 			continue
@@ -169,6 +183,40 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		e.markEnded(e.Registry.Get(p.agent), p.session, EndUnknown, "")
 	}
 	return nil
+}
+
+// byCommand is the agent whose command tmux names a pane after.
+func (e *Env) byCommand(cmd string) (Agent, bool) {
+	for _, a := range e.Registry.Agents() {
+		if cmd != "" && CommandName(a) == cmd {
+			return a, true
+		}
+	}
+	return nil, false
+}
+
+// adoptDirect makes pane, where an agent started without the launcher runs
+// as process pid, the agent's, as the launcher makes its own pane: with
+// the git label of the folder it runs in, the panel groups it under its
+// repository before its first hook, which an agent such as agy sends only
+// at the first prompt. Its end, a hook's or the sweep's, lets both go.
+// The caller holds the lock.
+func (e *Env) adoptDirect(ctx context.Context, pane, agent string, pid int) error {
+	if pid <= 0 {
+		return nil
+	}
+	l, err := e.liveOf(ctx, pane)
+	if err != nil || l.agent != "" || l.run != "" {
+		return err // a hook or a launcher came first
+	}
+	dir := startFolder(pid)
+	if dir == "" {
+		return nil // the process is gone
+	}
+	if err := e.optsOf(ctx, pane, map[string]string{optAgent: agent, optCwd: dir}); err != nil {
+		return err
+	}
+	return e.Core.Report(ctx, pane, e.gitLabelOf(ctx, dir, func() string { return dir }))
 }
 
 // wasKilled reports whether the session's record says its run was killed,
