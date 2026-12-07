@@ -8,8 +8,9 @@ import (
 
 var (
 	sgr = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
-	// dim matches faint SGR text (in case agy draws a placeholder in the box).
-	dim = regexp.MustCompile(`\x1b\[2m[^\x1b]*`)
+	// dim matches faint (SGR 2) or muted gray (SGR 90) placeholder text
+	// drawn in an empty input box (e.g. "Auto mode: edits & safe commands...").
+	dim = regexp.MustCompile(`\x1b\[(?:2|90)m[^\x1b]*`)
 )
 
 const (
