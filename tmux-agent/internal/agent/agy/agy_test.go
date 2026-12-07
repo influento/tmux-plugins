@@ -110,7 +110,7 @@ func TestReadHook(t *testing.T) {
 		ev, ok, err := a.ReadHook([]byte(`{
 			"hookEventName": "PreInvocation",
 			"conversationId": "sess-1",
-			"invocationNum": 1,
+			"invocationNum": 0,
 			"lastUserInput": "fix the build"
 		}`))
 		if err != nil || !ok {
@@ -126,7 +126,7 @@ func TestReadHook(t *testing.T) {
 		ev, ok, err := a.ReadHook([]byte(`{
 			"hookEventName": "PreInvocation",
 			"conversationId": "sess-1",
-			"invocationNum": 3,
+			"invocationNum": 1,
 			"lastUserInput": "fix the build"
 		}`))
 		if err != nil || !ok {
@@ -230,7 +230,13 @@ func TestReplies(t *testing.T) {
 		t.Fatalf("unexpected TellReply: %s", out)
 	}
 
-	if empty := string(a.EmptyReply(agent.Event{Kind: agent.TurnEnd})); empty != "{}" {
-		t.Errorf("EmptyReply = %q, want {}", empty)
+	if empty := string(a.EmptyReply(agent.Event{Name: "Stop:NO_TOOL_CALL", Kind: agent.TurnEnd})); empty != "{}" {
+		t.Errorf("EmptyReply(Stop) = %q, want {}", empty)
+	}
+	if empty := string(a.EmptyReply(agent.Event{Name: "PreToolUse:ask_question", Kind: agent.NeedsInput})); empty != `{"decision":"allow"}` {
+		t.Errorf("EmptyReply(ask_question) = %q, want allow", empty)
+	}
+	if empty := a.EmptyReply(agent.Event{Name: "PreToolUse:run_command", Kind: agent.Working}); empty != nil {
+		t.Errorf("EmptyReply(PreToolUse:run_command) = %q, want nil", empty)
 	}
 }

@@ -86,6 +86,16 @@ type Namer interface {
 	Ready(pid int, session, screen string, getenv func(string) string) bool
 }
 
+// SessionRenamer renames a running session out of band (for example via a
+// local HTTP API) rather than through CLI flags or typing into the TUI.
+// The launcher still names the tmux window (<repo>-<agent>) and tracks
+// @agent_name; hooks call RenameSession whenever @agent_name differs from
+// @agent_name_given. ok is false when the agent's API is not reachable from
+// the caller's environment.
+type SessionRenamer interface {
+	RenameSession(ctx context.Context, session, name string, getenv func(string) string) (ok bool, err error)
+}
+
 // DraftReader reads, from the pane's screen (capture-pane -e), whether the
 // agent's input box holds a draft: text the user typed and did not send,
 // which a prompt typed in would join. ok is false where it reads no box

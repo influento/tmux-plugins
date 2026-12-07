@@ -361,6 +361,7 @@ func (e *Env) applyLocked(ctx context.Context, a Agent, ev Event) error {
 	if err := e.Apply(ctx, a, ev); err != nil {
 		return err
 	}
+	e.syncSessionName(ctx, a, ev)
 	if err := e.refusePeer(ctx, a, ev); err != nil {
 		e.logf("hook %s: peer: %v", e.Pane, err) // the message goes through
 	}

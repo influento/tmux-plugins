@@ -58,7 +58,15 @@ func answers(r *bufio.Reader, n int) []agent.Answer {
 		if strings.TrimSpace(e.Content) == "" {
 			return
 		}
-		out = append(out, agent.Answer{Text: e.Content, At: e.CreatedAt})
+		at := e.CreatedAt
+		// agy writes created_at at 1-second resolution (no subseconds), while
+		// send --wait compares against a millisecond receipt from PreInvocation.
+		// Round whole-second timestamps to the end of that second so a reply
+		// started in the same second as the receipt is not treated as earlier.
+		if !at.IsZero() && at.Nanosecond() == 0 {
+			at = at.Add(999 * time.Millisecond)
+		}
+		out = append(out, agent.Answer{Text: e.Content, At: at})
 		if len(out) > n {
 			out = out[1:]
 		}

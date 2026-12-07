@@ -28,7 +28,7 @@ func (Agy) Title(transcript string) (title string, sure bool) {
 	if err != nil {
 		return "", false
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	r := bufio.NewReader(io.LimitReader(f, maxTranscript))
 	for {
 		line, err := r.ReadBytes('\n')

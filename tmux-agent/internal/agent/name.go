@@ -94,9 +94,11 @@ func (t nameTable) held(pane, window string) bool {
 // nameRun picks the name the launcher starts the pane's agent under: the
 // one its arguments give, else its window's, else the name the session it
 // resumes gave its window, else `<repo>-<agent>`, made free. The pane's
-// window takes it, unless another agent's pane holds the window. The
-// caller holds the lock.
-func (e *Env) nameRun(ctx context.Context, a Agent, given, resume string) (string, error) {
+// window takes it, unless another agent's pane holds the window. When
+// givenAtStart is true (Namer), OptNameGiven is set immediately; otherwise
+// (SessionRenamer) it is left empty until a hook syncs the name to the
+// agent. The caller holds the lock.
+func (e *Env) nameRun(ctx context.Context, a Agent, given, resume string, givenAtStart bool) (string, error) {
 	l, err := e.readLive(ctx)
 	if err != nil {
 		return "", err
@@ -120,10 +122,15 @@ func (e *Env) nameRun(ctx context.Context, a Agent, given, resume string) (strin
 		want = e.projectName(ctx) + "-" + a.Name()
 	}
 	name := t.free(want, e.Pane, r.window)
-	if t.held(e.Pane, r.window) {
-		return name, e.paneOpts(ctx, map[string]string{OptName: name, OptNameGiven: name})
+	opts := map[string]string{OptName: name}
+	if givenAtStart {
+		opts[OptNameGiven] = name
 	}
-	if err := e.paneOpts(ctx, map[string]string{OptName: name, OptNameGiven: name, optHolds: "1"}); err != nil {
+	if t.held(e.Pane, r.window) {
+		return name, e.paneOpts(ctx, opts)
+	}
+	opts[optHolds] = "1"
+	if err := e.paneOpts(ctx, opts); err != nil {
 		return "", err
 	}
 	if name == l.windowName && !l.autoRename {
@@ -256,6 +263,40 @@ func (e *Env) typeName(ctx context.Context, w *watchState, l live) error {
 		e.debugf("rename %s: typed %q", e.Pane, text)
 	}
 	return nil
+}
+
+// syncSessionName pushes the pane's @agent_name to a SessionRenamer agent
+// whenever it differs from @agent_name_given (initial SessionStart and any
+// later tmux window rename). The caller holds the lock.
+func (e *Env) syncSessionName(ctx context.Context, a Agent, ev Event) {
+	sr, ok := a.(SessionRenamer)
+	if !ok || ev.By != "" || (ev.Kind != SessionStart && ev.Kind != Working && ev.Kind != TurnEnd) {
+		return
+	}
+	l, err := e.readLive(ctx)
+	if err != nil {
+		return
+	}
+	session := ev.SessionID
+	if session == "" {
+		session = l.session
+	}
+	if session == "" || l.name == "" || l.name == l.nameGiven {
+		return
+	}
+	renamed, err := sr.RenameSession(ctx, session, l.name, e.getenv)
+	if err != nil {
+		e.logf("rename %s to %s: %v", e.Pane, l.name, err)
+		return
+	}
+	if !renamed {
+		return
+	}
+	if err := e.paneOpts(ctx, map[string]string{OptNameGiven: l.name}); err != nil {
+		e.logf("rename %s: record %s: %v", e.Pane, l.name, err)
+		return
+	}
+	e.debugf("rename %s: session %s -> %q", e.Pane, session, l.name)
 }
 
 // Why the agent takes no text now (typeIn).
