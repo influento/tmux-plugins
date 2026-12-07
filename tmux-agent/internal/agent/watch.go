@@ -131,6 +131,11 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 			w.process = pid
 		case word := <-wakes:
 			scan = scan || word != wakeLook
+			if word == wakeLook {
+				if _, ok := w.a.(ApprovalReader); ok {
+					w.approvalChecks = 3
+				}
+			}
 		case <-again.C:
 		case <-handoff.C:
 		case <-heldLook.C:
@@ -169,28 +174,30 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 
 // watchState is what a watcher follows now.
 type watchState struct {
-	a          Agent
-	agentPid   int
-	process    int // the agent's process, once known: its status file
-	files      *fileWatch
-	exits      *exitWatch
-	transcript string // the session's transcript the files follow
-	cwd        string // the folder the git folder was read for
-	gitDir     string
-	runs       []int         // the nested runs' pids
-	start      string        // the folder the agent process started in
-	again      *time.Timer   // a look asked for another
-	handoff    *time.Timer   // a move's next step is due
-	heldLook   *time.Timer   // a prompt held behind a draft is due a look
-	heldNext   time.Duration // when heldStep looks again; 0 for never
-	record     string        // of the pane's move, as the last look saw it
-	prep       *prepRun      // the run that prepares the session a move goes to
-	prepared   chan *prepRun
-	arrivedAt  time.Time // when a switch was seen to have happened, its hook not yet
-	idleAt     time.Time // when a handoff turn was seen over, its end not yet
-	wake       wakeState
-	given      []held        // given to the session; the box can still hold their text
-	next       time.Duration // when the look's steps are due again; 0 for never
+	a              Agent
+	agentPid       int
+	process        int // the agent's process, once known: its status file
+	files          *fileWatch
+	exits          *exitWatch
+	transcript     string // the session's transcript the files follow
+	cwd            string // the folder the git folder was read for
+	gitDir         string
+	runs           []int         // the nested runs' pids
+	start          string        // the folder the agent process started in
+	again          *time.Timer   // a look asked for another
+	handoff        *time.Timer   // a move's next step is due
+	heldLook       *time.Timer   // a prompt held behind a draft is due a look
+	heldNext       time.Duration // when heldStep looks again; 0 for never
+	record         string        // of the pane's move, as the last look saw it
+	prep           *prepRun      // the run that prepares the session a move goes to
+	prepared       chan *prepRun
+	arrivedAt      time.Time // when a switch was seen to have happened, its hook not yet
+	idleAt         time.Time // when a handoff turn was seen over, its end not yet
+	wake           wakeState
+	given          []held        // given to the session; the box can still hold their text
+	next           time.Duration // when the look's steps are due again; 0 for never
+	approvalChecks int           // remaining delayed checks after PreToolUse for ApprovalReader
+	approvalWait   bool          // true while NeedsYou was set by ApprovalReader
 }
 
 // pids are the processes to follow: the agent, when the watch ends with
@@ -268,6 +275,7 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 	err = errors.Join(
 		e.cutShort(ctx, e.Pane, w.a, l.session, l.transcript),
 		e.wentIdle(ctx, w, l),
+		e.approvalCheck(ctx, w, l),
 		e.typeName(ctx, w, l),
 		e.setShare(ctx, w.a, l.transcript, l.cwd, w.start, l),
 		e.endedSubagents(ctx, w.a, l),
@@ -382,6 +390,68 @@ func (e *Env) wentIdle(ctx context.Context, w *watchState, l live) error {
 			return nil
 		}
 		return e.markTurnEnd(ctx, w.a, Event{Kind: TurnEnd}, l, l.session)
+	}
+	return nil
+}
+
+const (
+	approvalFirstDelay = 500 * time.Millisecond
+	approvalNextDelay  = 1500 * time.Millisecond
+	approvalRecheck    = 2 * time.Second
+)
+
+// approvalCheck inspects the pane's screen for an ApprovalReader's
+// permission prompt after a tool start (PreToolUse), flagging needs-you
+// while it waits on the user and flipping back to working if the prompt
+// disappears before PostToolUse fires (for example, a slow approved command).
+// The caller holds the lock.
+func (e *Env) approvalCheck(ctx context.Context, w *watchState, l live) error {
+	ar, ok := w.a.(ApprovalReader)
+	if !ok {
+		return nil
+	}
+	switch {
+	case l.flag == attention.Working:
+		w.approvalWait = false
+		if w.approvalChecks <= 0 {
+			return nil
+		}
+		screen, err := e.screen(ctx, e.Pane)
+		if err != nil {
+			return err
+		}
+		if reason, waiting := ar.ApprovalPrompt(screen); waiting {
+			w.approvalChecks = 0
+			w.approvalWait = true
+			if w.again != nil {
+				w.again.Reset(approvalRecheck)
+			}
+			return e.needsInput(ctx, w.a, Event{Kind: NeedsInput, Reason: reason}, l.session)
+		}
+		w.approvalChecks--
+		if w.approvalChecks > 0 && w.again != nil {
+			delay := approvalNextDelay
+			if w.approvalChecks == 2 {
+				delay = approvalFirstDelay
+			}
+			w.again.Reset(delay)
+		}
+	case l.flag == attention.NeedsYou && w.approvalWait:
+		screen, err := e.screen(ctx, e.Pane)
+		if err != nil {
+			return err
+		}
+		if _, waiting := ar.ApprovalPrompt(screen); waiting {
+			if w.again != nil {
+				w.again.Reset(approvalRecheck)
+			}
+			return nil
+		}
+		w.approvalWait = false
+		return e.markWorking(ctx, w.a, l.session)
+	default:
+		w.approvalChecks = 0
+		w.approvalWait = false
 	}
 	return nil
 }

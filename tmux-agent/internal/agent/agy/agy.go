@@ -45,6 +45,7 @@ var (
 	_ agent.Roler          = Agy{}
 	_ agent.ProcessNamer   = Agy{}
 	_ agent.DraftReader    = Agy{}
+	_ agent.ApprovalReader = Agy{}
 	_ agent.Idler          = Agy{}
 	_ agent.InputCommander = Agy{}
 	_ agent.Marker         = Agy{}
