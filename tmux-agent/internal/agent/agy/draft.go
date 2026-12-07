@@ -1,0 +1,65 @@
+package agy
+
+import (
+	"regexp"
+	"strings"
+	"unicode"
+)
+
+var (
+	sgr = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+	// dim matches faint SGR text (in case agy draws a placeholder in the box).
+	dim = regexp.MustCompile(`\x1b\[2m[^\x1b]*`)
+)
+
+const (
+	promptMark = ">"
+	ruleChar   = '─'
+)
+
+// Draft reports whether agy's input box on screen (capture-pane -e) holds
+// user-typed text. ok is false when no input box is visible (for example,
+// when a modal dialog such as /model or ? shortcuts is open).
+//
+// agy draws its input box between two full-width horizontal rules ('─' from
+// column 0), with the first line starting with '>' at column 0 (drawn in
+// bright blue, \x1b[94m>\x1b[39m). Continuation lines of a multi-line draft
+// are indented by two spaces.
+func (Agy) Draft(screen string) (draft, ok bool) {
+	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
+	plain := make([]string, len(lines))
+	for i, l := range lines {
+		plain[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace)
+	}
+	low := len(plain) - 1
+	for low >= 0 && !isRule(plain[low]) {
+		low--
+	}
+	up := low - 1
+	for up >= 0 && !isRule(plain[up]) {
+		up--
+	}
+	if up < 0 || low-up < 2 {
+		return false, false
+	}
+	first, hasMark := strings.CutPrefix(plain[up+1], promptMark)
+	if !hasMark {
+		return false, false
+	}
+	if low-up > 2 {
+		return true, true
+	}
+	if strings.TrimSpace(first) == "" {
+		return false, true
+	}
+	raw := lines[up+1]
+	rawAfter := raw[strings.Index(raw, promptMark)+len(promptMark):]
+	if strings.TrimSpace(sgr.ReplaceAllString(dim.ReplaceAllString(rawAfter, ""), "")) == "" {
+		return false, true
+	}
+	return true, true
+}
+
+func isRule(s string) bool {
+	return s != "" && strings.Trim(s, string(ruleChar)) == ""
+}
