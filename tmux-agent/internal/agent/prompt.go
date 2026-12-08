@@ -144,11 +144,11 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane, text, from, wait string)
 		return promptNone, "", err
 	}
 	a := e.Registry.Get(p.Agent)
-	if p.Flag == attention.Working || l.waits() || p.Moving {
+	if p.Flag == attention.Working || l.waits() || p.Moving || l.promptsHeld > 0 {
 		id, err = e.holdPrompt(ctx, pane, a, text, from, wait, false)
 		return PromptHeld, id, err
 	}
-	if hold, err := e.holdsPrompt(ctx, pane, a, l); err != nil || hold {
+	if hold, err := e.holdsPrompt(ctx, pane, a); err != nil || hold {
 		if err == nil {
 			id, err = e.holdPrompt(ctx, pane, a, text, from, wait, true)
 		}

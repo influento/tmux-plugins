@@ -739,7 +739,7 @@ const (
 // still run beside it. Only an agent that tells when it went idle can
 // be held by them: nothing else would tell when they ended the turn.
 func (e *Env) otherHooks(a Agent) bool {
-	if _, ok := a.(Idler); !ok {
+	if id, ok := a.(Idler); !ok || id.StatusFile(0, e.getenv) == "" {
 		return false
 	}
 	other := e.OtherHooks

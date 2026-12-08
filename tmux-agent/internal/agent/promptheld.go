@@ -133,13 +133,10 @@ func waitingOf(ps []heldPrompt) []heldPrompt {
 }
 
 // holdsPrompt reports whether a prompt to pane, whose agent idles, must
-// wait: prompts wait already, or the input box holds a draft, or a client
-// that shows the pane had a key just now. A box the adapter cannot read
-// holds nothing. The caller holds the lock.
-func (e *Env) holdsPrompt(ctx context.Context, pane string, a Agent, l live) (bool, error) {
-	if l.promptsHeld > 0 {
-		return true, nil
-	}
+// wait behind the user: the input box holds a draft, or a client that shows
+// the pane had a key just now. A box the adapter cannot read holds nothing.
+// The caller holds the lock.
+func (e *Env) holdsPrompt(ctx context.Context, pane string, a Agent) (bool, error) {
 	dr, ok := a.(DraftReader)
 	if !ok {
 		return false, nil

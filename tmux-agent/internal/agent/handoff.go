@@ -388,7 +388,7 @@ func (e *Env) fire(ctx context.Context, w *watchState, h Handoffer, l live, o ha
 // yet when ours looks for it, and it can take the turn on.
 func (e *Env) idle(w *watchState, l live) bool {
 	id, ok := w.a.(Idler)
-	if !ok {
+	if !ok || id.StatusFile(w.process, e.getenv) == "" {
 		return true
 	}
 	_, idle := id.IdleSince(w.process, l.session, e.getenv)
