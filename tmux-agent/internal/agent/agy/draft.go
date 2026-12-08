@@ -16,6 +16,9 @@ var (
 const (
 	promptMark = ">"
 	ruleChar   = '─'
+	// bannerMaxLines is the tallest rule-framed footer banner (e.g. a running
+	// timer or background task) that inputBox steps over to reach the box.
+	bannerMaxLines = 6
 )
 
 // Draft reports whether agy's input box on screen (capture-pane -e) holds
@@ -56,20 +59,30 @@ func (Agy) Draft(screen string) (draft, ok bool) {
 }
 
 // inputBox finds agy's input box in the screen's lines without escapes:
-// the index of its upper rule.
+// the index of its upper rule. It steps over a compact same-width footer
+// banner below the box (such as a running timer or background task).
 func inputBox(plain []string) (up int, ok bool) {
 	low := len(plain) - 1
 	for low >= 0 && !isRule(plain[low]) {
 		low--
 	}
-	up = low - 1
-	for up >= 0 && !isRule(plain[up]) {
-		up--
+	for low > 0 {
+		up = low - 1
+		for up >= 0 && !isRule(plain[up]) {
+			up--
+		}
+		if up < 0 {
+			return 0, false
+		}
+		if low-up >= 2 && strings.HasPrefix(plain[up+1], promptMark) {
+			return up, true
+		}
+		if len(plain[up]) != len(plain[low]) || low-up > bannerMaxLines {
+			return 0, false
+		}
+		low = up
 	}
-	if up < 0 || low-up < 2 || !strings.HasPrefix(plain[up+1], promptMark) {
-		return 0, false
-	}
-	return up, true
+	return 0, false
 }
 
 func isRule(s string) bool {

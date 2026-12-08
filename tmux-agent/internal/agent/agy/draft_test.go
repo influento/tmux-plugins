@@ -110,6 +110,34 @@ func TestDraft(t *testing.T) {
 			wantOK:    true,
 		},
 		{
+			name: "empty box with running timer banner below",
+			screen: strings.Join([]string{
+				"  Some previous output",
+				rule,
+				"\x1b[94m>\x1b[39m",
+				rule,
+				"  ● [15:52:38] 2m timer running",
+				rule,
+				"? for shortcuts",
+			}, "\n"),
+			wantDraft: false,
+			wantOK:    true,
+		},
+		{
+			name: "draft with running timer banner below",
+			screen: strings.Join([]string{
+				"  Some previous output",
+				rule,
+				"\x1b[94m>\x1b[39m half a sentence",
+				rule,
+				"  ● [15:52:38] 2m timer running",
+				rule,
+				"? for shortcuts",
+			}, "\n"),
+			wantDraft: true,
+			wantOK:    true,
+		},
+		{
 			name: "indented markdown rules above box do not confuse scan",
 			screen: strings.Join([]string{
 				"  ──────",
