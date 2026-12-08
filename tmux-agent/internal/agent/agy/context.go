@@ -16,11 +16,22 @@ const contextTail = 1 << 20
 const defaultContextWindow int64 = 1_000_000
 
 // Context reads the total input tokens (uncached input + cache read) of the
-// last PLANNER_RESPONSE in transcript. The limit is window (default 1M),
-// capped by AGY_CLI_AUTO_COMPACT_OVERRIDE when set (tokens, K/M shorthand,
-// or percentage, matching agy's own auto-compaction override).
+// last PLANNER_RESPONSE in transcript; a completed CHECKPOINT after the last
+// response clears the reading until the next model call. The limit is window
+// (default 1M), capped by AGY_CLI_AUTO_COMPACT_OVERRIDE when set (tokens,
+// K/M shorthand, or percentage, matching agy's own auto-compaction override).
 func (Agy) Context(transcript, _, _ string, window int64, getenv func(string) string) (used, limit int64, ok bool) {
 	for _, line := range slices.Backward(tailLines(transcript)) {
+		if bytes.Contains(line, checkpointMark) {
+			var c struct {
+				Type   string `json:"type"`
+				Status string `json:"status"`
+			}
+			if json.Unmarshal(line, &c) == nil && c.Type == "CHECKPOINT" && c.Status == "DONE" {
+				// What was before the compaction no longer counts.
+				return 0, 0, false
+			}
+		}
 		if !bytes.Contains(line, plannerMark) {
 			continue
 		}
