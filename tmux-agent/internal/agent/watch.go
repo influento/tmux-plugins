@@ -144,6 +144,8 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 		case p := <-files.changes:
 			if w.gitDir != "" && p == w.gitDir {
 				git = true
+			} else if _, ok := w.a.(ApprovalReader); ok {
+				w.approvalChecks = 3
 			}
 			w.chatChecks = chatChecks
 		case pid := <-exits.exited:
@@ -197,7 +199,7 @@ type watchState struct {
 	wake           wakeState
 	given          []held        // given to the session; the box can still hold their text
 	next           time.Duration // when the look's steps are due again; 0 for never
-	approvalChecks int           // remaining delayed checks after PreToolUse for ApprovalReader
+	approvalChecks int           // remaining delayed checks after PreToolUse or a file change for ApprovalReader
 	chatChecks     int           // remaining looks for an EmptyChatReader's new chat after a file changed
 	approvalWait   bool          // true while NeedsYou was set by ApprovalReader
 }
@@ -468,10 +470,10 @@ const (
 )
 
 // approvalCheck inspects the pane's screen for an ApprovalReader's
-// permission prompt after a tool start (PreToolUse), flagging needs-you
-// while it waits on the user and flipping back to working if the prompt
-// disappears before PostToolUse fires (for example, a slow approved command).
-// The caller holds the lock.
+// permission prompt after a tool start (PreToolUse) or a transcript change,
+// flagging needs-you while it waits on the user and flipping back to working
+// if the prompt disappears before PostToolUse fires (for example, a slow
+// approved command). The caller holds the lock.
 func (e *Env) approvalCheck(ctx context.Context, w *watchState, l live) error {
 	ar, ok := w.a.(ApprovalReader)
 	if !ok {
