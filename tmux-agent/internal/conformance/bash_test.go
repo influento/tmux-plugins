@@ -233,8 +233,9 @@ func (d *bashDriver) KnownBug(name string) string {
 	case "TestNotifyNotForVisiblePane":
 		return "pane_visible reads #{client_focused}, which tmux 3.8 does not have, so the pane on screen still notifies"
 	case "TestHookStopWithSubagentsKeepsWorking/subagent_running",
-		"TestHookStopWithSubagentsKeepsWorking/subagent_and_shell":
-		return "claude-tmux flags every Stop done, also while a subagent runs"
+		"TestHookStopWithSubagentsKeepsWorking/subagent_and_shell",
+		"TestHookStopWithSubagentsKeepsWorking/only_a_shell":
+		return "claude-tmux flags every Stop done, also while a subagent or a background shell runs"
 	case "TestHookSubagentDecisions/subagent_tool_beside_a_question",
 		"TestHookSubagentDecisions/main_tool_beside_a_subagent's_permission",
 		"TestHookSubagentDecisions/turn_end_while_a_subagent_waits",

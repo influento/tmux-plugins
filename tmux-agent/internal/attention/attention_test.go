@@ -178,22 +178,25 @@ func TestRenderSessionRows(t *testing.T) {
 }
 
 func TestMark(t *testing.T) {
-	col := Colours{NeedsYou: "red", Done: "green", Failed: "maroon", Working: "blue"}
+	col := Colours{NeedsYou: "red", Done: "green", Failed: "maroon", Working: "blue", Awaits: "yellow"}
 	for _, c := range []struct {
-		s      State
-		failed bool
-		want   string
+		s              State
+		failed, awaits bool
+		want           string
 	}{
-		{NeedsYou, false, "#[fg=red]? "},
-		{Working, false, "#[fg=blue]● "},
-		{Done, false, "#[fg=green]✓ "},
-		{Done, true, "#[fg=maroon]✗ "},
-		{Working, true, "#[fg=blue]● "},
-		{Idle, false, ""},
-		{Idle, true, ""},
+		{NeedsYou, false, false, "#[fg=red]? "},
+		{Working, false, false, "#[fg=blue]● "},
+		{Done, false, false, "#[fg=green]✓ "},
+		{Done, true, false, "#[fg=maroon]✗ "},
+		{Working, true, false, "#[fg=blue]● "},
+		{Idle, false, false, ""},
+		{Idle, true, false, ""},
+		{Working, false, true, "#[fg=yellow]⧗ "},
+		{Done, false, true, "#[fg=green]✓ "},
+		{Idle, false, true, ""},
 	} {
-		if got := Mark(c.s, c.failed, col); got != c.want {
-			t.Errorf("Mark(%s, %v) = %q, want %q", c.s, c.failed, got, c.want)
+		if got := Mark(c.s, c.failed, c.awaits, col); got != c.want {
+			t.Errorf("Mark(%s, %v, %v) = %q, want %q", c.s, c.failed, c.awaits, got, c.want)
 		}
 	}
 }
@@ -229,6 +232,30 @@ func TestNextChange(t *testing.T) {
 			got, ok := NextChange(tc.rows, now)
 			if got != tc.want || ok != (tc.want != 0) {
 				t.Errorf("NextChange = %d, %v; want %d", got, ok, tc.want)
+			}
+		})
+	}
+}
+
+// A window shows ⧗ only when every working pane in it awaits a task: one
+// that works plainly makes it ●, and a flag of a higher rank wins.
+func TestRollUpAwaits(t *testing.T) {
+	col := Colours{NeedsYou: "red", Done: "green", Failed: "maroon", Working: "blue", Awaits: "yellow"}
+	for _, c := range []struct {
+		name  string
+		panes []string
+		want  string
+	}{
+		{"one awaits", []string{"working" + sep + sep + "1"}, "#[fg=yellow]⧗ "},
+		{"awaits beside working", []string{"working" + sep + sep + "1", "working" + sep + sep}, "#[fg=blue]● "},
+		{"awaits beside needs-you", []string{"working" + sep + sep + "1", "needs-you" + sep + sep}, "#[fg=red]? "},
+		{"awaits beside idle", []string{"working" + sep + sep + "1", sep + sep}, "#[fg=yellow]⧗ "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			args := rollUpArgs("@1", c.panes, col)
+			i := slices.Index(args, "@attention_win_mark")
+			if i < 0 || i+1 >= len(args) || args[i+1] != c.want {
+				t.Errorf("rollUpArgs = %q, want the window's mark %q", args, c.want)
 			}
 		})
 	}

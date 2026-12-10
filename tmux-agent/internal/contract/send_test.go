@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -719,4 +720,123 @@ func TestPromptGone(t *testing.T) {
 	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "prompt", "agent-a", "hi"); code != 2 {
 		t.Errorf("exit %d, %q; want 2", code, stderr)
 	}
+}
+
+// A turn that ends on a placeholder while a background shell runs stays
+// working, and send --wait prints the answer of the turn the shell's end
+// wakes, not the placeholder.
+func TestSendWaitGetsAnswerAfterTasks(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	pane := e.startChat(t, "agent-a", sessionA)
+	first := e.promptBackground(t, "--wait", "--timeout", "20s", "agent-a", "background")
+	e.waitExists(t, "agent-a.placeholder1")
+	if flag := e.paneOpt(t, pane, "@attention"); flag != "working" {
+		t.Errorf("flag %q after the placeholder, want working", flag)
+	}
+	e.touch(t, "agent-a.wake1")
+	if r := <-first; r.code != 0 || r.out != "answer 1" {
+		t.Errorf("send --wait: exit %d, %q, %q; want 0 and \"answer 1\"", r.code, r.out, r.stderr)
+	}
+}
+
+// An agent whose turn is held only by a background shell idles at its
+// input box: a send types its prompt in, not held; the pane stays working,
+// and the prompt's turn is busy to the next send.
+func TestSendReachesTasksHeldAgent(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	pane := e.startChat(t, "agent-a", sessionA)
+	first := e.promptBackground(t, "agent-a", "background")
+	e.waitExists(t, "agent-a.placeholder1")
+	if r := <-first; r.code != 0 {
+		t.Fatalf("the first prompt: exit %d, %q", r.code, r.stderr)
+	}
+	second := e.promptBackground(t, "agent-a", "status")
+	tmuxtest.WaitFor(t, 5*time.Second, "the prompt typed in", func() bool { return e.paneOpt(t, pane, "@agent_prompt_sent") != "" })
+	if flag := e.paneOpt(t, pane, "@attention"); flag != "working" {
+		t.Errorf("flag %q while the prompt goes in, want working", flag)
+	}
+	// The typed prompt starts a turn: a third send finds the agent busy.
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "and the docs"); code != 0 || !strings.Contains(stderr, "held") {
+		t.Errorf("a send during the typed prompt's turn: exit %d, %q; want 0 and held", code, stderr)
+	}
+	e.touch(t, "agent-a.wake1")
+	if r := <-second; r.code != 0 || strings.Contains(r.stderr, "held") {
+		t.Errorf("send: exit %d, %q; want 0, typed in, not held", r.code, r.stderr)
+	}
+}
+
+// A send of the text the agent took last, into a turn held by a
+// background shell, is a prompt like any other: the agent takes it, and
+// send gets its receipt.
+func TestSendSameTextToTasksHeldAgent(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	pane := e.startChat(t, "agent-a", sessionA)
+	for i, text := range []string{"serve", "status", "status"} {
+		if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", text); code != 0 || strings.Contains(stderr, "held") {
+			t.Fatalf("send %d %q: exit %d, %q; want 0, typed in", i+1, text, code, stderr)
+		}
+		e.waitExists(t, "agent-a.ended"+strconv.Itoa(i+1))
+		if held := e.paneOpt(t, pane, "@agent_held"); held != "tasks" {
+			t.Fatalf("after turn %d: @agent_held %q, want tasks", i+1, held)
+		}
+	}
+}
+
+// A send --wait owns a turn held by background tasks: a second send is
+// held, not typed, so the first gets the answer of the turn the shell's
+// end wakes. (A held prompt goes in once the agent idles: TestPromptHeld;
+// the chat stub draws no input box.)
+func TestSendWaitOwnsTasksHeldAgent(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.startChat(t, "agent-a", sessionA)
+	first := e.promptBackground(t, "--wait", "--timeout", "20s", "agent-a", "background")
+	e.waitExists(t, "agent-a.placeholder1")
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "status"); code != 0 || !strings.Contains(stderr, "held") {
+		t.Errorf("the second send: exit %d, %q; want 0 and held", code, stderr)
+	}
+	e.touch(t, "agent-a.wake1")
+	if r := <-first; r.code != 0 || r.out != "answer 1" {
+		t.Errorf("send --wait: exit %d, %q, %q; want 0 and \"answer 1\"", r.code, r.out, r.stderr)
+	}
+}
+
+// A turn that ends while a background shell runs shows the waiting mark,
+// ⧗ in Yellow, counted apart from working, with no notification; a send
+// --wait on it keeps its channel. The turn the shell's end wakes is done,
+// ✓, and notifies once.
+func TestTurnEndAwaitsMark(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	pane := e.startChat(t, "agent-a", sessionA)
+	first := e.promptBackground(t, "--wait", "--timeout", "20s", "agent-a", "background")
+	e.waitExists(t, "agent-a.placeholder1")
+	if mark := e.paneOpt(t, pane, "@attention_mark"); mark != "#[fg=#f9e2af]⧗ " {
+		t.Errorf("mark %q after the placeholder, want ⧗ in Yellow", mark)
+	}
+	if awaits := e.paneOpt(t, pane, "@attention_awaits"); awaits != "1" {
+		t.Errorf("@attention_awaits %q, want 1", awaits)
+	}
+	if wait := e.paneOpt(t, pane, "@attention_wait"); wait == "" {
+		t.Error("the send --wait's channel is gone from the pane")
+	}
+	status := e.MustTmux(t, "show-options", "-gv", "@attention_status")
+	if !strings.Contains(status, "⧗ 1") || strings.Contains(status, "● ") {
+		t.Errorf("status %q, want ⧗ 1 and no working", status)
+	}
+	time.Sleep(2500 * time.Millisecond) // past the notifier's settle second
+	if ns := e.notifications(); len(ns) != 0 {
+		t.Errorf("notifications %+v for the held turn, want none", ns)
+	}
+	e.touch(t, "agent-a.wake1")
+	if r := <-first; r.code != 0 || r.out != "answer 1" {
+		t.Errorf("send --wait: exit %d, %q, %q; want 0 and \"answer 1\"", r.code, r.out, r.stderr)
+	}
+	if mark := e.paneOpt(t, pane, "@attention_mark"); !strings.Contains(mark, "✓") {
+		t.Errorf("mark %q after the woken turn, want ✓", mark)
+	}
+	e.wantNotification(t, notification{"agent-a is done", "turn ended"})
 }

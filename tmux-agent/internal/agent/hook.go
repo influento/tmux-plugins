@@ -146,7 +146,7 @@ const (
 	optOneShot    = "@agent_oneshot"     // "1" for a one-turn run
 	optResume     = "@agent_resume"      // the session the run resumes
 	optStarted    = "@agent_started"     // when the run started, unix seconds
-	optHeld       = "@agent_held"        // the turn ended, but heldRuns or heldHooks still run
+	optHeld       = "@agent_held"        // the turn ended, but heldRuns, heldHooks or heldTasks still run
 	optPromptGot  = "@agent_prompt_got"  // the last prompt the agent took: unix ms, then its PromptKey
 	optPromptSent = "@agent_prompt_sent" // the PromptKey of the prompt that tmux-agent send types, until a receipt
 	optPromptFrom = "@agent_prompt_from" // the window name of the agent that sent it
@@ -170,7 +170,7 @@ type live struct {
 	agent, session, transcript, cwd, state, reason, wait, waitBy, named string
 	subagents, nested                                                   []string
 	held                                                                bool   // the turn ended, held by heldBy
-	heldBy                                                              string // heldRuns or heldHooks
+	heldBy                                                              string // heldRuns, heldHooks or heldTasks
 	panePid                                                             int
 	run, oneShot, resume, revive, context                               string
 	window, usage                                                       string // optWindow, optUsage
@@ -645,7 +645,7 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live) error {
 // working: a turn or a tool started, or a tool finished. A pending decision
 // stays unless the event ends it.
 func (e *Env) working(ctx context.Context, a Agent, ev Event, l live, session string) error {
-	if ev.Submitted && ev.By == "" {
+	if ev.Submitted && ev.By == "" && !wakes(ev, l) {
 		// The receipt that prompt waits for.
 		if err := e.paneOpts(ctx, map[string]string{
 			optPromptGot:  strconv.FormatInt(e.now().UnixMilli(), 10) + " " + PromptKey(ev.Prompt),
@@ -667,6 +667,14 @@ func (e *Env) working(ctx context.Context, a Agent, ev Event, l live, session st
 	return e.markWorking(ctx, a, session)
 }
 
+// wakes reports whether ev is the prompt that wakes a turn held by
+// background tasks at their end, which no one typed (Delivered): Claude
+// Code's notice, or agy's turn again with the prompt it took last. It is
+// no receipt: a prompt send typed meanwhile waits for its own.
+func wakes(ev Event, l live) bool {
+	return ev.Submitted && ev.Delivered && l.tasksHeld()
+}
+
 // endsWait reports whether ev ends the decision a needs-you flag waits on.
 // The agent and its subagents run side by side, so only the event of the
 // one that waits counts; and a tool's end counts only for the tool waited
@@ -676,6 +684,22 @@ func endsWait(ev Event, l live) bool {
 		return false
 	}
 	return !ev.ToolEnd || l.wait == "" || ev.Tool == l.wait
+}
+
+// awaitsReason is the reason of a turn held by background tasks.
+const awaitsReason = "waiting on a task"
+
+// markAwaiting flags the pane working, awaiting: its agent idles while
+// background tasks it will wake on run. No wait ends, nothing notifies.
+func (e *Env) markAwaiting(ctx context.Context, a Agent, session string) error {
+	if _, _, err := e.Core.Set(ctx, e.Pane, attention.Flag{State: attention.Working, Reason: awaitsReason, Owner: CommandName(a), Awaits: true}); err != nil {
+		return err
+	}
+	if err := e.paneOpts(ctx, map[string]string{optState: string(attention.Working), optReason: "", optWait: "", optWaitBy: ""}); err != nil {
+		return err
+	}
+	e.remember(a, session, func(s *store.Session) { s.State, s.Reason = string(attention.Working), "" })
+	return nil
 }
 
 // markWorking flags the pane working.
@@ -717,6 +741,14 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 		// The handoff turn's end is no news for the user.
 		l.asks = e.asksOf(a, ev, l)
 	}
+	if !ev.Canceled && len(ev.Subagents) == 0 && ev.Awaits {
+		// The agent's background tasks wake it when they end: its answer
+		// comes in that turn, and so do its asks.
+		if err := e.paneOpts(ctx, map[string]string{optHeld: heldTasks, optAsks: ""}); err != nil {
+			return err
+		}
+		return e.markAwaiting(ctx, a, session)
+	}
 	if !ev.Canceled && len(ev.Subagents) == 0 && e.otherHooks(a) {
 		// The agent's other turn-end hooks still run (a review that
 		// runs an agent of its own, say), and one can take the turn on:
@@ -731,8 +763,9 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 
 // What holds a turn that ended (optHeld).
 const (
-	heldRuns  = "1"    // agents the turn started run on
-	heldHooks = "hook" // the agent's other turn-end hooks run on
+	heldRuns  = "1"     // agents the turn started run on
+	heldHooks = "hook"  // the agent's other turn-end hooks run on
+	heldTasks = "tasks" // background tasks run on, whose end wakes the agent
 )
 
 // otherHooks reports whether hooks of agent a for the calling hook's event

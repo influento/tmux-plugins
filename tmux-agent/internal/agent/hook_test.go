@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -136,5 +137,143 @@ func TestSessionRenamerSyncsOnHook(t *testing.T) {
 	}
 	if len(a.renamed) != 2 || a.renamed[1] != "11111111-2222-4333-8444-555555555555:new-name" {
 		t.Fatalf("renamed = %v, want second rename to new-name", a.renamed)
+	}
+}
+
+// tasksEnv is a pane whose agent's turn started, with the states the core
+// notified.
+func tasksEnv(t *testing.T) (e *Env, a *subAgent, s *tmuxtest.Server, apply func(Event), notified func() []attention.State) {
+	t.Helper()
+	e, a, _, s = subEnv(t)
+	var mu sync.Mutex
+	var states []attention.State
+	e.Core.Notify = func(_ string, st attention.State) {
+		mu.Lock()
+		defer mu.Unlock()
+		states = append(states, st)
+	}
+	apply = func(ev Event) {
+		t.Helper()
+		ev.SessionID = sessionA
+		if err := e.Apply(context.Background(), a, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	notified = func() []attention.State {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]attention.State(nil), states...)
+	}
+	apply(Event{Kind: Working, Submitted: true, Prompt: "run the gate"})
+	return e, a, s, apply, notified
+}
+
+// wantFlag fails t unless pane's flag is st, with reason when one is given.
+func wantFlag(t *testing.T, e *Env, st attention.State, reason string) {
+	t.Helper()
+	got, why, err := e.Core.FlagOf(context.Background(), e.Pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != st || (reason != "" && why != reason) {
+		t.Errorf("flag = %s %q, want %s %q", got, why, st, reason)
+	}
+}
+
+// A turn that ends while the agent awaits background tasks it will wake
+// on stays working, held by them, with no notification and no asks of its
+// placeholder. The next turn end that awaits none ends it; a prompt of the
+// user's and the session's end drop the hold.
+func TestTurnHeldByTasks(t *testing.T) {
+	const placeholder = "Running the gate, I will report back.\n\n## 🔴 Needs you\n\n1. **Wait** for the gate\n"
+	held := func(t *testing.T, e *Env, s *tmuxtest.Server, notified []attention.State) {
+		t.Helper()
+		wantFlag(t, e, attention.Working, "")
+		if got := s.Display(t, e.Pane, "#{"+optHeld+"}|#{"+optAsks+"}"); got != heldTasks+"|" {
+			t.Errorf("held|asks = %q, want %q", got, heldTasks+"|")
+		}
+		if len(notified) > 0 {
+			t.Errorf("notified %v for a held turn, want nothing", notified)
+		}
+	}
+	t.Run("the next turn end", func(t *testing.T) {
+		e, _, s, apply, notified := tasksEnv(t)
+		apply(Event{Kind: TurnEnd, Awaits: true, Answer: placeholder})
+		held(t, e, s, notified())
+		apply(Event{Kind: Working, Submitted: true, Delivered: true, Prompt: "<task-notification>done</task-notification>"})
+		apply(Event{Kind: TurnEnd, Answer: "The gate passed."})
+		wantFlag(t, e, attention.Done, "turn ended")
+		if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
+			t.Errorf("held = %q after the turn that awaits nothing, want gone", got)
+		}
+	})
+	t.Run("a turn end with no wake between", func(t *testing.T) {
+		e, _, s, apply, _ := tasksEnv(t)
+		apply(Event{Kind: TurnEnd, Awaits: true, Answer: placeholder})
+		apply(Event{Kind: TurnEnd, Answer: "The gate passed."})
+		wantFlag(t, e, attention.Done, "turn ended")
+		if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
+			t.Errorf("held = %q, want gone", got)
+		}
+	})
+	t.Run("a prompt of the user's", func(t *testing.T) {
+		e, _, s, apply, notified := tasksEnv(t)
+		apply(Event{Kind: TurnEnd, Awaits: true, Answer: placeholder})
+		held(t, e, s, notified())
+		apply(Event{Kind: Working, Submitted: true, Prompt: "and the docs"})
+		wantFlag(t, e, attention.Working, "")
+		if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
+			t.Errorf("held = %q after the user's prompt, want gone", got)
+		}
+	})
+	for _, wake := range []Event{
+		{Kind: Working, Submitted: true, Delivered: true, Prompt: "<task-notification>done</task-notification>"},
+		{Kind: Working, Submitted: true, Delivered: true, Prompt: "run the gate"}, // agy: the prompt it took last
+	} {
+		t.Run("a wake is no receipt: "+wake.Prompt, func(t *testing.T) {
+			e, _, s, apply, _ := tasksEnv(t)
+			apply(Event{Kind: TurnEnd, Awaits: true, Answer: placeholder})
+			got := s.Display(t, e.Pane, "#{"+optPromptGot+"}")
+			if err := e.paneOpts(context.Background(), map[string]string{optPromptSent: PromptKey("status")}); err != nil {
+				t.Fatal(err)
+			}
+			apply(wake)
+			if now := s.Display(t, e.Pane, "#{"+optPromptGot+"}|#{"+optPromptSent+"}"); now != got+"|"+PromptKey("status") {
+				t.Errorf("got|sent = %q after the wake, want %q: the typed prompt waits for its own receipt", now, got+"|"+PromptKey("status"))
+			}
+		})
+	}
+	t.Run("the session's end", func(t *testing.T) {
+		e, _, s, apply, notified := tasksEnv(t)
+		apply(Event{Kind: TurnEnd, Awaits: true, Answer: placeholder})
+		held(t, e, s, notified())
+		apply(Event{Kind: SessionEnd, End: EndExited})
+		if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
+			t.Errorf("held = %q after the session's end, want gone", got)
+		}
+	})
+}
+
+// A turn the user cuts short is not held by the agent's background
+// tasks: the cancel clears the flag, also of a turn that was held.
+func TestCanceledTurnNotHeldByTasks(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		before []Event
+	}{
+		{"a working turn", nil},
+		{"a held turn", []Event{{Kind: TurnEnd, Awaits: true}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, _, s, apply, _ := tasksEnv(t)
+			for _, ev := range c.before {
+				apply(ev)
+			}
+			apply(Event{Kind: TurnEnd, Awaits: true, Canceled: true})
+			wantFlag(t, e, "", "")
+			if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
+				t.Errorf("held = %q after a cancel, want gone", got)
+			}
+		})
 	}
 }

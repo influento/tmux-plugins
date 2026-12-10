@@ -12,7 +12,7 @@
 //	PreToolUse ask_question   needs input  "question: …"
 //	PreToolUse (other)        working
 //	PostToolUse               working (ToolEnd)
-//	Stop                      turn end
+//	Stop                      turn end, awaiting tasks unless fullyIdle
 //
 // Every hook payload carries conversationId, transcriptPath and cwd in
 // camelCase (protojson). agy expects a JSON object on hook stdout; when no
@@ -337,6 +337,11 @@ func (Agy) ReadHook(payload []byte) (agent.Event, bool, error) {
 		if n, ok := f.num("invocationNum"); (!ok || n == 0) && f.rawStr("lastUserInput") != "" {
 			ev.Submitted = true
 			ev.Prompt = f.rawStr("lastUserInput")
+			// A prompt typed in is the transcript's last step when this hook
+			// runs; the turn a task's end wakes repeats the last prompt, and
+			// its transcript still ends at the answer before.
+			last := lastStep(ev.Transcript)
+			ev.Delivered = last != "" && last != "USER_INPUT"
 		}
 	case "PreToolUse":
 		tc := f.obj("toolCall")
@@ -353,6 +358,14 @@ func (Agy) ReadHook(payload []byte) (agent.Event, bool, error) {
 	case "Stop":
 		ev.Kind = agent.TurnEnd
 		ev.Canceled = f.str("terminationReason") == "USER_CANCELED"
+		// fullyIdle is false while background tasks that are no daemons,
+		// or subagents, run: agy wakes the agent when they end. A recurring
+		// schedule keeps it false too, but never ends: alone, it is no wait.
+		idle, has := f.boolean("fullyIdle")
+		if !has || !idle {
+			awaited, watchers := runningTasks(ev.Transcript)
+			ev.Awaits = awaited > 0 || (has && watchers == 0)
+		}
 	default:
 		return dropped, false, nil
 	}

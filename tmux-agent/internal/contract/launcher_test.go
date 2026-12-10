@@ -315,12 +315,32 @@ case ${STUB_MODE:-exit} in
           wait_file "$d/$tag.answer$n"
           answer "$n"
           ;;
+        background)
+          # A placeholder while a background shell runs; the shell's end
+          # wakes the agent, whose next turn answers.
+          printf '{"type":"assistant","timestamp":"%s","message":{"id":"msg_p%s","stop_reason":"end_turn","content":[{"type":"text","text":"placeholder"}]}}\n' \
+            "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$n" >> "$t"
+          hook Stop ',"last_assistant_message":"placeholder","background_tasks":[{"id":"b1","type":"shell","status":"running","command":"make gate"}]'
+          : > "$d/$tag.placeholder$n"
+          wait_file "$d/$tag.wake$n"
+          hook UserPromptSubmit ',"prompt":"<task-notification>b1 completed</task-notification>"' > /dev/null
+          answer "$n"
+          hook Stop
+          ;;
+        serve)
+          # A background shell that runs on: every later turn end lists it.
+          shells=',"background_tasks":[{"id":"b1","type":"shell","status":"running","command":"npm run dev"}]'
+          answer "$n"
+          hook Stop "$shells"
+          : > "$d/$tag.ended$n"
+          ;;
         *)
           if [[ $p == hold* ]]; then
             wait_file "$d/$tag.answer$n"
           fi
           answer "$n"
-          hook Stop
+          hook Stop "${shells-}"
+          : > "$d/$tag.ended$n"
           ;;
       esac
     done

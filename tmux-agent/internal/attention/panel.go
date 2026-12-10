@@ -683,11 +683,16 @@ func windowRowsOf(ws []*window) []Row {
 }
 
 // itemPane is the pane an item's row stands for: the one that waits for
-// the user, else the one that works, else the best.
+// the user, else the one that works, else one that awaits a task, else
+// the best.
 func itemPane(rows []Row) Row {
-	for _, st := range []State{NeedsYou, Working} {
+	for _, is := range []func(Row) bool{
+		func(r Row) bool { return State(r.State) == NeedsYou },
+		func(r Row) bool { return State(r.State) == Working && !r.Awaits },
+		func(r Row) bool { return State(r.State) == Working },
+	} {
 		for _, r := range rows {
-			if State(r.State) == st {
+			if is(r) {
 				return r
 			}
 		}
@@ -854,7 +859,8 @@ var stateGroups = []struct {
 	holds  func(Row) bool
 }{
 	{"NEEDS YOU", func(c Colours) string { return c.NeedsYou }, func(r Row) bool { return State(r.State) == NeedsYou }},
-	{"WORKING", func(c Colours) string { return c.Working }, func(r Row) bool { return State(r.State) == Working }},
+	{"WORKING", func(c Colours) string { return c.Working }, func(r Row) bool { return State(r.State) == Working && !r.Awaits }},
+	{"WAITING ON A TASK", func(c Colours) string { return c.Awaits }, func(r Row) bool { return State(r.State) == Working && r.Awaits }},
 	{"DONE", func(c Colours) string { return c.Done }, func(r Row) bool { return State(r.State) == Done }},
 	{"IDLE", func(c Colours) string { return c.Dim }, func(r Row) bool { return r.Rank == 3 }},
 }
@@ -961,6 +967,8 @@ func glyphOf(r Row, col Colours) string {
 	switch {
 	case r.Failed:
 		return ansiFg(col.Failed) + FailedGlyph + "\x1b[0m"
+	case r.Awaits:
+		return ansiFg(col.Awaits) + AwaitsGlyph + "\x1b[0m"
 	case State(r.State) == NeedsYou:
 		return ansiFg(col.NeedsYou) + "?\x1b[0m"
 	case State(r.State) == Done:

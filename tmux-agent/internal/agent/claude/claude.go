@@ -15,7 +15,8 @@
 //	Notification elicitation_dialog,         needs input  the message
 //	  agent_needs_input (others: dropped)
 //	Stop                                     turn end, with the subagents
-//	                                         background_tasks lists running
+//	                                         background_tasks lists running,
+//	                                         awaiting its running shells
 //	SessionEnd                               session end: unknown for reason
 //	                                         "other" (a kill, or a -p run
 //	                                         ending), exited otherwise
@@ -251,7 +252,7 @@ func (Claude) ReadHook(payload []byte) (agent.Event, bool, error) {
 			return dropped, false, nil
 		}
 	case "Stop":
-		ev.Kind, ev.Subagents = agent.TurnEnd, f.runningSubagents()
+		ev.Kind, ev.Subagents, ev.Awaits = agent.TurnEnd, f.running("subagent"), len(f.running("shell")) > 0
 		ev.PromptID, ev.Answer = f.str("prompt_id"), f.rawStr("last_assistant_message")
 		ev.Jobs, ev.JobsKnown = f.jobs()
 	case "SubagentStart", "SubagentStop":
@@ -300,19 +301,20 @@ func eventName(name string, f fields) string {
 	return name + ":" + detail
 }
 
-// runningSubagents are the ids of the subagents a Stop's background_tasks
-// lists as running: the agent_id their own hooks carry. Claude Code 2.1.322
-// runs every subagent in the background, and the turn that started it ends
-// while it works. Background shells do not count: a dev server runs for as
-// long as the session.
-func (f fields) runningSubagents() []string {
+// running are the ids of the tasks of type kind that a Stop's
+// background_tasks lists as running. A subagent's is the agent_id its own
+// hooks carry: Claude Code 2.1.322 runs every subagent in the background,
+// and the turn that started it ends while it works. A shell's end wakes
+// the agent, as a subagent's report does; a Monitor ("monitor") does not
+// count.
+func (f fields) running(kind string) []string {
 	var tasks []fields
 	if raw, ok := f["background_tasks"]; ok {
 		_ = json.Unmarshal(raw, &tasks) // not a list: none
 	}
 	var ids []string
 	for _, t := range tasks {
-		if t.str("type") == "subagent" && t.str("status") == "running" {
+		if t.str("type") == kind && t.str("status") == "running" {
 			ids = append(ids, t.str("id"))
 		}
 	}
