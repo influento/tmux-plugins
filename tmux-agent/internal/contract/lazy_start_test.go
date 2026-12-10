@@ -26,8 +26,8 @@ printf '────────────────────────
 printf '> \n'
 printf '────────────────────────────────────────────────────────────\n'
 IFS= read -r line || exit 0
-# Strip bracketed paste markers if present.
-line=$(printf '%s' "$line" | tr -d '\r' | sed 's/\x1b\[200~//g; s/\x1b\[201~//g')
+# Strip leading Escape (PrePasteKeys) and bracketed paste markers if present.
+line=$(printf '%s' "$line" | tr -d '\r' | sed 's/^\x1b//; s/\x1b\[200~//g; s/\x1b\[201~//g')
 sid="` + sessionA + `"
 tr="` + transcript + `"
 cwd="$PWD"
