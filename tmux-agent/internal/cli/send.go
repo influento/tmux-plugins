@@ -220,7 +220,7 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 		defer cancelType()
 		// A signal stops the typing; the receipt's wait then sees it end,
 		// and gives the claim back.
-		if err := a.typePrompt(typeCtx, p.Pane, text, channel); err != nil && sigCtx.Err() == nil {
+		if err := a.typePrompt(typeCtx, a.reg.Get(p.Agent), p.Pane, text, channel); err != nil && sigCtx.Err() == nil {
 			return err
 		}
 	}
@@ -371,12 +371,12 @@ func (a *app) callerName(ctx context.Context) string {
 // typePrompt pastes text into the pane and presses Enter. The pane leaves
 // copy mode, or any other mode, first: a mode takes the keys. With a
 // channel, the pane keeps it for the turn's end to signal.
-func (a *app) typePrompt(ctx context.Context, pane, text, channel string) error {
+func (a *app) typePrompt(ctx context.Context, ag agent.Agent, pane, text, channel string) error {
 	first := []string{"copy-mode", "-q", "-t", pane}
 	if channel != "" {
 		first = append(first, ";", "set-option", "-p", "-t", pane, attention.OptWait, channel)
 	}
-	return a.env.SendText(ctx, pane, text, first...)
+	return a.env.SendText(ctx, ag, pane, text, first...)
 }
 
 // receipt waits for the agent's receipt of the prompt claimed at claimed,

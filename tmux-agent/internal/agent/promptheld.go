@@ -328,7 +328,7 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	if err := e.claimPrompt(ctx, e.Pane, w.a, l.session, l.flag, reason, first.Text, first.From, first.Wait); err != nil {
 		return false, err
 	}
-	if err := e.SendText(ctx, e.Pane, first.Text); err != nil {
+	if err := e.SendText(ctx, w.a, e.Pane, first.Text); err != nil {
 		return true, err
 	}
 	if first.Wait != "" {

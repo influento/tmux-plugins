@@ -125,6 +125,12 @@ type InputCommander interface {
 	InputCommand(text string) bool
 }
 
+// PrePasteKeyer gives tmux key names (for send-keys) to send before
+// paste-buffer when typing into the agent's input box.
+type PrePasteKeyer interface {
+	PrePasteKeys() []string
+}
+
 // Teller gives the agent text beside an event, through what the event's
 // hook prints: Tells reports the events whose hook can, TellReply is what
 // it prints, for text of at most ContextMax bytes.

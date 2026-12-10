@@ -291,7 +291,7 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 			return err
 		}
 		w.in(rewindLook)
-		return e.SendText(ctx, e.Pane, wr.RewindInput())
+		return e.SendText(ctx, w.a, e.Pane, wr.RewindInput())
 	}
 	screen, err := e.screen(ctx, e.Pane)
 	if err != nil {
