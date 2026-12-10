@@ -229,6 +229,31 @@ func TestTitle(t *testing.T) {
 	}
 }
 
+// agy wraps each prompt in <USER_REQUEST>, often with metadata after it.
+func TestTitleWrapped(t *testing.T) {
+	t.Parallel()
+	var a agy.Agy
+	tests := []struct {
+		name, want string
+		lines      []string
+	}{
+		{"request", "fix the gate", []string{
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nfix the gate\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-10T02:01:23+02:00.\n</ADDITIONAL_METADATA>"}`,
+		}},
+		{"slash_command", "", []string{
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\n/compact\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-10T02:01:23+02:00.\n</ADDITIONAL_METADATA>"}`,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if title, sure := a.Title(writeTranscript(t, tt.lines...)); sure || title != tt.want {
+				t.Errorf("Title = (%q, %v), want (%q, false)", title, sure, tt.want)
+			}
+		})
+	}
+}
+
 func TestCompact(t *testing.T) {
 	t.Parallel()
 	var a agy.Agy

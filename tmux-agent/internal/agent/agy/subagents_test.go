@@ -249,3 +249,54 @@ func TestSubagentFilesAndReader(t *testing.T) {
 		t.Errorf("ReadSubagent tokens = %+v, want Input=14000 CacheRead=8142 Output=350", sub.Tokens)
 	}
 }
+
+// transcript_full.jsonl, the transcript agy's hooks name, writes tool args
+// as JSON values of their own types; a child's file can hold them too.
+func TestSubagentTypedArgs(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	const (
+		parentID = "11111111-2222-4333-8444-666666666666"
+		childID  = "22222222-3333-4444-8555-777777777777"
+	)
+	brain := filepath.Join(home, ".gemini", "antigravity-cli", "brain")
+	parentPath := filepath.Join(brain, parentID, ".system_generated", "logs", "transcript_full.jsonl")
+	childPath := filepath.Join(brain, childID, ".system_generated", "logs", "transcript.jsonl")
+	write := func(path string, lines ...string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(parentPath,
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T11:10:00Z","content":"<USER_REQUEST>\ncheck tests\n</USER_REQUEST>"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T11:12:26Z","model":"gemini-4-neon-medium","input_tokens":5000,"output_tokens":100,"tool_calls":[{"name":"read_file","args":{"Path":"/work/proj-a/a.go","StartLine":1}},{"name":"invoke_subagent","args":{"Prompt":"Count the tests","Role":"Test Counter","TypeName":"research"}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T11:12:38Z","content":"Created the following subagent:\n{\n  \"conversationId\":  \"`+childID+`\"\n}"}`,
+	)
+	write(childPath,
+		`{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-10T11:12:38Z","content":"[Message] timestamp=2026-12-10T11:12:38Z sender=`+parentID+` priority=MESSAGE_PRIORITY_HIGH content=Count the tests"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T11:12:39Z","model":"gemini-3.5-flash-lite","input_tokens":1000,"cache_read_tokens":0,"output_tokens":10,"tool_calls":[{"name":"run_command","args":{"CommandLine":"go test ./...","IsDaemon":false,"WaitMsBeforeAsync":500}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T11:12:40Z","model":"gemini-3.5-flash-lite","input_tokens":200,"cache_read_tokens":1000,"output_tokens":20,"tool_calls":[{"name":"send_message","args":{"Message":"42 tests","Recipient":"`+parentID+`","Urgent":true}}]}`,
+		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T11:12:41Z","model":"gemini-3.5-flash-lite","input_tokens":30,"cache_read_tokens":1200,"output_tokens":1,"content":"done"}`,
+	)
+
+	var a agy.Agy
+	ids, err := a.SubagentIDs(parentPath)
+	if err != nil || !slices.Equal(ids, []string{childID}) {
+		t.Fatalf("SubagentIDs = %v, %v; want [%s]", ids, err, childID)
+	}
+	sub, err := a.ReadSubagent(parentPath, childID)
+	if err != nil {
+		t.Fatalf("ReadSubagent: %v", err)
+	}
+	if sub.Type != "research" || sub.Description != "Test Counter" || sub.Prompt != "Count the tests" ||
+		sub.Result != "42 tests" || sub.Model != "gemini-3.5-flash-lite" {
+		t.Errorf("ReadSubagent = %+v", sub)
+	}
+	if sub.Tokens == nil || sub.Tokens.Input != 1230 || sub.Tokens.CacheRead != 2200 || sub.Tokens.Output != 31 {
+		t.Errorf("ReadSubagent tokens = %+v, want Input=1230 CacheRead=2200 Output=31", sub.Tokens)
+	}
+}

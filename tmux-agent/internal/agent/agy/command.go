@@ -19,8 +19,8 @@ func (Agy) LastCommand(transcript string) string {
 			Type      string `json:"type"`
 			Source    string `json:"source"`
 			ToolCalls []struct {
-				Name string            `json:"name"`
-				Args map[string]string `json:"args"`
+				Name string `json:"name"`
+				Args fields `json:"args"`
 			} `json:"tool_calls"`
 		}
 		if json.Unmarshal(line, &e) != nil {
@@ -39,18 +39,19 @@ func (Agy) LastCommand(transcript string) string {
 			if last.Name != "run_command" {
 				return ""
 			}
-			return unquoteArg(last.Args["CommandLine"])
+			return last.Args.arg("CommandLine")
 		}
 	}
 	return ""
 }
 
-// unquoteArg decodes a JSON-encoded string value as transcript.jsonl stores
-// tool_calls args, falling back to the raw string if not JSON-quoted.
-func unquoteArg(raw string) string {
-	var s string
-	if json.Unmarshal([]byte(raw), &s) == nil {
-		return s
+// arg is a tool call's argument as text: transcript_full.jsonl writes args
+// as JSON values, transcript.jsonl each as a string of its JSON.
+func (f fields) arg(key string) string {
+	s := f.rawStr(key)
+	var inner string
+	if json.Unmarshal([]byte(s), &inner) == nil {
+		return inner
 	}
-	return raw
+	return s
 }

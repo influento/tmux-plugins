@@ -201,7 +201,9 @@ Packages in `tmux-agent/internal/`:
   (including `EmptyReplyer` emitting `{}` on hook stdout, `Teller` via
   `injectSteps` and `ToolNoter`: `BypassSandbox`), one-shot/resume/role arguments, panel mark (`✦`), and
   `transcript.jsonl` readers (usage, context, model/effort, answers, last
-  `run_command`, running tasks, stand-in title), and the empty chat `/new` and `/clear`
+  `run_command`, running tasks, stand-in title from the prompt inside
+  `<USER_REQUEST>`; tool args as strings of JSON there, as JSON values in
+  the `transcript_full.jsonl` the hooks name), and the empty chat `/new` and `/clear`
   leave on screen (`EmptyChat`; agy writes its `history.jsonl` then).
 - `git`: the one place that runs git: a folder's branch and whether it is
   a linked worktree, in one `rev-parse` (a second for a detached HEAD).
@@ -747,8 +749,8 @@ Rules:
   input, from each row's sums. A call's effort (Claude Code's
   `perTurnEffort`, else `effort`, since 2.1.296) is kept beside its model.
   A tally or complete subagent record that an older reader made
-  (`UsageVersion`, `SubagentVersion`) is read again once while its files
-  last; one whose files are gone stays, its effort unknown. A tally also
+  (`UsageVersion`, an adapter's own `UsageVersioner`, `SubagentVersion`)
+  is read again once while its files last; one whose files are gone stays, its effort unknown. A tally also
   keeps its tokens without efforts in the old `hours` shape: a tmux-agent
   from before efforts (a release beside a dev build) drops the rest when
   it writes a tally back, and the tally then loads as version 0. A subagent
@@ -763,7 +765,8 @@ Rules:
   (`agent/lineage.go`; `tokens scan` prunes notes of gone processes).
   Else, for history, the path: a run in a session's scratchpad (the
   adapter's `RunOwner`) counts for that session. A session's folder is
-  where it started, a `.worktrees/` folder as its repo, a folder below
+  where it started (its session record's, for a transcript that names
+  none: agy's), a `.worktrees/` folder as its repo, a folder below
   one where an interactive session started as that one, never the home
   folder (`tally/attribute.go`). By session or path a parent's row is its
   own work; its runs are child rows (by title, by folder) and a total

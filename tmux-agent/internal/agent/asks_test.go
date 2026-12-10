@@ -12,6 +12,7 @@ import (
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/claude"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
@@ -41,38 +42,39 @@ func TestTurnEndNeedsYou(t *testing.T) {
 	}
 	dir := t.TempDir()
 
-	// turn ends a turn of Claude Code in a new window named proj-a, with
-	// message as its last message and lines as its transcript, and returns
-	// the pane's flag and reason.
-	turn := func(t *testing.T, message string, lines ...string) (string, attention.State, string) {
+	// turnOf ends a turn of agent a in a new window named proj-a, with lines
+	// as its transcript and stop as its Stop hook's payload for it, and
+	// returns the pane's flag and reason.
+	turnOf := func(t *testing.T, a interface {
+		agent.Agent
+		agent.HookReader
+	}, stop func(transcript string) map[string]any, lines ...string,
+	) (string, attention.State, string) {
 		t.Helper()
-		pane := s.MustTmux(t, "new-window", "-d", "-n", "proj-a", "-P", "-F", "#{pane_id}", "exec bash -c 'exec -a claude sleep 600'")
+		pane := s.MustTmux(t, "new-window", "-d", "-n", "proj-a", "-P", "-F", "#{pane_id}", "exec bash -c 'exec -a "+a.Command()+" sleep 600'")
 		t.Cleanup(func() { _, _ = s.Tmux("kill-pane", "-t", pane) })
-		tmuxtest.WaitFor(t, 5*time.Second, "the pane to run claude", func() bool {
-			return s.Display(t, pane, "#{pane_current_command}") == "claude"
+		tmuxtest.WaitFor(t, 5*time.Second, "the pane to run "+a.Command(), func() bool {
+			return s.Display(t, pane, "#{pane_current_command}") == a.Command()
 		})
 		transcript := filepath.Join(dir, strings.ReplaceAll(t.Name(), "/", "-")+".jsonl")
 		if err := os.WriteFile(transcript, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		e := &agent.Env{
-			Tmux: s.Client, Core: core, Registry: agent.NewRegistry(claude.Claude{}), Pane: pane,
+			Tmux: s.Client, Core: core, Registry: agent.NewRegistry(a), Pane: pane,
 			Nested:     func([]string, int) bool { return false },
 			OtherHooks: func([]string, int) bool { return false },
 			AgentArgs:  func([]string, int) ([]string, bool) { return nil, false },
 		}
-		payload, err := json.Marshal(map[string]any{
-			"hook_event_name": "Stop", "session_id": asksSession, "transcript_path": transcript,
-			"last_assistant_message": message,
-		})
+		payload, err := json.Marshal(stop(transcript))
 		if err != nil {
 			t.Fatal(err)
 		}
-		ev, ok, err := claude.Claude{}.ReadHook(payload)
+		ev, ok, err := a.ReadHook(payload)
 		if err != nil || !ok {
 			t.Fatalf("ReadHook = %v, %v", ok, err)
 		}
-		if err := e.Apply(ctx, claude.Claude{}, ev); err != nil {
+		if err := e.Apply(ctx, a, ev); err != nil {
 			t.Fatal(err)
 		}
 		st, reason, err := core.FlagOf(ctx, pane)
@@ -80,6 +82,16 @@ func TestTurnEndNeedsYou(t *testing.T) {
 			t.Fatal(err)
 		}
 		return pane, st, reason
+	}
+	// turn ends a turn of Claude Code with message as its last message.
+	turn := func(t *testing.T, message string, lines ...string) (string, attention.State, string) {
+		t.Helper()
+		return turnOf(t, claude.Claude{}, func(transcript string) map[string]any {
+			return map[string]any{
+				"hook_event_name": "Stop", "session_id": asksSession, "transcript_path": transcript,
+				"last_assistant_message": message,
+			}
+		}, lines...)
 	}
 	want := func(t *testing.T, gotState attention.State, gotReason string, state attention.State, reason string) {
 		t.Helper()
@@ -153,6 +165,22 @@ func TestTurnEndNeedsYou(t *testing.T) {
 	})
 	t.Run("workbench_summary", func(t *testing.T) {
 		_, st, reason := turn(t, "The item is done.", bashTurn(`workbench summary w-x "s"`)...)
+		want(t, st, reason, attention.NeedsYou, "item summary waits for you")
+	})
+	t.Run("agy_workbench_summary", func(t *testing.T) {
+		// transcript_full.jsonl, the transcript agy's hooks name, writes
+		// tool args as JSON values of their own types.
+		_, st, reason := turnOf(t, agy.Agy{}, func(transcript string) map[string]any {
+			return map[string]any{
+				"hookEventName": "Stop", "conversationId": asksSession, "transcriptPath": transcript,
+				"terminationReason": "NO_TOOL_CALL", "fullyIdle": true,
+			}
+		},
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T10:00:00Z","content":"<USER_REQUEST>\nfinish the item\n</USER_REQUEST>"}`,
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:00:01Z","model":"gemini-4-neon-medium","input_tokens":100,"output_tokens":10,"tool_calls":[{"name":"run_command","args":{"CommandLine":"workbench summary w-x \"s\"","Cwd":"/work/proj-a","IsDaemon":false,"WaitMsBeforeAsync":500,"toolSummary":"Show the summary"}}]}`,
+			`{"step_index":2,"source":"SYSTEM","type":"RUN_COMMAND","status":"DONE","created_at":"2026-12-10T10:00:02Z","content":"ok"}`,
+			`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T10:00:03Z","model":"gemini-4-neon-medium","input_tokens":120,"output_tokens":10,"content":"The item is done."}`,
+		)
 		want(t, st, reason, attention.NeedsYou, "item summary waits for you")
 	})
 	t.Run("other_command", func(t *testing.T) {
