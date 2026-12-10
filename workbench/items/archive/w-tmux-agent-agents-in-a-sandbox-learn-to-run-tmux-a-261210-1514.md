@@ -15,6 +15,12 @@ What changes: a tmux call that fails with "unsafe permissions" adds a hint to ru
 
 Checks:
 - Command: `d=$(mktemp -d); mkdir -m 777 "$d/tmux-$(id -u)"; TMUX= TMUX_TMPDIR="$d" bin/tmux-agent list 2>&1 | grep -c sandbox` — prints `1`
+  pass 2026-12-10 9848cf4
+  pass 2026-12-10 58192ae
+
+Failed before: `0`
+
+Test: `TestUnsafeSocketDirSaysSandbox` (internal/tmux), on a real tmux: the error the three plugins share.
 
 ### feature: an adapter adds its note to the commands text an agent gets
 
@@ -22,9 +28,15 @@ What changes: an optional adapter interface (`ToolNoter`) adds one line to the t
 
 Checks:
 - Command: `go test -race -run TestToolNote ./tmux-agent/internal/agent/...` — prints `ok`
+  pass 2026-12-10 9848cf4
+  pass 2026-12-10 58192ae
+
+Failed before: `ok  	.../tmux-agent/internal/agent/agy	1.012s [no tests to run]`; with the test and without the change: `told "tmux-agent: the commands\n  tmux-agent send TARGET"; want the commands, then one line on BypassSandbox`
 
 ## Review
 
-<each finding and its fix, or 'Review skipped: <the user's words>, <date>'>
+Review 1 (2026-12-10, 58192ae): no bug found. The hint showed on every user-facing command of the three plugins, and the note reached agy at 4380 of its 10000 bytes. Untested: the real agy sandbox, so it is not shown that BypassSandbox also fixes "command not found". Edge, not fixed: tmux-revive attach also prints tmux's raw stderr without the hint; that was so before the branch, and attach starts from the terminal, never in a sandbox.
 
 ## Notes
+
+Merge? User: "go on" (2026-12-10)

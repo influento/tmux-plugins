@@ -165,6 +165,14 @@ func (Agy) Tells(ev agent.Event) bool {
 	return ev.Kind == agent.SessionStart || ev.Submitted
 }
 
+// toolNote: agy's sandbox shows tmux's socket folder with unsafe
+// permissions, and its PATH may lack tmux-agent; run_command's
+// BypassSandbox runs the command outside it.
+const toolNote = "In agy, run every tmux-agent command with run_command's `BypassSandbox: true`: " +
+	"inside the sandbox tmux-agent cannot reach tmux, or is not found."
+
+func (Agy) ToolNote() string { return toolNote }
+
 // ContextMax is the largest context text TellReply will inject.
 func (Agy) ContextMax() int { return hookContextMax }
 

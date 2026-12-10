@@ -140,6 +140,13 @@ type Teller interface {
 	ContextMax() int
 }
 
+// ToolNoter adds a line of the adapter's own to the tmux-agent commands
+// that a session's start and a compaction tell its agent (a Teller): how
+// that agent must run them.
+type ToolNoter interface {
+	ToolNote() string
+}
+
 // EmptyReplyer gives the hook stdout an agent expects when the hook has
 // nothing else to say (for example "{}" when the agent parses every hook's
 // stdout as JSON). Without it, a hook prints nothing unless it replies.

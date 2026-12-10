@@ -78,6 +78,26 @@ func TestErrorCarriesStderr(t *testing.T) {
 	}
 }
 
+// A socket folder tmux finds unsafe, as a sandbox shows /tmp, gives an
+// error that says to run outside the sandbox.
+func TestUnsafeSocketDirSaysSandbox(t *testing.T) {
+	tmuxtest.Require(t, "tmux")
+	sb := tmuxtest.NewSandbox(t)
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "tmux-"+strconv.Itoa(os.Getuid()))
+	if err := os.Mkdir(sock, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sock, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	c := &tmux.Client{Env: sb.Environ("TMUX_TMPDIR=" + dir)}
+	_, err := c.Run(context.Background(), "list-sessions")
+	if err == nil || !strings.Contains(err.Error(), "unsafe permissions") || !strings.Contains(err.Error(), "outside the sandbox") {
+		t.Fatalf("err = %v; want tmux's unsafe permissions and to run outside the sandbox", err)
+	}
+}
+
 func TestNoServerIsAnError(t *testing.T) {
 	tmuxtest.Require(t, "tmux")
 	sb := tmuxtest.NewSandbox(t)

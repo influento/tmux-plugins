@@ -1,12 +1,18 @@
 package agy_test
 
 import (
+	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 )
 
 func TestCLIArgs(t *testing.T) {
@@ -254,5 +260,54 @@ func TestReplies(t *testing.T) {
 	}
 	if empty := a.EmptyReply(agent.Event{Name: "PreToolUse:run_command", Kind: agent.Working}); empty != nil {
 		t.Errorf("EmptyReply(PreToolUse:run_command) = %q, want nil", empty)
+	}
+}
+
+// A session's start tells agy its tmux-agent commands and, after them,
+// to run them outside its sandbox.
+func TestToolNote(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	var replies []string
+	e := &agent.Env{
+		Tmux: s.Client, Registry: agent.NewRegistry(agy.Agy{}), Pane: pane,
+		Core:   &attention.Core{Tmux: s.Client},
+		Nested: func([]string, int) bool { return false },
+		Git:    func(context.Context, string) (git.Head, error) { return git.Head{}, git.ErrNotARepo },
+		Getenv: func(string) string { return "" },
+		Reply:  func(b []byte) { replies = append(replies, string(b)) },
+		Tools:  "tmux-agent: the commands\n  tmux-agent send TARGET",
+	}
+	dir := t.TempDir()
+	payload, err := json.Marshal(map[string]string{
+		"hookEventName":  "SessionStart",
+		"conversationId": "11111111-2222-4333-8444-555555555555",
+		"transcriptPath": filepath.Join(dir, "transcript.jsonl"),
+		"cwd":            dir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Hook(context.Background(), agy.Agy{}, payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(replies) != 1 {
+		t.Fatalf("replies = %q, want one", replies)
+	}
+	var reply struct {
+		InjectSteps []struct {
+			SystemMessage struct {
+				SystemMessage string `json:"systemMessage"`
+			} `json:"systemMessage"`
+		} `json:"injectSteps"`
+	}
+	if err := json.Unmarshal([]byte(replies[0]), &reply); err != nil || len(reply.InjectSteps) != 1 {
+		t.Fatalf("reply %q: %v", replies[0], err)
+	}
+	got := reply.InjectSteps[0].SystemMessage.SystemMessage
+	tools, note, ok := strings.Cut(got, "\n  tmux-agent send TARGET\n")
+	if !ok || tools != "tmux-agent: the commands" || !strings.Contains(note, "`BypassSandbox: true`") || strings.Contains(note, "\n") {
+		t.Errorf("told %q; want the commands, then one line on BypassSandbox", got)
 	}
 }
