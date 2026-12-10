@@ -95,7 +95,7 @@ func (e *Env) lookAround(ctx context.Context, a Agent, ev Event) (around, error)
 }
 
 // tellAround tells the agent, beside the event, at a session's start its
-// tmux-agent commands, else the list of live agents when it changed for
+// tmux-agent commands (with the adapter's ToolNote), else the list of live agents when it changed for
 // the session; with a prompt that send typed, who sent it, and with one of
 // the user's, what its names mean. Nothing when the event's hook told the
 // agent something already (a handoff's held prompts): one text per reply.
@@ -107,7 +107,11 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 		if err := e.paneOpts(ctx, map[string]string{optRoster: ""}); err != nil || !tells || e.Tools == "" {
 			return err
 		}
-		return e.tell(t, ev, e.Tools, "tools")
+		text := e.Tools
+		if n, ok := a.(ToolNoter); ok {
+			text += "\n" + n.ToolNote()
+		}
+		return e.tell(t, ev, text, "tools")
 	}
 	if !tells {
 		return nil

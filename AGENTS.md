@@ -198,8 +198,8 @@ Packages in `tmux-agent/internal/`:
   then), the interrupt line of a turn cut short, the context used, the
   turn's last shell command, `/compact` and the warm ping with its rewind.
 - `agent/agy`: the Antigravity CLI (`agy`) adapter: `hooks.json` mapping
-  (including `EmptyReplyer` emitting `{}` on hook stdout and `Teller` via
-  `injectSteps`), one-shot/resume/role arguments, panel mark (`✦`), and
+  (including `EmptyReplyer` emitting `{}` on hook stdout, `Teller` via
+  `injectSteps` and `ToolNoter`: `BypassSandbox`), one-shot/resume/role arguments, panel mark (`✦`), and
   `transcript.jsonl` readers (usage, context, model/effort, answers, last
   `run_command`, stand-in title), and the empty chat `/new` and `/clear`
   leave on screen (`EmptyChat`; agy writes its `history.jsonl` then).
@@ -439,7 +439,9 @@ Rules:
 - What an agent knows of its commands: each session's start, a resume,
   a `/clear` and a compaction tell it, as context, the usage of the
   commands an agent runs (`cli/tools.go`: `agentCommands`), cut from
-  `--help`'s own text. A test fails for a command `--help` lists that is
+  `--help`'s own text, and after them the adapter's line on how its agent
+  runs them (`ToolNoter`; agy's: outside its sandbox, which shows tmux's
+  socket folder unsafe). A test fails for a command `--help` lists that is
   neither there nor in its list of the user's, tmux's and the hooks'.
 - The live agents (`agent/roster.go`): an agent's hook tells it the
   other agents' window names (and the git label's `repo`) beside its

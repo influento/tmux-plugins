@@ -41,10 +41,21 @@ type Error struct {
 	Err    error
 }
 
+// unsafeSocketDir is how tmux refuses its socket folder when another
+// owner or mode shows through, as a sandbox's view of /tmp does (agy's).
+const unsafeSocketDir = "has unsafe permissions"
+
+// sandboxHint follows unsafeSocketDir: tmux can't be reached from inside
+// a sandbox, and nothing the caller changes inside it helps.
+const sandboxHint = " (in a sandbox? run the command outside the sandbox)"
+
 func (e *Error) Error() string {
 	msg := strings.TrimSpace(e.Stderr)
 	if msg == "" {
 		msg = e.Err.Error()
+	}
+	if strings.Contains(msg, unsafeSocketDir) {
+		msg += sandboxHint
 	}
 	return fmt.Sprintf("tmux %s: %s", strings.Join(e.Args, " "), msg)
 }
