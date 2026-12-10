@@ -115,3 +115,60 @@ func TestPromptQueuedDoesNotFlagDraft(t *testing.T) {
 		t.Errorf("idle = false for Idler with no StatusFile, want true")
 	}
 }
+
+// A prompt held while the agent worked is typed once the turn ends held
+// only by background tasks: the agent idles at its input box meanwhile.
+// Not while a send --wait waits on that turn: the tasks' wake answers it.
+func TestHeldPromptTypedWhileTasksHeld(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, wait string
+		typed      bool
+	}{
+		{"no wait", "", true},
+		{"a send waits", "chan-a", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+			// The core flags only a pane its agent runs in.
+			pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "exec bash -c 'exec -a api-idler sleep 600'")
+			tmuxtest.WaitFor(t, 5*time.Second, "the pane to run api-idler", func() bool {
+				return s.Display(t, pane, "#{pane_current_command}") == "api-idler"
+			})
+			a := apiOnlyIdler{}
+			e := newPromptHeldTestEnv(t, s, pane, a)
+			ctx := context.Background()
+			if err := e.optsOf(ctx, pane, map[string]string{optAgent: a.Name(), optSession: "sess-1", attention.OptWait: c.wait}); err != nil {
+				t.Fatalf("optsOf: %v", err)
+			}
+			if err := e.markWorking(ctx, a, "sess-1"); err != nil {
+				t.Fatalf("markWorking: %v", err)
+			}
+			if _, err := e.holdPrompt(ctx, pane, a, "hello from peer", "coordinator", "", false); err != nil {
+				t.Fatalf("holdPrompt: %v", err)
+			}
+			if err := e.Apply(ctx, a, Event{Kind: TurnEnd, SessionID: "sess-1", Awaits: true}); err != nil {
+				t.Fatalf("Apply: %v", err)
+			}
+			l, err := e.readLive(ctx)
+			if err != nil {
+				t.Fatalf("readLive: %v", err)
+			}
+			if l.heldBy != heldTasks {
+				t.Fatalf("held = %q, want %q", l.heldBy, heldTasks)
+			}
+			w := &watchState{a: a, process: os.Getpid()}
+			typed, err := e.heldStep(ctx, w, l)
+			if err != nil {
+				t.Fatalf("heldStep: %v", err)
+			}
+			if typed != c.typed {
+				t.Errorf("heldStep typed = %v (heldNext=%v), want %v", typed, w.heldNext, c.typed)
+			}
+			if got := s.Display(t, pane, "#{@attention}"); got != "working" {
+				t.Errorf("flag %q, want working", got)
+			}
+		})
+	}
+}

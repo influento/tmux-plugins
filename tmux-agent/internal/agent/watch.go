@@ -375,9 +375,9 @@ func (w *watchState) follow(e *Env, ctx context.Context, transcript, cwd string)
 // wentIdle ends the pane's working turn when the agent's process went idle
 // after the flag was set, with no word in the transcript: Esc before the
 // first token. A turn held by the agent's turn-end hooks ends as done. A
-// turn held by nested runs stays, and so does one while subagents run:
-// the process is idle while they work, after its own turn ended. The
-// caller holds the lock.
+// turn held by nested runs or background tasks stays, and so does one
+// while subagents run: the process is idle while they work, after its own
+// turn ended. The caller holds the lock.
 func (e *Env) wentIdle(ctx context.Context, w *watchState, l live) error {
 	id, ok := w.a.(Idler)
 	if !ok || w.process <= 0 || l.flag != attention.Working || len(l.subagents) > 0 {

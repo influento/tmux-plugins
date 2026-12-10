@@ -61,7 +61,7 @@ func TestReadHook(t *testing.T) {
 			map[string]any{"id": "b2", "type": "shell", "status": "running"},
 			map[string]any{"id": "a3", "type": "subagent", "status": "completed"},
 			map[string]any{"id": "a4", "type": "subagent", "status": "running"},
-		}}, true, agent.Event{Kind: agent.TurnEnd, Subagents: []string{"a1", "a4"}}},
+		}}, true, agent.Event{Kind: agent.TurnEnd, Subagents: []string{"a1", "a4"}, Awaits: true}},
 		{"stop with odd tasks", map[string]any{"hook_event_name": "Stop", "background_tasks": "none"},
 			true, agent.Event{Kind: agent.TurnEnd}},
 		{"subagent tool", map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a1", "tool_name": "Bash"},
@@ -388,6 +388,38 @@ func TestPastedPrompt(t *testing.T) {
 			}
 			if same := agent.PromptKey(ev.Prompt) == agent.PromptKey(sent); same != c.same {
 				t.Errorf("the prompt %q reads as the sent text: %v, want %v", ev.Prompt, same, c.same)
+			}
+		})
+	}
+}
+
+// A Stop whose background_tasks lists a running shell awaits it: Claude
+// Code wakes the agent when it ends. A shell that ended, a subagent alone
+// and a task of another type (a Monitor's) do not.
+func TestStopAwaitsShells(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		tasks []any
+		want  bool
+	}{
+		{"a running shell", []any{map[string]any{"id": "b1", "type": "shell", "status": "running", "command": "make gate"}}, true},
+		{"a shell that ended", []any{map[string]any{"id": "b1", "type": "shell", "status": "completed"}}, false},
+		{"a subagent alone", []any{map[string]any{"id": "a1", "type": "subagent", "status": "running"}}, false},
+		// As Claude Code 2.1.341 lists a Monitor.
+		{"a monitor", []any{map[string]any{"id": "m1", "type": "monitor", "status": "running", "description": "watch the gate", "command": "sleep 40"}}, false},
+		{"none", []any{}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			payload, err := json.Marshal(map[string]any{"hook_event_name": "Stop", "background_tasks": c.tasks})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ev, ok, err := Claude{}.ReadHook(payload)
+			if err != nil || !ok {
+				t.Fatalf("ReadHook = %v, %v", ok, err)
+			}
+			if ev.Kind != agent.TurnEnd || ev.Awaits != c.want {
+				t.Errorf("Kind %v, Awaits %v; want a turn end, Awaits %v", ev.Kind, ev.Awaits, c.want)
 			}
 		})
 	}

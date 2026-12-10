@@ -187,9 +187,9 @@ func fromSubagent(ev Event) Event {
 	return ev
 }
 
-// A turn that ends while a subagent still runs leaves the pane working: the
-// subagent's report starts the next turn, and that turn's end is done. A
-// background shell (a dev server) does not count.
+// A turn that ends while a subagent or a background shell still runs
+// leaves the pane working: the subagent's report, or the shell's end,
+// starts the next turn, and that turn's end is done.
 func TestHookStopWithSubagentsKeepsWorking(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -199,7 +199,7 @@ func TestHookStopWithSubagentsKeepsWorking(t *testing.T) {
 	}{
 		{"subagent running", []map[string]any{subagentTask("running")}, "working", ""},
 		{"subagent and shell", []map[string]any{shellTask, subagentTask("running")}, "working", ""},
-		{"only a shell", []map[string]any{shellTask}, "done", "turn ended"},
+		{"only a shell", []map[string]any{shellTask}, "working", "waiting on a task"},
 		{"subagent finished", []map[string]any{subagentTask("completed")}, "done", "turn ended"},
 		{"nothing", nil, "done", "turn ended"},
 	}

@@ -5,6 +5,14 @@ section the entry to take first is first.
 
 ## tmux-agent: bugs
 
+- `TestPanelGoDuringKeyWrite` (cli) failed once in a full `make test` (bug;
+  cause not found): 2026-12-10 18:1x, load average about 13 to 20 with
+  other items' tests, on branch
+  w-tmux-agent-a-turn-stays-working-while-its-agent-aw-261210-1514 at
+  aef2251, whose change touches no panel code; it passed in that branch's
+  four full runs before and alone right after (0.67 s). The failure's
+  output was not kept. Next failure: keep the output, then find the cause
+  as AGENTS.md says (up to 20 runs here, 20 on CI).
 - `make dev` in an item's worktree leaves `~/.local/bin` pointing at
   nothing once `workbench merge` removes the worktree (bug): every
   tmux-agent call fails ("tmux-agent is not installed" at prefix f, and
@@ -296,6 +304,16 @@ section the entry to take first is first.
 Follow-up work to bring the Antigravity CLI (`agy`) adapter closer to Claude
 Code's feature set.
 
+- `LastCommand` reads nothing from the transcript agy's hooks name (bug):
+  hooks give `transcriptPath` as `transcript_full.jsonl`, whose tool
+  args are JSON values (`"IsDaemon":false`, `"WaitMsBeforeAsync":500`);
+  `LastCommand` decodes args as `map[string]string` (the
+  `transcript.jsonl` shape, all strings), so a `run_command` with a bool
+  or number arg fails to decode and is skipped. Seen 2026-12-10 on a
+  real agy session: `LastCommand` gave "" for `transcript_full.jsonl` and
+  the command for `transcript.jsonl`. So an agy turn that ran `workbench
+  summary` likely never flags `item summary waits for you`. The other
+  readers of `@agent_transcript` may share it.
 - Model list prices (`Pricer`) (feature): add Gemini model prices in
   `agy/price.go` so `tokens spenders` reports dollar estimates instead of `?`.
 - In-process session switch (`ResumeInputer`) (feature): support `/resume

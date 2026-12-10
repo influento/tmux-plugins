@@ -3,6 +3,7 @@ package agy_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -309,5 +310,133 @@ func TestToolNote(t *testing.T) {
 	tools, note, ok := strings.Cut(got, "\n  tmux-agent send TARGET\n")
 	if !ok || tools != "tmux-agent: the commands" || !strings.Contains(note, "`BypassSandbox: true`") || strings.Contains(note, "\n") {
 		t.Errorf("told %q; want the commands, then one line on BypassSandbox", got)
+	}
+}
+
+// A Stop whose fullyIdle is false awaits the background tasks that are not
+// daemons: agy wakes the agent when they end. Daemons leave it fully idle.
+// A Stop without fullyIdle reads the transcript: a run_command started as
+// a task that is no daemon, with no word of its end, still runs. A
+// recurring schedule that is no daemon keeps fullyIdle false but never
+// ends: alone, it is no wait.
+func TestStopAwaitsTasks(t *testing.T) {
+	t.Parallel()
+	const (
+		session  = "11111111-2222-4333-8444-555555555555"
+		start    = `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"CommandLine":"make gate","IsDaemon":%s,"WaitMsBeforeAsync":500}}]}`
+		running  = `{"step_index":2,"source":"MODEL","type":"GENERIC","status":"RUNNING","content":"Created At: 2026-12-10T17:18:13+02:00\nTool is running as a background task with task id: ` + session + `/task-2\nTask Description: make gate"}`
+		answered = `{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"waiting"}`
+		cron     = `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"schedule","args":{"CronExpression":"*/1 * * * *","IsDaemon":false,"Prompt":"tick"}}]}`
+		timer    = `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"schedule","args":{"DurationSeconds":60,"IsDaemon":false,"Prompt":"look again"}}]}`
+		both     = `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"schedule","args":{"CronExpression":"*/1 * * * *","IsDaemon":false,"Prompt":"tick"}},{"name":"run_command","args":{"CommandLine":"make gate","IsDaemon":false}}]}`
+		running3 = `{"step_index":3,"source":"MODEL","type":"GENERIC","status":"RUNNING","content":"Tool is running as a background task with task id: ` + session + `/task-3\nTask Description: make gate"}`
+		tick     = `{"step_index":5,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] sender=` + session + `/task-2 priority=MESSAGE_PRIORITY_HIGH content=tick (iteration 1)\n</SYSTEM_MESSAGE>"}`
+		inPlace  = `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"CommandLine":"ls","IsDaemon":false}},{"name":"schedule","args":{"CronExpression":"*/5 * * * *","IsDaemon":false,"Prompt":"tick"}}]}`
+		lsDone   = `{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Created At: 2026-12-10T17:18:13+02:00\nCompleted At: 2026-12-10T17:18:13+02:00\nCommand exited with code 0.\n\nCommand output: README.md"}`
+		cron3    = `{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"schedule","args":{"CronExpression":"*/5 * * * *","IsDaemon":false,"Prompt":"tick"}}]}`
+		cronRuns = `{"step_index":5,"source":"MODEL","type":"GENERIC","status":"RUNNING","content":"Tool is running as a background task with task id: ` + session + `/task-5\nTask Description: Cron: */5 * * * *, Prompt: tick"}`
+		fired    = `{"step_index":6,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-10T15:55:43Z sender=` + session + `/task-2 priority=MESSAGE_PRIORITY_HIGH content=look again\n</SYSTEM_MESSAGE>"}`
+		kill     = `{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"edit_file","args":{}},{"name":"manage_task","args":{"Action":"kill","TaskId":"` + session + `/task-2"}}]}`
+		edited   = `{"step_index":7,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Made 2 replacements"}`
+		killed   = `{"step_index":8,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Created At: 2026-12-08T14:25:47+02:00\nCompleted At: 2026-12-08T14:25:48+02:00\nTask \"` + session + `/task-2\" cancelled."}`
+		finished = `{"step_index":4,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] sender=` + session + `/task-2 priority=MESSAGE_PRIORITY_HIGH content=Task id \"` + session + `/task-2\" finished with result:\nCommand exited with code 0."}`
+	)
+	var a agy.Agy
+	dir := t.TempDir()
+	for _, c := range []struct {
+		name      string
+		fullyIdle string // the field as the Stop carries it; "" for none
+		lines     []string
+		want      bool
+	}{
+		{"not fully idle", `false`, nil, true},
+		{"fully idle", `true`, nil, false},
+		{"fully idle beside a daemon", `true`, []string{strings.Replace(start, "%s", "true", 1), running, answered}, false},
+		{"a task runs", "", []string{strings.Replace(start, "%s", "false", 1), running, answered}, true},
+		{"a task runs, args as strings", "", []string{strings.Replace(strings.Replace(start, "%s", `"false"`, 1), `"WaitMsBeforeAsync":500`, `"WaitMsBeforeAsync":"500"`, 1), running, answered}, true},
+		{"a task ended", "", []string{strings.Replace(start, "%s", "false", 1), running, answered, finished}, false},
+		{"a daemon runs", "", []string{strings.Replace(start, "%s", "true", 1), running, answered}, false},
+		{"not fully idle beside a recurring schedule", `false`, []string{cron, running, answered, tick}, false},
+		{"not fully idle, a recurring schedule and a task", `false`, []string{both, running, running3, answered}, true},
+		{"not fully idle beside a one-shot timer", `false`, []string{timer, running, answered}, true},
+		{"a recurring schedule runs", "", []string{cron, running, answered}, false},
+		{"a command done in place beside a recurring schedule", `false`, []string{inPlace, lsDone, running3, answered}, false},
+		{"a fired timer beside a recurring schedule", `false`, []string{timer, running, answered, cron3, cronRuns, answered, fired}, false},
+		{"a cancelled task beside a recurring schedule", `false`, []string{strings.Replace(start, "%s", "false", 1), running, answered, cron3, cronRuns, answered, kill, edited, killed}, false},
+		{"no transcript", "", nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			transcript := ""
+			if c.lines != nil {
+				transcript = filepath.Join(dir, strings.ReplaceAll(c.name, " ", "-")+".jsonl")
+				if err := os.WriteFile(transcript, []byte(strings.Join(c.lines, "\n")+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			payload := map[string]any{"hookEventName": "Stop", "conversationId": session, "transcriptPath": transcript, "terminationReason": "NO_TOOL_CALL"}
+			if c.fullyIdle != "" {
+				payload["fullyIdle"] = c.fullyIdle == "true"
+			}
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ev, ok, err := a.ReadHook(raw)
+			if err != nil || !ok {
+				t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
+			}
+			if ev.Kind != agent.TurnEnd || ev.Awaits != c.want {
+				t.Errorf("Kind %v, Awaits %v; want a turn end, Awaits %v", ev.Kind, ev.Awaits, c.want)
+			}
+		})
+	}
+}
+
+// agy's turn that a task's end wakes starts with the last prompt again
+// (PreInvocation, invocationNum 0): no person wrote it. A prompt typed in
+// has its USER_INPUT step in the transcript before the hook; the wake's
+// transcript still ends at the answer before.
+func TestPreInvocationWake(t *testing.T) {
+	t.Parallel()
+	const (
+		session = "11111111-2222-4333-8444-555555555555"
+		typed   = `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"make the gate"}`
+		call    = `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"CommandLine":"make gate","IsDaemon":false}}]}`
+		running = `{"step_index":2,"source":"MODEL","type":"GENERIC","status":"RUNNING","content":"Tool is running as a background task with task id: ` + session + `/task-2"}`
+		waiting = `{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"waiting"}`
+	)
+	var a agy.Agy
+	dir := t.TempDir()
+	for _, c := range []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"a prompt typed in", []string{typed}, false},
+		{"the same prompt typed in again", []string{typed, call, running, waiting, typed}, false},
+		{"a task's end wakes the agent", []string{typed, call, running, waiting}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			transcript := filepath.Join(dir, strings.ReplaceAll(c.name, " ", "-")+".jsonl")
+			if err := os.WriteFile(transcript, []byte(strings.Join(c.lines, "\n")+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(map[string]any{
+				"hookEventName": "PreInvocation", "conversationId": session, "transcriptPath": transcript,
+				"invocationNum": 0, "lastUserInput": "make the gate",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ev, ok, err := a.ReadHook(raw)
+			if err != nil || !ok || !ev.Submitted {
+				t.Fatalf("ReadHook = %+v, %v, %v; want a submitted prompt", ev, ok, err)
+			}
+			if ev.Delivered != c.want {
+				t.Errorf("Delivered %v, want %v", ev.Delivered, c.want)
+			}
+		})
 	}
 }

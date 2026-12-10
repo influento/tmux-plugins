@@ -731,3 +731,27 @@ func TestRowWarm(t *testing.T) {
 		}
 	}
 }
+
+// By state, a working pane that awaits a task is under its own group,
+// after the working ones, with ⧗ for its flag.
+func TestRenderAwaitsByState(t *testing.T) {
+	rows := []Row{
+		{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "busy",
+			State: "working", Rank: 2, Age: "3m", Command: "agent-a", IsAgent: true},
+		{Target: "proj-a:2.0", Pane: "%2", WindowID: "@2", Session: "proj-a", Window: "serving",
+			State: "working", Awaits: true, Rank: 2, Age: "5m", Command: "agent-a", IsAgent: true},
+	}
+	var got []string
+	for _, r := range RenderPickRows(rows, []string{"proj-a"}, Panel{View: StateView, Width: 39, Marks: testMarks}) {
+		got = append(got, escape.ReplaceAllString(r.Display(), ""))
+	}
+	want := []string{" WORKING · 1", " ● ✳  busy", " WAITING ON A TASK · 1", " ⧗ ✳  serving"}
+	if len(got) != len(want) {
+		t.Fatalf("rows %q, want %d rows: %q", got, len(want), want)
+	}
+	for i := range want {
+		if !strings.HasPrefix(got[i], want[i]) {
+			t.Errorf("row %d = %q, want it to start with %q", i, got[i], want[i])
+		}
+	}
+}

@@ -512,6 +512,23 @@ func (e *Env) firstTurnOver(a Agent, l live, m move, last bool) error {
 // on the user.
 func (l live) inTurn() bool { return l.flag == attention.Working || l.waits() }
 
+// tasksHeld reports whether the pane's turn is held only by background
+// tasks: the agent idles at its input box meanwhile.
+func (l live) tasksHeld() bool { return l.heldBy == heldTasks }
+
+// takesPrompt reports whether pane, whose turn background tasks hold
+// (l), takes a prompt now: not while a prompt typed in waits for the agent
+// to take it (its turn has begun), nor while a send --wait waits on the
+// turn, whose channel a prompt's claim would take, and whose answer comes
+// when the tasks wake the agent.
+func (e *Env) takesPrompt(ctx context.Context, pane string, l live) (bool, error) {
+	if !l.tasksHeld() || l.promptSent != "" {
+		return false, nil
+	}
+	wait, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+attention.OptWait+"}")
+	return err == nil && wait == "", err
+}
+
 // waits reports whether the pane's agent waits in a turn on the user. A
 // needs-you flag that tmux-agent set itself (an alarm, an orphan's) leaves
 // the agent's own state as it was; one of the turn's asks leaves its agent

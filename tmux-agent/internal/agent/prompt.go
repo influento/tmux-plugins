@@ -123,8 +123,9 @@ var ErrNoAgentRuns = errors.New("no agent runs in the pane")
 
 // ClaimForPrompt takes the pane for one prompt, text, under the lock, so
 // that two prompts never both find it free. It reads the pane again. A
-// prompt to an agent that works, waits on the user or moves to a new
-// session is held until the agent idles; one to an agent whose input box
+// prompt to an agent that works (not one whose turn only background tasks
+// hold, while no send --wait waits on it), waits on the user or moves to a new session is held until the
+// agent idles; one to an agent whose input box
 // holds a draft is held, and flags the pane for the user (PromptHeld, and
 // its id; from names the sender, wait is the channel of a `send --wait`).
 // Else it answers a done flag (seen) and flags the pane working, as the
@@ -144,7 +145,11 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane, text, from, wait string)
 		return promptNone, "", err
 	}
 	a := e.Registry.Get(p.Agent)
-	if p.Flag == attention.Working || l.waits() || p.Moving || l.promptsHeld > 0 {
+	takes, err := e.takesPrompt(ctx, pane, l)
+	if err != nil {
+		return promptNone, "", err
+	}
+	if (p.Flag == attention.Working && !takes) || l.waits() || p.Moving || l.promptsHeld > 0 {
 		id, err = e.holdPrompt(ctx, pane, a, text, from, wait, false)
 		return PromptHeld, id, err
 	}
@@ -182,9 +187,22 @@ func (e *Env) ReleasePrompt(ctx context.Context, pane string, claimed time.Time,
 	if err := e.optsOf(ctx, pane, map[string]string{optPromptSent: "", optPromptFrom: ""}); err != nil {
 		return true, err
 	}
-	now := e.now()
-	if err := e.endTurnAt(ctx, pane, e.Registry.Get(p.Agent), p.Session, func() (time.Time, bool) { return now, true }, attention.Working); err != nil {
+	l, err := e.liveOf(ctx, pane)
+	if err != nil {
 		return true, err
+	}
+	if l.tasksHeld() {
+		// The claim's working flag goes; the turn held by tasks awaits again.
+		pe := *e
+		pe.Pane = pane
+		if err := pe.markAwaiting(ctx, e.Registry.Get(p.Agent), p.Session); err != nil {
+			return true, err
+		}
+	} else {
+		now := e.now()
+		if err := e.endTurnAt(ctx, pane, e.Registry.Get(p.Agent), p.Session, func() (time.Time, bool) { return now, true }, attention.Working); err != nil {
+			return true, err
+		}
 	}
 	if err := e.Core.Report(ctx, pane, label); err != nil {
 		e.logf("prompt %s: label: %v", pane, err)

@@ -201,7 +201,7 @@ Packages in `tmux-agent/internal/`:
   (including `EmptyReplyer` emitting `{}` on hook stdout, `Teller` via
   `injectSteps` and `ToolNoter`: `BypassSandbox`), one-shot/resume/role arguments, panel mark (`✦`), and
   `transcript.jsonl` readers (usage, context, model/effort, answers, last
-  `run_command`, stand-in title), and the empty chat `/new` and `/clear`
+  `run_command`, running tasks, stand-in title), and the empty chat `/new` and `/clear`
   leave on screen (`EmptyChat`; agy writes its `history.jsonl` then).
 - `git`: the one place that runs git: a folder's branch and whether it is
   a linked worktree, in one `rev-parse` (a second for a detached HEAD).
@@ -275,6 +275,23 @@ Rules:
   `hook`): Claude Code ends the turn after its last Stop hook, and one can
   take the turn on, which sends no hook. The watcher ends it when Claude
   Code's status file goes idle. Hooks of one event start within a second.
+- A turn that ends while the agent awaits background work it started
+  (`Event.Awaits`: Claude Code's running shells in Stop's
+  `background_tasks`, not a Monitor; agy's Stop `fullyIdle: false`, which
+  its daemon tasks leave true, unless the transcript's running tasks are
+  only recurring schedules, which never end; without it the transcript's
+  running tasks) stays
+  working, held (`@agent_held` `tasks`), with no asks, and looks
+  awaiting (see the ⧗ flag below), not working: the work's end
+  wakes the agent, and the next turn end that awaits none ends the turn.
+  A cancel, a prompt and the session's end drop the hold; the watcher's
+  idle look leaves it. A dev server started as a background shell holds
+  the turn until it exits. The agent idles meanwhile: `send` and held
+  prompts type in as at an idle agent while no `send --wait` waits on
+  the turn (its channel stays the first caller's; warm pings and moves
+  wait), and
+  the prompt that wakes the turn (Claude Code's `<task-notification>`,
+  agy's last prompt again) is no receipt.
 - A watcher keeps a pane live from what no hook tells, while
   its agent runs: a turn cut short, a subagent stopped, the context share,
   a new name to type in, the branch, the nested runs, a new empty chat
@@ -564,7 +581,7 @@ Rules:
   switches: the tree (opens first) lists each session's agent windows,
   then its other windows one dim row each, which the cursor and the
   client go to as to any row. By state lists only agents under Needs you, Working,
-  Done (✗ included) and Idle. Both are one table: flag, the agent's mark
+  Waiting on a task (⧗), Done (✗ included) and Idle. Both are one table: flag, the agent's mark
   (its adapter's `Mark`), name, role or model, context share, age; no reasons
   (notifications keep them), no index, no session column. A row with no
   role has its model's short name there, in the colour of its effort
@@ -901,6 +918,14 @@ Rules:
   still behaves as done (seen clears it, it ranks as done) but shows a ✗ in
   its own colour, counts apart in the status, and notifies as
   "<window> failed". `tmux-agent flag done --failed` sets it by hand.
+- A working flag whose agent awaits background work (`Flag.Awaits`, a
+  turn held by tasks) is the pane option `@attention_awaits`; its window
+  gets `@attention_win_awaits` when none of its working panes works
+  plainly. It still behaves as working (a `send --wait` goes on waiting,
+  nothing notifies, it ranks as working) but shows ⧗ in Yellow with the
+  reason `waiting on a task`, counts apart in the status after working,
+  and has its own group in the panel's by-state view. Any other flag set
+  on the pane drops it: a prompt shows working again.
 - An agent with no adapter gets only what the launcher knows: no flag while
   it runs, nothing on exit 0, failed on any other exit.
 - A conformance case's expectation changes only after you show that the

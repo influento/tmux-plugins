@@ -756,3 +756,64 @@ func TestWatchApprovalOnTranscriptChange(t *testing.T) {
 		return s.Display(t, pane, "#{@attention}|#{@attention_reason}") == "needs-you|question: layout?"
 	})
 }
+
+// The watcher's idle look ends a working turn, but not a turn held by
+// the agent's background tasks: the agent idles while they run.
+func TestWatchKeepsTasksHold(t *testing.T) {
+	ctx := context.Background()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	runtime := t.TempDir()
+	a := fileAgent{}
+	getenv := func(k string) string { return map[string]string{"XDG_RUNTIME_DIR": runtime}[k] }
+	e := &Env{
+		Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: agentWindow(t, s),
+		Store:  &store.Store{Dir: t.TempDir()},
+		Nested: func([]string, int) bool { return false },
+		Getenv: getenv,
+	}
+	apply := func(ev Event) {
+		t.Helper()
+		ev.SessionID = sessionA
+		if err := e.Apply(ctx, a, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const agentPid = 4242
+	w := &watchState{a: a, process: agentPid, again: time.NewTimer(time.Hour)}
+	defer w.again.Stop()
+	look := func() {
+		t.Helper()
+		data, err := json.Marshal(fileStatus{Session: sessionA, Idle: time.Now().Add(time.Second)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(a.StatusFile(agentPid, getenv), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l, err := e.readLive(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.wentIdle(ctx, w, l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	flag := func() string { return s.Display(t, e.Pane, "#{@attention}") }
+
+	apply(Event{Kind: SessionStart})
+	apply(Event{Kind: Working, Submitted: true, Prompt: "run the gate"})
+	look()
+	if got := flag(); got != "" {
+		t.Fatalf("flag %q after an idle look at a working turn, want it gone", got)
+	}
+
+	apply(Event{Kind: Working, Submitted: true, Prompt: "run the gate"})
+	apply(Event{Kind: TurnEnd, Awaits: true})
+	look()
+	if got := flag(); got != "working" {
+		t.Errorf("flag %q after an idle look at a turn held by tasks, want working", got)
+	}
+	if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != heldTasks {
+		t.Errorf("held = %q, want %q", got, heldTasks)
+	}
+}
