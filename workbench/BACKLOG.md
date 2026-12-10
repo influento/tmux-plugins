@@ -304,16 +304,6 @@ section the entry to take first is first.
 Follow-up work to bring the Antigravity CLI (`agy`) adapter closer to Claude
 Code's feature set.
 
-- `LastCommand` reads nothing from the transcript agy's hooks name (bug):
-  hooks give `transcriptPath` as `transcript_full.jsonl`, whose tool
-  args are JSON values (`"IsDaemon":false`, `"WaitMsBeforeAsync":500`);
-  `LastCommand` decodes args as `map[string]string` (the
-  `transcript.jsonl` shape, all strings), so a `run_command` with a bool
-  or number arg fails to decode and is skipped. Seen 2026-12-10 on a
-  real agy session: `LastCommand` gave "" for `transcript_full.jsonl` and
-  the command for `transcript.jsonl`. So an agy turn that ran `workbench
-  summary` likely never flags `item summary waits for you`. The other
-  readers of `@agent_transcript` may share it.
 - Model list prices (`Pricer`) (feature): add Gemini model prices in
   `agy/price.go` so `tokens spenders` reports dollar estimates instead of `?`.
 - In-process session switch (`ResumeInputer`) (feature): support `/resume

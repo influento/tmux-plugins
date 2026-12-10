@@ -108,8 +108,8 @@ func parseParentSubagents(transcript string) ([]subagentMeta, error) {
 			var e struct {
 				Type      string `json:"type"`
 				ToolCalls []struct {
-					Name string            `json:"name"`
-					Args map[string]string `json:"args"`
+					Name string `json:"name"`
+					Args fields `json:"args"`
 				} `json:"tool_calls"`
 			}
 			if json.Unmarshal(line, &e) != nil || e.Type != "PLANNER_RESPONSE" {
@@ -120,9 +120,9 @@ func parseParentSubagents(transcript string) ([]subagentMeta, error) {
 					continue
 				}
 				pending = append(pending, pendingCall{
-					typ:    unquoteArg(tc.Args["TypeName"]),
-					role:   unquoteArg(tc.Args["Role"]),
-					prompt: unquoteArg(tc.Args["Prompt"]),
+					typ:    tc.Args.arg("TypeName"),
+					role:   tc.Args.arg("Role"),
+					prompt: tc.Args.arg("Prompt"),
 				})
 			}
 		case bytes.Contains(line, createdSubagentMark):
@@ -363,8 +363,8 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 			OutputTokens    int64  `json:"output_tokens"`
 			Content         string `json:"content"`
 			ToolCalls       []struct {
-				Name string            `json:"name"`
-				Args map[string]string `json:"args"`
+				Name string `json:"name"`
+				Args fields `json:"args"`
 			} `json:"tool_calls"`
 		}
 		if json.Unmarshal(line, &e) != nil {
@@ -414,7 +414,7 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 			}
 			for _, tc := range e.ToolCalls {
 				if tc.Name == "send_message" {
-					if msg := unquoteArg(tc.Args["Message"]); msg != "" {
+					if msg := tc.Args.arg("Message"); msg != "" {
 						lastMsg = msg
 					}
 				}

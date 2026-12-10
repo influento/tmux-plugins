@@ -19,7 +19,7 @@ const (
 var openers = regexp.MustCompile(`(?i)^(?:(?:hey|hi|hello|ok|okay|so|now|please|pls|also|and|can you|could you|would you|will you|let'?s|i want you to|i need you to|i'd like you to)[ ,:]+)+`)
 
 // Title derives a stand-in title from the first USER_EXPLICIT USER_INPUT line
-// in transcript. Slash commands and <tagged> messages are skipped.
+// in transcript. Slash commands and other <tagged> messages are skipped.
 func (Agy) Title(transcript string) (title string, sure bool) {
 	if transcript == "" {
 		return "", false
@@ -39,7 +39,7 @@ func (Agy) Title(transcript string) (title string, sure bool) {
 				Content string `json:"content"`
 			}
 			if json.Unmarshal(line, &e) == nil && e.Type == "USER_INPUT" && e.Source == "USER_EXPLICIT" {
-				text := strings.Join(strings.Fields(e.Content), " ")
+				text := strings.Join(strings.Fields(typed(e.Content)), " ")
 				if text != "" && text[0] != '<' && text[0] != '/' {
 					return titleFrom(text), false
 				}
@@ -49,6 +49,15 @@ func (Agy) Title(transcript string) (title string, sure bool) {
 			return "", false
 		}
 	}
+}
+
+// typed is the text the user typed in a USER_INPUT's content: agy wraps it
+// in <USER_REQUEST>, often with <ADDITIONAL_METADATA> after it.
+func typed(content string) string {
+	if rest, ok := strings.CutPrefix(strings.TrimSpace(content), "<USER_REQUEST>"); ok {
+		content, _, _ = strings.Cut(rest, "</USER_REQUEST>")
+	}
+	return content
 }
 
 func titleFrom(text string) string {

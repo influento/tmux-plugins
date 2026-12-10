@@ -59,6 +59,19 @@ type Call struct {
 // keeps each call's effort, version 2 what store.UsageCalls says.
 const UsageVersion = store.UsageCalls
 
+// UsageVersioner is a UsageReader whose own reading has a version past
+// UsageVersion: a tally an older version read is read again from its start.
+type UsageVersioner interface {
+	UsageVersion() int
+}
+
+func usageVersion(ur UsageReader) int {
+	if v, ok := ur.(UsageVersioner); ok {
+		return v.UsageVersion()
+	}
+	return UsageVersion
+}
+
 // A call is an idle return when it came over idleGap after the one before,
 // and wrote again at least idleShare and idleTokens of the context that one
 // had. A context below compactedShare of it was compacted, or cleared.
@@ -132,11 +145,12 @@ func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur UsageReader, sf Sessi
 	if err != nil {
 		return false, err
 	}
-	if fi.Size() == u.Offset && u.Version == UsageVersion {
+	version := usageVersion(ur)
+	if fi.Size() == u.Offset && u.Version == version {
 		return false, nil
 	}
 	from := u.Offset
-	if fi.Size() < from || u.Version != UsageVersion {
+	if fi.Size() < from || u.Version != version {
 		from = 0 // a transcript written anew, or read by an older version, is read anew
 	}
 	recent := u.Recent
@@ -176,16 +190,29 @@ func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur UsageReader, sf Sessi
 		}
 		now.Last = &store.LastCall{At: c.At, Context: c.Tokens.Context()}
 	}
-	now.Version = UsageVersion
+	now.Version = version
 	now.Transcript, now.Offset, now.Recent = sf.Transcript, read.To, read.Recent
 	now.Title, now.TitleSure = title, sure
 	if now.Cwd == "" || from == 0 {
 		now.Cwd, now.OneShot = read.Cwd, read.OneShot
+		if now.Cwd == "" {
+			now.Cwd = e.sessionCwd(a, sf.Session)
+		}
 	}
 	if read.Interactive {
 		now.OneShot = false
 	}
 	return true, e.Store.SaveUsage(now)
+}
+
+// sessionCwd is the folder in a session's record, for a transcript that
+// names none (agy's); "" without one, or with a damaged one.
+func (e *Env) sessionCwd(a Agent, session string) string {
+	s, ok, err := e.Store.Load(a.Name(), session)
+	if err != nil || !ok {
+		return ""
+	}
+	return s.Cwd
 }
 
 // isDamaged reports whether err is a record that is no JSON.

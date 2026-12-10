@@ -47,6 +47,10 @@ func (Agy) Transcripts(getenv func(string) string) ([]agent.SessionFiles, error)
 	return out, nil
 }
 
+// UsageVersion is one past agent.UsageVersion: a tally of that version has
+// no folder and no title, which a read again gives.
+func (Agy) UsageVersion() int { return agent.UsageVersion + 1 }
+
 type plannerLine struct {
 	StepIndex       *int   `json:"step_index"`
 	Type            string `json:"type"`
