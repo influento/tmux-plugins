@@ -673,3 +673,86 @@ func TestWatchClearsEmptyChat(t *testing.T) {
 		t.Errorf("the old session's record: end %q (found %v, %v), want %s", r.End, ok, err, EndExited)
 	}
 }
+
+const approvalMark = "approval-prompt-waiting"
+
+type approvalFileAgent struct{ fileAgent }
+
+func (approvalFileAgent) ApprovalPrompt(screen string) (string, bool) {
+	if strings.Contains(screen, approvalMark) {
+		return "question: layout?", true
+	}
+	return "", false
+}
+
+// A transcript write while working arms ApprovalReader checks even without a
+// PreToolUse hook (agy drops wildcard PreToolUse, yet writes PLANNER_RESPONSE
+// to its transcript before showing an approval or question prompt).
+func TestWatchApprovalOnTranscriptChange(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	ctx := context.Background()
+	pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "exec bash -c 'exec -a fakeagent bash --norc --noprofile -i'")
+
+	dir := filepath.Join(s.Dir, "proj-a")
+	if err := os.MkdirAll(filepath.Join(dir, "subagents"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const sid = "11111111-1111-1111-1111-111111111112"
+	transcript := filepath.Join(dir, sid+".jsonl")
+	writeState := func(used int64) {
+		t.Helper()
+		data, err := json.Marshal(fileState{Used: used, Limit: 200_000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, transcript+".tmp", string(data))
+		if err := os.Rename(transcript+".tmp", transcript); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeState(10_000)
+
+	getenv := func(k string) string {
+		return map[string]string{"TMUX": s.Socket + "," + s.Display(t, pane, "#{pid}") + ",0", "XDG_RUNTIME_DIR": s.RuntimeDir}[k]
+	}
+	a := approvalFileAgent{}
+	e := &Env{
+		Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: pane,
+		OtherHooks: func([]string, int) bool { return false },
+		Store:      &store.Store{Dir: s.StateHome},
+		LockPath:   filepath.Join(s.RuntimeDir, "lock"),
+		Getenv:     getenv,
+		Git:        func(context.Context, string) (git.Head, error) { return git.Head{}, git.ErrNotARepo },
+	}
+	for _, ev := range []Event{
+		{Kind: SessionStart, SessionID: sid, Transcript: transcript, Cwd: dir},
+		{Kind: Working, SessionID: sid, Submitted: true},
+	} {
+		if err := e.Apply(ctx, a, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	watchCtx, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- e.Watch(watchCtx, a, 0) }()
+	defer func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Errorf("watch: %v", err)
+		}
+	}()
+	tmuxtest.WaitFor(t, 5*time.Second, "the watcher to take wakes", func() bool { return e.wake(pane, wakePing) })
+
+	// Put the prompt on screen and write the transcript (no PreToolUse / wakeLook).
+	s.MustTmux(t, "send-keys", "-t", pane, "clear; printf '%s-%s\\n' approval prompt-waiting", "Enter")
+	tmuxtest.WaitFor(t, 5*time.Second, "the prompt on screen", func() bool {
+		return strings.Contains(s.MustTmux(t, "capture-pane", "-p", "-t", pane), approvalMark)
+	})
+	writeState(20_000)
+
+	tmuxtest.WaitFor(t, 2*time.Second, "needs-you from transcript change", func() bool {
+		return s.Display(t, pane, "#{@attention}|#{@attention_reason}") == "needs-you|question: layout?"
+	})
+}
