@@ -48,6 +48,7 @@ var (
 	_ agent.ApprovalReader  = Agy{}
 	_ agent.Idler           = Agy{}
 	_ agent.InputCommander  = Agy{}
+	_ agent.PrePasteKeyer   = Agy{}
 	_ agent.Marker          = Agy{}
 	_ agent.Teller          = Agy{}
 	_ agent.EmptyReplyer    = Agy{}
@@ -85,6 +86,12 @@ func (Agy) Mark() (glyph, colour string) { return "✦", "#8ab4f8" }
 func (Agy) InputCommand(text string) bool {
 	return strings.HasPrefix(text, "/")
 }
+
+// PrePasteKeys leaves vim INSERT mode before pasting: in agy's vim mode,
+// Enter in INSERT mode inserts a newline instead of submitting, while Escape
+// before bracketed paste leaves INSERT mode and is a no-op in NORMAL or
+// default editor mode.
+func (Agy) PrePasteKeys() []string { return []string{"Escape"} }
 
 // OneShot reports a -p/--print/--prompt run: one turn, then exit.
 func (Agy) OneShot(args []string) bool {

@@ -325,7 +325,7 @@ func (e *Env) typeIn(ctx context.Context, a Agent, pid int, l live, text string,
 			return "", err
 		}
 	}
-	return "", e.SendText(ctx, e.Pane, text, first...)
+	return "", e.SendText(ctx, a, e.Pane, text, first...)
 }
 
 // readyFor says what keeps text typed into the input box of the pane's
@@ -372,18 +372,28 @@ func (e *Env) readyFor(ctx context.Context, a Agent, pid int, l live) (why strin
 // SendText pastes text into the input box of the agent in pane and presses
 // Enter; the tmux commands first run in one list with that, before it. Keys
 // sent one by one are no way: Claude Code takes a long burst for a paste,
-// and the Enter in it for a new line (seen in 2.1.332).
-func (e *Env) SendText(ctx context.Context, pane, text string, first ...string) error {
+// and the Enter in it for a new line (seen in 2.1.332). When a implements
+// PrePasteKeyer, its keys are sent before paste-buffer.
+func (e *Env) SendText(ctx context.Context, a Agent, pane, text string, first ...string) error {
 	buf := NewPromptChannel() // a buffer name no other paste uses
 	if err := e.Tmux.LoadBuffer(ctx, buf, []byte(text)); err != nil {
 		return err
 	}
+	var args []string
 	if len(first) > 0 {
-		first = append(slices.Clone(first), ";")
+		args = append(slices.Clone(first), ";")
 	}
-	_, err := e.Tmux.Run(ctx, append(first,
+	if pk, ok := a.(PrePasteKeyer); ok {
+		if keys := pk.PrePasteKeys(); len(keys) > 0 {
+			args = append(args, "send-keys", "-t", pane)
+			args = append(args, keys...)
+			args = append(args, ";")
+		}
+	}
+	args = append(args,
 		"paste-buffer", "-p", "-r", "-d", "-b", buf, "-t", pane, ";",
-		"send-keys", "-t", pane, "Enter")...)
+		"send-keys", "-t", pane, "Enter")
+	_, err := e.Tmux.Run(ctx, args...)
 	return err
 }
 
