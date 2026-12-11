@@ -19,10 +19,19 @@ const (
 	// bannerMaxLines is the tallest rule-framed footer banner (e.g. a running
 	// timer or background task) that inputBox steps over to reach the box.
 	bannerMaxLines = 6
+	// queuedMark ends each prompt the user queued during a turn, drawn
+	// up to queuedAbove lines above the input box (a tip line can come
+	// between); queuedHint ends the footer line below it ("Press %s to
+	// edit queued messages", the key as bound). agy sends a queued prompt
+	// and one typed in after it as one.
+	queuedMark  = "to send immediately)"
+	queuedHint  = "to edit queued messages"
+	queuedAbove = 3
 )
 
 // Draft reports whether agy's input box on screen (capture-pane -e) holds
-// user-typed text. ok is false when no input box is visible (for example,
+// user-typed text, or the user queued a prompt during a turn that agy has
+// not sent yet. ok is false when no input box is visible (for example,
 // when a modal dialog such as /model or ? shortcuts is open).
 //
 // agy draws its input box between two full-width horizontal rules ('─' from
@@ -42,6 +51,9 @@ func (Agy) Draft(screen string) (draft, ok bool) {
 	low := up + 1
 	for !isRule(plain[low]) {
 		low++
+	}
+	if queued(plain, up, low) {
+		return true, true
 	}
 	first, _ := strings.CutPrefix(plain[up+1], promptMark)
 	if low-up > 2 {
@@ -83,6 +95,22 @@ func inputBox(plain []string) (up int, ok bool) {
 		low = up
 	}
 	return 0, false
+}
+
+// queued reports whether a prompt the user queued waits: its line above
+// the box's upper rule up, or the hint in the footer below low.
+func queued(plain []string, up, low int) bool {
+	for _, l := range plain[max(up-queuedAbove, 0):up] {
+		if strings.HasSuffix(l, queuedMark) {
+			return true
+		}
+	}
+	for _, l := range plain[low+1:] {
+		if strings.Contains(l, queuedHint) {
+			return true
+		}
+	}
+	return false
 }
 
 func isRule(s string) bool {

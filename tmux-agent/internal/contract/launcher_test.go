@@ -67,7 +67,9 @@ var agents = []string{"claude", "fakeagent"}
 //	        prompt; a prompt that starts with "/" is a command of the input
 //	        box: no turn, only $STUB_DIR/$tag.commandN.
 //	        The output of its start hook is in $tag.start ($tag.started
-//	        once it is whole), of prompt N's hook in $tag.replyN.
+//	        once it is whole), of prompt N's hook in $tag.replyN. It draws
+//	        an empty input box at its start and after each prompt; what is
+//	        typed shows below it.
 //	named   start session $STUB_SESSION, keep Claude Code's file for the
 //	        process (sessions/<pid>.json in $HOME/.claude) with the name
 //	        --name gave, idle, and draw an input box under that name.
@@ -283,6 +285,8 @@ case ${STUB_MODE:-exit} in
     hook SessionStart ',"source":"startup"' > "$d/$tag.start"
     : > "$d/$tag.started"
     printf '\e[?2004h'
+    box() { printf '%s\n❯\n%s\n' ────── ──────; }
+    box
     n=0 text=
     while IFS= read -r line; do
       text+=${text:+$'\n'}$line
@@ -291,6 +295,7 @@ case ${STUB_MODE:-exit} in
       text=${text//$'\e[200~'/}
       text=${text//$'\e[201~'/}
       n=$((n + 1))
+      box
       printf '%s' "$text" > "$d/$tag.prompt$n"
       p=$text text=
       if [[ $p == /* ]]; then

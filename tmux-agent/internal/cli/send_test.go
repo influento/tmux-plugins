@@ -19,12 +19,15 @@ import (
 func TestSendPrePasteKeys(t *testing.T) {
 	t.Parallel()
 
+	// box is the agent's empty input box: send holds a prompt to a screen
+	// with none.
 	cases := []struct {
 		agent      string
+		box        string
 		wantPrefix string
 	}{
-		{agent: "agy", wantPrefix: "\x1b\x1b[200~"},
-		{agent: "claude", wantPrefix: "\x1b[200~"},
+		{agent: "agy", box: `──────\r\n>\r\n──────\r\n`, wantPrefix: "\x1b\x1b[200~"},
+		{agent: "claude", box: `──────\r\n❯\r\n──────\r\n`, wantPrefix: "\x1b[200~"},
 	}
 
 	for _, tc := range cases {
@@ -47,6 +50,7 @@ func TestSendPrePasteKeys(t *testing.T) {
 			// received up to CR, then set @agent_prompt_got as receipt.
 			scriptBody := `stty raw -echo
 printf '\033[?2004h'
+printf '` + tc.box + `'
 touch "$1"
 : > "$2"
 while :; do
@@ -67,6 +71,7 @@ sleep 5
 				_, err := os.Stat(readyPath)
 				return err == nil
 			})
+			s.WaitForContent(t, target, "──────")
 
 			s.MustTmux(t, "set-option", "-p", "-t", target, "@agent", tc.agent)
 			s.MustTmux(t, "set-option", "-p", "-t", target, "@agent_session", "sess-1")

@@ -17,9 +17,11 @@ import (
 // A prompt (tmux-agent send) to an agent that works, waits on the user or
 // moves would cut into its turn; one to an idle agent whose input box
 // holds the user's draft, or whose user just typed, would join the draft
-// and send both. It is held instead: kept in a file per pane, oldest
-// first; the pane is flagged needs-you while the user's draft or keys are
-// in its way, not while the agent is busy. The pane's watcher types the oldest once
+// and send both; one to an agent whose input box the adapter cannot read
+// (a dialog) could answer the dialog. It is held instead: kept in a file
+// per pane, oldest first; the pane is flagged needs-you while the user's
+// draft or keys, or a screen with no box, are in its way, not while the
+// agent is busy. The pane's watcher types the oldest once
 // readyFor sees nothing in the way, as for a rename, and the next one
 // after that turn's end. It looks at each event it gets anyway (a turn's
 // end, the user leaving the pane); a draft cleared sends none, so while a
@@ -38,6 +40,10 @@ const (
 	defaultPromptHold = time.Hour
 	heldFirstLook     = 5 * time.Second
 	heldLookEvery     = 10 * time.Second
+	// noBoxGrace is how long a screen with no input box waits for one
+	// before the pane is flagged: a start, a redraw or agy's
+	// "Initializing agent..." shows none for a moment.
+	noBoxGrace = 500 * time.Millisecond
 	// typedKeep is how long a typed prompt stays in the file: its
 	// waiting `prompt --wait` reads when it was typed.
 	typedKeep = time.Minute
@@ -63,15 +69,19 @@ const (
 	PromptHeld                       // held until the agent idles at an empty box
 )
 
+// What keeps a held prompt from the input box, the end of its flag's
+// reason: the user's draft or keys, or a screen with no box to read.
 const (
 	heldReasonPrefix = "prompt from "
-	heldReasonSuffix = " waits behind your draft"
+	heldByDraft      = " waits behind your draft"
+	heldByNoBox      = " waits for the input box"
 )
 
-func heldReason(from string) string { return heldReasonPrefix + from + heldReasonSuffix }
+func heldReason(from, by string) string { return heldReasonPrefix + from + by }
 
 func isHeldReason(reason string) bool {
-	return strings.HasPrefix(reason, heldReasonPrefix) && strings.HasSuffix(reason, heldReasonSuffix)
+	return strings.HasPrefix(reason, heldReasonPrefix) &&
+		(strings.HasSuffix(reason, heldByDraft) || strings.HasSuffix(reason, heldByNoBox))
 }
 
 // heldPath is the file of the prompts held on pane, of this tmux server.
@@ -132,33 +142,51 @@ func waitingOf(ps []heldPrompt) []heldPrompt {
 	return w
 }
 
-// holdsPrompt reports whether a prompt to pane, whose agent idles, must
-// wait behind the user: the input box holds a draft, or a client that shows
-// the pane had a key just now. A box the adapter cannot read holds nothing.
-// The caller holds the lock.
-func (e *Env) holdsPrompt(ctx context.Context, pane string, a Agent) (bool, error) {
+// holdsPrompt says what a prompt to pane, whose agent idles, must wait
+// for (heldByDraft, heldByNoBox), "" for nothing: the input box holds a
+// draft, a client that shows the pane had a key just now, or the adapter
+// reads no box on the screen. An adapter with no DraftReader holds
+// nothing. The caller holds the lock.
+func (e *Env) holdsPrompt(ctx context.Context, pane string, a Agent) (string, error) {
+	if _, ok := a.(DraftReader); !ok {
+		return "", nil
+	}
+	if by, err := e.boxHolds(ctx, pane, a); err != nil || by != "" {
+		return by, err
+	}
+	if typing, err := e.typing(ctx, pane); err != nil || !typing {
+		return "", err
+	}
+	return heldByDraft, nil
+}
+
+// boxHolds says what on pane's screen keeps a prompt from the input box of
+// a, as its DraftReader reads it: a draft (heldByDraft) or no box
+// (heldByNoBox); "" for an empty box or an adapter with no DraftReader.
+func (e *Env) boxHolds(ctx context.Context, pane string, a Agent) (string, error) {
 	dr, ok := a.(DraftReader)
 	if !ok {
-		return false, nil
+		return "", nil
 	}
 	screen, err := e.screen(ctx, pane)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	draft, readable := dr.Draft(screen)
-	if !readable {
-		return false, nil
+	switch draft, readable := dr.Draft(screen); {
+	case !readable:
+		return heldByNoBox, nil
+	case draft:
+		return heldByDraft, nil
 	}
-	if draft {
-		return true, nil
-	}
-	return e.typing(ctx, pane)
+	return "", nil
 }
 
-// holdPrompt holds text, from from, on pane, flags the pane when user (a
-// draft holds it), and has its watcher look; it returns the prompt's id.
-// wait is the channel of a `send --wait`. The caller holds the lock.
-func (e *Env) holdPrompt(ctx context.Context, pane string, a Agent, text, from, wait string, user bool) (string, error) {
+// holdPrompt holds text, from from, on pane, flags the pane when by (what
+// holdsPrompt says) is the user's draft or keys, and has its watcher look
+// (which flags a screen with no box after noBoxGrace); it returns the
+// prompt's id. wait is the channel of a `send --wait`. The caller holds
+// the lock.
+func (e *Env) holdPrompt(ctx context.Context, pane string, a Agent, text, from, wait, by string) (string, error) {
 	path, err := e.heldPath(ctx, pane)
 	if err != nil {
 		return "", err
@@ -168,8 +196,8 @@ func (e *Env) holdPrompt(ctx context.Context, pane string, a Agent, text, from, 
 	if err := e.writeHeld(ctx, pane, path, ps); err != nil {
 		return "", err
 	}
-	if user {
-		if err := e.flagHeld(ctx, pane, a, waitingOf(ps)[0].From); err != nil {
+	if by == heldByDraft {
+		if err := e.flagHeld(ctx, pane, a, waitingOf(ps)[0].From, by); err != nil {
 			return "", err
 		}
 	}
@@ -192,15 +220,15 @@ func keepTyped(ps []heldPrompt, now time.Time) []heldPrompt {
 	return out
 }
 
-// flagHeld flags pane needs-you for a prompt from from that waits. A
-// needs-you notice it replaces (a turn's asks, an orphan's) comes back
-// after the held prompt's turn, or when the hold ends without one.
-func (e *Env) flagHeld(ctx context.Context, pane string, a Agent, from string) error {
+// flagHeld flags pane needs-you for a prompt from from that waits for
+// by. A needs-you notice it replaces (a turn's asks, an orphan's) comes
+// back after the held prompt's turn, or when the hold ends without one.
+func (e *Env) flagHeld(ctx context.Context, pane string, a Agent, from, by string) error {
 	st, reason, err := e.Core.FlagOf(ctx, pane)
 	if err != nil {
 		return err
 	}
-	want := heldReason(from)
+	want := heldReason(from, by)
 	if st == attention.NeedsYou && reason == want {
 		return nil
 	}
@@ -261,7 +289,8 @@ func (e *Env) claimPrompt(ctx context.Context, pane string, a Agent, session str
 // heldStep goes on with the prompts held on the pane: it drops those held
 // too long, and types the oldest once the agent idles at an empty box with
 // no key just now; else it says when to look again (w.heldNext), and flags
-// the pane when the user's draft or keys are in the way. typed tells that it typed one. The caller holds the lock.
+// the pane when the user's draft or keys are in the way, or no box shows
+// for noBoxGrace. typed tells that it typed one. The caller holds the lock.
 func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, err error) {
 	w.heldNext = 0
 	if l.promptsHeld == 0 {
@@ -296,6 +325,7 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	}
 	if ((l.inTurn() || l.held) && !takes) || e.busy(l) {
 		w.heldNext = expires // the turn's end looks again
+		w.noBoxSince = time.Time{}
 		return false, nil
 	}
 	why, err := e.readyFor(ctx, w.a, w.process, l)
@@ -312,11 +342,28 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 		}
 		w.heldNext = min(next, expires)
 		e.debugf("prompt %s: held, %s; looks again in %v", e.Pane, why, w.heldNext.Round(time.Millisecond))
-		if user, err := e.userInWay(ctx, w.a, why); err != nil || !user {
-			return false, err // the agent is not idle yet
+		by, err := e.userInWay(ctx, w.a, why)
+		if err != nil {
+			return false, err
 		}
-		return false, e.flagHeld(ctx, e.Pane, w.a, first.From)
+		if by != heldByNoBox {
+			w.noBoxSince = time.Time{}
+		}
+		switch by {
+		case "":
+			return false, nil // the agent is not idle yet
+		case heldByNoBox:
+			if w.noBoxSince.IsZero() {
+				w.noBoxSince = now
+			}
+			if wait := noBoxGrace - now.Sub(w.noBoxSince); wait > 0 {
+				w.heldNext = min(w.heldNext, wait)
+				return false, nil
+			}
+		}
+		return false, e.flagHeld(ctx, e.Pane, w.a, first.From, by)
 	}
+	w.noBoxSince = time.Time{}
 	_, reason, err := e.Core.FlagOf(ctx, e.Pane)
 	if err != nil {
 		return false, err
@@ -344,23 +391,15 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	return true, nil
 }
 
-// userInWay reports whether what keeps a held prompt from being typed,
-// why (readyFor's), is the user's: keys just now, a mode, or a draft in the
-// input box.
-func (e *Env) userInWay(ctx context.Context, a Agent, why string) (bool, error) {
+// userInWay says what of the user's keeps a held prompt from being typed,
+// why (readyFor's), as holdsPrompt does: keys just now, a mode or a draft
+// in the input box (heldByDraft), or a screen with no box (heldByNoBox);
+// "" when the agent is not idle yet.
+func (e *Env) userInWay(ctx context.Context, a Agent, why string) (string, error) {
 	if why == whyKeys || why == whyMode {
-		return true, nil
+		return heldByDraft, nil
 	}
-	dr, ok := a.(DraftReader)
-	if !ok {
-		return false, nil
-	}
-	screen, err := e.screen(ctx, e.Pane)
-	if err != nil {
-		return false, err
-	}
-	draft, readable := dr.Draft(screen)
-	return draft && readable, nil
+	return e.boxHolds(ctx, e.Pane, a)
 }
 
 // globalOpt is a global option's value, "" when unset.

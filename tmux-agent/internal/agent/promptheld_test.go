@@ -59,7 +59,7 @@ func TestHeldPromptDrainsWithoutStatusFile(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("optsOf: %v", err)
 	}
-	if _, err := e.holdPrompt(ctx, pane, a, "hello from peer", "coordinator", "", false); err != nil {
+	if _, err := e.holdPrompt(ctx, pane, a, "hello from peer", "coordinator", "", ""); err != nil {
 		t.Fatalf("holdPrompt: %v", err)
 	}
 
@@ -96,7 +96,7 @@ func TestPromptQueuedDoesNotFlagDraft(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("optsOf: %v", err)
 	}
-	if _, err := e.holdPrompt(ctx, pane, a, "first prompt", "coordinator", "", false); err != nil {
+	if _, err := e.holdPrompt(ctx, pane, a, "first prompt", "coordinator", "", ""); err != nil {
 		t.Fatalf("holdPrompt: %v", err)
 	}
 
@@ -106,10 +106,10 @@ func TestPromptQueuedDoesNotFlagDraft(t *testing.T) {
 	}
 	// A second prompt arriving while another is already queued must not be
 	// mistaken for a user draft in the input box.
-	if hold, err := e.holdsPrompt(ctx, pane, a); err != nil {
+	if by, err := e.holdsPrompt(ctx, pane, a); err != nil {
 		t.Fatalf("holdsPrompt: %v", err)
-	} else if hold {
-		t.Fatalf("holdsPrompt = true on empty box with queued prompt; want false (queueing is separate from user draft)")
+	} else if by != "" {
+		t.Fatalf("holdsPrompt = %q on empty box with queued prompt; want none (queueing is separate from user draft)", by)
 	}
 	if !e.idle(&watchState{a: a, process: os.Getpid()}, l) {
 		t.Errorf("idle = false for Idler with no StatusFile, want true")
@@ -145,7 +145,7 @@ func TestHeldPromptTypedWhileTasksHeld(t *testing.T) {
 			if err := e.markWorking(ctx, a, "sess-1"); err != nil {
 				t.Fatalf("markWorking: %v", err)
 			}
-			if _, err := e.holdPrompt(ctx, pane, a, "hello from peer", "coordinator", "", false); err != nil {
+			if _, err := e.holdPrompt(ctx, pane, a, "hello from peer", "coordinator", "", ""); err != nil {
 				t.Fatalf("holdPrompt: %v", err)
 			}
 			if err := e.Apply(ctx, a, Event{Kind: TurnEnd, SessionID: "sess-1", Awaits: true}); err != nil {

@@ -106,7 +106,8 @@ type SessionRenamer interface {
 // DraftReader reads, from the pane's screen (capture-pane -e), whether the
 // agent's input box holds a draft: text the user typed and did not send,
 // which a prompt typed in would join. ok is false where it reads no box
-// that takes text (Ready would say no): a prompt is then typed as before.
+// that takes text (Ready would say no): a prompt then waits until it reads
+// an empty one.
 type DraftReader interface {
 	Draft(screen string) (draft, ok bool)
 }
