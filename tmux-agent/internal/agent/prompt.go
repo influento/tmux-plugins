@@ -150,12 +150,12 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane, text, from, wait string)
 		return promptNone, "", err
 	}
 	if (p.Flag == attention.Working && !takes) || l.waits() || p.Moving || l.promptsHeld > 0 {
-		id, err = e.holdPrompt(ctx, pane, a, text, from, wait, false)
+		id, err = e.holdPrompt(ctx, pane, a, text, from, wait, "")
 		return PromptHeld, id, err
 	}
-	if hold, err := e.holdsPrompt(ctx, pane, a); err != nil || hold {
+	if by, err := e.holdsPrompt(ctx, pane, a); err != nil || by != "" {
 		if err == nil {
-			id, err = e.holdPrompt(ctx, pane, a, text, from, wait, true)
+			id, err = e.holdPrompt(ctx, pane, a, text, from, wait, by)
 		}
 		return PromptHeld, id, err
 	}

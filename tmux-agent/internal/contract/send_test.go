@@ -57,6 +57,7 @@ func (e *env) startChat(t *testing.T, name, session string) string {
 	e.MustTmux(t, "send-keys", "-t", pane, "-l", "STUB_MODE=chat STUB_TAG="+name+" STUB_SESSION="+session+" tmux-agent run claude")
 	e.MustTmux(t, "send-keys", "-t", pane, "Enter")
 	tmuxtest.WaitFor(t, 10*time.Second, name+"'s session", func() bool { return e.paneOpt(t, pane, "@agent_session") == session })
+	e.WaitForContent(t, pane, "❯") // its input box: send holds a prompt to a screen with none
 	return pane
 }
 

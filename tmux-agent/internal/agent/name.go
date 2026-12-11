@@ -358,7 +358,7 @@ func (e *Env) readyFor(ctx context.Context, a Agent, pid int, l live) (why strin
 			if err != nil {
 				return "", err
 			}
-			if draft, ok := dr.Draft(screen); ok && draft {
+			if draft, ok := dr.Draft(screen); !ok || draft {
 				return whyReady, nil
 			}
 		}
