@@ -4,8 +4,8 @@
 
 A prompt that the user gives an agy agent while it works must reach it
 as the user wrote it. Today a `tmux-agent send` from another agent can
-join the user's queued prompt and send both as one: on 2026-12-11 map got
-"so why that mistake was made and how we can fix it?Merged `map` …".
+join the user's queued prompt and send both as one: on 2026-12-11 an agy
+agent got the user's question and a peer's message joined without a space.
 
 User: "Approve" the Why, the bug entry and its checks; add "a prompt waits
 whenever tmux-agent cannot read the input box" to this item (2026-12-11).
@@ -32,10 +32,10 @@ Findings:
   background task or subagent runs. agy's changelog (in the binary, found
   by tmux-plugins-agy) names cases where it stays queued: background work
   that holds the queue (the header then says `Waiting on …`), a subagent
-  stuck as running, a failed turn. Map's case was not reproduced.
+  stuck as running, a failed turn. The 2026-12-11 case was not reproduced.
 - agy's changelog: "a message you send while earlier messages are still
   queued now goes to the agent together with them, in order". That is
-  map's joined prompt: send's Enter submitted the queued prompt with it.
+  the joined prompt: send's Enter submitted the queued prompt with it.
 - Escape while agy works cancels the turn (`esc to cancel`); Up or `k`
   pulls queued prompts back into the box. send presses Escape only at an
   agent it reads as idle.
