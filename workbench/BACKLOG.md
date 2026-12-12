@@ -19,10 +19,6 @@ section the entry to take first is first.
   status line command (bug, minor): the catalog gives the most a model
   takes, and Claude Code counts with less for a model whose long window is
   an opt-in, or an account held to less. Only the status line tells it.
-- Panel: the cursor shows one frame on another row (bug): when rows above the
-  cursor come or go in a reload, fzf can draw the cursor for one frame on
-  another row before place puts it back. Minor and cosmetic. Check first
-  whether it still shows since one background go at a time.
 
 ## tmux-agent: speed
 
