@@ -329,6 +329,16 @@ Code's feature set.
   auto-handoff (`Handoffer`), and cross-session channel blocking (`Peer`)
   (parked): Claude-specific features without direct `agy` equivalents today.
 
+## tmux-revive
+
+- A deliberate `tmux kill-server` comes back by itself (feature): once
+  dotfiles' tmux-attach runs `tmux-revive attach` again after its client
+  exits, every open window restores the server the user stopped on
+  purpose. A short-lived "stopped on purpose" mark that tmux-revive writes
+  (a command the user runs in place of `kill-server`), which attach
+  respects, would keep it stopped. The client exits 1 either way, so
+  tmux-attach cannot tell the two apart.
+
 ## Cross-machine
 
 Moving a conversation and the shared agent list wait for the second
