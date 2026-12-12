@@ -201,21 +201,43 @@ func TestConcurrentTerminalsRestoreOnce(t *testing.T) {
 	})
 }
 
-// A server that already holds work is never restored onto, even when no
-// earlier terminal marked it restored.
-func TestOpenNeverRestoresOntoLiveWork(t *testing.T) {
+// A server no terminal restored yet gets the saved state added, also
+// beside live work (a plain tmux started it before the first terminal),
+// and the terminal lands on the session used last. dotfiles' tmux-attach
+// keeps its old rule: no restore onto live work.
+func TestOpenRestoresOntoAServerNotYetRestored(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
-		e.startServer(t, "proj-x", 2)
-		e.d.Saved(t, e.Sandbox, "proj-a")
-		e.open(t)
-		if got := e.d.Restores(t, e.Sandbox); got != 0 {
-			t.Errorf("restores = %d, want 0", got)
+		d, ok := e.d.(*goDriver)
+		if !ok {
+			t.Skip("dotfiles' tmux-attach never restores onto live work")
 		}
-		e.wantSessions(t, "proj-x")
-		// Nor later.
+		e.startServer(t, "proj-x", 2)
+		d.Saved(t, e.Sandbox, "proj-a")
+		// proj-a was attached when it was saved: the terminal lands there.
+		store := d.store(e.Sandbox)
+		snap, en, _, err := store.Latest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap.Sessions[0].LastAttached = snap.Time.Unix()
+		if _, err := store.Write(snap, en.Path); err != nil {
+			t.Fatal(err)
+		}
 		e.open(t)
-		if got := e.d.Restores(t, e.Sandbox); got != 0 {
-			t.Errorf("restores after a second terminal = %d, want 0", got)
+		if got := e.d.Restores(t, e.Sandbox); got != 1 {
+			t.Errorf("restores = %d, want 1", got)
+		}
+		e.wantSessions(t, "proj-a", "proj-x")
+		if s := e.newestClientSession(t); s != "proj-a" {
+			t.Errorf("terminal on %q, want proj-a", s)
+		}
+		if got := e.tmux(t, "list-windows", "-t", "=proj-x", "-F", "#{window_index}"); strings.Count(got, "\n") != 1 {
+			t.Errorf("proj-x windows = %q, want its 2 windows kept", got)
+		}
+		// Nor again.
+		e.open(t)
+		if got := e.d.Restores(t, e.Sandbox); got != 1 {
+			t.Errorf("restores after a second terminal = %d, want 1", got)
 		}
 	})
 }

@@ -947,7 +947,7 @@ Rules:
 
 Saves all of one tmux server on every change and brings it back after a
 restart: sessions, windows, panes, layouts, names, folders, programs,
-scrollback and each pane's `@revive_cmd`. It replaces tmux-resurrect,
+scrollback, each pane's `@revive_cmd` and each client's tty and session. It replaces tmux-resurrect,
 tmux-continuum and dotfiles' tmux-attach. `tmux-revive --help` lists the
 subcommands.
 
@@ -965,7 +965,7 @@ Packages in `tmux-revive/internal/`:
 - `conformance`: the attach rules of dotfiles' tmux-attach, run against
   the bash script (characterization) and tmux-revive.
 
-Options: `@revive_ready` (server), `@revive_forgotten` (session),
+Options: `@revive_ready` and `@revive_clients` (server), `@revive_forgotten` (session),
 `@revive_id` (window), `@revive_pane`, `@revive_cmd` and `@revive_skip`
 (pane: not saved, and its cell left out of the window's layout; tmux-agent
 sets it on the panel), and in
@@ -987,12 +987,20 @@ Rules:
   loses panes, or a pane's command, while systemd reports `stopping`
   (system or `--user`) writes nothing either: programs die before tmux.
 - Saves wait for `@revive_ready`. Attach and restore set it, even past
-  their deadline, once the
-  saved state is back, or once they find live work they must not restore
-  onto; tmux-init sets it only on a server that already has sessions
-  (prefix r, the first run after an upgrade). At server start tmux.conf
-  runs before the first session, so a server started some other way
-  cannot replace the snapshot a restore still needs.
+  their deadline, once the saved state is back; tmux-init sets it only on
+  a server that already has sessions (prefix r, the first run after an
+  upgrade). At server start tmux.conf runs before the first session, so a
+  server started some other way cannot replace the snapshot a restore
+  still needs. Attach restores onto every server without it, live work
+  or not (a plain `tmux` typed before the first terminal): to keep a new
+  server empty, set it before the first terminal.
+- A terminal whose client died with its server runs `attach --reattach`
+  (dotfiles' tmux-attach): it lands on the session its tty's client had
+  in the snapshot the server was restored from, which restore keeps in
+  `@revive_clients` (the save after a restore has no clients yet).
+  Without the flag the tty counts for nothing: Linux reuses
+  `/dev/pts/N`. Attach exits 3 when tmux takes connections but does not
+  answer, so tmux-attach gives the plain shell instead of a retry.
 - Saves coalesce: a save that finds another one queued exits; the queued
   one waits `--settle`, then takes the save lock. Restore holds the save
   lock, so no save sees a half-restored server.

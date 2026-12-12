@@ -93,33 +93,28 @@ func TestCleanScrollback(t *testing.T) {
 	}
 }
 
-func TestBareAndLastUsed(t *testing.T) {
+func TestLastUsed(t *testing.T) {
 	t.Parallel()
 	skip := func(n string) bool { return strings.HasPrefix(n, "ov-") }
 	for _, c := range []struct {
 		name     string
 		sessions []liveSession
-		bare     bool
 		last     string
 	}{
-		{"no server", nil, true, ""},
-		{"one-window main", []liveSession{{name: "main", windows: 1}}, true, "main"},
-		{"main with two windows", []liveSession{{name: "main", windows: 2}}, false, "main"},
-		{"another session, a tie: the first", []liveSession{{name: "main", windows: 1}, {name: "proj-x", windows: 1}}, false, "main"},
+		{"no server", nil, ""},
+		{"one session", []liveSession{{name: "main"}}, "main"},
+		{"a tie: the first", []liveSession{{name: "main"}, {name: "proj-x"}}, "main"},
 		{"attached last wins", []liveSession{
 			{name: "proj-a", lastAttached: 20, activity: 1},
 			{name: "proj-b", lastAttached: 10, activity: 99},
-		}, false, "proj-a"},
+		}, "proj-a"},
 		{"then activity", []liveSession{
 			{name: "proj-a", activity: 5},
 			{name: "proj-b", activity: 7},
-		}, false, "proj-b"},
-		{"overlay never", []liveSession{{name: "ov-nvim", lastAttached: 50}}, false, ""},
+		}, "proj-b"},
+		{"overlay never", []liveSession{{name: "ov-nvim", lastAttached: 50}}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := bare(c.sessions); got != c.bare {
-				t.Errorf("bare = %v, want %v", got, c.bare)
-			}
 			if got := lastUsed(c.sessions, skip); got != c.last {
 				t.Errorf("lastUsed = %q, want %q", got, c.last)
 			}

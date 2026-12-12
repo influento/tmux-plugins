@@ -136,6 +136,11 @@ func (r *Reviver) saveLocked(ctx context.Context) (SaveResult, error) {
 		return 0, err
 	}
 	snap := build(panes, programs)
+	if snap.Clients, err = r.readClients(ctx, snap); errors.Is(err, errNoServer) {
+		return NoServer, nil
+	} else if err != nil {
+		return 0, err
+	}
 	snap.Time = r.now()
 	return r.commit(ctx, snap)
 }
