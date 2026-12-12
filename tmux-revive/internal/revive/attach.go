@@ -30,8 +30,20 @@ const afterRestore = 30 * time.Second
 //   - with tty, the terminal of a client that died with its server lands
 //     on the session that tty's client had in the restored snapshot;
 //   - else the terminal lands on the session used last, never on one
-//     matching @skip_sessions, and on main when there is nothing else.
+//     matching @skip_sessions, and on main when there is nothing else;
+//   - with tty, within a minute of a stop, it returns ErrStopped and
+//     restores nothing: the window was open when the user stopped tmux.
+//     It leaves the mark for the other windows; without tty the mark
+//     goes, and a new terminal restores as always.
 func (r *Reviver) Attach(ctx context.Context, tty string) (string, error) {
+	if tty != "" && r.stoppedRecently() {
+		return "", ErrStopped
+	}
+	if tty == "" {
+		if err := r.unmarkStopped(); err != nil {
+			return "", err
+		}
+	}
 	unlock, err := lockfile.Lock(ctx, r.lockPath("attach"))
 	if err != nil {
 		return "", err

@@ -221,10 +221,14 @@ func (r *Reviver) ScrollbackInterval(ctx context.Context) int {
 
 // markReady sets @revive_ready. It runs even when ctx has ended, as when
 // typing used up the time attach had: a server left unmarked never saves.
-// The tmux client's own timeout bounds it.
+// The tmux client's own timeout bounds it. A restored server ends a stop:
+// its mark goes.
 func (r *Reviver) markReady(ctx context.Context) error {
 	_, err := r.Tmux.Run(context.WithoutCancel(ctx), "set-option", "-g", OptReady, "1")
-	return noServer(err)
+	if err != nil {
+		return noServer(err)
+	}
+	return r.unmarkStopped()
 }
 
 // newID makes a window or pane id.

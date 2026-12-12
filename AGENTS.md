@@ -977,6 +977,14 @@ Rules:
 
 - What closes tmux from outside (reboot, logout, kill-server, a crash)
   comes back in full. What the user closes inside tmux stays closed.
+- `stop` is the user's way to stop tmux on purpose: a window cannot tell
+  that from a death (its client exits 1 either way, and dotfiles'
+  tmux-attach retries with `attach --reattach`). It saves, captures, writes
+  the mark `stopped` (its time) in the runtime folder, then kills the
+  server. A `--reattach` that finds a young mark restores nothing and exits
+  0, so tmux-attach closes the window; it leaves the mark for the other
+  windows. A plain attach and every restore remove it. From a pane with
+  tmux-agent's `@agent` it refuses (exit 1): an agent never stops tmux.
 - tmux-init sets its hooks only at `[20]` (see tmux-agent). The save hooks
   run `tmux-revive save` in the background; `after-set-option` saves only
   for `@revive_cmd` and `automatic-rename` (`#{hook_argument_0}`).

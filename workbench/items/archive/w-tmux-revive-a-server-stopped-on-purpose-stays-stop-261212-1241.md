@@ -17,15 +17,22 @@ User: "advice with tmux-plugins-agy on both and if all good then 1. go on 2. go 
 What changes: `tmux-revive stop` saves, captures the scrollback, writes a
 mark (`$XDG_RUNTIME_DIR/tmux-revive/stopped`, with its time), then kills
 the server. Run from an agent's pane (`$TMUX_PANE` has `@agent`) it
-refuses: it exits non-zero and leaves the server running.
+refuses: it exits 1 and leaves the server running.
 
 Checks:
 
 - `go test ./tmux-revive/internal/revive -run TestStopRefusesAnAgentPane`
-  prints `ok`: from a pane with `@agent`, `stop` exits non-zero, writes no
-  mark, and the server still runs.
+  prints `ok`: from a pane with `@agent`, `stop` exits 1 and says it
+  refuses an agent's pane, writes no mark, and the server still runs.
+  pass 2026-12-12 c42d32c
 
-Decision: with no server running, `stop` writes no mark.
+User: "Exit 1 + reason" (2026-12-12), when the first form of the check (any
+non-zero exit) passed before the change: `stop` did not exist and exited 2.
+
+Failed before: `stop_test.go:39: stop from an agent's pane: err = exit status 2, want exit 1`
+
+Decision: with no server running, `stop` writes no mark: it exits 1 with
+`no tmux server`, as `tmux kill-server` does.
 
 ### feature: the windows that were open stay closed after a stop
 
@@ -40,18 +47,30 @@ Checks:
 - `go test ./tmux-revive/internal/revive -run TestStopThenReattachDoesNotRestore`
   prints `ok`: after `stop`, `attach --reattach` exits 0, no server runs,
   and nothing was restored.
+  pass 2026-12-12 c42d32c
 - `go test ./tmux-revive/internal/revive -run TestNewTerminalAfterStopRestores`
   prints `ok`: a plain `attach` after `stop` restores once, and the mark
   is gone.
+  pass 2026-12-12 c42d32c
+
 - Person: on a demo server (its own `TMUX_TMPDIR`, `XDG_STATE_HOME` and
   `XDG_RUNTIME_DIR`) with three Ghostty windows running tmux-attach,
   `tmux-revive stop` closes all three, and none comes back.
+  User: "all good merge it" (2026-12-12). The agent then ran `tmux-revive
+  stop` on the demo: all three Ghostty windows closed and no server came
+  back.
+
+Failed before: `stop_test.go:57: tmux-revive stop: exit status 2` (TestStopThenReattachDoesNotRestore),
+`stop_test.go:75: tmux-revive stop: exit status 2` (TestNewTerminalAfterStopRestores)
+
+Decision: a `--reattach` that finds the mark older than 60 s restores as
+always, and the restore removes the stale mark.
 
 Outside: dotfiles' headless-guard also refuses `tmux-revive stop` for
 agents.
 
 ## Review
 
-<each finding and its fix, or 'Review skipped: <the user's words>, <date>'>
+Review 1 (ccef8a3): no findings. It ran the real tmux-attach in two windows: stop closed both, a new terminal restored once, an agent's pane was refused, and a stop with no server wrote no mark.
 
 ## Notes

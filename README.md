@@ -112,7 +112,9 @@ restores once per server, before any shell starts, then attaches. When the
 tmux server does not answer, it exits 3 with the reason instead, so the
 terminal's script can start a plain shell. After the server died under a
 client, `tmux-revive attach --reattach` in the same terminal restores and
-lands on the session that terminal had. In zsh,
+lands on the session that terminal had. `tmux-revive stop` stops tmux on
+purpose: it saves and captures first, and the windows that were open close
+instead of restoring; the next terminal you open restores as always. In zsh,
 `eval "$(tmux-revive shell-init zsh)"` saves the folder on each `cd`.
 
 ## Installation

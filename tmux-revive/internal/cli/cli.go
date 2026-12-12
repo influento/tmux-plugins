@@ -36,6 +36,10 @@ const usage = `usage:
   tmux-revive save [--settle DUR] [-v]
                                      save now; tmux hooks and the shell run it
   tmux-revive list                   the kept snapshots, newest last
+  tmux-revive stop                   save, capture the scrollback and stop
+                                     tmux; the windows that were open close
+                                     and stay closed, a new terminal
+                                     restores. Refused in an agent's pane
   tmux-revive forget-session NAME    leave NAME out of every later snapshot;
                                      prefix X runs it before kill-session
   tmux-revive capture                save every pane's scrollback now
@@ -138,6 +142,11 @@ func (a *app) command(cmd string, args []string) error {
 		return a.save(args)
 	case "list":
 		return a.list(args)
+	case "stop":
+		if len(args) != 0 {
+			return errUsage
+		}
+		return a.withTimeout(2*time.Minute, func(ctx context.Context) error { return a.r.Stop(ctx, a.getenv("TMUX_PANE")) })
 	case "forget-session":
 		if len(args) != 1 || args[0] == "" {
 			return errUsage
@@ -209,6 +218,9 @@ func (a *app) attach(args []string) error {
 		target, err = a.r.Attach(ctx, tty)
 		return err
 	})
+	if errors.Is(err, revive.ErrStopped) {
+		return nil // exit 0: tmux-attach closes the window
+	}
 	if target == "" && errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%w: %w", errNoAnswer, err)
 	}
