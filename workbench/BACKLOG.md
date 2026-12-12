@@ -322,6 +322,15 @@ Code's feature set.
   auto-handoff (`Handoffer`), and cross-session channel blocking (`Peer`)
   (parked): Claude-specific features without direct `agy` equivalents today.
 
+## tmux-revive
+
+- An upgrade leaves the old helpers running (bug): `tmux-init` (prefix r)
+  starts `scrollback-loop` and `shutdown-guard`, but each takes a lock per
+  server, so the new copies exit while the old ones run on the replaced
+  binary (`/proc/PID/exe` shows `(deleted)`). Seen after v0.4.7 and v0.4.8:
+  the shutdown save then ran the old code until the helpers were stopped by
+  hand. tmux-init could stop a helper whose binary is not its own.
+
 ## Cross-machine
 
 Moving a conversation and the shared agent list wait for the second
