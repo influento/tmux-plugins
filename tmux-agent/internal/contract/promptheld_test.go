@@ -36,13 +36,7 @@ func startBoxed(t *testing.T, e *env, name string) *heldPane {
 // and waits for its box.
 func (h *heldPane) typeLine(t *testing.T, line string) {
 	t.Helper()
-	drawn := filepath.Join(h.dir, h.tag+".drawn")
-	if err := os.Remove(drawn); err != nil {
-		t.Fatal(err)
-	}
-	h.MustTmux(t, "send-keys", "-t", h.pane, "-l", line)
-	h.MustTmux(t, "send-keys", "-t", h.pane, "Enter")
-	h.waitExists(t, h.tag+".drawn")
+	h.sayTo(t, h.pane, h.tag, line)
 }
 
 // lines is what the stub got, one line a prompt or a command.

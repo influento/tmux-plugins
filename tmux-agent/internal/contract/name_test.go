@@ -80,16 +80,7 @@ func TestRunNamesTheAgent(t *testing.T) {
 	// typeLine types a line into the stub's input and waits for its box.
 	typeLine := func(tag, pane, line string) {
 		t.Helper()
-		drawn := filepath.Join(e.dir, tag+".drawn")
-		if err := os.Remove(drawn); err != nil {
-			t.Fatal(err)
-		}
-		e.MustTmux(t, "send-keys", "-t", pane, "-l", line)
-		e.MustTmux(t, "send-keys", "-t", pane, "Enter")
-		tmuxtest.WaitFor(t, 10*time.Second, tag+"'s box", func() bool {
-			_, err := os.Stat(drawn)
-			return err == nil
-		})
+		e.sayTo(t, pane, tag, line)
 	}
 	// look writes the agent's transcript, which its watcher reads, and
 	// waits for the context share it shows: the watcher looked.
