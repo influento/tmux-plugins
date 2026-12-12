@@ -669,9 +669,14 @@ func TestWatchClearsEmptyChat(t *testing.T) {
 	if got := show("#{@labels}"); !strings.Contains(got, `"repo":"proj-a"`) {
 		t.Errorf("labels %q, want the git label of proj-a", got)
 	}
-	if r, ok, err := e.Store.Load("fakeagent", sessionA); err != nil || !ok || r.End != string(EndExited) {
-		t.Errorf("the old session's record: end %q (found %v, %v), want %s", r.End, ok, err, EndExited)
-	}
+	// The record ends last in the look, after the options went.
+	tmuxtest.WaitFor(t, 5*time.Second, "the old session's record to end", func() bool {
+		r, ok, err := e.Store.Load("fakeagent", sessionA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok && r.End == string(EndExited)
+	})
 }
 
 const approvalMark = "approval-prompt-waiting"
