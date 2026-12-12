@@ -748,7 +748,9 @@ func TestWatchApprovalOnTranscriptChange(t *testing.T) {
 			t.Errorf("watch: %v", err)
 		}
 	}()
-	tmuxtest.WaitFor(t, 5*time.Second, "the watcher to take wakes", func() bool { return e.wake(pane, wakePing) })
+	// The socket takes wakes before the watcher's first look sets its file
+	// watches: a write before that is not seen.
+	tmuxtest.WaitFor(t, 5*time.Second, "the watcher to watch the transcript", func() bool { return inotifyHolds(t, transcript) })
 
 	// Put the prompt on screen and write the transcript (no PreToolUse / wakeLook).
 	s.MustTmux(t, "send-keys", "-t", pane, "clear; printf '%s-%s\\n' approval prompt-waiting", "Enter")
@@ -821,4 +823,29 @@ func TestWatchKeepsTasksHold(t *testing.T) {
 	if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != heldTasks {
 		t.Errorf("held = %q, want %q", got, heldTasks)
 	}
+}
+
+// inotifyHolds reports whether an inotify watch of this process holds path's
+// inode, as /proc/self/fdinfo lists it.
+func inotifyHolds(t *testing.T, path string) bool {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf(" ino:%x ", info.Sys().(*syscall.Stat_t).Ino)
+	fds, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fd := range fds {
+		if target, err := os.Readlink("/proc/self/fd/" + fd.Name()); err != nil || target != "anon_inode:inotify" {
+			continue
+		}
+		data, err := os.ReadFile("/proc/self/fdinfo/" + fd.Name())
+		if err == nil && strings.Contains(string(data), want) {
+			return true
+		}
+	}
+	return false
 }
