@@ -1109,6 +1109,63 @@ func TestRunCtrlZ(t *testing.T) {
 	}
 }
 
+// A Ctrl-Z that stops the launcher while it holds tmux-agent's lock stops
+// it only once it let the lock go: a stopped holder kept it until fg, and
+// every tmux-agent call on the server, other agents' hooks too, waited out
+// its wait for it. A tmux stub holds the launcher's tmux calls while it
+// holds the lock, so the stop comes inside that time.
+func TestRunCtrlZHoldsNoLock(t *testing.T) {
+	t.Parallel()
+	tmuxtest.Require(t, "flock")
+	e := newEnv(t)
+	real, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(e.RuntimeDir, "tmux-agent", "lock")
+	gate := filepath.Join(e.dir, "tmux.gate")
+	e.Stub(t, "tmux", fmt.Sprintf("#!/usr/bin/env bash\n"+
+		"while [ -e %[1]q ] && [ -e %[2]q ] && ! flock -n %[2]q true; do sleep 0.05; done\n"+
+		"exec %[3]q \"$@\"\n", gate, lock, real))
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(gate) })
+	e.launch(t, "rc1", "STUB_MODE=wait tmux-agent run claude")
+	var holder int
+	tmuxtest.WaitFor(t, 10*time.Second, "the launcher in its time under the lock", func() bool {
+		holder = tmuxtest.LockHolder(t, lock)
+		argv, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", holder))
+		return holder != 0 && strings.HasPrefix(string(argv), "claude\x00run\x00") // the launcher, as its agent's name
+	})
+	pgid, err := syscall.Getpgid(holder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(-pgid, syscall.SIGTSTP); err != nil { // the terminal's Ctrl-Z
+		t.Fatal(err)
+	}
+	if err := os.Remove(gate); err != nil {
+		t.Fatal(err)
+	}
+	if state := waitState(t, holder, 'T'); state != 'T' {
+		t.Fatalf("the launcher is in state %c, want stopped", state)
+	}
+	tmuxtest.WaitFor(t, 5*time.Second, "the lock free while the launcher is stopped", func() bool {
+		unlock, ok, err := lockfile.TryLock(lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			unlock()
+		}
+		return ok
+	})
+	if state, _ := procState(t, holder); state != 'T' {
+		t.Errorf("the launcher is in state %c after the lock went, want still stopped", state)
+	}
+}
+
 // The launcher killed with SIGTERM or SIGHUP (a closing terminal, a
 // shutdown) passes the signal on and keeps the session for a resume; an
 // agent that ends by itself lets it go.

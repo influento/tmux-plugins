@@ -122,12 +122,17 @@ func (e *Env) lock(ctx context.Context) func() {
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
+	stopGate.RLock()
 	unlock, err := lockfile.Lock(ctx, e.LockPath)
 	if err != nil {
+		stopGate.RUnlock()
 		e.logf("going on without the lock: %v", err)
 		return func() {}
 	}
-	return unlock
+	return func() {
+		unlock()
+		stopGate.RUnlock()
+	}
 }
 
 // The pane options that make up a pane's live record. They go with the

@@ -10,9 +10,11 @@ import (
 	"os/signal"
 	"runtime"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -56,6 +58,8 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 		fmt.Fprintf(stderr, "tmux-agent: %s: %v\n", path, err)
 		return 126, false
 	}
+	var agentRuns atomic.Bool
+	defer catchStops(&agentRuns)()
 	// tmux names the pane after the argv[0] of the terminal's foreground
 	// process group leader, which is this launcher. The agent's name there
 	// keeps the window name, the flags' owner and the borders as they are
@@ -101,11 +105,13 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 	}()
 	sigs := make(chan os.Signal, 8)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+	agentRuns.Store(true)
 	proc, err := os.StartProcess(path, argv, &os.ProcAttr{
 		Env:   runEnv(os.Getpid()),
 		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
 	})
 	if err != nil {
+		agentRuns.Store(false)
 		signal.Stop(sigs)
 		stopWatch()
 		<-watching
@@ -139,6 +145,7 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 	}()
 
 	ws, err := waitAgent(pid)
+	agentRuns.Store(false)
 	ended.Store(true)
 	stopWatch()
 	<-watching
@@ -196,15 +203,79 @@ func waitAgent(pid int) (syscall.WaitStatus, error) {
 	}
 }
 
-// stopSelf stops the launcher with sig and returns once it is continued.
-// The signal goes to this thread, so the stop takes hold before the call
-// returns. Sent to the process, another thread could take it while this one
-// went on to continue the agent, which would then meet a terminal that is
-// no longer its own, and stop the whole job again.
+// stopGate keeps the launcher's stops out of its time under tmux-agent's
+// lock: each hold of the lock takes it shared, a stop takes it whole. A
+// launcher the terminal's Ctrl-Z stopped while it held the lock kept it
+// until fg, and every tmux-agent call on the server waited for it.
+var stopGate sync.RWMutex
+
+// catchStops makes the terminal's Ctrl-Z stop the launcher only outside
+// its time under the lock, until the returned func ends that. While the
+// agent runs, waitAgent alone stops the launcher, at the agent's stop: a
+// Ctrl-Z reaches both, and two stops made fg meet a job that stops again.
+// A Ctrl-Z in the moment before the agent starts stops nothing.
+func catchStops(agentRuns *atomic.Bool) (end func()) {
+	tstp := make(chan os.Signal, 1)
+	signal.Notify(tstp, syscall.SIGTSTP)
+	quit, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-tstp:
+				if !agentRuns.Load() {
+					stopSelf(syscall.SIGTSTP)
+				}
+			case <-quit:
+				return
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(tstp)
+		close(quit)
+		<-done
+	}
+}
+
+// stopSelf stops the launcher with sig, once no hold of the lock runs, and
+// returns once it is continued. The signal goes to this thread, so the stop
+// takes hold before the call returns. Sent to the process, another thread
+// could take it while this one went on to continue the agent, which would
+// then meet a terminal that is no longer its own, and stop the whole job
+// again. A SIGTSTP stops it by the signal's own action, which the shell
+// reports as the job's stop.
 func stopSelf(sig syscall.Signal) {
+	stopGate.Lock()
+	defer stopGate.Unlock()
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	if sig == syscall.SIGTSTP {
+		stopByTSTP()
+		return
+	}
 	_ = syscall.Tgkill(os.Getpid(), syscall.Gettid(), sig)
+}
+
+// sigsetSize is the size of the kernel's signal mask, which rt_sigaction
+// takes.
+const sigsetSize = 8
+
+// stopByTSTP stops the launcher by SIGTSTP's own action, sent to this
+// thread, and puts Go's handler back once it is continued: once Notify
+// caught the signal, signal.Reset leaves Go's handler, which drops it. The
+// kernel's struct sigaction is 32 bytes on amd64 and arm64, and all zero
+// is SIG_DFL; the old one goes back as it was read.
+func stopByTSTP() {
+	var dfl, old [4]uint64
+	_, _, errno := syscall.RawSyscall6(syscall.SYS_RT_SIGACTION, uintptr(syscall.SIGTSTP),
+		uintptr(unsafe.Pointer(&dfl)), uintptr(unsafe.Pointer(&old)), sigsetSize, 0, 0)
+	if errno != 0 {
+		return
+	}
+	_ = syscall.Tgkill(os.Getpid(), syscall.Gettid(), syscall.SIGTSTP)
+	_, _, _ = syscall.RawSyscall6(syscall.SYS_RT_SIGACTION, uintptr(syscall.SIGTSTP),
+		uintptr(unsafe.Pointer(&old)), 0, sigsetSize, 0, 0)
 }
 
 // dieBy ends the launcher with the agent's signal. Go's runtime dies from

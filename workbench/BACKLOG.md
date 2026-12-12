@@ -15,16 +15,6 @@ section the entry to take first is first.
   fires in the new session, which goes on with it (`check-move.sh`, Claude
   Code 2.1.336). Seen 2026-12-04: the coordinator's goal was met at 03:00, before
   its move at 03:50, so nothing was lost that time.
-- A launcher stopped while it holds tmux-agent's lock keeps it (bug):
-  Ctrl-Z on a cooked-mode agent (the terminal stops the whole job) right
-  after its start left the launcher (`claude run claude`, state `T`) as
-  the lock's holder in `/proc/locks` until the test ended; every
-  tmux-agent call on that server, other agents' hooks too, then waited
-  its 2 s and logged `going on without the lock`. Once the stopped job
-  did not give the shell back in 10 s. Seen 2026-12-04 with the three
-  cases of `TestPromptNoRunningAgent` in parallel on one server (4 of 9
-  runs, one failed); a launcher that stops itself after its TUI agent's
-  Ctrl-Z may do the same. The test stays serial until this is fixed.
 - The context share misses some of what sets Claude Code's compaction
   point (bug): `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which wins over every
   settings file; `modelSettings.<model>.autoCompactWindow`, which wins over
