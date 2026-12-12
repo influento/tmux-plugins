@@ -38,10 +38,15 @@ func (a *app) shutdownGuard() error {
 	var wg sync.WaitGroup
 	wg.Go(func() { a.holdShutdownLock(ctx) })
 	wg.Go(func() { a.watchLogout(ctx) })
-	for alive() && sleepCtx(ctx, time.Second) {
+	replaced := replacedCheck()
+	for alive() && !replaced() && sleepCtx(ctx, time.Second) {
 	}
+	ended := ctx.Err() != nil || !alive() // a signal or the server's end: no new guard
 	stop()
 	wg.Wait()
+	if !ended && replaced() {
+		return errReplaced
+	}
 	return nil
 }
 

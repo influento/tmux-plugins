@@ -1,6 +1,7 @@
 package revive_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -169,6 +170,80 @@ func TestShutdownGuardEndsWithItsServer(t *testing.T) {
 	tmuxtest.WaitFor(t, 5*time.Second, "the guard's processes to end", func() bool {
 		left = slices.DeleteFunc(slices.Clone(pids), ended)
 		return len(left) == 0
+	})
+}
+
+// An upgrade that replaces tmux-revive under its running helpers makes
+// each run the new program: tmux-init's new helpers find the old ones'
+// locks taken and end, and the shutdown save ran the old code until the
+// helpers were stopped by hand. The upgrade puts a new copy in place as an
+// installer does, with a rename.
+func TestHelpersFollowAnUpgrade(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "set -g @revive_scrollback_interval 300\n") // the loop runs, and captures nothing in the test's time
+	stubLogind(t, e)
+	e.start(t, "proj-a", e.mkdir(t, "proj-a"))
+	e.waitWaits(t, "PrepareForShutdown", 1)
+	holders := func() map[string]int {
+		t.Helper()
+		got := map[string]int{}
+		for _, name := range []string{"scrollback", "shutdown"} {
+			locks, err := filepath.Glob(filepath.Join(e.RuntimeDir, "tmux-revive", name+"-*.lock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range locks {
+				if pid := tmuxtest.LockHolder(t, l); pid != 0 {
+					got[name] = pid
+				}
+			}
+		}
+		return got
+	}
+	tmuxtest.WaitFor(t, 10*time.Second, "both helpers", func() bool { return len(holders()) == 2 })
+	data, err := os.ReadFile(filepath.Join(e.Home, "pids"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guards := strings.Fields(string(data)) // the old guard's lock and its waits
+
+	link := filepath.Join(e.Bin, "tmux-revive")
+	old, err := os.Readlink(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upgraded := filepath.Join(e.Dir, "tmux-revive-upgraded")
+	data, err = os.ReadFile(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(upgraded, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(upgraded, link+".new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(link+".new", link); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(upgraded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]int
+	tmuxtest.WaitFor(t, 10*time.Second, "both helpers on the upgraded program", func() bool {
+		got = holders()
+		for _, name := range []string{"scrollback", "shutdown"} {
+			exe, err := os.Stat(fmt.Sprintf("/proc/%d/exe", got[name]))
+			if got[name] == 0 || err != nil || !os.SameFile(exe, want) {
+				return false
+			}
+		}
+		return true
+	})
+	e.waitWaits(t, "PrepareForShutdown", 2) // the new guard's own lock
+	tmuxtest.WaitFor(t, 5*time.Second, "the old guard's processes to end", func() bool {
+		return len(slices.DeleteFunc(slices.Clone(guards), ended)) == 0
 	})
 }
 

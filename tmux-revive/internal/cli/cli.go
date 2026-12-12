@@ -72,6 +72,42 @@ var errNoAnswer = errors.New("tmux does not answer")
 // exitNoAnswer is the exit code of errNoAnswer.
 const exitNoAnswer = 3
 
+// errReplaced ends a helper (scrollback-loop, shutdown-guard) whose
+// program was replaced on disk, by an upgrade or a rebuild: once the
+// helper let its lock go, Main runs the new program in its place, with the
+// same arguments. tmux-init starts new helpers, but they find the old
+// ones' locks taken and end.
+var errReplaced = errors.New("replaced on disk")
+
+// replacedCheck reports whether the program this process was started as
+// is no longer the file it runs.
+func replacedCheck() func() bool {
+	path, err := exec.LookPath(os.Args[0])
+	if err != nil {
+		return func() bool { return false }
+	}
+	return func() bool {
+		running, err := os.Stat("/proc/self/exe")
+		if err != nil {
+			return false
+		}
+		now, err := os.Stat(path)
+		return err == nil && !os.SameFile(running, now)
+	}
+}
+
+// runReplacement runs the program this process was started as in its
+// place. A new file still being written (go build writes in place) does
+// not run: then the process runs its own program again, which takes its
+// lock back and looks again. It returns only when both fail.
+func runReplacement() error {
+	path, err := exec.LookPath(os.Args[0])
+	if err == nil {
+		err = syscall.Exec(path, os.Args, os.Environ())
+	}
+	return errors.Join(err, syscall.Exec("/proc/self/exe", os.Args, os.Environ()))
+}
+
 // app is one run of the command.
 type app struct {
 	version string
@@ -118,6 +154,10 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	err := a.command(cmd, rest)
+	if errors.Is(err, errReplaced) {
+		a.store.Logf(time.Now(), "%s: the program was replaced on disk; running the new one", cmd)
+		err = runReplacement()
+	}
 	if errors.Is(err, errUsage) {
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -583,6 +623,7 @@ func (a *app) scrollbackLoop() error {
 		return err
 	}
 	defer unlock()
+	replaced := replacedCheck()
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		interval := a.r.ScrollbackInterval(ctx)
@@ -593,6 +634,9 @@ func (a *app) scrollbackLoop() error {
 		for range interval {
 			if !alive() {
 				return nil
+			}
+			if replaced() {
+				return errReplaced
 			}
 			time.Sleep(time.Second)
 		}
