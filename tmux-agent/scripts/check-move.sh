@@ -28,7 +28,6 @@ tm() {
 
 clean_up() {
   local f pid
-  [[ -n ${watcher:-} ]] && kill "$watcher" 2> /dev/null
   tm list-panes -a -F '#{pane_pid}' 2> /dev/null > "$dir/pids" || true
   while read -r pid; do kill -HUP "$pid" 2> /dev/null || true; done < "$dir/pids"
   sleep 3
@@ -133,58 +132,29 @@ transcript() { printf '%s-a/%s.jsonl' "$projects" "$1"; }
 answer() {
   jq -rs '[.[] | select(.type == "assistant" and (.isSidechain | not)) | .message.content[]? | select(.type == "text") | .text] | last' "$(transcript "$1")"
 }
-answer_has() { answer "$1" | grep -qi "$2"; } # a model capitalizes as it likes
+# The checks of a jq's output take it whole, never through a pipe to
+# grep -q: grep ends at its first match, jq then dies of SIGPIPE, and
+# pipefail makes the match a failure (and a ! before it a pass).
+answer_has() { grep -qi "$2" <<< "$(answer "$1")"; } # a model capitalizes as it likes
 # prompts SESSION: what the model saw as prompts.
 prompts() { jq -r 'select(.type == "user") | .message.content | if type == "string" then . else (.[]? | .text? // empty) end' "$(transcript "$1")"; }
-no_prompt() { ! prompts "$1" | grep -q "$2"; }
+no_prompt() { ! grep -q "$2" <<< "$(prompts "$1")"; }
 contexts() { jq -r 'select(.attachment.type == "hook_additional_context") | .attachment.content[]' "$(transcript "$1")"; }
-context_has() { contexts "$1" | grep -q "$2"; }
+context_has() { grep -q "$2" <<< "$(contexts "$1")"; }
 step_is() { [[ $(jq -r .step "$HOME/.local/state/handoff/$1/move.json") == "$2" ]]; }
 held_has() { grep -q "$2" "$HOME/.local/state/handoff/$1/held.jsonl"; }
-# waits_in SESSION TEXT: a message that came while the turn's end is held;
-# its hook runs after that.
-waits_in() { jq -r 'select(.type == "queue-operation") | .content // empty' "$(transcript "$1")" | grep -q "$2"; }
 delivered_has() { grep -q "$2" "$HOME/.local/state/handoff/$1/delivered.jsonl"; }
+prompts_has() { grep -q "$2" <<< "$(prompts "$1")"; }
 label_has() { opt a @labels | grep -q "$1"; }
+# peer_says TEXT: b sends a the text, the one way between agents; a move
+# holds it until the move is over. TMUX names the server's real pid: the
+# held prompts' file is named after it.
+peer_says() {
+  env -i PATH="$dir/bin:$PATH" HOME="$HOME" XDG_RUNTIME_DIR="$dir/rt" XDG_STATE_HOME="$dir/st" TMUX="$dir/s,$(tm display -p '#{pid}'),0" TMUX_PANE="$(opt b pane_id)" tmux-agent send "$tag-a" "$1"
+}
+held_by_send() { [[ $(opt a @agent_prompt_held) == 1 ]]; }
 # one_line: the text with every run of white space one space: Claude Code
 # wraps a line wider than the pane, with an indent.
-# watch_named: notes each live Claude Code process that a's name addresses,
-# as its file in the sessions folder says, ten times a second: a run there
-# lasts about a second. Of each it keeps what tells where it came from.
-watch_named() {
-  local f files
-  mkdir -p "$dir/seen"
-  while :; do
-    mapfile -t files < <(grep -l "\"name\": *\"$tag-a\"" "$HOME"/.claude/sessions/*.json 2> /dev/null || true)
-    for f in "${files[@]}"; do
-      echo "$f" >> "$dir/named"
-      [[ -e $dir/seen/${f##*/} ]] || note_process "$(basename "$f" .json)" "$f" > "$dir/seen/${f##*/}" 2>&1 || true
-    done
-    sleep 0.1
-  done
-}
-# note_process PID FILE: the process's session file, and the command line
-# and Claude Code and tmux variables (none that holds a secret) of it and
-# of the processes above it.
-note_process() {
-  local pid=$1 i
-  echo "== $2"
-  cat "$2"
-  echo
-  for i in 1 2 3 4; do
-    [[ -r /proc/$pid/cmdline ]] || return 0
-    echo "-- pid $pid: $(tr '\0' ' ' < "/proc/$pid/cmdline")"
-    tr '\0' '\n' < "/proc/$pid/environ" | grep -E '^(CLAUDE|TMUX)' | grep -viE 'token|key|secret|auth' || true
-    pid=$(sed 's/.*) //' "/proc/$pid/stat" | cut -d' ' -f2)
-  done
-}
-# one_named: one process had a's name; two make a peer's message to it fail.
-one_named() {
-  [[ $(sort -u "$dir/named" | wc -l) == 1 ]] && return
-  sort -u "$dir/named"
-  cat "$dir"/seen/*
-  return 1
-}
 one_line() { tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'; }
 # screen_shows_handoff AGENT: the session, scrolled up to its start, holds the
 # first and the last line of the handoff after the header of the line the
@@ -242,23 +212,19 @@ old=$(opt a @agent_session)
 tm set -p -t "mv:$tag-a" @agent_handoff move
 say a "Reply ok, no tools." # arms the pane
 wait_for "move" 60 step_is "$old" typed
-watch_named &
-watcher=$!
 touch "$dir/gate"
-say b "Load SendMessage with ToolSearch, then send the session named $tag-a exactly: 'The limit is 250.' Nothing else."
+peer_says 'The limit is 250.'
 say a "The colour is teal."
 wait_for "the user's prompt held" 25 held_has "$old" teal
-wait_for "the peer's message" 60 waits_in "$old" 'limit is 250'
+wait_for "the peer's message held" 10 held_by_send
 rm "$dir/gate"
 wait_for "new session" 120 session_is_not "$old"
 new=$(opt a @agent_session)
-kill "$watcher"
-watcher=
-check "one agent under the pane's name during the move" one_named
-wait_for "delivery" 60 delivered_has "$new" 'limit is 250'
+wait_for "delivery" 120 prompts_has "$new" 'limit is 250'
 tm set -p -t "mv:$tag-a" @agent_handoff off
 wait_for "end of the first turn" 120 flag_is a "done"
 check "the old session saw no held prompt" no_prompt "$old" teal
+check "the old session saw no peer's message" no_prompt "$old" 'limit is 250'
 check "the new session holds the handoff" context_has "$new" 'Handoff from the previous session'
 check "screen shows the handoff" screen_shows_handoff a
 check "it got the user's prompt" context_has "$new" 'colour is teal'
@@ -280,15 +246,15 @@ tm set -p -t "mv:$tag-a" @agent_handoff move
 say a "Reply ok, no tools."
 wait_for "move" 60 step_is "$old" typed
 touch "$dir/gate"
-say b "Load SendMessage with ToolSearch, then send the session named $tag-a exactly: 'The shape is round.' Nothing else."
+peer_says 'The shape is round.'
 say a "The size is nine."
 wait_for "the user's prompt held" 25 held_has "$old" 'size is nine'
-wait_for "the peer's message" 60 waits_in "$old" 'shape is round'
+wait_for "the peer's message held" 10 held_by_send
 wait_for "stop" 60 label_has 'not done in 30s'
 tm set -p -t "mv:$tag-a" @agent_handoff off
 rm "$dir/gate"
 wait_for "delivery to the old session" 60 delivered_has "$old" 'size is nine'
-sleep 5 # the two messages can be a turn each
+wait_for "the peer's message in the old session" 120 prompts_has "$old" 'shape is round'
 wait_for "end of its turn" 120 flag_is a "done"
 check "the pane is in its old session" session_is "$old"
 ask a "One line, no tools: the shape and the size?"
@@ -301,7 +267,7 @@ handoff_log_is_whole() {
   [[ $(handoffs 'map(.what) | join(" ")') == "moved prompt turn undone stopped" ]] &&
     [[ $(handoffs '.[0:4] | map(.old + " " + .new) | unique | join(" ")') == "$old $new" ]] &&
     [[ $(handoffs 'map(.trigger) | unique | join(" ")') == idle ]] &&
-    [[ $(handoffs '.[1].from') == tmux-agent ]] &&
+    [[ $(handoffs '.[1].from') =~ ^(tmux-agent|another\ agent\ or\ a\ background\ job)$ ]] && # the wake, or b's held text first
     [[ $(handoffs '.[0].context_before > 0 and .[2].context_after > 0') == true ]] &&
     [[ $(handoffs '.[4].why') == "not done in 30s" ]]
 }

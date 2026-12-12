@@ -116,7 +116,7 @@ in_session() {
   [[ -n $(opt @agent_session) ]]
 }
 
-cmd="env PATH=$dir/bin:\$PATH TMUX_AGENT_DEBUG=1 $dir/bin/tmux-agent run --then-shell /bin/bash claude --setting-sources project,local --settings $dir/settings.json --model $model"
+cmd="env PATH=$dir/bin:\$PATH TMUX_AGENT_DEBUG=1 $dir/bin/tmux-agent run --then-shell /bin/bash claude --setting-sources project,local --strict-mcp-config --settings $dir/settings.json --model $model"
 tm new-session -d -s ph -n ph-a -x 150 -y 40 -c "$dir/src" "$cmd"
 tm new-window -d -t ph: -n ph-b -c "$dir/src"
 a=$(tm display -p -t ph:ph-a '#{pane_id}')

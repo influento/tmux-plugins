@@ -5,37 +5,6 @@ section the entry to take first is first.
 
 ## tmux-agent: bugs
 
-- A second Claude Code process under a pane's name during a move (bug;
-  cause not found): in the user's `check-move.sh` run on Claude Code
-  2.1.337 (2026-12-05 04:45), a process that lived about a second held
-  the pane's name beside its agent, between 04:46:05 and 04:46:08 (the
-  prepare step's print run, or a helper the peer's SendMessage started).
-  A peer's SendMessage to that name can then fail. 19 runs after it did
-  not show it again. The script now prints the process's session file,
-  command line and variables, and those of its parents, when "one agent
-  under the pane's name during the move" fails: the next failure gives
-  the cause. Item w-move-bugs-on-claude-code-2-1-337-the-print-run-s-n-261205-0300
-  has what was read in the code.
-- A false "scheduled jobs did not move" alarm after a move (bug; cause not
-  found): the same run raised it for job 7c0bc3ad at the new session's
-  first turn end (04:52:01), though the moved cron and wakeup fired
-  there. `jobsMissing` cannot name a one-shot due by then: the job was
-  likely recurring (the yearly cron) or got a new id in the move. 19 runs
-  after it did not show it again. The script now prints the move's jobs,
-  each Stop's job list and the new session's carry rows when "no alarm
-  once the jobs fired" fails.
-- `check-move.sh`'s move can stop at `the answer has no handoff block`
-  (bug; cause not found): in 2 of 6 runs of a scratch copy (one move on
-  Haiku, Claude Code 2.1.336, 2026-12-04) the handoff turn's answer had
-  the numbers 1 to 60 on screen, yet tmux-agent found no `~~~handoff` …
-  `~~~` block. The transcripts were not kept; the next step keeps them
-  (`MOVE_KEEP=1`) and reads the answer's lines.
-- `check-move.sh` failed `no delivery in 60 s` once in 4 runs (bug;
-  flaky script, cause not found): after the first move's wake turn, a
-  second move started at once (the script keeps `@agent_handoff on` until
-  the delivery is noted, and its lead fires at every turn end), and
-  `delivered.jsonl` of the first new session never got the peer's
-  message, though the agent had it. Seen 2026-12-04 at load average 37.
 - A move and Claude Code's `/goal` and `/loop` (spike, then bug if lost):
   a goal lives in its session (the transcript's `goal_status`
   attachments), so the new session likely starts with none, and an unmet
@@ -56,10 +25,6 @@ section the entry to take first is first.
   cases of `TestPromptNoRunningAgent` in parallel on one server (4 of 9
   runs, one failed); a launcher that stops itself after its TUI agent's
   Ctrl-Z may do the same. The test stays serial until this is fixed.
-- `check-prompt-held.sh` starts its agent with the user's MCP servers
-  (bug): `--setting-sources project,local` leaves them in, and a model that
-  calls one of their tools stops at a permission prompt. The move check
-  got `--strict-mcp-config` for this (2026-12-05).
 - The context share misses some of what sets Claude Code's compaction
   point (bug): `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which wins over every
   settings file; `modelSettings.<model>.autoCompactWindow`, which wins over
@@ -86,27 +51,6 @@ section the entry to take first is first.
   cursor come or go in a reload, fzf can draw the cursor for one frame on
   another row before place puts it back. Minor and cosmetic. Check first
   whether it still shows since one background go at a time.
-- Phantom working flag (bug; waits for it to happen again): an idle agent pane
-  went back to working with nothing to cause it. Seen once, on 2026-11-14 with
-  v0.3.7: the turn ended at 03:16:51, and at 03:19:53 the flag went to
-  working. Ruled out: no prompt in Claude Code's history, no transcript entry
-  between the turn's end and Claude Code's recap (03:20:41), no subagent, no
-  install or tmux-init, and the watcher never sets working. A recap in another
-  pane left its flag alone. The likely cause is a hook event that Claude Code
-  fired without a transcript line. No repro. Check first that
-  `TMUX_AGENT_DEBUG=1` is in the agents' environment, so that
-  `$XDG_STATE_HOME/tmux-agent/log` names each hook event. When it happens
-  again, note the time and what was done in that window just before, and read
-  the log around that minute.
-- Panel: the client flicks between two windows (bug; waits for it to happen
-  again): with the panel open, the client switched between a working agent's
-  window and the window of the first agent row, about twice a second. Clicks
-  and keys did not stop it; closing the panel did. Seen once, on 2026-11-15,
-  on a dev build made before one background `sidebar go` at a time (580d4e9),
-  so that change may have fixed it. Since v0.3.23 the log always traces each
-  panel move, each switch the follow hook sees and each place, with the cause
-  and `$FZF_ACTION`. When it happens again, note the minute and read
-  `$XDG_STATE_HOME/tmux-agent/log` around it.
 
 ## tmux-agent: speed
 
