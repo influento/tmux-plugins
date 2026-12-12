@@ -737,8 +737,10 @@ Rules:
   The catalog gives the most a model takes: Claude Code counts a model
   whose long window is an opt-in (`claude-opus-4-6` without `[1m]`) with
   200k, which only the status line tells. The share goes with the session;
-  the window when the session ends for good (one told after that stays,
-  and counts for no session).
+  the window when the session ends for good (one told for another session,
+  a `/clear`'s new one, stays), and at a launcher's start: the agent
+  process that told it is gone. An agent started inside the pane's agent
+  tells none.
 - The model: the pane option `@agent_model`, the model of the
   transcript's last main-agent model call and that call's effort, as the
   adapter names them (`ModelTeller`; Claude Code's `claude-opus-5-5` at

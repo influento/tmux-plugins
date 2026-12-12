@@ -323,3 +323,64 @@ func TestFillModels(t *testing.T) {
 		t.Errorf("%d panel reloads, want 1", reloads)
 	}
 }
+
+// A window counts only for the agent process that told it: a /clear whose
+// new session tells its window before the old session's end keeps it; a
+// run of the launcher starts with none, also one that resumes the session
+// a killed run told a window for; an agent started inside the pane's agent
+// tells none for the pane.
+func TestStatusWindowOrders(t *testing.T) {
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a", Command: "exec bash -c 'exec -a fakeagent sleep 600'"})
+	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	tmuxtest.WaitFor(t, 5*time.Second, "the pane to run fakeagent", func() bool {
+		return s.Display(t, pane, "#{pane_current_command}") == "fakeagent"
+	})
+	used, limit, window := int64(40_000), int64(400_000), int64(-1)
+	reads, env := 0, ""
+	a := gaugeAgent{Generic: "fakeagent", used: &used, limit: &limit, reads: &reads, env: &env, window: &window}
+	nested := false
+	e := &Env{
+		Tmux: s.Client, Registry: NewRegistry(), Pane: pane,
+		Core:   &attention.Core{Tmux: s.Client, Changed: func(context.Context) {}},
+		Nested: func([]string, int) bool { return nested },
+		Git:    func(context.Context, string) (git.Head, error) { return git.Head{}, git.ErrNotARepo },
+		Getenv: func(string) string { return "" },
+	}
+	ctx := context.Background()
+	held := func() string { return s.Display(t, pane, "#{"+optWindow+"}") }
+	for _, step := range []func() error{
+		func() error { return e.Apply(ctx, a, Event{Kind: SessionStart, SessionID: "s-1"}) },
+		func() error { return e.Status(ctx, a, []byte("s-1 200000")) },
+		func() error { return e.Status(ctx, a, []byte("s-2 500000")) }, // the /clear's new session
+		func() error {
+			return e.Apply(ctx, a, Event{Kind: SessionEnd, SessionID: "s-1", End: EndExited, Clear: true})
+		},
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := held(); got != "s-2 500000" {
+		t.Errorf("after a /clear whose new session told first: the pane holds %q, want s-2 500000", got)
+	}
+	window = -1
+	if err := e.Apply(ctx, a, Event{Kind: SessionStart, SessionID: "s-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if window != 500_000 {
+		t.Errorf("the new session's share was read with window %d, want 500000", window)
+	}
+
+	nested = true
+	if err := e.Status(ctx, a, []byte("s-9 100000")); err != nil {
+		t.Fatal(err)
+	}
+	if got := held(); got != "s-2 500000" {
+		t.Errorf("after an agent inside the pane's agent told its window: the pane holds %q, want s-2 500000", got)
+	}
+
+	e.register(a, nil, false)
+	if got := held(); got != "" {
+		t.Errorf("a new run of the launcher: the pane holds the window %q of the run before", got)
+	}
+}

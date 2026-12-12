@@ -283,6 +283,15 @@ func (e *Env) optsOf(ctx context.Context, pane string, opts map[string]string) e
 	return err
 }
 
+// nested reports whether the caller (a hook, a status line command)
+// belongs to an agent started inside another one.
+func (e *Env) nested(names []string) bool {
+	if e.Nested != nil {
+		return e.Nested(names, e.Run)
+	}
+	return NestedHook(names, e.Run, e.server())
+}
+
 // ownRun reports whether the pane's run is the launcher this hook runs
 // under.
 func (e *Env) ownRun(l live) bool {
@@ -339,14 +348,10 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 		e.debugf("hook %s %s %s: dropped", e.Pane, a.Name(), ev.Name)
 		return nil
 	}
-	nested := e.Nested
-	if nested == nil {
-		nested = func(names []string, run int) bool { return NestedHook(names, run, e.server()) }
-	}
 	names := e.Registry.ProcessNames()
 	self, parent := e.lineage(names)
 	e.noteSession(a, ev.SessionID, self)
-	if nested(names, e.Run) {
+	if e.nested(names) {
 		// A run the agent started: its watcher counts the runs again.
 		e.debugf("hook %s %s %s: %s session %s, nested", e.Pane, a.Name(), ev.Name, ev.Kind, ev.SessionID)
 		e.noteParent(ctx, a, ev.SessionID, parent)
@@ -890,6 +895,9 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 		// a /resume keeps; the run's end and the sweep drop them.
 		for _, o := range sessionOpts {
 			opts[o] = ""
+		}
+		if told, _, _ := strings.Cut(l.window, " "); told != or(ev.SessionID, l.session) {
+			delete(opts, optWindow) // a /clear's new session told it first
 		}
 	}
 	if ev.Clear {

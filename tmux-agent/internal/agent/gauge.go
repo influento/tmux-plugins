@@ -69,6 +69,9 @@ func (e *Env) Status(ctx context.Context, a Agent, input []byte) error {
 	if _, ok, err := news(); !ok {
 		return err
 	}
+	if e.nested(e.Registry.ProcessNames()) {
+		return nil // an agent inside the pane's agent tells nothing of the pane
+	}
 	defer e.lock(ctx)()
 	l, ok, err := news()
 	if !ok {

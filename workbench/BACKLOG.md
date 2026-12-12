@@ -19,13 +19,6 @@ section the entry to take first is first.
   status line command (bug, minor): the catalog gives the most a model
   takes, and Claude Code counts with less for a model whose long window is
   an opt-in, or an account held to less. Only the status line tells it.
-- The window a status line told is wrong for a moment in three orders
-  (bug, minor; each ends at the agent's next status line run): a session
-  resumed in a new process with another model reads with the old
-  process's window; `/clear`, when the new session's status line runs
-  before the old session's SessionEnd hook, loses the new window; a
-  second agent of the same type with a status line inside the pane takes
-  the pane's window away. Found by a review, 2026-11-28; none seen.
 - Panel: the cursor shows one frame on another row (bug): when rows above the
   cursor come or go in a reload, fzf can draw the cursor for one frame on
   another row before place puts it back. Minor and cosmetic. Check first

@@ -321,6 +321,7 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 		optStarted: strconv.FormatInt(e.now().Unix(), 10),
 		optSession: "", optTranscript: "", optCwd: cwd, optState: "", optReason: "", optWait: "", optWaitBy: "", optAsks: "", OptRevive: "",
 		attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: "",
+		optWindow:              "", // the agent process that told it is gone; this one tells its own
 		attention.OptAfterTurn: "", attention.OptAfterTurnOwner: "",
 	}
 	if r, ok := a.(Roler); ok {
