@@ -1,11 +1,15 @@
 package attention
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 )
 
 var escape = regexp.MustCompile("\x1b\\[[0-9;]*m")
@@ -67,6 +71,39 @@ func TestRenderTree(t *testing.T) {
 		"=proj-a:|▸ proj-a",
 		"=proj-a:0|      alpha                         zsh",
 	})
+}
+
+// A split window's pane rows number its panes as tmux would without the
+// panel: the panel joins at the left and takes the first index, which
+// turned the rows' .0 and .1 into .1 and .2. A row still goes to the pane
+// as tmux numbers it.
+func TestPaneNumbersLeaveOutThePanel(t *testing.T) {
+	t.Parallel()
+	tmuxtest.Require(t, "tmux")
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	c := &Core{Tmux: s.Client}
+	win := s.MustTmux(t, "display-message", "-p", "-t", "=proj-a:", "#{window_id}")
+	a := s.MustTmux(t, "display-message", "-p", "-t", win, "#{pane_id}")
+	b := s.MustTmux(t, "split-window", "-t", win, "-P", "-F", "#{pane_id}")
+	for _, p := range []string{a, b} {
+		s.MustTmux(t, "set-option", "-p", "-t", p, "@attention", string(NeedsYou))
+	}
+	panel := s.MustTmux(t, "split-window", "-hbf", "-t", a, "-P", "-F", "#{pane_id}")
+	s.MustTmux(t, "set-option", "-p", "-t", panel, sidebar.OptClient, "client-a")
+	rows, err := c.PickRows(context.Background(), Panel{View: TreeView, Width: 39, Current: "proj-a", Marks: testMarks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range rows {
+		if strings.HasPrefix(r.Target, "=proj-a:0.") {
+			got = append(got, r.Target+"|"+escape.ReplaceAllString(r.Display(), ""))
+		}
+	}
+	if len(got) != 2 || !strings.Contains(got[0], "=proj-a:0.1|") || !strings.Contains(got[0], " .0 ") ||
+		!strings.Contains(got[1], "=proj-a:0.2|") || !strings.Contains(got[1], " .1 ") {
+		t.Errorf("pane rows:\n%s\nwant =proj-a:0.1 shown as .0, =proj-a:0.2 as .1", strings.Join(got, "\n"))
+	}
 }
 
 // A search keeps the windows whose session or window name holds every

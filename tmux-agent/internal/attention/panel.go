@@ -835,8 +835,12 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 	for _, pn := range panes {
 		pr := pn.row
 		c := cellOf(pr, pr.Command, p)
-		c.lead = "   " + glyphOf(pr, p.Col) + " ." + strconv.Itoa(pn.index) + " " + markOf(pr, p) + " "
-		c.leadLen = 9 + len(strconv.Itoa(pn.index))
+		number := strconv.Itoa(pn.index) // as tmux would number it without the panel
+		if pr.PanelBefore {
+			number = strconv.Itoa(pn.index - 1)
+		}
+		c.lead = "   " + glyphOf(pr, p.Col) + " ." + number + " " + markOf(pr, p) + " "
+		c.leadLen = 9 + len(number)
 		c.dimName = true
 		if pr.Rank >= 4 {
 			c.share, c.age = "", ""

@@ -33,10 +33,6 @@ section the entry to take first is first.
   before the old session's SessionEnd hook, loses the new window; a
   second agent of the same type with a status line inside the pane takes
   the pane's window away. Found by a review, 2026-11-28; none seen.
-- Panel: a split window's pane rows show no number. They show tmux's
-  pane index (".1", ".2"), which the user finds odd; in the window the
-  panel has joined they show ".2", ".3", as the panel takes index 1
-  (seen at the demo of the open row, 2026-11-16; main does the same).
 - Panel: the cursor shows one frame on another row (bug): when rows above the
   cursor come or go in a reload, fzf can draw the cursor for one frame on
   another row before place puts it back. Minor and cosmetic. Check first

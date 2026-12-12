@@ -118,6 +118,9 @@ type Row struct {
 	WindowID  string `json:"-"`
 	SessionID string `json:"-"`
 	Linked    bool   `json:"-"`
+	// PanelBefore: the panel is in the pane's window at a lower index,
+	// which it took when it joined.
+	PanelBefore bool `json:"-"`
 }
 
 // RoleRun is a nested run that runs as a role, and when it started.
@@ -279,9 +282,18 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 	now := c.now().Unix()
 	const fields = 33
 	windowOf := map[string]string{}
+	panelAt := map[string]int{} // by window id: the panel's pane index
+	paneIndex := func(f []string) int {
+		_, p, _ := strings.Cut(f[1], ".")
+		i, _ := strconv.Atoi(p) // tmux prints numbers
+		return i
+	}
 	for _, l := range lines(out) {
 		f := split(l, fields)
 		windowOf[f[2]] = f[3]
+		if f[14] != "" {
+			panelAt[f[22]] = paneIndex(f)
+		}
 	}
 	var rows []Row
 	for _, l := range lines(out) {
@@ -299,6 +311,9 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 			Role:   f[18], Runs: parseRuns(f[19], now), Task: f[20], TaskTitle: f[21],
 			WindowID: f[22], SessionID: f[23], Linked: f[24] == "1",
 			Model: f[25],
+		}
+		if at, ok := panelAt[f[22]]; ok && at < paneIndex(f) {
+			r.PanelBefore = true
 		}
 		r.At, _ = strconv.ParseInt(f[6], 10, 64) // unset or garbled: no age
 		r.Context, _ = strconv.Atoi(f[17])       // unset or garbled: unknown
