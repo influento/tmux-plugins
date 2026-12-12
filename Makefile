@@ -61,6 +61,8 @@ dist:
 ## dev: link the bin/ builds into $(PREFIX); an installed release is kept
 ## beside it as <name>.release and comes back on undev
 dev: build
+	@[[ "$$(git rev-parse --path-format=absolute --git-dir)" == "$$(git rev-parse --path-format=absolute --git-common-dir)" ]] || \
+	  { echo "dev: a linked worktree; its links would break when it is removed. Run make dev in the main checkout" >&2; exit 1; }
 	@mkdir -p "$(PREFIX)"
 	@for p in $(PLUGINS); do t="$(PREFIX)/$$p"; \
 	  if [[ -f "$$t" && ! -L "$$t" ]]; then mv -f "$$t" "$$t.release"; fi; \
