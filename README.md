@@ -109,8 +109,10 @@ bind X confirm-before "run-shell 'tmux-revive forget-session \"#S\"; tmux kill-s
 
 The terminal runs `tmux-revive attach` instead of `tmux new-session -A`: it
 restores once per server, before any shell starts, then attaches. When the
-tmux server does not answer, it exits non-zero with the reason instead, so
-the terminal's script can start a plain shell. In zsh,
+tmux server does not answer, it exits 3 with the reason instead, so the
+terminal's script can start a plain shell. After the server died under a
+client, `tmux-revive attach --reattach` in the same terminal restores and
+lands on the session that terminal had. In zsh,
 `eval "$(tmux-revive shell-init zsh)"` saves the folder on each `cd`.
 
 ## Installation

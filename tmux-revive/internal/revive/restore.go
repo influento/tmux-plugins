@@ -2,6 +2,7 @@ package revive
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -40,20 +41,37 @@ type Report struct {
 // until it is done, so the first snapshot after it sees the programs it
 // started.
 func (r *Reviver) Restore(ctx context.Context, snap *snapshot.Snapshot, from snapshot.Entry) (Report, error) {
-	rep, err := func() (Report, error) {
+	rep, _, err := r.restore(ctx, snap, from, false)
+	return rep, err
+}
+
+// restore is Restore; with unlessReady it restores nothing on a server
+// found ready under the save lock, where another restore came first, and
+// reports ran false.
+func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from snapshot.Entry, unlessReady bool) (rep Report, ran bool, err error) {
+	rep, ran, err = func() (Report, bool, error) {
 		unlock, err := lockfile.Lock(ctx, r.lockPath("save"))
 		if err != nil {
-			return Report{From: from}, err
+			return Report{From: from}, true, err
 		}
 		defer unlock()
+		if unlessReady && r.ready(ctx) {
+			return Report{From: from}, false, nil
+		}
 		rep, err := r.restoreLocked(ctx, snap)
 		rep.From = from
 		// What the server now holds is its state, even after a failure.
+		if cerr := r.keepClients(ctx, snap); cerr != nil && !errors.Is(cerr, errNoServer) {
+			err = errors.Join(err, cerr)
+		}
 		if rerr := r.markReady(ctx); rerr != nil && !errors.Is(rerr, errNoServer) {
 			err = errors.Join(err, rerr)
 		}
-		return rep, err
+		return rep, true, err
 	}()
+	if !ran {
+		return rep, false, err
+	}
 	r.logRestore(rep, err)
 	if len(rep.Sessions) > 0 || rep.Windows > 0 {
 		// Typing may have used up ctx; the save after a restore still runs.
@@ -63,7 +81,37 @@ func (r *Reviver) Restore(ctx context.Context, snap *snapshot.Snapshot, from sna
 			err = errors.Join(err, serr)
 		}
 	}
-	return rep, err
+	return rep, true, err
+}
+
+// keepClients keeps snap's clients on the server, for the terminals that
+// attach after the restore: the save right after it has no clients yet.
+func (r *Reviver) keepClients(ctx context.Context, snap *snapshot.Snapshot) error {
+	b, err := json.Marshal(snap.Clients)
+	if err != nil {
+		return err
+	}
+	_, err = r.Tmux.Run(context.WithoutCancel(ctx), "set-option", "-g", OptClients, string(b))
+	return noServer(err)
+}
+
+// keptSession is the session that the client on tty had in the snapshot
+// the server was restored from; "" when none.
+func (r *Reviver) keptSession(ctx context.Context, tty string) string {
+	v, err := r.option(ctx, OptClients, "")
+	if err != nil || v == "" {
+		return ""
+	}
+	var clients []snapshot.Client
+	if err := json.Unmarshal([]byte(v), &clients); err != nil {
+		return ""
+	}
+	for _, c := range clients {
+		if c.TTY == tty {
+			return c.Session
+		}
+	}
+	return ""
 }
 
 func (r *Reviver) logRestore(rep Report, err error) {

@@ -29,10 +29,13 @@ import (
 // The tmux options tmux-revive reads and writes.
 const (
 	// OptReady is set on a server once attach or restore has put the saved
-	// state back, or found live work it must not restore onto. Saves wait
-	// for it, so that a server started some other way cannot replace the
-	// snapshot a restore still needs.
+	// state back. Saves wait for it, so that a server started some other
+	// way cannot replace the snapshot a restore still needs.
 	OptReady = "@revive_ready"
+	// OptClients holds, as JSON, the tty and session of each client in
+	// the snapshot the server was restored from: attach --reattach lands a
+	// terminal on its tty's session.
+	OptClients = "@revive_clients"
 	// OptForgotten marks a session closed with forget-session: saves leave
 	// it out.
 	OptForgotten = "@revive_forgotten"

@@ -21,15 +21,17 @@ const afterRestore = 30 * time.Second
 // restores the newest snapshot once per server, before any shell exists,
 // and returns the session the terminal should attach to.
 //
-// The rules are those of dotfiles' tmux-attach, which it replaces:
+// The rules:
 //   - a server is restored once: the first terminal marks it ready, and
-//     later ones never restore again;
-//   - a server holding live work is never restored onto; only one with no
-//     sessions, or a single one-window main, counts as bare;
+//     later ones never restore again. A server not yet ready gets the
+//     snapshot added to what it holds, also beside live work: something
+//     else (a plain tmux) can start a server before the first terminal;
 //   - terminals that open together restore once (a lock);
-//   - the terminal lands on the session used last, never on one matching
-//     @skip_sessions, and on main when there is nothing else.
-func (r *Reviver) Attach(ctx context.Context) (string, error) {
+//   - with tty, the terminal of a client that died with its server lands
+//     on the session that tty's client had in the restored snapshot;
+//   - else the terminal lands on the session used last, never on one
+//     matching @skip_sessions, and on main when there is nothing else.
+func (r *Reviver) Attach(ctx context.Context, tty string) (string, error) {
 	unlock, err := lockfile.Lock(ctx, r.lockPath("attach"))
 	if err != nil {
 		return "", err
@@ -43,21 +45,24 @@ func (r *Reviver) Attach(ctx context.Context) (string, error) {
 	}
 	target := ""
 	if !r.isReady(ctx, sessions) {
-		if bare(sessions) {
-			rep, err := r.restoreLatest(ctx)
-			errs = append(errs, err)
-			target = rep.Target
-			// Typing may have used up ctx. What is left must still run, or
-			// the terminal lands on a new main beside the restored sessions.
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), afterRestore)
-			defer cancel()
-		}
+		rep, err := r.restoreLatest(ctx)
+		errs = append(errs, err)
+		target = rep.Target
+		// Typing may have used up ctx. What is left must still run, or
+		// the terminal lands on a new main beside the restored sessions.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), afterRestore)
+		defer cancel()
 		if err := r.markReady(ctx); err != nil && !errors.Is(err, errNoServer) {
 			errs = append(errs, err)
 		}
 		if sessions, err = r.sessions(ctx); err != nil {
 			return "", errors.Join(append(errs, err)...)
+		}
+	}
+	if tty != "" {
+		if s := r.keptSession(ctx, tty); s != "" && hasSession(sessions, s) {
+			target = s
 		}
 	}
 	if target == "" {
@@ -78,19 +83,20 @@ func (r *Reviver) Attach(ctx context.Context) (string, error) {
 }
 
 // restoreLatest restores the newest snapshot, if there is one with
-// something in it.
+// something in it, unless the server is ready by the time it holds the
+// save lock.
 func (r *Reviver) restoreLatest(ctx context.Context) (Report, error) {
 	snap, e, ok, err := r.Store.Latest()
 	if err != nil || !ok || len(snap.Sessions) == 0 {
 		return Report{}, err
 	}
-	return r.Restore(ctx, snap, e)
+	rep, _, err := r.restore(ctx, snap, e, true)
+	return rep, err
 }
 
 // liveSession is one line of list-sessions.
 type liveSession struct {
 	name         string
-	windows      int
 	lastAttached int64
 	activity     int64
 }
@@ -100,7 +106,7 @@ func (r *Reviver) sessions(ctx context.Context) ([]liveSession, error) {
 	// session_last_attached is empty for a session never attached, every
 	// session right after a restore, so the format puts 0 in its place.
 	out, err := r.Tmux.Output(ctx, "list-sessions", "-F", strings.Join([]string{
-		"#{session_name}", "#{session_windows}",
+		"#{session_name}",
 		"#{?session_last_attached,#{session_last_attached},0}",
 		"#{?session_activity,#{session_activity},0}",
 	}, sep))
@@ -112,34 +118,24 @@ func (r *Reviver) sessions(ctx context.Context) ([]liveSession, error) {
 	var ss []liveSession
 	for _, line := range outLines(out) {
 		f := strings.Split(line, sep)
-		if len(f) != 4 {
+		if len(f) != 3 {
 			continue
 		}
-		ss = append(ss, liveSession{name: f[0], windows: atoi(f[1]), lastAttached: atoi64(f[2]), activity: atoi64(f[3])})
+		ss = append(ss, liveSession{name: f[0], lastAttached: atoi64(f[1]), activity: atoi64(f[2])})
 	}
 	return ss, nil
 }
 
-// isReady reports whether the server was already restored, or judged
-// live: then no terminal restores onto it again.
+// isReady reports whether the server was already restored: then no
+// terminal restores onto it again.
 func (r *Reviver) isReady(ctx context.Context, sessions []liveSession) bool {
-	if len(sessions) == 0 {
-		return false
-	}
-	v, err := r.option(ctx, OptReady, "")
-	return err == nil && v == "1"
+	return len(sessions) > 0 && r.ready(ctx)
 }
 
-// bare reports whether a restore may fill the server: it has no sessions,
-// or only a one-window main that something started before the terminal.
-// Anything else is live work.
-func bare(sessions []liveSession) bool {
-	for _, s := range sessions {
-		if s.name != fallbackSession || s.windows > 1 {
-			return false
-		}
-	}
-	return true
+// ready reads @revive_ready; false when no server runs.
+func (r *Reviver) ready(ctx context.Context) bool {
+	v, err := r.option(ctx, OptReady, "")
+	return err == nil && v == "1"
 }
 
 func hasSession(sessions []liveSession, name string) bool {

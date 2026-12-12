@@ -3,6 +3,7 @@ package revive_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -606,8 +607,9 @@ func TestAttachFailsWhenServerDoesNotAnswer(t *testing.T) {
 		done, _ := c.Exited()
 		return done
 	})
-	if _, err := c.Exited(); err == nil {
-		t.Errorf("attach exited 0, want non-zero; output %q", c.Output())
+	_, err := c.Exited()
+	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != 3 {
+		t.Errorf("attach exited %v, want exit code 3; output %q", err, c.Output())
 	}
 	if out := c.Output(); !strings.Contains(out, "tmux-revive attach: tmux does not answer: ") {
 		t.Errorf("attach printed %q, want the reason after \"tmux-revive attach: tmux does not answer: \"", out)

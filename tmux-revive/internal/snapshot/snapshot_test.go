@@ -27,6 +27,8 @@ func TestCompare(t *testing.T) {
 	closed := snapOf(sess("proj-a", win("w1", pane("p1", "/a"))))
 	renamed := snapOf(sess("proj-b", win("w1", pane("p1", "/a"), pane("p2", "/b"))))
 	withCmd := snapOf(sess("proj-a", win("w1", pane("p1", "/a"), Pane{ID: "p2", Cwd: "/b", Command: "run x"})))
+	attached := snapOf(sess("proj-a", win("w1", pane("p1", "/a"), pane("p2", "/b"))))
+	attached.Clients = []Client{{TTY: "/dev/pts/1", Session: "proj-a"}}
 
 	for _, c := range []struct {
 		name             string
@@ -41,6 +43,7 @@ func TestCompare(t *testing.T) {
 		{"a command came", base, withCmd, false, true, nil, nil},
 		{"a command went", withCmd, base, false, true, nil, []string{"p2"}},
 		{"a pane with a command closed", withCmd, closed, false, false, []string{"p2"}, nil},
+		{"a client attached", base, attached, false, true, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := Equal(c.a, c.b); got != c.equal {

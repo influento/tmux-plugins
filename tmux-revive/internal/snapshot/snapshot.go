@@ -17,6 +17,14 @@ type Snapshot struct {
 	Version  int       `json:"version"`
 	Time     time.Time `json:"time"`
 	Sessions []Session `json:"sessions"`
+	// Clients are the clients attached to the saved sessions, by tty.
+	Clients []Client `json:"clients,omitempty"`
+}
+
+// Client is one terminal attached to a session.
+type Client struct {
+	TTY     string `json:"tty"`
+	Session string `json:"session"`
 }
 
 // Session is one tmux session.
@@ -83,12 +91,12 @@ func (s *Snapshot) Windows() int {
 func Equal(a, b *Snapshot) bool {
 	ja, errA := json.Marshal(a.Sessions)
 	jb, errB := json.Marshal(b.Sessions)
-	return errA == nil && errB == nil && string(ja) == string(jb)
+	return errA == nil && errB == nil && string(ja) == string(jb) && slices.Equal(a.Clients, b.Clients)
 }
 
 // SameShape reports whether a and b hold the same sessions, windows and
 // panes, by name and id, so that they differ only in details: layouts,
-// folders, programs, names, the active pane. A save that changes only
+// folders, programs, names, the active pane, the clients. A save that changes only
 // details replaces the newest snapshot instead of adding one, so that a
 // drag-resize or a run of cd commands cannot push older snapshots out.
 func SameShape(a, b *Snapshot) bool {

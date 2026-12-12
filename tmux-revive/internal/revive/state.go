@@ -3,6 +3,7 @@ package revive
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -122,6 +123,27 @@ func withoutSkipped(panes []livePane) []livePane {
 		kept = append(kept, p)
 	}
 	return kept
+}
+
+// readClients reads the clients attached to a session in snap, by tty.
+func (r *Reviver) readClients(ctx context.Context, snap *snapshot.Snapshot) ([]snapshot.Client, error) {
+	out, err := r.Tmux.Output(ctx, "list-clients", "-F", "#{client_tty}"+sep+"#{client_session}")
+	if err != nil {
+		return nil, noServer(err)
+	}
+	saved := map[string]bool{}
+	for _, sess := range snap.Sessions {
+		saved[sess.Name] = true
+	}
+	var clients []snapshot.Client
+	for _, line := range outLines(out) {
+		tty, session, _ := strings.Cut(line, sep)
+		if tty != "" && saved[session] {
+			clients = append(clients, snapshot.Client{TTY: tty, Session: session})
+		}
+	}
+	slices.SortFunc(clients, func(a, b snapshot.Client) int { return strings.Compare(a.TTY, b.TTY) })
+	return clients, nil
 }
 
 func isOn(s string) bool { return s == "1" || s == "on" }

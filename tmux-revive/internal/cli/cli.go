@@ -25,8 +25,11 @@ import (
 )
 
 const usage = `usage:
-  tmux-revive attach                 the terminal's entry point: restore once
-                                     per server, then attach
+  tmux-revive attach [--reattach]    the terminal's entry point: restore once
+                                     per server, then attach. --reattach, run
+                                     after a client exited with its server:
+                                     land on the session this terminal's tty
+                                     had. Exit 3: tmux does not answer
   tmux-revive restore [--from TIME]  add back what the running server lacks,
                                      from the newest snapshot or the newest
                                      one at or before TIME
@@ -57,6 +60,13 @@ internal:
 const hookIndex = 20
 
 var errUsage = errors.New("usage")
+
+// errNoAnswer is a server that takes connections but does not answer:
+// attaching again would only wait again.
+var errNoAnswer = errors.New("tmux does not answer")
+
+// exitNoAnswer is the exit code of errNoAnswer.
+const exitNoAnswer = 3
 
 // app is one run of the command.
 type app struct {
@@ -110,6 +120,9 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "tmux-revive %s: %v\n", cmd, err)
+		if errors.Is(err, errNoAnswer) {
+			return exitNoAnswer
+		}
 		return 1
 	}
 	return 0
@@ -180,17 +193,24 @@ func (a *app) withTimeout(d time.Duration, fn func(ctx context.Context) error) e
 // then a tmux client would hang too, so attach exits with the reason, and
 // the terminal's script can give the user a shell.
 func (a *app) attach(args []string) error {
-	if len(args) != 0 {
+	fs := flag.NewFlagSet("attach", flag.ContinueOnError)
+	fs.SetOutput(a.stderr)
+	reattach := fs.Bool("reattach", false, "land on the session this terminal's tty had")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		return errUsage
+	}
+	tty := ""
+	if *reattach {
+		tty = stdinTTY()
 	}
 	var target string
 	err := a.withTimeout(3*time.Minute, func(ctx context.Context) error {
 		var err error
-		target, err = a.r.Attach(ctx)
+		target, err = a.r.Attach(ctx, tty)
 		return err
 	})
 	if target == "" && errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("tmux does not answer: %w", err)
+		return fmt.Errorf("%w: %w", errNoAnswer, err)
 	}
 	if err != nil {
 		fmt.Fprintf(a.stderr, "tmux-revive attach: %v\n", err)
@@ -200,6 +220,16 @@ func (a *app) attach(args []string) error {
 		argv = a.tmuxArgv("attach-session", "-t", "="+target)
 	}
 	return a.exec(argv)
+}
+
+// stdinTTY is the terminal on stdin, as tmux names a client's tty; "" when
+// stdin is no terminal.
+func stdinTTY() string {
+	tty, err := os.Readlink("/proc/self/fd/0")
+	if err != nil || !strings.HasPrefix(tty, "/dev/") {
+		return ""
+	}
+	return tty
 }
 
 // tmuxArgv is a tmux command line on the reviver's server.
