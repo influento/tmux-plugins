@@ -4,8 +4,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
+
+	"github.com/influento/tmux-plugins/internal/shell"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
@@ -16,15 +20,45 @@ import (
 // compaction get it again. An idle agent is not woken for it: its next
 // prompt brings it. A prompt of the user's that names no live agent where
 // a name goes gets a line on what the name means: near a live one, or a
-// new agent to start.
+// new agent to start. The list marks the agents the caller started (their
+// @agent_owner is its pane) and the one that started it; an agent the
+// caller started that has not worked for ownedIdle gets a line of its own,
+// once each time it stops working.
 
 // optRoster is the PromptKey of the list of agents the pane's session got
 // last.
 const optRoster = "@agent_roster"
 
-// peer is a live agent another agent can reach: its window's name, and
-// the repository of its folder ("" for none).
-type peer struct{ name, repo string }
+// optNudged holds the idle times the pane's session was told of, as
+// "PANE@SINCE" for each agent it started that does not work, so each is
+// told once.
+const optNudged = "@agent_nudged"
+
+// ownedIdle is how long an agent the caller started may not work before
+// the caller is told: a worker forgotten for longer costs more than the
+// line.
+const ownedIdle = 10 * time.Minute
+
+// peer is a live agent another agent can reach: its window's name, the
+// repository of its folder ("" for none), and how it stands to the caller
+// ("" for neither).
+type peer struct{ name, repo, mark string }
+
+const (
+	markOwned = "started by you"
+	markOwner = "your owner"
+)
+
+// idleOwned is an agent the caller started that does not work: since when,
+// in unix seconds, and, when it waits on the user, why.
+type idleOwned struct {
+	name, pane string
+	since      int64
+	waits      bool
+	reason     string
+}
+
+func (o idleOwned) key() string { return o.pane + "@" + strconv.FormatInt(o.since, 10) }
 
 // around is what a hook reads, before its event is applied, for what it
 // tells the agent.
@@ -37,15 +71,19 @@ type around struct {
 	from    string // optPromptFrom: the window of the agent that sent it
 	peers   []peer // in other windows, by name
 	ownWin  string
+	idle    []idleOwned // the agents it started that have not worked for ownedIdle
+	nudged  string      // optNudged
+	now     int64       // unix seconds
 }
 
 var aroundFormat = strings.Join([]string{
 	"#{pane_id}", "#{window_id}", "#{window_name}", "#{" + optSession + "}", "#{" + optRoster + "}",
 	"#{" + optOneShot + "}", "#{" + optPromptSent + "}", "#{" + attention.OptLabels + "}", "#{" + optPromptFrom + "}",
-	"#{" + optRun + "}",
+	"#{" + optRun + "}", "#{" + attention.OptOwner + "}", "#{@attention}", "#{@attention_at}",
+	"#{" + attention.OptIdleAt + "}", "#{" + optStarted + "}", "#{" + optNudged + "}", "#{@attention_reason}",
 }, "\x1f")
 
-const aroundFields = 10
+const aroundFields = 17
 
 // lookAround reads the live agents and the pane's own record, for an event
 // whose hook can tell the agent text.
@@ -67,21 +105,45 @@ func (e *Env) lookAround(ctx context.Context, a Agent, ev Event) (around, error)
 		}
 		rows = append(rows, f)
 		if f[0] == e.Pane {
-			ar = around{ok: true, ownWin: f[1], ownName: f[2], roster: f[4], oneShot: f[5] == "1", sent: f[6], from: f[8]}
+			ar = around{ok: true, ownWin: f[1], ownName: f[2], roster: f[4], oneShot: f[5] == "1", sent: f[6], from: f[8], nudged: f[15]}
 		}
 	}
 	if !ar.ok {
 		return around{}, nil
 	}
 	now := e.now().Unix()
+	ar.now = now
+	live := func(f []string) bool { return f[3] != "" || (f[9] != "" && f[5] != "1") }
+	marks := map[string]string{} // by window
+	var ownOwner string
+	for _, f := range rows {
+		if f[0] == e.Pane {
+			ownOwner = f[10]
+		}
+	}
+	counted := map[string]bool{} // a pane in a window of two sessions is listed twice
+	for _, f := range rows {
+		if !live(f) || f[1] == ar.ownWin || counted[f[0]] {
+			continue
+		}
+		counted[f[0]] = true
+		switch {
+		case f[0] == ownOwner:
+			marks[f[1]] = markOwner
+		case f[10] == e.Pane:
+			marks[f[1]] = markOwned
+			if o, ok := idleSince(f, now); ok {
+				ar.idle = append(ar.idle, o)
+			}
+		}
+	}
 	seen := map[string]bool{ar.ownWin: true} // a window in two sessions is one
 	for _, f := range rows {
-		live := f[3] != "" || (f[9] != "" && f[5] != "1")
-		if !live || seen[f[1]] {
+		if !live(f) || seen[f[1]] {
 			continue
 		}
 		seen[f[1]] = true
-		p := peer{name: f[2]}
+		p := peer{name: f[2], mark: marks[f[1]]}
 		for _, l := range attention.ParseLabels(f[7], now) {
 			if v := l.Tokens["repo"]; v != "" {
 				p.repo = v
@@ -91,7 +153,30 @@ func (e *Env) lookAround(ctx context.Context, a Agent, ev Event) (around, error)
 		ar.peers = append(ar.peers, p)
 	}
 	slices.SortFunc(ar.peers, func(x, y peer) int { return strings.Compare(x.name, y.name) })
+	slices.SortFunc(ar.idle, func(x, y idleOwned) int { return strings.Compare(x.pane, y.pane) })
 	return ar, nil
+}
+
+// idleSince reads an agent the caller started from its list-panes row:
+// ok when it has not worked for ownedIdle. Its time counts from its last
+// flag (a cleared one's too), else from its run's start.
+func idleSince(f []string, now int64) (idleOwned, bool) {
+	state := f[11]
+	if state == string(attention.Working) {
+		return idleOwned{}, false
+	}
+	at := f[12]
+	if state == "" {
+		at = f[13]
+	}
+	since, err := strconv.ParseInt(at, 10, 64)
+	if err != nil || since <= 0 {
+		if since, err = strconv.ParseInt(f[14], 10, 64); err != nil || since <= 0 {
+			return idleOwned{}, false // not started by the launcher: no time known
+		}
+	}
+	o := idleOwned{name: f[2], pane: f[0], since: since, waits: state == string(attention.NeedsYou), reason: f[16]}
+	return o, now-since >= int64(ownedIdle/time.Second)
 }
 
 // tellAround tells the agent, beside the event, at a session's start its
@@ -104,7 +189,7 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 	t, ok := a.(Teller)
 	tells := ok && ar.ok && !ar.oneShot && !e.replied
 	if ev.Kind == SessionStart || ev.Kind == Compacted {
-		if err := e.paneOpts(ctx, map[string]string{optRoster: ""}); err != nil || !tells || e.Tools == "" {
+		if err := e.paneOpts(ctx, map[string]string{optRoster: "", optNudged: ""}); err != nil || !tells || e.Tools == "" {
 			return err
 		}
 		text := e.Tools
@@ -130,14 +215,43 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 	if ev.Submitted && !ev.Delivered && !sent {
 		parts = append(parts, nameLines(ev.Prompt, ar.ownName, ar.peers)...)
 	}
+	told := strings.Fields(ar.nudged)
+	var nudged []string // the idle times told, of the agents idle now
+	for _, o := range ar.idle {
+		if !slices.Contains(told, o.key()) {
+			parts = append(parts, idleLine(o, ar.now))
+		}
+		nudged = append(nudged, o.key())
+	}
+	opts := map[string]string{}
+	if n := strings.Join(nudged, " "); n != ar.nudged {
+		opts[optNudged] = n
+	}
+	if changed {
+		opts[optRoster] = key
+	}
 	text := strings.Join(parts, "\n\n")
 	if text == "" {
-		return nil
+		return e.paneOpts(ctx, opts) // an agent that worked again leaves the list
 	}
-	if err := e.tell(t, ev, text, "roster"); err != nil || !changed || !e.replied {
+	if err := e.tell(t, ev, text, "roster"); err != nil || !e.replied {
 		return err
 	}
-	return e.paneOpts(ctx, map[string]string{optRoster: key})
+	return e.paneOpts(ctx, opts)
+}
+
+// idleLine tells the caller of an agent it started that has not worked for
+// ownedIdle.
+func idleLine(o idleOwned, now int64) string {
+	age := attention.Humanize(max(now-o.since, 0))
+	if o.waits {
+		if o.reason != "" {
+			age += ": " + o.reason
+		}
+		return fmt.Sprintf("tmux-agent: `%s`, which you started, waits on the user (%s): tell the user.", o.name, age)
+	}
+	return fmt.Sprintf("tmux-agent: `%s`, which you started, idles (%s): give it work with `tmux-agent send %s`, or close it with `tmux-agent close %s`.",
+		o.name, age, shell.Quote(o.name), shell.Quote(o.name))
 }
 
 // tell gives the agent text beside the event; what, for the log, names
@@ -179,6 +293,9 @@ func rosterText(peers []peer) string {
 		fmt.Fprintf(&b, "\n- `%s`", p.name)
 		if p.repo != "" {
 			fmt.Fprintf(&b, " (repo %s)", p.repo)
+		}
+		if p.mark != "" {
+			b.WriteString(", " + p.mark)
 		}
 	}
 	return b.String()

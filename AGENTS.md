@@ -474,7 +474,13 @@ Rules:
   other agents' window names (and the git label's `repo`) beside its
   prompt or after its tool call (`Teller`), whenever the list differs from
   the one its session got last (`@agent_roster`, its `PromptKey`); a
-  session start and a compaction clear it. An idle agent gets it with its
+  session start and a compaction clear it. The list marks the agents it
+  started (`started by you`, their `@agent_owner` is its pane) and its own
+  owner (`your owner`): no state or age, which would change the list each
+  minute. An agent it started that has not worked for 10 min (no flag,
+  done, or waiting on the user; from its last flag, else its run's start)
+  gets a line of its own, once each time it stops working
+  (`@agent_nudged`). An idle agent gets these with its
   next prompt: nothing wakes it. A hook that told the agent something
   already (a handoff's held prompts, whose text must arrive whole) tells
   it at the next event. A prompt of the user's, not one `send` typed,
