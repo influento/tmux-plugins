@@ -718,10 +718,12 @@ Rules:
   changes; written only when it changes. The tokens of the transcript's last main-agent model
   call (input and cache; Claude Code's own `<synthetic>` lines skipped),
   or what a compaction left, over the limit read again each time: Claude
-  Code's `autoCompactWindow` (managed, `$CLAUDE_PROJECT_DIR` local and
-  shared, user settings; the first that sets it; a watcher takes the
-  agent process's folder for the project), capped by the model's
-  window, less the 33k Claude Code keeps free (20k for the answer, a 13k
+  Code's `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, else its `autoCompactWindow`
+  (managed, `$CLAUDE_PROJECT_DIR` local and shared, user settings, merged
+  as Claude Code does: the first that sets it, `modelSettings.<model>`
+  in any file before the top-level one; a watcher takes the agent
+  process's folder for the project; `auto`, or none, is the catalog's
+  `default_auto_compact_window`), capped by the model's window, less the 33k Claude Code keeps free (20k for the answer, a 13k
   buffer): its `% until auto-compact` counts to that point. The window
   is the one Claude Code gave its status line command for the pane's
   session: `tmux-agent statusline claude` as the `statusLine` command

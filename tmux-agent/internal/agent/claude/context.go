@@ -3,8 +3,10 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,10 +54,7 @@ func (Claude) Context(transcript, cwd, start string, window int64, getenv func(s
 	if !ok {
 		return 0, 0, false
 	}
-	if window <= 0 {
-		window = modelWindow(model, getenv)
-	}
-	return used, contextLimit(projectOf(cwd, start, getenv), window, getenv), true
+	return used, contextLimit(projectOf(cwd, start, getenv), model, window, getenv), true
 }
 
 // ReadStatus reads the input Claude Code gives its status line command:
@@ -165,40 +164,108 @@ func lastContext(lines [][]byte) (used int64, model string, ok bool) {
 	return used, "", ok
 }
 
-// contextLimit reads the limit from Claude Code's settings, the first file
-// that sets a value winning: managed, the project's local and shared
-// files, the user's.
-func contextLimit(project string, window int64, getenv func(string) string) int64 {
-	for _, path := range settingsFiles(project, getenv) {
-		var s struct {
-			AutoCompactWindow *int64 `json:"autoCompactWindow"`
-		}
-		data, err := os.ReadFile(path)
-		if err != nil || json.Unmarshal(data, &s) != nil {
-			continue // missing or unreadable: the next file decides
-		}
-		if s.AutoCompactWindow != nil && *s.AutoCompactWindow > 0 {
-			window = min(window, *s.AutoCompactWindow)
-			break
-		}
+// autoCompactEnv is the variable that sets where Claude Code compacts,
+// over every settings file.
+const autoCompactEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+// contextLimit is where Claude Code compacts, less the output reserve and
+// the buffer: the window (the status line's, else the catalog's), capped
+// by the first that sets a size: the variable, then the settings files as
+// Claude Code merges them, the strongest first, the model's own setting
+// before the top-level one. "auto" there is the default: the catalog's
+// default_auto_compact_window for the model, else the window.
+func contextLimit(project, model string, window int64, getenv func(string) string) int64 {
+	catalog := modelCatalog(model, getenv)
+	if window <= 0 {
+		window = catalog.window
+	}
+	at, set := compactSize(getenv(autoCompactEnv))
+	if set && at == 0 {
+		set = false // the variable takes a size only
+	}
+	if !set {
+		at = compactSetting(settingsFiles(project, getenv), model)
+	}
+	if at == 0 { // auto, or nothing set
+		at = catalog.autoCompact
+	}
+	if at > 0 {
+		window = min(window, at)
 	}
 	return window - outputReserve - compactBuffer
 }
 
-// modelWindow is the window Claude Code's model catalog gives a model, from
-// the newest catalog that lists it. The catalog says the most the model
-// takes: Claude Code can count with less (a model whose long window is an
-// opt-in, an account it holds to less), which only its status line tells.
-func modelWindow(model string, getenv func(string) string) int64 {
+// compactSetting reads the size the settings files set, 0 for auto or
+// none: the model's own setting in the strongest file that has one, else
+// the top-level one. A file that cannot be read counts for nothing.
+func compactSetting(files []string, model string) int64 {
+	var own, top []json.RawMessage
+	for _, path := range files {
+		var s struct {
+			AutoCompactWindow json.RawMessage `json:"autoCompactWindow"`
+			ModelSettings     map[string]struct {
+				AutoCompactWindow json.RawMessage `json:"autoCompactWindow"`
+			} `json:"modelSettings"`
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(data, &s) != nil {
+			continue
+		}
+		own = append(own, s.ModelSettings[model].AutoCompactWindow)
+		top = append(top, s.AutoCompactWindow)
+	}
+	for _, raw := range append(own, top...) {
+		var text string
+		if json.Unmarshal(raw, &text) != nil {
+			text = string(raw) // a number
+		}
+		if size, set := compactSize(text); set {
+			return size
+		}
+	}
+	return 0
+}
+
+// compactSize reads a size as Claude Code takes it: tokens, or thousands
+// with a k ("300k"); "auto" is set, with size 0. One it cannot use counts
+// as not set.
+func compactSize(text string) (size int64, set bool) {
+	text = strings.ToLower(strings.TrimSpace(text))
+	if text == "auto" {
+		return 0, true
+	}
+	scale := int64(1)
+	if t, ok := strings.CutSuffix(text, "k"); ok {
+		text, scale = t, 1000
+	}
+	n, err := strconv.ParseInt(text, 10, 64)
+	if err != nil || n <= 0 || n > math.MaxInt64/scale {
+		return 0, false
+	}
+	return n * scale, true
+}
+
+// catalogModel is what Claude Code's model catalog says of a model.
+type catalogModel struct {
+	window      int64 // the most it takes
+	autoCompact int64 // where Claude Code compacts unless a setting says; 0 for the window
+}
+
+// modelCatalog reads a model from the newest catalog that lists it. The
+// catalog says the most the model takes: Claude Code can count with less
+// (a model whose long window is an opt-in, an account it holds to less),
+// which only its status line tells.
+func modelCatalog(model string, getenv func(string) string) catalogModel {
+	out := catalogModel{window: contextWindow}
 	dir := filepath.Join(configDir(getenv), catalogDir)
 	if !filepath.IsAbs(dir) {
-		return contextWindow
+		return out
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return contextWindow // no catalog: an older Claude Code, or none fetched yet
+		return out // no catalog: an older Claude Code, or none fetched yet
 	}
-	window, newest := contextWindow, int64(-1)
+	newest := int64(-1)
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), catalogSuffix) {
 			continue
@@ -210,7 +277,8 @@ func modelWindow(model string, getenv func(string) string) int64 {
 					Models []struct {
 						ID      string `json:"id"`
 						Runtime struct {
-							MaxInput int64 `json:"max_input_tokens"`
+							MaxInput    int64 `json:"max_input_tokens"`
+							AutoCompact int64 `json:"default_auto_compact_window"`
 						} `json:"runtime"`
 					} `json:"models"`
 				} `json:"config"`
@@ -222,11 +290,12 @@ func modelWindow(model string, getenv func(string) string) int64 {
 		}
 		for _, m := range c.Catalog.Config.Models {
 			if m.ID == model && m.Runtime.MaxInput > 0 {
-				window, newest = m.Runtime.MaxInput, c.FetchedAt
+				out = catalogModel{window: m.Runtime.MaxInput, autoCompact: max(m.Runtime.AutoCompact, 0)}
+				newest = c.FetchedAt
 			}
 		}
 	}
-	return window
+	return out
 }
 
 // settingsFiles are Claude Code's settings files, the strongest first. A

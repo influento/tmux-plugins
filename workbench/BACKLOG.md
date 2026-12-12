@@ -15,17 +15,10 @@ section the entry to take first is first.
   fires in the new session, which goes on with it (`check-move.sh`, Claude
   Code 2.1.336). Seen 2026-12-04: the coordinator's goal was met at 03:00, before
   its move at 03:50, so nothing was lost that time.
-- The context share misses some of what sets Claude Code's compaction
-  point (bug): `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, which wins over every
-  settings file; `modelSettings.<model>.autoCompactWindow`, which wins over
-  the top-level value; an `autoCompactWindow` of `auto` (tmux-agent skips
-  that whole file); with no `autoCompactWindow` set anywhere, a default
-  below the context window (the catalog's
-  `runtime.default_auto_compact_window`, a server's or an experiment's);
-  and, for a pane whose agent has no status line command,
-  a window below the catalog's (a model whose long window is an opt-in, an
-  account held to less). Read from Claude Code 2.1.332's code, none seen
-  on the user's machine.
+- The context share counts too big a window for a pane whose agent has no
+  status line command (bug, minor): the catalog gives the most a model
+  takes, and Claude Code counts with less for a model whose long window is
+  an opt-in, or an account held to less. Only the status line tells it.
 - The window a status line told is wrong for a moment in three orders
   (bug, minor; each ends at the agent's next status line run): a session
   resumed in a new process with another model reads with the old

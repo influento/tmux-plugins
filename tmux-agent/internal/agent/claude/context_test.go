@@ -98,6 +98,66 @@ func TestContextShareMatchesClaudeCode(t *testing.T) {
 	}
 }
 
+// Where Claude Code compacts, as its own code reads it: the environment
+// variable wins over every settings file (a size such as 300k or 300000;
+// one it cannot use counts for nothing); the files merge, the strongest
+// first, and the model's own setting wins over the top-level one; "auto" is the default, which is the
+// catalog's default_auto_compact_window for the model when it gives one.
+func TestContextLimitClaudeCodeSettings(t *testing.T) {
+	saved := managedSettings
+	t.Cleanup(func() { managedSettings = saved })
+	const catalogDefault = `{"fetchedAt":10,"catalog":{"config":{"models":[{"id":"model-long","runtime":{"max_input_tokens":1000000,"default_auto_compact_window":600000}}]}}}`
+	for _, tc := range []struct {
+		name  string
+		files map[string]string // relative to the home folder
+		env   string            // CLAUDE_CODE_AUTO_COMPACT_WINDOW
+		want  int64
+	}{
+		{"the variable wins", map[string]string{"managed.json": `{"autoCompactWindow":600000}`}, "300000", 267_000},
+		{"the variable in thousands", map[string]string{".claude/settings.json": `{"autoCompactWindow":600000}`}, "300k", 267_000},
+		{"a variable it cannot use", map[string]string{".claude/settings.json": `{"autoCompactWindow":400000}`}, "lots", 367_000},
+		{"the model's own setting", map[string]string{
+			".claude/settings.json": `{"autoCompactWindow":400000,"modelSettings":{"model-long":{"autoCompactWindow":300000}}}`,
+		}, "", 267_000},
+		{"the model's own setting in a weaker file", map[string]string{
+			".claude/settings.json":            `{"modelSettings":{"model-long":{"autoCompactWindow":300000}}}`,
+			"src/proj-a/.claude/settings.json": `{"autoCompactWindow":400000}`,
+		}, "", 267_000},
+		{"no auto in the variable", map[string]string{".claude/settings.json": `{"autoCompactWindow":400000}`}, "auto", 367_000},
+		{"another model's setting", map[string]string{
+			".claude/settings.json": `{"autoCompactWindow":400000,"modelSettings":{"model-short":{"autoCompactWindow":300000}}}`,
+		}, "", 367_000},
+		{"auto in a stronger file", map[string]string{
+			".claude/settings.json":            `{"autoCompactWindow":400000}`,
+			"src/proj-a/.claude/settings.json": `{"autoCompactWindow":"auto"}`,
+		}, "", 967_000},
+		{"the catalog's default", map[string]string{".claude/cache/model-catalog/org-a-cc.json": catalogDefault}, "", 567_000},
+		{"auto is the catalog's default", map[string]string{
+			".claude/settings.json":                     `{"autoCompactWindow":"auto"}`,
+			".claude/cache/model-catalog/org-a-cc.json": catalogDefault,
+		}, "", 567_000},
+		{"a setting wins over the catalog's default", map[string]string{
+			".claude/settings.json":                     `{"autoCompactWindow":400000}`,
+			".claude/cache/model-catalog/org-a-cc.json": catalogDefault,
+		}, "", 367_000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			managedSettings = filepath.Join(home, "managed.json")
+			for rel, data := range tc.files {
+				writeFile(t, filepath.Join(home, rel), data)
+			}
+			transcript := filepath.Join(home, "s.jsonl")
+			writeFile(t, transcript, `{"type":"assistant","isSidechain":false,"message":{"model":"model-long","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":9}}}`+"\n")
+			env := map[string]string{"HOME": home, "CLAUDE_CODE_AUTO_COMPACT_WINDOW": tc.env}
+			_, limit, ok := Claude{}.Context(transcript, filepath.Join(home, "src/proj-a"), "", 0, func(k string) string { return env[k] })
+			if !ok || limit != tc.want {
+				t.Errorf("limit %d (%v), want %d", limit, ok, tc.want)
+			}
+		})
+	}
+}
+
 // After a compaction the model is that of the last call before it.
 func TestContextModelAfterCompaction(t *testing.T) {
 	saved := managedSettings
@@ -194,7 +254,7 @@ func TestContextLimit(t *testing.T) {
 				env[k] = filepath.Join(home, v)
 			}
 			getenv := func(k string) string { return env[k] }
-			if got := contextLimit(projectOf(filepath.Join(home, tc.cwd), "", getenv), modelWindow(tc.model, getenv), getenv); got != tc.want {
+			if got := contextLimit(projectOf(filepath.Join(home, tc.cwd), "", getenv), tc.model, 0, getenv); got != tc.want {
 				t.Errorf("limit %d, want %d", got, tc.want)
 			}
 		})
