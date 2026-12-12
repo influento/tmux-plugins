@@ -155,8 +155,13 @@ func (e *env) clientsBeforeDeath(t *testing.T, after map[string]string) map[stri
 	if len(snap.Clients) != 3 {
 		t.Fatalf("saved clients = %+v, want one per session", snap.Clients)
 	}
+	pid := e.mustTmux(t, "display-message", "-p", "#{pid}")
 	e.mustTmux(t, "kill-server")
-	tmuxtest.WaitFor(t, 5*time.Second, "the server to go", func() bool { return !e.serverRunning() })
+	// A terminal's attach starts a new server as soon as this one dies.
+	tmuxtest.WaitFor(t, 5*time.Second, "the server to go", func() bool {
+		now, err := e.tmux.Output(context.Background(), "display-message", "-p", "#{pid}")
+		return err != nil || now != pid
+	})
 	return ttys
 }
 

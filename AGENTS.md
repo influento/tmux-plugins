@@ -243,7 +243,10 @@ Rules:
   the restored window name as the agent's title, so it goes when the run
   ends however it ends (the launcher releases it too); a session whose
   transcript is gone starts nothing, and gives the window its automatic
-  name back.
+  name back. A run that resumes a session sets the command at its launch,
+  and, when the session's record names a transcript, the session, the
+  transcript, the model and the context share: agy sends no hook before
+  its first prompt, and a pane with no command is saved as a plain shell.
 - A flag's time is `@attention_at` in seconds (conformance reads it) and
   `@attention_at_ms`. A turn end that only a time tells (the interrupt
   line, the agent's idle status file) counts when it is after the flag in

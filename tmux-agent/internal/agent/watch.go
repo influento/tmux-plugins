@@ -283,6 +283,7 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 	}
 	w.follow(e, ctx, l.transcript, l.cwd)
 	err = errors.Join(
+		e.checkStartup(ctx, w, l), // a resume's launcher gave the pane its transcript
 		e.cutShort(ctx, e.Pane, w.a, l.session, l.transcript),
 		e.wentIdle(ctx, w, l),
 		e.approvalCheck(ctx, w, l),

@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // TestAgyLazyStartAndSend verifies an agent whose SessionStart fires only on
@@ -86,5 +89,35 @@ sleep 60
 	}
 	if got := e.paneOpt(t, started.Pane, "@agent_session"); got != sessionA {
 		t.Errorf("@agent_session = %q, want %q", got, sessionA)
+	}
+}
+
+// A start that resumes an agy session returns once agy draws its input
+// box, as a new one does: the pane holds the session's transcript from
+// the launch on, before any hook.
+func TestAgyLazyStartResumed(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	script := `#!/bin/sh
+printf '────────────────────────────────────────────────────────────\n'
+printf '> \n'
+printf '────────────────────────────────────────────────────────────\n'
+sleep 60
+`
+	if err := os.WriteFile(filepath.Join(e.Bin, "agy"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(e.Home, "agy-transcript.jsonl")
+	if err := os.WriteFile(transcript, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := &store.Store{Dir: filepath.Join(e.StateHome, "tmux-agent")}
+	if err := st.Save(store.Session{Agent: "agy", ID: sessionA, Cwd: e.Home, Transcript: transcript, End: "killed", Updated: time.Now().Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	_, stderr, code := e.start(t, "--name", "agy-r", "--cwd", e.Home, "--timeout", "5s", "--", "agy", "--resume", sessionA)
+	if code != 0 {
+		t.Fatalf("start exit %d after %v: %s", code, time.Since(began), stderr)
 	}
 }

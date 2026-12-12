@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // Launch runs agent a with args as its child on the same terminal and waits.
@@ -254,6 +255,10 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	if r, ok := a.(Roler); ok {
 		opts[attention.OptRole] = r.Role(args)
 	}
+	transcript := ""
+	if resume != "" && !oneShot {
+		transcript = e.resumed(a, resume, opts)
+	}
 	channel := e.startChannel()
 	if _, hooks := a.(HookReader); hooks {
 		opts[OptStarting] = channel // the session's start signals it (or the watcher for a LazyStarter)
@@ -267,6 +272,15 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	if !oneShot && cwd != "" {
 		if err := e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, cwd, func() string { return cwd })); err != nil {
 			e.logf("git label: %v", err)
+		}
+	}
+	if transcript != "" {
+		l, err := e.readLive(ctx)
+		if err == nil {
+			err = e.setShare(ctx, a, transcript, cwd, "", l)
+		}
+		if err != nil {
+			e.logf("resumed share: %v", err)
 		}
 	}
 	if !oneShot {
@@ -288,6 +302,30 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 		}
 	}
 	return name
+}
+
+// resumed puts the session a run resumes in opts, before the agent's first
+// hook: agy sends none until its first prompt, and a restore saves a pane
+// with no resume command as a plain shell. It returns the session's
+// transcript, from its record; "" when the record names none.
+func (e *Env) resumed(a Agent, session string, opts map[string]string) (transcript string) {
+	cmd, ok := ReviveCommand(a, session)
+	if !ok {
+		return ""
+	}
+	opts[OptRevive] = cmd
+	if e.Store == nil || !store.ValidName(session) {
+		return ""
+	}
+	rec, ok, err := e.Store.Load(a.Name(), session)
+	if err != nil {
+		e.logf("record %s: %v", session, err)
+	}
+	if !ok || rec.Transcript == "" {
+		return ""
+	}
+	opts[optSession], opts[optTranscript] = session, rec.Transcript
+	return rec.Transcript
 }
 
 // finish records the run's end. A kill keeps the pane's session for a

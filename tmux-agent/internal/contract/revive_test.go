@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/claude"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -183,4 +184,55 @@ func TestRestoredResume(t *testing.T) {
 	if got := e.MustTmux(t, "show-options", "-wv", "-t", e.pane, "automatic-rename"); got != "on" {
 		t.Errorf("automatic-rename after the run = %q, want on", got)
 	}
+}
+
+// revivedAgy brings back an agy session whose agent, as agy does, sends
+// no hook before its first prompt: the stub stands in for agy, with its
+// transcript holding a model call of 300k tokens in context. It returns
+// the command a restore typed.
+func revivedAgy(t *testing.T, e *env) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(e.Bin, "agy"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(e.Home, "transcript.jsonl")
+	line := `{"type":"PLANNER_RESPONSE","created_at":"2026-12-12T01:00:00Z","model":"gemini-4-neon","input_tokens":100000,"cache_read_tokens":200000,"output_tokens":10}` + "\n"
+	if err := os.WriteFile(transcript, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := &store.Store{Dir: filepath.Join(e.StateHome, "tmux-agent")}
+	if err := st.Save(store.Session{
+		Agent: "agy", ID: sessionA, Cwd: e.Home, Transcript: transcript,
+		End: "killed", Updated: time.Now().Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cmd, ok := agent.ReviveCommand(agy.Agy{}, sessionA)
+	if !ok {
+		t.Fatal("no resume command")
+	}
+	e.MustTmux(t, "set-option", "-p", "-t", e.pane, "@revive_cmd", cmd)
+	e.launch(t, "rc", "STUB_MODE=wait "+cmd)
+	e.file(t, "agent.pid")
+	t.Cleanup(func() { e.release(t) })
+	return cmd
+}
+
+// A resumed agent keeps its resume command before its first hook, so the
+// next restore can bring it back again.
+func TestReviveKeepsReviveCmdBeforeAHook(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	cmd := revivedAgy(t, e)
+	e.wantOpt(t, "@revive_cmd", cmd)
+}
+
+// A resumed agent's panel row shows its session and its context share
+// before its first prompt.
+func TestRevivedRowBeforeAHook(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	revivedAgy(t, e)
+	e.wantOpt(t, "@agent_session", sessionA)
+	e.wantOpt(t, "@agent_context", "30")
 }
