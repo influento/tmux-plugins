@@ -5,13 +5,6 @@ section the entry to take first is first.
 
 ## tmux-agent: bugs
 
-- `TestHandoffStops/the user goes elsewhere` (contract) failed once in a
-  full `make test` (bug; cause not proven): 2026-12-11 03:20, load average
-  about 40, `@agent_session = 1111…, want 6666…` right after
-  `say(t, "/clear")`; it passed alone right after. Likely cause: `say`
-  waits for `agent.drawn`, which the stub writes after any line, also one
-  the watcher typed (`/handoff auto`) or one still being handled, so `say`
-  can return before `/clear` ran; `wantOpt` reads once, with no wait.
 - `TestPanelGoDuringKeyWrite` (cli) failed once in a full `make test` (bug;
   cause not found): 2026-12-10 18:1x, load average about 13 to 20 with
   other items' tests, on branch

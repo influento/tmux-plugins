@@ -64,11 +64,7 @@ func (h *handoffEnv) launchAgent(t *testing.T, stubEnv ...string) {
 // say types a line into the stub and waits for it to draw its box again.
 func (h *handoffEnv) say(t *testing.T, line string) {
 	t.Helper()
-	if err := os.Remove(filepath.Join(h.dir, "agent.drawn")); err != nil {
-		t.Fatal(err)
-	}
-	h.typeLine(t, line)
-	h.waitExists(t, "agent.drawn")
+	h.sayTo(t, h.pane, "agent", line)
 }
 
 func (h *handoffEnv) write(t *testing.T, name, data string) {
@@ -1673,6 +1669,9 @@ func TestHandoffStops(t *testing.T) {
 		h := newHandoff(t, nil)
 		h.answer(t, goodBlock)
 		h.write(t, "prep.hold", "")
+		// The handoff turn's box comes after the line said next: a say that
+		// took that box for its own returned before /clear ran.
+		h.write(t, "draw.late", "")
 		h.say(t, "turn")
 		h.file(t, "prep.runs")
 		h.say(t, "comes "+notice)

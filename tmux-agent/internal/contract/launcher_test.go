@@ -129,6 +129,8 @@ var agents = []string{"claude", "fakeagent"}
 //	        shell, "wait FILE" waits until FILE goes, "stop [PROMPT ID]" is a Stop that says $tag.answer, or
 //	        $tag.answer2 the second time; with "hooks" for the id, other
 //	        hooks of it run until that file goes. Without the file it is one stop.
+//	        With draw.late the handoff turn draws its box only once the next
+//	        line is typed in.
 //
 // Started with -p --setting-sources= it is the run that prepares a session
 // for a handoff: its settings' hooks run, and it writes the session's
@@ -500,6 +502,9 @@ case ${STUB_MODE:-exit} in
             ;;
         esac
       done < "$d/$tag.turn"
+      if [[ -e $d/draw.late ]]; then
+        until read -r -t 0; do read -r -t 0.02 -u "$nap" _ || true; done
+      fi
       box "$left"
     }
     resume() {
@@ -628,7 +633,7 @@ case ${STUB_MODE:-exit} in
           ;;
         *) turn "$line" typed ;;
       esac
-      : > "$d/$tag.drawn"
+      printf '%s' "$line" > "$d/$tag.drawn"
     done
     ;;
 esac
@@ -704,6 +709,24 @@ func (e *env) typeLine(t *testing.T, line string) {
 	t.Helper()
 	e.MustTmux(t, "send-keys", "-t", e.pane, "-l", line)
 	e.MustTmux(t, "send-keys", "-t", e.pane, "Enter")
+}
+
+// sayTo types line into the stub tagged tag in pane, and waits until the
+// stub drew its box after that line: $tag.drawn holds the line it took
+// last, which a draft in the box comes before. A box drawn after another
+// line (one the watcher typed) does not count.
+func (e *env) sayTo(t *testing.T, pane, tag, line string) {
+	t.Helper()
+	drawn := filepath.Join(e.dir, tag+".drawn")
+	if err := os.Remove(drawn); err != nil {
+		t.Fatal(err)
+	}
+	e.MustTmux(t, "send-keys", "-t", pane, "-l", line)
+	e.MustTmux(t, "send-keys", "-t", pane, "Enter")
+	tmuxtest.WaitFor(t, 10*time.Second, tag+"'s box after "+line, func() bool {
+		b, err := os.ReadFile(drawn)
+		return err == nil && strings.HasSuffix(string(b), line)
+	})
 }
 
 // launch types line into the shell; the shell saves its exit code as rc.
