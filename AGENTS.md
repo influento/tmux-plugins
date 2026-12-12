@@ -1082,13 +1082,6 @@ and tmux-attach. The terminal starts `tmux-revive attach`; tmux.conf runs
 
 ## Working here
 
-- When the user hands over a list of work (fix every backlog bug), work it
-  to the end without asking between entries. Settle a choice of approach,
-  priority or drop with a peer agent the user names (`tmux-agent send`),
-  not with the user. Ask the user only what neither the code nor a peer
-  can answer, and never to run something: what the guard keeps from
-  agents (a script that drives Claude Code) is left unrun, said so in the
-  commit.
 - Judge a proposed improvement by its tails on the user's real data
   (transcripts, sessions): median, p90, p99 and worst. A change that helps
   only the median is not worth building. For analytics, collect every
