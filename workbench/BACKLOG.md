@@ -61,11 +61,6 @@ section the entry to take first is first.
   2026-12-02). It is the way the preparing run puts the handoff in the
   session without a model call; another way needs one that Claude Code shows
   without the prefix.
-- Version field in `list --json` (feature; waits for a second reader of
-  `list`): the JSON of `start`, `close` and `task` carries `version`;
-  `list --json` does not. The integration rules say every JSON of the contract
-  has one. Add it before another tool reads `list` (a dashboard, the
-  cross-machine agent list, workbench).
 - Subagent stats and view (idea): `tokens --by type` already gives the runs
   and tokens per subagent type. Not built: per type, the failed runs and the
   median time, and the runs at depth 2 or more and in the background, from the
@@ -78,10 +73,6 @@ section the entry to take first is first.
   `passed|failed`. It knows no agent and needs nothing else; about two hours.
   Useful for scripts and agents that start a server or a test run in a pane
   they can see.
-- Orchestration skill (idea): `tmux-agent send` and `read` exist, and the
-  tmux-peers skill uses them on this machine. A skill that teaches agents
-  to use them over ssh on another machine (`ssh HOST tmux-agent send
-  --wait NAME`) is not written.
 - Git label: ahead, behind and uncommitted (idea; waits until it is missed):
   the git label shows the branch and `wt` only. `↑3 ↓1` for commits ahead and
   behind, and `*` for uncommitted changes, were left out because each costs
@@ -173,7 +164,7 @@ Moving a conversation and the shared agent list wait for the second
 workstation to run the new setup (dotfiles' main pushed, then its cutover).
 tmux-agent and tmux-revive install on the workstation profile only; a server
 that runs agents needs them in the common profile and a CI job for the
-server's older tmux. Open for all three: which ones, in what order, and
+server's older tmux. Open for all of them: which ones, in what order, and
 whether the server runs agents or is only a target for remote tmux.
 
 - Remote tmux in a local window (feature; dotfiles only, any time): a local
@@ -193,3 +184,12 @@ whether the server runs agents or is only a target for remote tmux.
   line counts per machine, and a flag on another machine shows as
   `host:session:window`. Needs the version field in `list --json`. The panel,
   a pane, already works over SSH. Size M-L.
+- Version field in `list --json` (feature; comes with the agent list for all
+  machines, its first reader): the JSON of `start`, `close` and `task`
+  carries `version`; `list --json` does not. The integration rules say every
+  JSON of the contract has one. Add it before another tool reads `list` (a
+  dashboard, the cross-machine agent list, workbench).
+- Orchestration skill (idea; waits for the second workstation): `tmux-agent
+  send` and `read` exist, and the tmux-peers skill uses them on this machine.
+  A skill that teaches agents to use them over ssh on another machine (`ssh
+  HOST tmux-agent send --wait NAME`) is not written.
