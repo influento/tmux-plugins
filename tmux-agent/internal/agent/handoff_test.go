@@ -250,3 +250,25 @@ func TestIdleMoveLeadOfTheHour(t *testing.T) {
 		})
 	}
 }
+
+// TestHandoffOnUnlessOff: auto-handoff (warm, compact, move) runs unless the
+// option says off; unset is on.
+func TestHandoffOnUnlessOff(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		on    bool
+	}{
+		{"", true},
+		{"on", true},
+		{HandoffMove, true},
+		{"off", false},
+	} {
+		t.Run("value="+tc.value, func(t *testing.T) {
+			f := make([]string, handoffFields)
+			f[0] = tc.value
+			if got := parseHandoffOpts(f).on; got != tc.on {
+				t.Errorf("@agent_handoff %q: on = %v, want %v", tc.value, got, tc.on)
+			}
+		})
+	}
+}

@@ -813,7 +813,7 @@ Rules:
   last `agent-name` line (its window's name; the tally's title is the
   first prompt until Claude Code writes one).
 - Keeping the context (`agent/keep.go`; `Compactor` and `Warmer` the
-  adapter): with `@agent_handoff on`, at the times a move would fire (see
+  adapter): unless `@agent_handoff off` (unset is on), at the times a move would fire (see
   Fire below), an agent that compacts its own context compacts a session
   that ended a turn full (Claude Code: `/compact` typed in), and one that
   keeps warm gets a ping before its idle session's cache goes cold, for
@@ -844,7 +844,7 @@ Rules:
 - Auto-handoff (`agent/handoff.go` the watcher's steps, `agent/move.go` the
   record, the hook's side and what is held; `Handoffer` the adapter): an
   idle session moves to a new one before its prompt cache goes cold, with
-  `@agent_handoff move`, or `on` for an agent that neither compacts nor
+  `@agent_handoff move`, or on (unset) for an agent that neither compacts nor
   keeps warm (`off` per pane opts out). The pane's agent
   ends up in a new session with the handoff, every message and every
   session job, or stays in the old one with a label that says why

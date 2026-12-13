@@ -1277,9 +1277,9 @@ func TestHandoffSkips(t *testing.T) {
 		setup   func(t *testing.T, h *handoffEnv)
 		why     string // "" for a pane that never arms
 	}{
-		{name: "off by default", setup: func(t *testing.T, h *handoffEnv) {
+		{name: "off for the server", setup: func(t *testing.T, h *handoffEnv) {
 			t.Helper()
-			h.MustTmux(t, "set-option", "-gu", "@agent_handoff")
+			h.MustTmux(t, "set-option", "-g", "@agent_handoff", "off")
 		}},
 		{name: "off for the pane", setup: func(t *testing.T, h *handoffEnv) {
 			t.Helper()

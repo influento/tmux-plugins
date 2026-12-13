@@ -39,6 +39,8 @@ const (
 	// HandoffMove, the value of OptHandoff, moves a session where the
 	// agent's own ways would keep it.
 	HandoffMove = "move"
+	// handoffOff, the value of OptHandoff, turns it off; any other is on.
+	handoffOff = "off"
 )
 
 // What a record is of.
