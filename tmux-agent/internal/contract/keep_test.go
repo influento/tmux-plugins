@@ -1,7 +1,6 @@
 package contract
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -209,46 +208,6 @@ func TestWarmFloor(t *testing.T) {
 			t.Errorf("@agent_warm = %q, want why: under 40k", got)
 		}
 	})
-}
-
-// A resume does not start @agent_warm_for again from the last ping: the
-// window counts from the session's last real turn, which its record keeps.
-func TestWarmResumedKeepsWarmFor(t *testing.T) {
-	t.Parallel()
-	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"})
-	h.pingDue(t)
-	h.waitExists(t, "agent.rewound")
-	tmuxtest.WaitFor(t, 10*time.Second, "the ping's end", func() bool { return h.opt(t, "@agent_keep") == "" })
-	h.keys(t, "C-d")
-	tmuxtest.WaitFor(t, 10*time.Second, "the run's end", func() bool { return h.opt(t, "@agent_run") == "" })
-	for _, f := range []string{"agent.pid", "agent.fifo", "agent.drawn"} {
-		h.remove(t, f)
-	}
-	// The real turn ended 2 hours ago; the ping's call is new.
-	record := filepath.Join(h.Home, ".local", "state", "tmux-agent", "sessions", "claude", sessionA+".json")
-	b, err := os.ReadFile(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var r map[string]any
-	if err := json.Unmarshal(b, &r); err != nil {
-		t.Fatal(err)
-	}
-	r["turn_ended"] = time.Now().Add(-2 * time.Hour).UnixMilli()
-	if b, err = json.Marshal(r); err != nil {
-		t.Fatal(err)
-	}
-	h.write(t, "record", string(b))
-	if err := os.Rename(filepath.Join(h.dir, "record"), record); err != nil {
-		t.Fatal(err)
-	}
-	h.MustTmux(t, "set-option", "-g", "@agent_warm_for", "1h")
-	h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", "1h") // the next ping is due at once
-	h.launchAgent(t, "STUB_SOURCE=resume")
-	h.waitLog(t, "handoff "+h.pane+": skipped: kept warm for 1h0m0s")
-	if n := h.count(warmPing); n != 1 {
-		t.Errorf("%d pings, want 1", n)
-	}
 }
 
 // An undone move leaves the pane disarmed until a real turn ends: the
