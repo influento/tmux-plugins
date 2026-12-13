@@ -240,6 +240,31 @@ the commit message.
 When the user refuses a permission that you asked for, that is the user's
 answer. Never look for another way to do what was refused.
 
+## Trials
+
+Work in trials only when the user, or the project's `AGENTS.md`, picks
+trials for the task or its area.
+
+- The subject of each commit is `try(<area>): <what changes>`. `<area>` is
+  a lowercase slug, such as `login-form`.
+- Before you start a new area, run `workbench trials`.
+- When you bring a worktree's trials into main, keep each commit: merge or
+  rebase, never squash.
+
+The user gives the verdict when they have seen the result work: what to
+keep, change or drop. Then do the harden pass of the area:
+
+1. Delete what the verdict drops, and what earlier versions left behind.
+2. Write tests for what the verdict keeps. Take their expected results
+   from the verdict.
+3. Run `workbench harden <area> "<verdict>"`. It opens one review. Do the
+   steps of "Review" for its result, and keep the findings for step 5.
+4. Fix each real finding as a `try(<area>)` commit. There is no second
+   review.
+5. Run `workbench harden --close <area>`, with the findings and the user's
+   `Slow test:` lines on stdin. If the verdict drops all of the area's
+   code, close with `--skip-review --verdict "<verdict>"`.
+
 ## The life of an item
 
 1. `workbench new "<title>"` writes the item on main.
