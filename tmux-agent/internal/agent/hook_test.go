@@ -10,6 +10,13 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
+// Apply reads the pane and applies ev to it, as a hook does once it read
+// the pane.
+func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
+	l, err := e.readLive(ctx)
+	return e.apply(ctx, a, ev, l, err, nil)
+}
+
 // A decision pending on one tool stays when another tool, run beside it,
 // finishes; it goes when its own tool finishes, or when any tool or turn
 // starts, since the agent then went on.

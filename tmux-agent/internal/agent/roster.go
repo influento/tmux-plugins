@@ -86,20 +86,19 @@ var aroundFormat = strings.Join([]string{
 
 const aroundFields = 18
 
-// lookAround reads the live agents and the pane's own record, for an event
-// whose hook can tell the agent text.
-func (e *Env) lookAround(ctx context.Context, a Agent, ev Event) (around, error) {
+// tells reports whether the hook of ev can tell the agent text, and so
+// reads the live agents (aroundOf).
+func (e *Env) tells(a Agent, ev Event) bool {
 	t, ok := a.(Teller)
-	if !ok || ev.By != "" || !t.Tells(ev) || e.Reply == nil {
-		return around{}, nil
-	}
-	out, err := e.Tmux.Output(ctx, "list-panes", "-a", "-F", aroundFormat)
-	if err != nil {
-		return around{}, err
-	}
+	return ok && ev.By == "" && t.Tells(ev) && e.Reply != nil
+}
+
+// aroundOf reads the live agents and the pane's own record from the
+// panes' aroundFormat lines.
+func (e *Env) aroundOf(lines []string) around {
 	var rows [][]string
 	var ar around
-	for line := range strings.SplitSeq(out, "\n") {
+	for _, line := range lines {
 		f := strings.SplitN(line, "\x1f", aroundFields)
 		if len(f) < aroundFields {
 			continue
@@ -110,7 +109,7 @@ func (e *Env) lookAround(ctx context.Context, a Agent, ev Event) (around, error)
 		}
 	}
 	if !ar.ok {
-		return around{}, nil
+		return around{}
 	}
 	now := e.now().Unix()
 	ar.now = now
@@ -156,7 +155,7 @@ func (e *Env) lookAround(ctx context.Context, a Agent, ev Event) (around, error)
 	}
 	slices.SortFunc(ar.peers, func(x, y peer) int { return strings.Compare(x.name, y.name) })
 	slices.SortFunc(ar.idle, func(x, y idleOwned) int { return strings.Compare(x.pane, y.pane) })
-	return ar, nil
+	return ar
 }
 
 // idleSince reads an agent the caller started from its list-panes row:

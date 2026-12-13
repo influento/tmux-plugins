@@ -25,43 +25,69 @@ type Tmux interface {
 
 var hexColour = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
-// Read reads the palette. A colour that is unset, not #rrggbb, or cannot be
-// read is Catppuccin Mocha's.
-func Read(ctx context.Context, t Tmux) Palette {
-	var p Palette
-	colours := []struct {
-		name, mocha string
-		value       *string
-	}{
-		{"red", "#f38ba8", &p.Red},
-		{"peach", "#fab387", &p.Peach},
-		{"yellow", "#f9e2af", &p.Yellow},
-		{"green", "#a6e3a1", &p.Green},
-		{"teal", "#94e2d5", &p.Teal},
-		{"blue", "#89b4fa", &p.Blue},
-		{"mauve", "#cba6f7", &p.Mauve},
-		{"pink", "#f5c2e7", &p.Pink},
-		{"lavender", "#b4befe", &p.Lavender},
-		{"text", "#cdd6f4", &p.Text},
-		{"subtext0", "#a6adc8", &p.Subtext0},
-		{"overlay2", "#9399b2", &p.Overlay2},
-		{"overlay1", "#7f849c", &p.Overlay1},
-		{"overlay0", "#6c7086", &p.Overlay0},
-		{"surface0", "#313244", &p.Surface0},
-		{"base", "#1e1e2e", &p.Base},
+// colour is one colour of the palette: its name in tmux.conf, and
+// Catppuccin Mocha's value for it.
+type colour struct{ name, mocha string }
+
+var colours = []colour{
+	{"red", "#f38ba8"},
+	{"peach", "#fab387"},
+	{"yellow", "#f9e2af"},
+	{"green", "#a6e3a1"},
+	{"teal", "#94e2d5"},
+	{"blue", "#89b4fa"},
+	{"mauve", "#cba6f7"},
+	{"pink", "#f5c2e7"},
+	{"lavender", "#b4befe"},
+	{"text", "#cdd6f4"},
+	{"subtext0", "#a6adc8"},
+	{"overlay2", "#9399b2"},
+	{"overlay1", "#7f849c"},
+	{"overlay0", "#6c7086"},
+	{"surface0", "#313244"},
+	{"base", "#1e1e2e"},
+}
+
+func (p *Palette) values() []*string {
+	return []*string{
+		&p.Red, &p.Peach, &p.Yellow, &p.Green, &p.Teal, &p.Blue, &p.Mauve, &p.Pink,
+		&p.Lavender, &p.Text, &p.Subtext0, &p.Overlay2, &p.Overlay1, &p.Overlay0, &p.Surface0, &p.Base,
 	}
-	const sep = "|"
+}
+
+// sep separates the colours in Format's output.
+const sep = "|"
+
+// Format is the tmux format of the palette's options, which Parse reads:
+// a caller that reads other things too puts it in the same call.
+var Format = func() string {
 	formats := make([]string, len(colours))
 	for i, c := range colours {
 		formats[i] = "#{" + optPrefix + c.name + "}"
 	}
-	out, err := t.Output(ctx, "display-message", "-p", strings.Join(formats, sep))
+	return strings.Join(formats, sep)
+}()
+
+// Parse reads what Format gave. A colour that is unset, not #rrggbb, or
+// missing is Catppuccin Mocha's.
+func Parse(out string) Palette {
+	var p Palette
 	set := strings.Split(out, sep)
-	for i, c := range colours {
-		*c.value = c.mocha
-		if err == nil && len(set) == len(colours) && hexColour.MatchString(set[i]) {
-			*c.value = set[i]
+	for i, v := range p.values() {
+		*v = colours[i].mocha
+		if len(set) == len(colours) && hexColour.MatchString(set[i]) {
+			*v = set[i]
 		}
 	}
 	return p
+}
+
+// Read reads the palette. A colour that cannot be read is Catppuccin
+// Mocha's.
+func Read(ctx context.Context, t Tmux) Palette {
+	out, err := t.Output(ctx, "display-message", "-p", Format)
+	if err != nil {
+		out = ""
+	}
+	return Parse(out)
 }

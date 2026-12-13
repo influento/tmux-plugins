@@ -126,6 +126,10 @@ type Core struct {
 	// scale (1 to EffortLevels, 0 for unknown). "" for an agent it does not
 	// know.
 	ModelParts func(agent, model string) (name string, level int)
+	// ChangedGuard, when set, is a tmux format that is empty while nothing
+	// needs Changed (no panel is open): a change reads it with the pane,
+	// and calls Changed only when it is not.
+	ChangedGuard string
 	// Close, when set, closes the window of a pane marked OptClosing, once
 	// its turn ended. It must return at once: the caller can run in that
 	// window.
@@ -281,20 +285,15 @@ func (c *Core) RestoreUnread(ctx context.Context, pane, owner string) (state Sta
 }
 
 // afterTurn sets the needs-you flag that waited for the pane's turn to
-// end, if one did.
-func (c *Core) afterTurn(ctx context.Context, pane string) error {
-	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+OptAfterTurn+"}"+sep+"#{"+OptAfterTurnOwner+"}")
-	if err != nil {
-		return err
-	}
-	f := split(out, 2)
-	if f[0] == "" {
+// end, if read r found one.
+func (c *Core) afterTurn(ctx context.Context, pane string, r paneRead) error {
+	if r.afterTurn == "" {
 		return nil
 	}
 	if _, err := c.Tmux.Run(ctx, "set-option", "-pu", "-t", pane, OptAfterTurn, ";", "set-option", "-pu", "-t", pane, OptAfterTurnOwner); err != nil {
 		return err
 	}
-	_, _, err = c.Set(ctx, pane, Flag{State: NeedsYou, Reason: f[0], Owner: f[1]})
+	_, _, err := c.Set(ctx, pane, Flag{State: NeedsYou, Reason: r.afterTurn, Owner: r.afterTurnOwner})
 	return err
 }
 
@@ -308,24 +307,35 @@ func (c *Core) FlagOf(ctx context.Context, pane string) (State, string, error) {
 // (working).
 type look struct{ failed, awaits bool }
 
-// paneRead is a pane's flag as read reads it.
+// paneRead is a pane's flag as read reads it, with what a change of it
+// needs besides.
 type paneRead struct {
 	st      State
 	reason  string
 	lk      look
 	wait    string // its waiter
 	closing bool   // OptClosing
+	// The needs-you flag that waits for the turn's end (OptAfterTurn), and
+	// its owner.
+	afterTurn, afterTurnOwner string
+	panels                    bool // Changed has someone to tell (ChangedGuard)
+	col                       Colours
 }
 
-// read returns the pane's flag.
+// read returns the pane's flag, and the theme's colours.
 func (c *Core) read(ctx context.Context, pane string) (paneRead, error) {
 	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane,
-		"#{@attention}"+sep+"#{@attention_reason}"+sep+"#{@attention_failed}"+sep+"#{"+OptWait+"}"+sep+"#{"+OptAwaits+"}"+sep+"#{"+OptClosing+"}")
+		"#{@attention}"+sep+"#{@attention_reason}"+sep+"#{@attention_failed}"+sep+"#{"+OptWait+"}"+sep+"#{"+OptAwaits+"}"+sep+"#{"+OptClosing+"}"+sep+
+			"#{"+OptAfterTurn+"}"+sep+"#{"+OptAfterTurnOwner+"}"+sep+c.ChangedGuard+sep+theme.Format)
 	if err != nil {
 		return paneRead{}, err
 	}
-	f := split(out, 6)
-	return paneRead{State(f[0]), f[1], look{failed: f[2] == "1", awaits: f[4] == "1"}, f[3], f[5] != ""}, nil
+	f := split(out, 10)
+	return paneRead{
+		st: State(f[0]), reason: f[1], lk: look{failed: f[2] == "1", awaits: f[4] == "1"}, wait: f[3], closing: f[5] != "",
+		afterTurn: f[6], afterTurnOwner: f[7], panels: c.ChangedGuard == "" || f[8] != "",
+		col: coloursOf(theme.Parse(f[9])),
+	}, nil
 }
 
 // closeMarked closes the window of a pane marked OptClosing.
@@ -444,7 +454,7 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 			if _, err := c.Tmux.Run(ctx, args...); err != nil {
 				return cur, false, err
 			}
-			c.changed(ctx)
+			c.changedIf(ctx, r)
 			return cur, false, nil
 		}
 		if f.State == Working && lk.awaits && !want.awaits && r.closing {
@@ -453,15 +463,11 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 			args = append(args, ";", "set-option", "-p", "-t", pane, OptClosing, strconv.FormatInt(c.now().UnixMilli(), 10))
 		}
 		// The look changed, and with it the window's and the counts.
-		col := c.colours(ctx)
-		if err := c.runAll(ctx, append(markArgs(pane, f.State, want, col), args...)); err != nil {
+		if _, err := c.settle(ctx, pane, append(markArgs(pane, f.State, want, r.col), args...), r); err != nil {
 			return cur, false, err
 		}
-		if err := c.rollUp(ctx, pane, col); err != nil {
-			return cur, false, err
-		}
-		c.changed(ctx)
-		return cur, false, c.Status(ctx)
+		c.changedIf(ctx, r)
+		return cur, false, nil
 	}
 	now := f.At
 	if now.IsZero() {
@@ -474,8 +480,7 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 		"set-option", "-p", "-t", pane, OptAtMs, strconv.FormatInt(now.UnixMilli(), 10), ";",
 		"set-option", "-pu", "-t", pane, "@attention_gone", ";",
 	}
-	col := c.colours(ctx)
-	args = append(args, markArgs(pane, f.State, want, col)...)
+	args = append(args, markArgs(pane, f.State, want, r.col)...)
 	if f.State == Working && r.closing {
 		// Before the sweep that Status runs below.
 		args = append(args, "set-option", "-p", "-t", pane, OptClosing, strconv.FormatInt(now.UnixMilli(), 10), ";")
@@ -488,22 +493,16 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 	if sig := signalArgs(pane, wait, f.State); sig != nil {
 		args = append(append(args, ";"), sig[:len(sig)-1]...)
 	}
-	if _, err := c.Tmux.Run(ctx, args...); err != nil {
-		return cur, false, err
+	if wrote, err := c.settle(ctx, pane, args, r); err != nil {
+		return cur, wrote, err
 	}
-	if err := c.rollUp(ctx, pane, col); err != nil {
-		return cur, true, err
-	}
-	c.changed(ctx)
-	if err := c.Status(ctx); err != nil {
-		return cur, true, err
-	}
+	c.changedIf(ctx, r)
 	if !f.Quiet && (f.State == NeedsYou || f.State == Done) && c.Notify != nil {
 		c.Notify(pane, f.State)
 	}
 	if f.State == Done {
 		c.closeMarked(pane, r.closing)
-		return cur, true, c.afterTurn(ctx, pane)
+		return cur, true, c.afterTurn(ctx, pane, r)
 	}
 	return cur, true, nil
 }
@@ -527,21 +526,15 @@ func (c *Core) Clear(ctx context.Context, pane string) error {
 	}
 	args := append(unflagArgs(pane), signalArgs(pane, r.wait, Idle)...)
 	args = append(args, "set-option", "-pu", "-t", pane, "@attention_gone")
-	if _, err := c.Tmux.Run(ctx, args...); err != nil {
+	if _, err := c.settle(ctx, pane, args, r); err != nil {
 		return err
 	}
-	if err := c.rollUp(ctx, pane, c.colours(ctx)); err != nil {
-		return err
-	}
-	c.changed(ctx)
-	if err := c.Status(ctx); err != nil {
-		return err
-	}
+	c.changedIf(ctx, r)
 	if r.st != Done {
 		// After the flag went: the close reads it.
 		c.closeMarked(pane, r.closing)
 	}
-	return c.afterTurn(ctx, pane)
+	return c.afterTurn(ctx, pane, r)
 }
 
 // Seen marks a done pane as looked at; other states stay. Run on focus,
@@ -643,17 +636,58 @@ func (c *Core) Redraw(ctx context.Context) error {
 // runs in the pane (OwnerRuns), and leaves a note the list shows. It
 // reports whether it dropped any.
 func (c *Core) Sweep(ctx context.Context) (bool, error) {
-	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F",
-		"#{pane_id}"+sep+"#{@attention}"+sep+"#{@attention_owner}"+sep+"#{pane_current_command}"+sep+"#{"+OptWait+"}"+sep+"#{pane_pid}"+sep+"#{"+OptClosing+"}")
+	out, err := c.Tmux.Output(ctx, paneScanArgs...)
 	if err != nil {
 		return false, err
 	}
+	rows, _ := parseScan(out)
+	return c.sweep(ctx, rows)
+}
+
+// scanFormat is a pane's line of a scan: what the sweep needs, then its
+// window and its flag's look, for a roll-up and the counts.
+const scanFormat = "#{pane_id}" + sep + "#{@attention}" + sep + "#{@attention_owner}" + sep + "#{pane_current_command}" + sep +
+	"#{" + OptWait + "}" + sep + "#{pane_pid}" + sep + "#{" + OptClosing + "}" + sep + "#{window_id}" + sep +
+	"#{@attention_failed}" + sep + "#{" + OptAwaits + "}"
+
+const scanFields = 10
+
+// The kinds of a scan's lines, its first field.
+const (
+	scanPane   = "P"
+	scanClient = "C"
+)
+
+// paneScanArgs read every pane's scanFormat line, and scanArgs then every
+// client's name.
+var (
+	paneScanArgs = []string{"list-panes", "-a", "-F", scanPane + sep + scanFormat}
+	scanArgs     = slices.Concat(paneScanArgs, []string{";", "list-clients", "-F", scanClient + sep + "#{client_name}"})
+)
+
+// parseScan splits a scan's output into its panes' fields and its
+// clients' names.
+func parseScan(out string) (rows [][]string, clients []string) {
+	for _, l := range lines(out) {
+		kind, rest, _ := strings.Cut(l, sep)
+		switch kind {
+		case scanPane:
+			rows = append(rows, split(rest, scanFields))
+		case scanClient:
+			clients = append(clients, rest)
+		}
+	}
+	return rows, clients
+}
+
+// sweep drops the flags of the scan's rows whose owner is gone, as Sweep
+// says.
+func (c *Core) sweep(ctx context.Context, rows [][]string) (bool, error) {
 	dropped := false
 	var col *Colours
 	// A window in two sessions, grouped or linked, is listed once in each.
 	swept := map[string]bool{}
-	for _, l := range lines(out) {
-		f := split(l, 7)
+	for _, f := range rows {
 		id, st, owner, cmd := f[0], f[1], f[2], f[3]
 		closing := f[6] != ""
 		if closing && !swept[id] && State(st) != NeedsYou && c.pastDeadline(f[6]) {
@@ -709,6 +743,13 @@ func (c *Core) changed(ctx context.Context) {
 	}
 }
 
+// changedIf calls changed when read r found someone to tell.
+func (c *Core) changedIf(ctx context.Context, r paneRead) {
+	if r.panels {
+		c.changed(ctx)
+	}
+}
+
 // IsGone reports whether a tmux error says only that the target no longer
 // exists: panes and windows close between two calls.
 func IsGone(err error) bool {
@@ -744,8 +785,10 @@ func (c Colours) effort(level int) string {
 
 // colours gives each thing the panel and the status show its colour of the
 // theme's palette.
-func (c *Core) colours(ctx context.Context) Colours {
-	p := theme.Read(ctx, c.Tmux)
+func (c *Core) colours(ctx context.Context) Colours { return coloursOf(theme.Read(ctx, c.Tmux)) }
+
+// coloursOf gives each thing its colour of palette p.
+func coloursOf(p theme.Palette) Colours {
 	return Colours{
 		NeedsYou: p.Red, Done: p.Green, Failed: p.Peach, Working: p.Blue, Awaits: p.Yellow, Dim: p.Overlay1,
 		Role: p.Mauve, Repo: p.Teal, Agent: p.Mauve,
@@ -784,42 +827,92 @@ func RenderStatus(n Counts, col Colours) string {
 // Status sweeps, then renders the counts into @attention_status and
 // redraws every client's status bar.
 func (c *Core) Status(ctx context.Context) error {
-	if _, err := c.Sweep(ctx); err != nil {
-		return err
-	}
-	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", paneFlags)
+	return c.status(ctx, c.colours(ctx))
+}
+
+func (c *Core) status(ctx context.Context, col Colours) error {
+	out, err := c.Tmux.Output(ctx, scanArgs...)
 	if err != nil {
 		return err
 	}
+	rows, clients := parseScan(out)
+	dropped, err := c.sweep(ctx, rows)
+	if err != nil {
+		return err
+	}
+	if dropped {
+		// The counts are of the flags the sweep left.
+		if out, err = c.Tmux.Output(ctx, scanArgs...); err != nil {
+			return err
+		}
+		rows, clients = parseScan(out)
+	}
+	return c.render(ctx, rows, clients, col, nil)
+}
+
+// settle follows a change of pane's flag: write, the change, runs with a
+// scan after it, and the scan gives the pane's window its flag (rollUp)
+// and the counts (Status), in one more call. wrote is false when write
+// failed.
+func (c *Core) settle(ctx context.Context, pane string, write []string, r paneRead) (wrote bool, err error) {
+	out, err := c.Tmux.Output(ctx, slices.Concat(write, []string{";"}, scanArgs)...)
+	if err != nil {
+		return false, err
+	}
+	rows, clients := parseScan(out)
+	dropped, err := c.sweep(ctx, rows)
+	if err != nil {
+		return true, err
+	}
+	if dropped {
+		// The roll-up and the counts are of the flags the sweep left.
+		if err := c.rollUp(ctx, pane, r.col); err != nil {
+			return true, err
+		}
+		return true, c.status(ctx, r.col)
+	}
+	win := ""
+	for _, f := range rows {
+		if f[0] == pane {
+			win = f[7]
+		}
+	}
+	var panes []string
+	for _, f := range rows {
+		if f[7] == win {
+			panes = append(panes, f[1]+sep+f[8]+sep+f[9])
+		}
+	}
+	return true, c.render(ctx, rows, clients, r.col, rollUpArgs(pane, panes, r.col))
+}
+
+// render writes the counts of the scan's rows into @attention_status,
+// after the commands first, and redraws every client's status bar.
+func (c *Core) render(ctx context.Context, rows [][]string, clients []string, col Colours, first []string) error {
 	var n Counts
-	for _, l := range lines(out) {
-		f := split(l, 3)
-		switch State(f[0]) {
+	for _, f := range rows {
+		switch State(f[1]) {
 		case NeedsYou:
 			n.NeedsYou++
 		case Done:
-			if f[1] == "1" {
+			if f[8] == "1" {
 				n.Failed++
 			} else {
 				n.Done++
 			}
 		case Working:
-			if f[2] == "1" {
+			if f[9] == "1" {
 				n.Awaits++
 			} else {
 				n.Working++
 			}
 		}
 	}
-	text := RenderStatus(n, c.colours(ctx))
-	if _, err := c.Tmux.Run(ctx, "set-option", "-g", "@attention_status", text); err != nil {
+	args := append(slices.Clone(first), "set-option", "-g", "@attention_status", RenderStatus(n, col), ";")
+	if err := c.runAll(ctx, args); err != nil {
 		return err
 	}
-	clients, err := c.Tmux.Output(ctx, "list-clients", "-F", "#{client_name}")
-	if err != nil {
-		return err
-	}
-	for _, name := range lines(clients) {
+	for _, name := range clients {
 		// A client can detach between the two calls; the others still redraw.
 		_, _ = c.Tmux.Run(ctx, "refresh-client", "-S", "-t", name)
 	}

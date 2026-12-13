@@ -228,16 +228,16 @@ func (c *Core) Report(ctx context.Context, pane string, l Label) error {
 	if err := l.Valid(); err != nil {
 		return err
 	}
-	raw, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+OptLabels+"}")
+	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+OptLabels+"}"+sep+c.ChangedGuard)
 	if err != nil {
 		return err
 	}
-	old := ParseLabels(raw, c.now().Unix())
-	labels := withLabel(slices.Clone(old), l)
-	expired := len(old) < len(ParseLabels(raw, 0))
-	if !expired && slices.EqualFunc(old, labels, sameLabel) {
+	f := split(out, 2)
+	raw := f[0]
+	if HasLabel(raw, l, c.now().Unix()) {
 		return nil
 	}
+	labels := withLabel(ParseLabels(raw, c.now().Unix()), l)
 	args := []string{"set-option", "-pu", "-t", pane, OptLabels}
 	if len(labels) > 0 {
 		b, err := json.Marshal(labels)
@@ -249,8 +249,19 @@ func (c *Core) Report(ctx context.Context, pane string, l Label) error {
 	if _, err := c.Tmux.Run(ctx, args...); err != nil {
 		return err
 	}
-	c.changed(ctx)
+	if c.ChangedGuard == "" || f[1] != "" {
+		c.changed(ctx)
+	}
 	return nil
+}
+
+// HasLabel reports whether Report would leave labels raw (an OptLabels
+// value) as they are at now: l is in them as it is, or is empty and its
+// source is not, and none of them is past its time.
+func HasLabel(raw string, l Label, now int64) bool {
+	old := ParseLabels(raw, now)
+	expired := len(old) < len(ParseLabels(raw, 0))
+	return !expired && slices.EqualFunc(old, withLabel(slices.Clone(old), l), sameLabel)
 }
 
 func sameLabel(a, b Label) bool {

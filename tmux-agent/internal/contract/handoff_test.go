@@ -1710,6 +1710,21 @@ func stepsOr(steps []string) []string {
 	return steps
 }
 
+// A move that the end of another turn stops leaves the pane at rest, not
+// armed for the next move, also with nothing held to deliver.
+func TestHandoffStopRests(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.turn(t, "stop px")
+	h.say(t, "turn")
+	h.remove(t, "agent.stopped")
+	h.waitLabel(t, "↻ stopped: a message got past the hold")
+	h.waitExists(t, "agent.stopped") // the hook of that end ran
+	h.wantOpt(t, "@agent_handoff_rest", "1")
+	h.wantOpt(t, "@agent_handoff_armed", "")
+}
+
 // A message that joined the handoff turn, its hook not run, is in no note:
 // the move stops.
 func TestHandoffJoined(t *testing.T) {

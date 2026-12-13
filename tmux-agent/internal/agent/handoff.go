@@ -676,7 +676,7 @@ func (e *Env) switchingStep(ctx context.Context, w *watchState, h Handoffer, l l
 		e.logf("handoff %s: no start hook of %s: the watcher starts it", e.Pane, m.New)
 		ev := Event{Kind: SessionStart, Resume: true, SessionID: m.New, Transcript: m.NewTranscript, Cwd: m.Cwd}
 		we := e.asAgent(w.process)
-		if err := we.start(ctx, w.a, ev, l); err != nil {
+		if err := we.start(ctx, w.a, ev, l, nil); err != nil {
 			return err
 		}
 		if err := we.refresh(ctx, w.a, ev, l, m.New); err != nil {

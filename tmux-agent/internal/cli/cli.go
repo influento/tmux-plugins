@@ -365,6 +365,7 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 		NotesDir: filepath.Join(store.RuntimeDir(getenv), "agents"),
 		Tools:    agentTools(usage),
 	}
+	a.core.ChangedGuard = "#{" + sidebar.OptOpen + "}"
 	a.core.MoveStep = a.env.MoveStep
 	a.core.ModelParts = a.reg.ModelParts
 	a.core.Changed = func(ctx context.Context) {

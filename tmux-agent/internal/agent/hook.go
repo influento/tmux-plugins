@@ -196,6 +196,11 @@ type live struct {
 	windowID                                                            string
 	keep, warm                                                          string // OptKeep, attention.OptWarm
 	closing                                                             bool   // attention.OptClosing
+	// The flag's reason and look, as attention.Core keeps them.
+	flagReason             string
+	flagFailed, flagAwaits bool
+	rest                   bool   // optRest
+	labels                 string // attention.OptLabels
 }
 
 var liveFormat = strings.Join([]string{
@@ -211,12 +216,14 @@ var liveFormat = strings.Join([]string{
 	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptMove + "}", "#{" + OptMoved + "}",
 	"#{" + OptArmed + "}", "#{" + optTurnEnded + "}", "#{" + optUsage + "}", "#{" + optPromptSent + "}",
 	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}", "#{pane_id}",
-	"#{window_id}", "#{" + OptKeep + "}", "#{" + attention.OptWarm + "}", "#{" + attention.OptClosing + "}", handoffFormat,
+	"#{window_id}", "#{" + OptKeep + "}", "#{" + attention.OptWarm + "}", "#{" + attention.OptClosing + "}",
+	"#{@attention_reason}", "#{@attention_failed}", "#{" + attention.OptAwaits + "}", "#{" + optRest + "}", "#{" + attention.OptLabels + "}",
+	handoffFormat,
 }, "\x1f")
 
 // liveFields is the fields of liveFormat, the last handoffFields of them
 // handoffFormat's.
-const liveFields = 44 + handoffFields
+const liveFields = 49 + handoffFields
 
 // errPaneGone is a read of a pane that is gone: tmux 3.8 answers
 // display-message for a missing pane with empty fields and exit 0.
@@ -229,6 +236,11 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 	if err != nil {
 		return live{}, err
 	}
+	return parseLive(pane, out)
+}
+
+// parseLive reads pane's liveFormat line.
+func parseLive(pane, out string) (live, error) {
 	f := strings.SplitN(out, "\x1f", liveFields)
 	for len(f) < liveFields {
 		f = append(f, "")
@@ -253,6 +265,7 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 		armed: f[32] != "", turnEnded: turnEnded,
 		usage: f[34], promptSent: f[35], contextTokens: f[36], asks: f[37], promptsHeld: atoi(f[38]), windowID: f[40],
 		keep: f[41], warm: f[42], closing: f[43] != "",
+		flagReason: f[44], flagFailed: f[45] == "1", flagAwaits: f[46] == "1", rest: f[47] != "", labels: f[48],
 		handoff: parseHandoffOpts(f[liveFields-handoffFields:]),
 	}, nil
 }
@@ -366,18 +379,31 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 
 func (e *Env) applyLocked(ctx context.Context, a Agent, ev Event) error {
 	defer e.lock(ctx)()
-	if ping, err := e.warmTurn(ctx, a, ev); err != nil || ping {
-		return err // the agent's own: nothing of the pane changes
-	}
 	// Before the event: its receipt clears what send typed.
-	ar, err := e.lookAround(ctx, a, ev)
+	h, err := e.readHook(ctx, a, ev)
 	if err != nil {
-		e.logf("roster %s: %v", e.Pane, err) // the next event tells it
-	}
-	if err := e.Apply(ctx, a, ev); err != nil {
 		return err
 	}
-	e.syncSessionName(ctx, a, ev)
+	if h.liveErr == nil {
+		ping, wrote, err := e.warmTurn(ctx, a, ev, h.live.keep)
+		if err != nil || ping {
+			return err // the agent's own: nothing of the pane changes
+		}
+		if wrote {
+			h.live, h.liveErr = e.readLive(ctx)
+		}
+	}
+	if err := e.apply(ctx, a, ev, h.live, h.liveErr, h.owners); err != nil {
+		return err
+	}
+	if _, renames := a.(SessionRenamer); renames && ev.Kind == SessionStart {
+		// The pane as the start left it: an undone move gives the name back.
+		h.live, h.liveErr = e.readLive(ctx)
+	}
+	if h.liveErr == nil {
+		e.syncSessionName(ctx, a, ev, h.live)
+	}
+	ar := h.around
 	if err := e.refusePeer(ctx, a, ev); err != nil {
 		e.logf("hook %s: peer: %v", e.Pane, err) // the message goes through
 	}
@@ -421,10 +447,68 @@ func (e *Env) keepWatched(a Agent, ev Event) {
 	}
 }
 
-// Apply does what a neutral event means for the pane. The caller holds the
-// lock.
-func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
-	l, err := e.readLive(ctx)
+// hookRead is what a hook reads before it applies its event, in one tmux
+// call: the pane's live record, the live agents for an event whose hook
+// tells the agent (lookAround), and the panes' owners at a session's start.
+type hookRead struct {
+	live    live
+	liveErr error
+	around  around
+	owners  map[string]ownedPane // nil when not read
+}
+
+// The kinds of hookRead's lines, their first field.
+const (
+	readAround = "A\x1f"
+	readOwner  = "O\x1f"
+	readLive   = "L\x1f"
+)
+
+func (e *Env) readHook(ctx context.Context, a Agent, ev Event) (hookRead, error) {
+	tells := e.tells(a, ev)
+	var args []string
+	if tells {
+		args = append(args, "list-panes", "-a", "-F", readAround+aroundFormat, ";")
+	}
+	if ev.Kind == SessionStart {
+		args = append(args, "list-panes", "-a", "-F", readOwner+ownerFormat, ";")
+	}
+	// Last: a field of the live line can hold a newline.
+	args = append(args, "display-message", "-p", "-t", e.Pane, readLive+liveFormat)
+	out, err := e.Tmux.Output(ctx, args...)
+	if isGone(err) {
+		return hookRead{liveErr: err}, nil
+	}
+	if err != nil {
+		return hookRead{}, err
+	}
+	head, liveOut := "", strings.TrimPrefix(out, readLive)
+	if i := strings.Index(out, "\n"+readLive); i >= 0 {
+		head, liveOut = out[:i], out[i+1+len(readLive):]
+	}
+	var h hookRead
+	h.live, h.liveErr = parseLive(e.Pane, strings.TrimSuffix(liveOut, "\n"))
+	var around, owners []string
+	for line := range strings.SplitSeq(head, "\n") {
+		if rest, ok := strings.CutPrefix(line, readAround); ok {
+			around = append(around, rest)
+		} else if rest, ok := strings.CutPrefix(line, readOwner); ok {
+			owners = append(owners, rest)
+		}
+	}
+	if tells {
+		h.around = e.aroundOf(around)
+	}
+	if ev.Kind == SessionStart {
+		h.owners, _ = parseOwners(owners)
+	}
+	return h, nil
+}
+
+// apply does what a neutral event means for the pane, read as l (or the
+// error of its read), with the panes' owners when read (nil when not). The
+// caller holds the lock.
+func (e *Env) apply(ctx context.Context, a Agent, ev Event, l live, err error, owners map[string]ownedPane) error {
 	if err != nil {
 		if isGone(err) {
 			// The pane closed before its agent's last word.
@@ -445,7 +529,7 @@ func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
 	}
 	switch ev.Kind {
 	case SessionStart:
-		if err := e.start(ctx, a, ev, l); err != nil {
+		if err := e.start(ctx, a, ev, l, owners); err != nil {
 			return err
 		}
 		if err := e.moveStart(ctx, a, ev, l); err != nil {
@@ -454,7 +538,9 @@ func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
 		if err := e.armResumed(ctx, a, ev, l); err != nil {
 			return err
 		}
-		return e.refresh(ctx, a, ev, l, ev.SessionID)
+		started := l // as start left it, for what follows
+		started.session, started.transcript, started.cwd = ev.SessionID, ev.Transcript, ev.Cwd
+		return e.refresh(ctx, a, ev, started, ev.SessionID)
 	case SessionEnd:
 		return e.end(ctx, a, ev, l)
 	case Compacted:
@@ -484,7 +570,7 @@ func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
 		}
 	}
 	if ev.Kind == TurnEnd {
-		if err := e.moveAnswer(ctx, a, ev, l, session); err != nil {
+		if err := e.moveAnswer(ctx, a, ev, &l, session); err != nil {
 			return err
 		}
 	}
@@ -557,7 +643,7 @@ func (e *Env) oneShot(ctx context.Context, a Agent, ev Event, l live) error {
 // restart", a turn cut mid-work as "interrupted mid-turn", an unread done
 // as done. Anything else starts clean. The record keeps the name the
 // pane's agent gave its window, which a restore marks as such again.
-func (e *Env) start(ctx context.Context, a Agent, ev Event, l live) error {
+func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[string]ownedPane) error {
 	state, reason := attention.Idle, ""
 	restoring := ev.Resume && ev.SessionID != "" && l.resume == ev.SessionID
 	var rec store.Session
@@ -582,17 +668,17 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live) error {
 		_, err = e.flag(ctx, a, attention.Done, reason)
 	default:
 		state = attention.Idle
-		var st attention.State
-		if st, reason, err = e.Core.FlagOf(ctx, e.Pane); err == nil && st == attention.NeedsYou && strings.HasPrefix(reason, OrphanPrefix) {
+		st := l.flag
+		reason = l.flagReason
+		if st == attention.NeedsYou && strings.HasPrefix(reason, OrphanPrefix) {
 			// The owner ended before this session started: the flag stays.
 			state = st
-		} else if err == nil && l.promptSent != "" && st == attention.Working {
+		} else if l.promptSent != "" && st == attention.Working {
 			// A prompt from `tmux-agent send` started this session (lazy
 			// SessionStart): keep the working flag and @attention_wait until
 			// the prompt's receipt and turn end.
 			state = st
-		} else if err == nil {
-			reason = ""
+		} else if reason = ""; st != attention.Idle {
 			err = e.Core.Clear(ctx, e.Pane)
 		}
 	}
@@ -618,9 +704,11 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live) error {
 			opts[attention.OptTask], opts[attention.OptTaskTitle] = task, t.Title
 		}
 	}
-	all, _, err := e.ownerPanes(ctx)
-	if err != nil {
-		return err
+	all := owners
+	if all == nil {
+		if all, _, err = e.ownerPanes(ctx); err != nil {
+			return err
+		}
 	}
 	owner := "" // the owner's session
 	opts[optOwnerSession] = ""
@@ -649,7 +737,11 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live) error {
 			e.rememberOwner(p, ev.SessionID)
 		}
 	}
-	return e.claimOwners(ctx)
+	if me, ok := all[e.Pane]; ok {
+		me.session, me.ownerSession = ev.SessionID, opts[optOwnerSession]
+		all[e.Pane] = me
+	}
+	return e.claimOwners(ctx, all)
 }
 
 // working: a turn or a tool started, or a tool finished. A pending decision
@@ -664,8 +756,10 @@ func (e *Env) working(ctx context.Context, a Agent, ev Event, l live, session st
 		}); err != nil {
 			return err
 		}
-		if err := e.Core.Report(ctx, e.Pane, attention.Label{Source: PromptSource}); err != nil {
-			return err
+		if label := (attention.Label{Source: PromptSource}); !attention.HasLabel(l.labels, label, e.now().Unix()) {
+			if err := e.Core.Report(ctx, e.Pane, label); err != nil {
+				return err
+			}
 		}
 	}
 	if ev.Subagent != nil {
@@ -673,6 +767,9 @@ func (e *Env) working(ctx context.Context, a Agent, ev Event, l live, session st
 	}
 	if l.flag == attention.NeedsYou && !endsWait(ev, l) {
 		return nil
+	}
+	if l.flag == attention.Working && l.flagReason == "" && !l.flagAwaits && !l.flagFailed {
+		return nil // as markWorking would leave it
 	}
 	return e.markWorking(ctx, a, session)
 }
@@ -842,14 +939,15 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 		}
 	}
 	// Before the flag, which wakes a prompt that waits: it reads them.
-	if err := e.paneOpts(ctx, map[string]string{optState: string(state), optReason: reason, optWait: "", optWaitBy: "", optAsks: l.asks}); err != nil {
+	opts := map[string]string{optState: string(state), optReason: reason, optWait: "", optWaitBy: "", optAsks: l.asks}
+	if e.arms(a, l) {
+		opts[OptArmed] = "1"
+	}
+	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
 	}
 	// The end of a move's handoff turn is no news for the user.
 	_, changed, err := e.Core.Set(ctx, e.Pane, attention.Flag{State: state, Reason: reason, Owner: CommandName(a), Quiet: e.moving(l)})
-	if err == nil {
-		err = e.arm(ctx, a, l)
-	}
 	if err != nil || !changed && state == attention.Done {
 		return err
 	}

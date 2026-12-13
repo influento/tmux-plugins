@@ -421,35 +421,31 @@ func (e *Env) compactFailed(ctx context.Context, w *watchState, h Handoffer, l l
 }
 
 // warmTurn takes the events of the pane's ping: the agent's, not the
-// user's, which change nothing of the pane. ok is false for any other
-// event; another prompt keeps the ping in the session. The caller holds
-// the lock.
-func (e *Env) warmTurn(ctx context.Context, a Agent, ev Event) (ok bool, err error) {
+// user's, which change nothing of the pane. kept is the pane's OptKeep.
+// ok is false for any other event; another prompt keeps the ping in the
+// session, and wrote says so. The caller holds the lock.
+func (e *Env) warmTurn(ctx context.Context, a Agent, ev Event, kept string) (ok, wrote bool, err error) {
 	wr, warms := a.(Warmer)
 	if !warms || ev.By != "" {
-		return false, nil
+		return false, false, nil
 	}
 	ping := ev.Submitted && PromptKey(ev.Prompt) == PromptKey(wr.WarmPrompt())
 	if !ev.Submitted && ev.Kind != TurnEnd {
-		return false, nil
+		return false, false, nil
 	}
-	v, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+OptKeep+"}")
-	if err != nil {
-		return false, err
-	}
-	k, has := readKeep(v)
+	k, has := readKeep(kept)
 	if !has || k.Kind != keepWarm || ev.SessionID != k.Session || !k.underWay(e.now()) {
-		return false, nil
+		return false, false, nil
 	}
 	if ev.Submitted && !ping {
 		if k.Step != keepIsTyped && k.Step != keepIsAnswered || k.Kept {
-			return false, nil
+			return false, false, nil
 		}
 		k.Kept = true
-		return false, e.saveKeep(ctx, k)
+		return false, true, e.saveKeep(ctx, k)
 	}
 	if k.Step != keepIsTyped {
-		return false, nil
+		return false, false, nil
 	}
 	id := cmp.Or(ev.PromptID, noPromptID)
 	switch {
@@ -458,9 +454,9 @@ func (e *Env) warmTurn(ctx context.Context, a Agent, ev Event) (ok bool, err err
 	case ev.Kind == TurnEnd && k.PromptID == id:
 		k.Step = keepIsAnswered
 	default:
-		return false, nil
+		return false, false, nil
 	}
-	return true, e.saveKeep(ctx, k)
+	return true, true, e.saveKeep(ctx, k)
 }
 
 // Compact results.

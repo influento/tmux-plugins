@@ -362,14 +362,16 @@ func keepsContext(a Agent) bool {
 
 // arm arms the pane at the end of a real turn. The caller holds the lock.
 func (e *Env) arm(ctx context.Context, a Agent, l live) error {
-	if !keepsContext(a) || !l.handoff.on || l.armed || e.moving(l) {
+	if !e.arms(a, l) {
 		return nil
 	}
-	rest, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+optRest+"}")
-	if err != nil || rest != "" {
-		return err
-	}
 	return e.paneOpts(ctx, map[string]string{OptArmed: "1"})
+}
+
+// arms reports whether the end of a real turn arms the pane l was read
+// from.
+func (e *Env) arms(a Agent, l live) bool {
+	return keepsContext(a) && l.handoff.on && !l.armed && !l.rest && !e.moving(l)
 }
 
 // armResumed arms the pane for a session resumed while its cache is warm:
@@ -448,7 +450,7 @@ func (e *Env) moveTurn(ctx context.Context, a Agent, ev Event, l live, session s
 	if l.warm != "" {
 		opts[attention.OptWarm] = ""
 	}
-	if l.handoff.on || l.armed || l.move != "" || l.moved != "" || l.warm != "" || opts[optRest] != "" {
+	if l.rest != (opts[optRest] != "") || l.armed || l.warm != "" {
 		if err := e.paneOpts(ctx, opts); err != nil {
 			return err
 		}
@@ -554,8 +556,9 @@ func (e *Env) contextOf(a Agent, l live) int64 {
 // moveAnswer is a turn's end for the pane's moves. The handoff turn's end
 // tells its answer, and the newest end counts: a turn-end hook can take the
 // turn on. The end of another turn means that a message got past the hold.
-// The caller holds the lock.
-func (e *Env) moveAnswer(ctx context.Context, a Agent, ev Event, l live, session string) error {
+// A move it stops leaves l as stopMove leaves the pane. The caller holds
+// the lock.
+func (e *Env) moveAnswer(ctx context.Context, a Agent, ev Event, l *live, session string) error {
 	if !keepsContext(a) || ev.By != "" {
 		return nil
 	}
@@ -564,15 +567,19 @@ func (e *Env) moveAnswer(ctx context.Context, a Agent, ev Event, l live, session
 		return err
 	}
 	e.remember(a, session, func(s *store.Session) { s.TurnEnded = ended }) // for a resume in another run
+	stop := func(m move, why string) error {
+		l.move, l.armed, l.rest = "", false, true
+		return e.stopMove(ctx, m, why)
+	}
 	if m, ok := readMove(l.move); ok && session == m.Old && m.underWay(e.now()) {
 		switch {
 		case m.PromptID == "":
-			return e.stopMove(ctx, m, "the handoff prompt's hook did not run")
+			return stop(m, "the handoff prompt's hook did not run")
 		case cmp.Or(ev.PromptID, noPromptID) != m.PromptID:
 			if m.Step == moveSwitching {
 				return nil // the switch waits behind it, and is seen or lost
 			}
-			return e.stopMove(ctx, m, "a message got past the hold")
+			return stop(m, "a message got past the hold")
 		case m.Step == moveSwitching:
 			return nil
 		}

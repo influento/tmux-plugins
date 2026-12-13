@@ -49,9 +49,16 @@ func (e *Env) ownerPanes(ctx context.Context) (map[string]ownedPane, []ownedPane
 	if err != nil {
 		return nil, nil, err
 	}
+	all, owned := parseOwners(strings.Split(out, "\n"))
+	return all, owned, nil
+}
+
+// parseOwners reads the panes' ownerFormat lines: every pane, and the
+// owned ones.
+func parseOwners(lines []string) (map[string]ownedPane, []ownedPane) {
 	all := map[string]ownedPane{}
 	var owned []ownedPane
-	for l := range strings.SplitSeq(out, "\n") {
+	for _, l := range lines {
 		f := strings.SplitN(l, "\x1f", 9)
 		if len(f) < 9 {
 			continue
@@ -67,7 +74,7 @@ func (e *Env) ownerPanes(ctx context.Context) (map[string]ownedPane, []ownedPane
 			owned = append(owned, p)
 		}
 	}
-	return all, owned, nil
+	return all, owned
 }
 
 // runsAgent reports whether an agent process, stopped too, is at or below
@@ -195,13 +202,9 @@ func (e *Env) rememberOwner(p ownedPane, owner string) {
 }
 
 // claimOwners gives each pane resumed after a restart its owner back once
-// a pane runs the owner's session, whichever of the two resumed first. The
-// caller holds the lock.
-func (e *Env) claimOwners(ctx context.Context) error {
-	all, _, err := e.ownerPanes(ctx)
-	if err != nil {
-		return err
-	}
+// a pane runs the owner's session, whichever of the two resumed first:
+// all is every pane as ownerPanes reads it. The caller holds the lock.
+func (e *Env) claimOwners(ctx context.Context, all map[string]ownedPane) error {
 	bySession := map[string]ownedPane{}
 	for _, p := range all {
 		if p.session != "" {

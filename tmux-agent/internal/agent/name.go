@@ -267,14 +267,11 @@ func (e *Env) typeName(ctx context.Context, w *watchState, l live) error {
 
 // syncSessionName pushes the pane's @agent_name to a SessionRenamer agent
 // whenever it differs from @agent_name_given (initial SessionStart and any
-// later tmux window rename). The caller holds the lock.
-func (e *Env) syncSessionName(ctx context.Context, a Agent, ev Event) {
+// later tmux window rename). l is the pane after the event; only a
+// session's start changes a name. The caller holds the lock.
+func (e *Env) syncSessionName(ctx context.Context, a Agent, ev Event, l live) {
 	sr, ok := a.(SessionRenamer)
 	if !ok || ev.By != "" || (ev.Kind != SessionStart && ev.Kind != Working && ev.Kind != TurnEnd) {
-		return
-	}
-	l, err := e.readLive(ctx)
-	if err != nil {
 		return
 	}
 	session := ev.SessionID

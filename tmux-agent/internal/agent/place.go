@@ -97,7 +97,11 @@ func (e *Env) place(ctx context.Context, a Agent, ev Event, l live, session stri
 		}
 		e.remember(a, session, func(s *store.Session) { s.Cwd = ev.Cwd })
 	}
-	return e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, ev.Cwd, func() string { return e.agentFolder(l.panePid) }))
+	label := e.gitLabelOf(ctx, ev.Cwd, func() string { return e.agentFolder(l.panePid) })
+	if attention.HasLabel(l.labels, label, e.now().Unix()) {
+		return nil
+	}
+	return e.Core.Report(ctx, e.Pane, label)
 }
 
 // gitLabel is how the panel shows a checkout: ⎇ and the branch, then wt
