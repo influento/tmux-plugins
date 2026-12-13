@@ -234,6 +234,17 @@ func (e *Env) watchEnded(ctx context.Context, w *watchState) error {
 	return nil
 }
 
+// heldLookStep runs heldStep, and sets the timer of its next look.
+func (e *Env) heldLookStep(ctx context.Context, w *watchState, l live) (typed bool, err error) {
+	typed, err = e.heldStep(ctx, w, l)
+	if w.heldNext > 0 {
+		w.heldLook.Reset(w.heldNext)
+	} else {
+		w.heldLook.Stop()
+	}
+	return typed, err
+}
+
 // look brings the pane up to date with its agent's files: a turn cut
 // short, the context share, subagents that ended, a new name to type in,
 // and the prompts held behind a draft; with
@@ -265,6 +276,15 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 		}
 		if l.agent == w.a.Name() && git && cwd != "" {
 			err = errors.Join(err, e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, cwd, func() string { return w.start })))
+		}
+		if l.agent == w.a.Name() {
+			// agy sends its first hook only at its first prompt: a
+			// prompt held behind its trust dialog waits for none.
+			_, herr := e.heldLookStep(ctx, w, l)
+			err = errors.Join(err, herr)
+		} else {
+			w.heldLook.Stop()
+			w.noBoxSince = time.Time{}
 		}
 		if l.move != "" {
 			err = errors.Join(err, e.moveStep(ctx, w, l))
@@ -298,13 +318,8 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 	} else {
 		l = now
 	}
-	typed, herr := e.heldStep(ctx, w, l)
+	typed, herr := e.heldLookStep(ctx, w, l)
 	err = errors.Join(err, herr)
-	if w.heldNext > 0 {
-		w.heldLook.Reset(w.heldNext)
-	} else {
-		w.heldLook.Stop()
-	}
 	if typed {
 		if now, rerr := e.readLive(ctx); rerr != nil {
 			err = errors.Join(err, rerr)

@@ -286,17 +286,19 @@ func TestPromptHeldOutlivesSession(t *testing.T) {
 // $tag.screen says (empty, queued, dialog). It takes each line typed in
 // as a prompt: it notes it in $tag.lines and sends the hooks of a turn.
 // "tool COMMAND" is a turn whose tool call runs COMMAND below the agent,
-// then waits while turn.hold is there, as the Claude Code stub's.
+// then waits while turn.hold is there, as the Claude Code stub's. A fresh
+// one (started 0) sends SessionStart only at its first prompt, as agy
+// does for a new chat.
 const agyStandIn = `#!/usr/bin/env bash
 set -uo pipefail
-d=%[1]s tag=%[2]s sid=%[3]s
+d=%[1]s tag=%[2]s sid=%[3]s started=%[4]s
 tr=$d/$tag.agy.jsonl
 : > "$tr"
 stty -echo
 hook() {
   printf '{"hookEventName":"%%s","conversationId":"%%s","transcriptPath":"%%s","cwd":"%%s"%%s}\n' "$1" "$sid" "$tr" "$PWD" "${2-}" | tmux-agent hook agy > /dev/null
 }
-hook SessionStart
+[[ $started == 1 ]] && hook SessionStart
 rule=$(printf '─%%.0s' {1..60})
 shown=-
 draw() {
@@ -318,6 +320,7 @@ while :; do
     line=${line//\[200~/}
     line=${line//\[201~/}
     printf '%%s\n' "$line" >> "$d/$tag.lines"
+    [[ $started == 1 ]] || { started=1; hook SessionStart; }
     hook PreInvocation ",\"invocationNum\":0,\"lastUserInput\":\"$line\""
     if [[ $line == "tool "* ]]; then
       bash -c "${line#tool }" > "$d/$tag.tool.out" 2> "$d/$tag.tool.err"
@@ -341,16 +344,27 @@ type agyPane struct {
 // startAgy starts the agy stand-in in window name, its box empty.
 func startAgy(t *testing.T, e *env, name string) *agyPane {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(e.Bin, "agy"), fmt.Appendf(nil, agyStandIn, e.dir, name, sessionA), 0o755); err != nil {
+	a := startAgyStandIn(t, e, name, true)
+	tmuxtest.WaitFor(t, 5*time.Second, name+"'s session", func() bool { return e.paneOpt(t, a.pane, "@agent_session") == sessionA })
+	return a
+}
+
+// startAgyStandIn starts the agy stand-in in window name, its box empty;
+// started: it sends SessionStart at once, else at its first prompt.
+func startAgyStandIn(t *testing.T, e *env, name string, started bool) *agyPane {
+	t.Helper()
+	flag := "0"
+	if started {
+		flag = "1"
+	}
+	if err := os.WriteFile(filepath.Join(e.Bin, "agy"), fmt.Appendf(nil, agyStandIn, e.dir, name, sessionA, flag), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	out, stderr, code := e.start(t, "--name", name, "--cwd", e.Home, "--timeout", "10s", "--", "agy")
 	if code != 0 {
 		t.Fatalf("start: exit %d, %q", code, stderr)
 	}
-	a := &agyPane{env: e, pane: out, tag: name}
-	tmuxtest.WaitFor(t, 5*time.Second, name+"'s session", func() bool { return e.paneOpt(t, a.pane, "@agent_session") == sessionA })
-	return a
+	return &agyPane{env: e, pane: out, tag: name}
 }
 
 // show has the stand-in draw screen, and waits until the pane shows want.
@@ -416,6 +430,30 @@ func promptHeldAgy(t *testing.T, screen, shows, reason string, atOnce bool) {
 	})
 	if got := a.lines(); got != "" {
 		t.Errorf("the stand-in got %q from the watcher while it shows %s", got, screen)
+	}
+	a.show(t, "empty", "? for shortcuts")
+	tmuxtest.WaitFor(t, 8*time.Second, "the held prompt", func() bool { return a.lines() != "" })
+	if got := a.lines(); got != "peer says hi\n" {
+		t.Errorf("the stand-in got %q, want the held prompt alone", got)
+	}
+}
+
+// A prompt held on an agy that has sent no hook yet (a new chat, a trust
+// dialog on screen) is typed once agy shows an empty box: agy sends its
+// first hook only at its first prompt.
+func TestPromptHeldAgyFresh(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.MustTmux(t, "rename-window", "-t", e.pane, callerWindow)
+	a := startAgyStandIn(t, e, "agy-a", false)
+	a.show(t, "dialog", "Gemini 4 Hydrogen")
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agy-a", "peer says hi"); code != 0 {
+		t.Fatalf("send: exit %d, %q; want 0", code, stderr)
+	}
+	want := "needs-you prompt from " + callerWindow + " waits for the input box"
+	tmuxtest.WaitFor(t, 3*time.Second, "the flag "+want, func() bool { return a.flag(t) == want })
+	if got := a.lines(); got != "" {
+		t.Errorf("the stand-in got %q while it shows a dialog, want nothing", got)
 	}
 	a.show(t, "empty", "? for shortcuts")
 	tmuxtest.WaitFor(t, 8*time.Second, "the held prompt", func() bool { return a.lines() != "" })
