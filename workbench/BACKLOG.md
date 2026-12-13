@@ -115,9 +115,6 @@ section the entry to take first is first.
 
 ## tmux-agent: panel and views
 
-- Panel: two-press kill and a start marker (idea): ctrl-x could ask for a
-  second press before it kills a window or pane; the row the panel opened on
-  could keep a marker (Esc goes back to it).
 - Usage and quota page (idea): what each agent subscription has used and when
   it resets, beside `tmux-agent tokens`. Offered, not decided. The readings
   are in tmux-agent's `usage.jsonl`.
@@ -128,23 +125,6 @@ section the entry to take first is first.
   every agent's tool calls are in Claude Code's transcripts already, which a
   reader could show later; a workbench label could show the last action in the
   panel.
-- Several live sections (idea; waits until the user knows which sections): a
-  dashboard with more than the panel, for example the selected row's details
-  (labels, the agent's last message, a task's state), an event log, git or
-  tasks. The technique: a sway window, opened and closed by one key, runs a
-  tmux session of its own with one pane per section in a fixed layout, as a
-  second client on the same server. fzf's focus event sets a tmux option and
-  the other sections redraw on it; the panel targets the work client by name,
-  so Enter and Esc still move it. Data from `list --json` with a version, and
-  the event stream. tmux-revive leaves the session out through
-  `@skip_sessions`. Not chosen: a sway window per section, an own TUI, a web
-  page. Check first by hand: a terminal window with a tmux session of a few
-  panes (the panel's command, lazygit, a `watch` over `list --json`), no code.
-- Dock inside a window (idea; the work is in dotfiles): a tool tied to one
-  window or repo, such as lazygit, as a split pane that is a nested client of
-  a hidden tmux-overlay session. One key shows and hides it; closing it, even
-  with `prefix x`, loses nothing; a tinted background marks it. tmux-revive
-  must leave such panes out of the save, which `@revive_skip` already does.
 
 ## tmux-agent: agy
 
