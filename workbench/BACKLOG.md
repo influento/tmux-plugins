@@ -118,13 +118,6 @@ section the entry to take first is first.
 - Usage and quota page (idea): what each agent subscription has used and when
   it resets, beside `tmux-agent tokens`. Offered, not decided. The readings
   are in tmux-agent's `usage.jsonl`.
-- A log of what agents did (idea; its place is open): the user runs no
-  workbench commands; agents do, so the user wants a log of what they did,
-  workbench calls included. Not in tmux-agent for now. Suggested: workbench
-  logs its own calls, since only it knows the item, the stage and the result;
-  every agent's tool calls are in Claude Code's transcripts already, which a
-  reader could show later; a workbench label could show the last action in the
-  panel.
 
 ## tmux-agent: agy
 
