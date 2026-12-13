@@ -23,14 +23,6 @@ section the entry to take first is first.
   of its 289 s of CPU, and every real hook pays them too. One batched
   read and one batched write per hook would cut most of them. Measured
   2026-12-04 (item w-the-contract-e2e-tests-take-104-s-make-the-slowest).
-- The contract run ends in a drain of 2.5 to 6.5 s with fewer than 8
-  tests running: parallel subtests, which go test queues after every
-  top-level test (`TestHandoffLog`'s "moved" cases twice, as subtests of
-  a subtest), and `TestPromptNotSubmitted`'s two cases of 11 s each,
-  which wait out send's receipt. Starting the tests that wait out a
-  product timeout first, as top-level tests, would cut part of it.
-  Measured 2026-12-04 with `scripts/test-gaps.sh` over the whole run.
-
 ## tmux-agent: contract
 
 - Each agent says its own state, and compaction mid-work (spike): the
