@@ -18,11 +18,25 @@ section the entry to take first is first.
 
 ## tmux-agent: speed
 
-- A hook makes about 15 tmux calls (display-message, set-option,
-  list-panes), each 2.6 ms of CPU: about 15,000 a contract run, some 40 s
-  of its 289 s of CPU, and every real hook pays them too. One batched
-  read and one batched write per hook would cut most of them. Measured
-  2026-12-04 (item w-the-contract-e2e-tests-take-104-s-make-the-slowest).
+- Hooks that change a pane's state read and write the same tmux values
+  more than once (feature; low priority). A SessionStart makes 12-13 tmux
+  calls (about 45 ms), a prompt 18-19 (about 60 ms), a Stop 19 (about
+  70 ms); a PreToolUse while the agent works makes 2-3 (12-17 ms), so a
+  tool call costs little. The gain is the lock: a hook holds it for the
+  whole time, so agents and watchers that end a turn together wait on
+  each other; the contract run's CPU drops too. Remove the repeats, not
+  the boundary between the agent layer and `attention.Core` (one read and
+  one write per hook would need a shared batch across both): the colours
+  read up to 3 times per hook (`Core.colours`, in `Set` and again in
+  `Status`); `list-panes -a` up to 4 times (the roster, the panels'
+  reload, `Sweep`, `Status`; `Status` can count from `Sweep`'s scan when
+  it drops nothing); `ownerPanes` twice at SessionStart; `FlagOf` then
+  `Clear` read the pane twice; `warmTurn`, agy's `syncSessionName` and
+  `arm` read pane options again that `readLive` has; SessionStart writes
+  `@agent_cwd` twice; 5-6 `set-option` lists per hook could be one
+  `RunAll` (tmux runs `;`-separated commands in order, so a write still
+  comes before the `wait-for -S`). Then a prompt or Stop makes about 6
+  calls and a PreToolUse 1. Measured 2026-12-13.
 
 ## tmux-agent: contract
 
