@@ -24,12 +24,12 @@ holds it back, and exits with CMD's exit code.
 Checks:
 
 - `bin/jobgate run -- sh -c 'ps -o ni= -p $$'` prints `19`.
-  pass, 2026-12-14, b31f310 (TestHeavyRunsNiced)
+  pass, 2026-12-14, 70061df (TestHeavyRunsNiced)
 - `bin/jobgate run -- sh -c 'exit 3'; echo $?` prints `3`.
-  pass, 2026-12-14, b31f310 (TestHeavyRunsNiced)
+  pass, 2026-12-14, 70061df (TestHeavyRunsNiced)
 - Two heavy jobs started together run at the same time (a test: both
   commands are running at one moment).
-  pass, 2026-12-14, b31f310 (TestHeavyJobsOverlap)
+  pass, 2026-12-14, 70061df (TestHeavyJobsOverlap)
 
 ### feature: an exclusive run holds heavy jobs back, only while it runs
 
@@ -42,16 +42,16 @@ Checks:
 
 - A test: a heavy job started while an exclusive command runs starts its
   command only after the exclusive command ended.
-  pass, 2026-12-14, b31f310 (TestHeavyWaitsForExclusive)
+  pass, 2026-12-14, 70061df (TestHeavyWaitsForExclusive)
 - A test: an exclusive asked while a heavy command runs starts its command
   only after the heavy command ended, and a heavy job asked meanwhile
   starts after the exclusive one.
-  pass, 2026-12-14, b31f310 (TestExclusiveWaitsForRunningHeavy)
+  pass, 2026-12-14, 70061df (TestExclusiveWaitsForRunningHeavy)
 - A test: of two exclusive runs asked together, the second's command
   starts only after the first's ended.
-  pass, 2026-12-14, b31f310 (TestExclusivesNeverOverlap)
+  pass, 2026-12-14, 70061df (TestExclusivesNeverOverlap)
 - `bin/jobgate run --exclusive -- sh -c 'ps -o ni= -p $$'` prints `0`.
-  pass, 2026-12-14, b31f310 (TestExclusiveNotNiced: the caller's niceness)
+  pass, 2026-12-14, 70061df (TestExclusiveNotNiced: the caller's niceness)
 
 ### feature: no job stays stuck
 
@@ -65,17 +65,17 @@ Checks:
 
 - A test: SIGKILL of an exclusive jobgate lets a waiting heavy job start
   within 1 s.
-  pass, 2026-12-14, b31f310 (TestKilledHolderFreesWaiters)
+  pass, 2026-12-14, 70061df (TestKilledHolderFreesWaiters)
 - A test: an exclusive run with `--max 1s` whose command runs 3 s lets a
   waiting heavy job start after about 1 s, and its own command still ends
   with its exit code.
-  pass, 2026-12-14, b31f310 (TestExclusiveReleasedAfterMax)
+  pass, 2026-12-14, 70061df (TestExclusiveReleasedAfterMax)
 - A test: a heavy job with `--wait-max 1s` behind a longer exclusive run
   starts after about 1 s.
-  pass, 2026-12-14, b31f310 (TestWaitMax)
+  pass, 2026-12-14, 70061df (TestWaitMax)
 - A test: with `XDG_RUNTIME_DIR` an unwritable folder, `jobgate run -- sh
   -c 'ps -o ni= -p $$'` prints `19` and exits 0.
-  pass, 2026-12-14, b31f310 (TestFailOpen)
+  pass, 2026-12-14, 70061df (TestFailOpen)
 
 ### feature: when the machine is full, the shortest job goes first
 
@@ -90,12 +90,12 @@ Checks:
 
 - A unit test: with stall over the limit no job starts; when it drops, of
   a waiting 1 min job and a waiting 20 min job the 1 min job starts first.
-  pass, 2026-12-14, b31f310 (TestDecideFullThenShortestFirst)
+  pass, 2026-12-14, 70061df (TestDecideFullThenShortestFirst)
 - A unit test: a 20 min job that has waited 25 min starts before a 1 min
   job that just came.
-  pass, 2026-12-14, b31f310 (TestDecideHeavy)
+  pass, 2026-12-14, 70061df (TestDecideHeavy)
 - A unit test: memory under the floor holds a job back like stall does.
-  pass, 2026-12-14, b31f310 (TestDecideHeavy)
+  pass, 2026-12-14, 70061df (TestDecideHeavy)
 
 Decision: a key with no runs in the log counts as 60 s: a new command
 neither jumps ahead of a short gate nor starves behind long ones.
@@ -111,10 +111,10 @@ Checks:
 
 - A test: `jobgate status --json` lists a running exclusive job, and a
   waiting heavy job whose reason names the exclusive one.
-  pass, 2026-12-14, b31f310 (TestStatus)
+  pass, 2026-12-14, 70061df (TestStatus)
 - A test: `jobgate stats --json` over a log of known runs gives the
   medians, p90s and worst times computed by hand.
-  pass, 2026-12-14, b31f310 (cli and gate TestStats)
+  pass, 2026-12-14, 70061df (cli and gate TestStats)
 
 ### feature: the agent's pane shows the wait
 
@@ -133,10 +133,10 @@ Checks:
   exclusive one in window `proj-a` sets the label text `waiting for
   resources: proj-a runs exclusive`; once the job starts the label is
   gone.
-  pass, 2026-12-14, b31f310 (TestWaitShowsLabel)
+  pass, 2026-12-14, 70061df (TestWaitShowsLabel)
 - A test on a private tmux server: a waiting job that gets SIGTERM exits
   and leaves no `jobgate` label on its pane.
-  pass, 2026-12-14, b31f310 (TestCancelledWaitClearsLabel)
+  pass, 2026-12-14, 70061df (TestCancelledWaitClearsLabel)
 
 ### feature: agents learn jobgate
 
@@ -148,7 +148,7 @@ Checks:
 
 - A test: the commands text tmux-agent gives an agent contains `jobgate
   run` when a jobgate is on PATH, and no jobgate line when none is.
-  pass, 2026-12-14, b31f310 (TestSessionStartJobgate, TestSessionStartNoJobgate)
+  pass, 2026-12-14, 70061df (TestSessionStartJobgate, TestSessionStartNoJobgate)
 
 Failed before: `channel_test.go:239: the context has no jobgate usage:`
 
@@ -161,9 +161,9 @@ Checks:
 
 - `make dist` lists `jobgate-linux-amd64` and `jobgate-linux-arm64` in
   `dist/SHA256SUMS`.
-  pass, 2026-12-14, b31f310
+  pass, 2026-12-14, 70061df
 - `bin/jobgate --version` prints the version `make build` gave it.
-  pass, 2026-12-14, b31f310 (`v0.5.1-15-g1bea07b`)
+  pass, 2026-12-14, 70061df (`v0.5.1-17-ga679919`)
 
 Outside: dotfiles installs jobgate from the release. The workshop gates and
 the other projects' scripts call `jobgate run`, and their precise measurements
