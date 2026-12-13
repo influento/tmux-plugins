@@ -12,6 +12,7 @@ import (
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -74,6 +75,8 @@ type Env struct {
 	// Tools is what a session's start tells the agent of the tmux-agent
 	// commands it runs; nothing when empty.
 	Tools string
+	// Emit writes a line to the event log; none when nil.
+	Emit func(events.Event)
 	// ThenShell is a shell the launcher becomes, as a login shell, once its
 	// run is over, in place of exiting: start's window keeps a shell, and
 	// the launcher is its pane's first process, so tmux names the pane
@@ -190,9 +193,11 @@ type live struct {
 	armed                                                               bool        // OptArmed
 	handoff                                                             handoffOpts // read with the rest: a look acts on one moment
 	promptSent                                                          string      // optPromptSent
-	turnEnded                                                           time.Time   // optTurnEnded, zero for none
-	asks                                                                string      // optAsks
-	promptsHeld                                                         int         // OptPromptHeld
+	promptFrom                                                          string      // optPromptFrom
+	pane                                                                string
+	turnEnded                                                           time.Time // optTurnEnded, zero for none
+	asks                                                                string    // optAsks
+	promptsHeld                                                         int       // OptPromptHeld
 	windowID                                                            string
 	keep, warm                                                          string // OptKeep, attention.OptWarm
 	closing                                                             bool   // attention.OptClosing
@@ -218,12 +223,13 @@ var liveFormat = strings.Join([]string{
 	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}", "#{pane_id}",
 	"#{window_id}", "#{" + OptKeep + "}", "#{" + attention.OptWarm + "}", "#{" + attention.OptClosing + "}",
 	"#{@attention_reason}", "#{@attention_failed}", "#{" + attention.OptAwaits + "}", "#{" + optRest + "}", "#{" + attention.OptLabels + "}",
+	"#{" + optPromptFrom + "}",
 	handoffFormat,
 }, "\x1f")
 
 // liveFields is the fields of liveFormat, the last handoffFields of them
 // handoffFormat's.
-const liveFields = 49 + handoffFields
+const liveFields = 50 + handoffFields
 
 // errPaneGone is a read of a pane that is gone: tmux 3.8 answers
 // display-message for a missing pane with empty fields and exit 0.
@@ -266,6 +272,7 @@ func parseLive(pane, out string) (live, error) {
 		usage: f[34], promptSent: f[35], contextTokens: f[36], asks: f[37], promptsHeld: atoi(f[38]), windowID: f[40],
 		keep: f[41], warm: f[42], closing: f[43] != "",
 		flagReason: f[44], flagFailed: f[45] == "1", flagAwaits: f[46] == "1", rest: f[47] != "", labels: f[48],
+		promptFrom: f[49], pane: f[39],
 		handoff: parseHandoffOpts(f[liveFields-handoffFields:]),
 	}, nil
 }
@@ -513,7 +520,7 @@ func (e *Env) apply(ctx context.Context, a Agent, ev Event, l live, err error, o
 		if isGone(err) {
 			// The pane closed before its agent's last word.
 			if ev.Kind == SessionEnd {
-				e.markEnded(a, ev.SessionID, ev.End, "")
+				e.markEnded(a, live{pane: e.Pane}, ev.SessionID, ev.End, "")
 			}
 			return nil
 		}
@@ -544,6 +551,7 @@ func (e *Env) apply(ctx context.Context, a Agent, ev Event, l live, err error, o
 	case SessionEnd:
 		return e.end(ctx, a, ev, l)
 	case Compacted:
+		e.emitFor(l, events.Event{Kind: events.Compaction, Agent: a.Name(), Step: "done"})
 		return e.refresh(ctx, a, ev, l, l.session)
 	}
 	if ev.Submitted && ev.By == "" && e.hold(ctx, a, ev, l) {
@@ -611,7 +619,7 @@ func (e *Env) adopt(ctx context.Context, a Agent, ev Event) error {
 // leaves no resume command.
 func (e *Env) oneShot(ctx context.Context, a Agent, ev Event, l live) error {
 	if ev.Kind == SessionEnd {
-		e.markEnded(a, or(ev.SessionID, l.session), ev.End, "")
+		e.markEnded(a, l, or(ev.SessionID, l.session), ev.End, "")
 		return nil
 	}
 	if ev.SessionID == "" || ev.SessionID == l.session {
@@ -721,6 +729,7 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[s
 	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
 	}
+	e.emitFor(l, events.Event{Kind: events.SessionStart, Agent: a.Name(), Session: ev.SessionID, Transcript: ev.Transcript, Reason: startHow(ev)})
 	now := e.now().Unix()
 	e.remember(a, ev.SessionID, func(s *store.Session) {
 		s.Transcript, s.Cwd, s.State, s.Reason, s.Pane = ev.Transcript, ev.Cwd, string(state), reason, e.Pane
@@ -748,6 +757,9 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[s
 // stays unless the event ends it.
 func (e *Env) working(ctx context.Context, a Agent, ev Event, l live, session string) error {
 	if ev.Submitted && ev.By == "" && !wakes(ev, l) {
+		if l.promptSent != "" && l.promptSent == PromptKey(ev.Prompt) {
+			e.emitFor(l, events.Event{Kind: events.SendReceived, Agent: a.Name(), Session: session, From: l.promptFrom})
+		}
 		// The receipt that prompt waits for.
 		if err := e.paneOpts(ctx, map[string]string{
 			optPromptGot:  strconv.FormatInt(e.now().UnixMilli(), 10) + " " + PromptKey(ev.Prompt),
@@ -1007,7 +1019,7 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 	if err := e.dropGit(ctx, e.Pane); err != nil {
 		return err
 	}
-	e.markEnded(a, or(ev.SessionID, l.session), ev.End, "")
+	e.markEnded(a, l, or(ev.SessionID, l.session), ev.End, "")
 	return nil
 }
 
@@ -1029,9 +1041,11 @@ func (e *Env) releaseTitle(ctx context.Context, pane string, l live) error {
 	return err
 }
 
-// markEnded records how a session ended. A later, surer word wins: the
-// launcher's killed or exited over a hook's unknown.
-func (e *Env) markEnded(a Agent, session string, end End, exit string) {
+// markEnded records how a session ended, in the pane read as l. A later,
+// surer word wins: the launcher's killed or exited over a hook's unknown.
+// The event log has each word.
+func (e *Env) markEnded(a Agent, l live, session string, end End, exit string) {
+	e.emitFor(l, events.Event{Kind: events.SessionEnd, Agent: a.Name(), Session: session, Reason: strings.TrimSpace(string(end) + " " + exit)})
 	now := e.now().Unix()
 	e.remember(a, session, func(s *store.Session) {
 		if end == EndUnknown && s.End != "" {

@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -67,6 +68,7 @@ func (e *Env) BindTask(ctx context.Context, t store.Task, panes []string) error 
 		if a, ok := e.Registry.Lookup(l.agent); ok && l.session != "" {
 			e.remember(a, l.session, func(s *store.Session) { s.Task = t.Key() })
 		}
+		e.emitFor(l, events.Event{Kind: events.TaskBound, Task: t.Key()})
 	}
 	e.changed(ctx)
 	return nil
@@ -92,6 +94,7 @@ func (e *Env) UnbindTask(ctx context.Context, key string, panes []string) error 
 		if a, ok := e.Registry.Lookup(l.agent); ok && l.session != "" {
 			e.remember(a, l.session, func(s *store.Session) { s.Task = "" })
 		}
+		e.emitFor(l, events.Event{Kind: events.TaskEnded, Task: key})
 	}
 	e.changed(ctx)
 	return nil

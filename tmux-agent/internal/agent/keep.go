@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -135,8 +136,16 @@ func (e *Env) saveKeep(ctx context.Context, k keep) error {
 	if err != nil {
 		return err
 	}
-	_, err = e.Tmux.Run(ctx, args...)
-	return err
+	if _, err = e.Tmux.Run(ctx, args...); err != nil {
+		return err
+	}
+	e.keptStep(k)
+	return nil
+}
+
+// keptStep writes the event of the step k's record took.
+func (e *Env) keptStep(k keep) {
+	e.emit(events.Event{Kind: keepEvent(k.Kind), Agent: k.Agent, Session: k.Session, Step: k.Step})
 }
 
 // logKeep adds the handoff log's line of k.
@@ -238,6 +247,7 @@ func (e *Env) startKeep(ctx context.Context, w *watchState, l live, k keep, text
 	if why, err := e.typeIn(ctx, w.a, w.process, l, text, nil, args...); err != nil || why != "" {
 		return why, err
 	}
+	e.keptStep(k)
 	e.logf("keep %s: typed %q (session %s, context %s%%)", e.Pane, text, l.session, l.context)
 	e.changed(ctx)
 	w.in(l.handoff.timeout)

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 )
 
 // An agent runs under its window's name (Namer). The launcher starts it
@@ -261,6 +263,7 @@ func (e *Env) typeName(ctx context.Context, w *watchState, l live) error {
 		e.debugf("rename %s to %s: %s", e.Pane, l.name, why)
 	default:
 		e.debugf("rename %s: typed %q", e.Pane, text)
+		e.emitFor(l, events.Event{Kind: events.Renamed, From: l.nameGiven, To: l.name})
 	}
 	return nil
 }
@@ -294,6 +297,7 @@ func (e *Env) syncSessionName(ctx context.Context, a Agent, ev Event, l live) {
 		return
 	}
 	e.debugf("rename %s: session %s -> %q", e.Pane, session, l.name)
+	e.emitFor(l, events.Event{Kind: events.Renamed, Session: session, From: l.nameGiven, To: l.name})
 }
 
 // Why the agent takes no text now (typeIn).

@@ -32,6 +32,7 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/claude"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/tally"
@@ -155,6 +156,16 @@ const usage = `usage:
                                        works, waits on the user, has a draft or is
                                        changing session; 4: no agent runs in PANE; 6:
                                        the compaction did not end in time
+  tmux-agent log [--window W] [--session ID] [--since 7d|Nh|YYYY-MM-DD|all] [--tail N] [--json]
+                                       what tmux-agent saw and did around the agents,
+                                       oldest first: flags, sessions' starts and ends
+                                       (with the transcript), sends, starts, closes,
+                                       owners, tasks, moves, compactions, warm pings
+                                       and renames. No prompt or answer text. --session
+                                       takes the start of an id. A line with no window
+                                       takes its pane's last, and one with no session
+                                       the pane's session; --json prints the lines as
+                                       written, each with v, at and event
   tmux-agent shell-init SHELL [NAME...]  shell functions that start agents through run
   tmux-agent tmux-init                 set tmux-agent's hooks, at index [10]
   tmux-agent subagents scan            fill the records of ended subagents from each
@@ -230,6 +241,8 @@ type app struct {
 	self    string // the tmux-agent executable
 	logPath string // the log; none when empty
 	debug   bool   // TMUX_AGENT_DEBUG: hook events and share changes go to the log
+	events  events.Log
+	by      string // the subcommand: the part that writes an event
 	// hook is set for a run of an agent's hook: a window its turn's end
 	// closes waits for the hook to exit, or the agent dies before the
 	// hook's work is done.
@@ -273,6 +286,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 	}
 	a := newApp(version, stdout, stderr, os.Getenv)
 	cmd, rest := args[0], args[1:]
+	a.by = cmd
 	switch cmd {
 	case "hook":
 		a.hook = true
@@ -310,6 +324,8 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return a.subagents(rest)
 	case "tokens":
 		return a.tokenReport(rest, time.Now())
+	case "log":
+		return a.logCommand(rest, time.Now())
 	case "handoff":
 		return a.handoffCommand(rest)
 	case "compact":
@@ -350,6 +366,7 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 		a.self = "tmux-agent"
 	}
 	a.logPath = filepath.Join(store.StateDir(getenv), "log")
+	a.events = events.Log{Dir: store.StateDir(getenv), Limit: events.Limit}
 	a.debug = getenv("TMUX_AGENT_DEBUG") != ""
 	a.tmux = &tmux.Client{Timeout: 2 * time.Second}
 	a.core = &attention.Core{Tmux: a.tmux, Agents: a.reg.CommandNames(), Marks: marks(a.reg), Notify: a.spawnNotify, OwnerRuns: agent.OwnerRuns, Close: a.spawnClosing}
@@ -364,8 +381,11 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 		Getenv:   getenv,
 		NotesDir: filepath.Join(store.RuntimeDir(getenv), "agents"),
 		Tools:    agentTools(usage),
+		Emit:     a.emit,
 	}
 	a.core.ChangedGuard = "#{" + sidebar.OptOpen + "}"
+	a.core.EventFormat = agent.EventFormat
+	a.core.OnFlag = a.flagChanged
 	a.core.MoveStep = a.env.MoveStep
 	a.core.ModelParts = a.reg.ModelParts
 	a.core.Changed = func(ctx context.Context) {
@@ -383,6 +403,28 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 		Trace:  a.tracef,
 	}
 	return a
+}
+
+// emit writes ev to the event log, with its time and the part that saw
+// it, where it names none.
+func (a *app) emit(ev events.Event) {
+	if ev.At.IsZero() {
+		ev.At = time.Now()
+	}
+	if ev.By == "" {
+		ev.By = a.by
+	}
+	a.events.Append(ev)
+}
+
+// flagChanged writes the line of a change of a pane's flag.
+func (a *app) flagChanged(fc attention.FlagChange) {
+	ev := events.Event{Kind: events.FlagChanged, Pane: fc.Pane, From: fc.From, To: fc.To, Reason: fc.Reason}
+	agent.EventInfo(fc.Info, &ev)
+	if fc.Swept {
+		ev.By = "sweep"
+	}
+	a.emit(ev)
 }
 
 // logLimit is the size at which the log moves to log.old: a day or more

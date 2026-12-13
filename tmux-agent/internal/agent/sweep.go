@@ -180,7 +180,7 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		if err := e.dropGit(ctx, p.id); err != nil && !isGone(err) {
 			return err
 		}
-		e.markEnded(e.Registry.Get(p.agent), p.session, EndUnknown, "")
+		e.markEnded(e.Registry.Get(p.agent), l, p.session, EndUnknown, "")
 		if err := e.Core.CloseMarked(ctx, p.id); err != nil {
 			return err
 		}

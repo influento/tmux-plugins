@@ -83,7 +83,7 @@ func (e *Env) prepareRevive(ctx context.Context, a Agent, session string) (gone 
 					return true, err
 				}
 			}
-			e.markEnded(a, session, EndExited, "")
+			e.markEnded(a, l, session, EndExited, "")
 			return true, e.paneOpts(ctx, map[string]string{OptRevive: ""})
 		}
 	}

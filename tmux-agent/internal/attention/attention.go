@@ -134,8 +134,46 @@ type Core struct {
 	// its turn ended. It must return at once: the caller can run in that
 	// window.
 	Close func(pane string)
+	// OnFlag, when set, is called after a pane's flag changes its state or
+	// its look (failed, awaiting), not its reason alone. It must return at
+	// once.
+	OnFlag func(FlagChange)
+	// EventFormat is a tmux format read with a pane's flag, before a
+	// change, for OnFlag: it costs no tmux call of its own.
+	EventFormat string
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
+}
+
+// FlagChange is a change of a pane's flag, for Core.OnFlag.
+type FlagChange struct {
+	Pane string
+	// From and To are the flag before and after, as Look names them.
+	From, To string
+	Reason   string
+	// Info is what Core.EventFormat gave for the pane before the change.
+	Info string
+	// Swept tells that the sweep dropped the flag: its owner is gone.
+	Swept bool
+}
+
+// onFlag tells OnFlag of a change of pane's flag, read as r before it.
+func (c *Core) onFlag(pane string, r paneRead, to State, toLook look, reason string, swept bool) {
+	if c.OnFlag != nil {
+		c.OnFlag(FlagChange{Pane: pane, From: r.lk.name(r.st), To: toLook.name(to), Reason: reason, Info: r.info, Swept: swept})
+	}
+}
+
+// name is a flag's name with its look: failed for a failed done,
+// awaiting for a working flag that awaits, else the state's.
+func (lk look) name(s State) string {
+	switch {
+	case s == Done && lk.failed:
+		return "failed"
+	case s == Working && lk.awaits:
+		return "awaiting"
+	}
+	return s.String()
 }
 
 func (c *Core) now() time.Time {
@@ -320,21 +358,22 @@ type paneRead struct {
 	afterTurn, afterTurnOwner string
 	panels                    bool // Changed has someone to tell (ChangedGuard)
 	col                       Colours
+	info                      string // what EventFormat gave
 }
 
 // read returns the pane's flag, and the theme's colours.
 func (c *Core) read(ctx context.Context, pane string) (paneRead, error) {
 	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane,
 		"#{@attention}"+sep+"#{@attention_reason}"+sep+"#{@attention_failed}"+sep+"#{"+OptWait+"}"+sep+"#{"+OptAwaits+"}"+sep+"#{"+OptClosing+"}"+sep+
-			"#{"+OptAfterTurn+"}"+sep+"#{"+OptAfterTurnOwner+"}"+sep+c.ChangedGuard+sep+theme.Format)
+			"#{"+OptAfterTurn+"}"+sep+"#{"+OptAfterTurnOwner+"}"+sep+c.ChangedGuard+sep+theme.Format+sep+c.EventFormat)
 	if err != nil {
 		return paneRead{}, err
 	}
-	f := split(out, 10)
+	f := split(out, 11) // the last, EventFormat's, can hold sep
 	return paneRead{
 		st: State(f[0]), reason: f[1], lk: look{failed: f[2] == "1", awaits: f[4] == "1"}, wait: f[3], closing: f[5] != "",
 		afterTurn: f[6], afterTurnOwner: f[7], panels: c.ChangedGuard == "" || f[8] != "",
-		col: coloursOf(theme.Parse(f[9])),
+		col: coloursOf(theme.Parse(f[9])), info: f[10],
 	}, nil
 }
 
@@ -466,6 +505,7 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 		if _, err := c.settle(ctx, pane, append(markArgs(pane, f.State, want, r.col), args...), r); err != nil {
 			return cur, false, err
 		}
+		c.onFlag(pane, r, f.State, want, f.Reason, false)
 		c.changedIf(ctx, r)
 		return cur, false, nil
 	}
@@ -496,6 +536,7 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 	if wrote, err := c.settle(ctx, pane, args, r); err != nil {
 		return cur, wrote, err
 	}
+	c.onFlag(pane, r, f.State, want, f.Reason, false)
 	c.changedIf(ctx, r)
 	if !f.Quiet && (f.State == NeedsYou || f.State == Done) && c.Notify != nil {
 		c.Notify(pane, f.State)
@@ -529,6 +570,7 @@ func (c *Core) Clear(ctx context.Context, pane string) error {
 	if _, err := c.settle(ctx, pane, args, r); err != nil {
 		return err
 	}
+	c.onFlag(pane, r, Idle, look{}, "", false)
 	c.changedIf(ctx, r)
 	if r.st != Done {
 		// After the flag went: the close reads it.
@@ -636,7 +678,7 @@ func (c *Core) Redraw(ctx context.Context) error {
 // runs in the pane (OwnerRuns), and leaves a note the list shows. It
 // reports whether it dropped any.
 func (c *Core) Sweep(ctx context.Context) (bool, error) {
-	out, err := c.Tmux.Output(ctx, paneScanArgs...)
+	out, err := c.Tmux.Output(ctx, c.paneScanArgs()...)
 	if err != nil {
 		return false, err
 	}
@@ -650,6 +692,8 @@ const scanFormat = "#{pane_id}" + sep + "#{@attention}" + sep + "#{@attention_ow
 	"#{" + OptWait + "}" + sep + "#{pane_pid}" + sep + "#{" + OptClosing + "}" + sep + "#{window_id}" + sep +
 	"#{@attention_failed}" + sep + "#{" + OptAwaits + "}"
 
+// scanFields is scanFormat's fields; a scan's line has one more, what
+// Core.EventFormat gave, which can hold sep.
 const scanFields = 10
 
 // The kinds of a scan's lines, its first field.
@@ -658,12 +702,15 @@ const (
 	scanClient = "C"
 )
 
-// paneScanArgs read every pane's scanFormat line, and scanArgs then every
-// client's name.
-var (
-	paneScanArgs = []string{"list-panes", "-a", "-F", scanPane + sep + scanFormat}
-	scanArgs     = slices.Concat(paneScanArgs, []string{";", "list-clients", "-F", scanClient + sep + "#{client_name}"})
-)
+// paneScanArgs read every pane's scanFormat line, then what EventFormat
+// gives, and scanArgs then every client's name.
+func (c *Core) paneScanArgs() []string {
+	return []string{"list-panes", "-a", "-F", scanPane + sep + scanFormat + sep + c.EventFormat}
+}
+
+func (c *Core) scanArgs() []string {
+	return slices.Concat(c.paneScanArgs(), []string{";", "list-clients", "-F", scanClient + sep + "#{client_name}"})
+}
 
 // parseScan splits a scan's output into its panes' fields and its
 // clients' names.
@@ -672,7 +719,7 @@ func parseScan(out string) (rows [][]string, clients []string) {
 		kind, rest, _ := strings.Cut(l, sep)
 		switch kind {
 		case scanPane:
-			rows = append(rows, split(rest, scanFields))
+			rows = append(rows, split(rest, scanFields+1))
 		case scanClient:
 			clients = append(clients, rest)
 		}
@@ -703,13 +750,15 @@ func (c *Core) sweep(ctx context.Context, rows [][]string) (bool, error) {
 			continue
 		}
 		args := append(unflagArgs(id), signalArgs(id, f[4], Idle)...)
-		args = append(args, "set-option", "-p", "-t", id, "@attention_gone", st+" · "+owner+" exited")
+		args = append(args, "set-option", "-p", "-t", id, "@attention_gone", goneNote(st, owner))
 		if _, err := c.Tmux.Run(ctx, args...); err != nil {
 			if IsGone(err) {
 				continue
 			}
 			return dropped, err
 		}
+		was := paneRead{st: State(st), lk: look{failed: f[8] == "1", awaits: f[9] == "1"}, info: f[scanFields]}
+		c.onFlag(id, was, Idle, look{}, goneNote(st, owner), true)
 		c.closeMarked(id, closing) // after the flag went: the close reads it
 		if col == nil {
 			cc := c.colours(ctx)
@@ -725,6 +774,9 @@ func (c *Core) sweep(ctx context.Context, rows [][]string) (bool, error) {
 	}
 	return dropped, nil
 }
+
+// goneNote is the note the list shows for a flag the sweep dropped.
+func goneNote(st, owner string) string { return st + " · " + owner + " exited" }
 
 // pastDeadline reports whether the OptClosing mark at is CloseDeadline old.
 func (c *Core) pastDeadline(at string) bool { return PastDeadline(at, c.now()) }
@@ -831,7 +883,7 @@ func (c *Core) Status(ctx context.Context) error {
 }
 
 func (c *Core) status(ctx context.Context, col Colours) error {
-	out, err := c.Tmux.Output(ctx, scanArgs...)
+	out, err := c.Tmux.Output(ctx, c.scanArgs()...)
 	if err != nil {
 		return err
 	}
@@ -842,7 +894,7 @@ func (c *Core) status(ctx context.Context, col Colours) error {
 	}
 	if dropped {
 		// The counts are of the flags the sweep left.
-		if out, err = c.Tmux.Output(ctx, scanArgs...); err != nil {
+		if out, err = c.Tmux.Output(ctx, c.scanArgs()...); err != nil {
 			return err
 		}
 		rows, clients = parseScan(out)
@@ -855,7 +907,7 @@ func (c *Core) status(ctx context.Context, col Colours) error {
 // and the counts (Status), in one more call. wrote is false when write
 // failed.
 func (c *Core) settle(ctx context.Context, pane string, write []string, r paneRead) (wrote bool, err error) {
-	out, err := c.Tmux.Output(ctx, slices.Concat(write, []string{";"}, scanArgs)...)
+	out, err := c.Tmux.Output(ctx, slices.Concat(write, []string{";"}, c.scanArgs())...)
 	if err != nil {
 		return false, err
 	}

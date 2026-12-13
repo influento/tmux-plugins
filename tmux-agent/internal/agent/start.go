@@ -75,20 +75,21 @@ type Started struct {
 	Session string // the agent's session; "" when it has none yet
 	Running bool   // the launcher still runs the agent
 	Reason  string // why the run ended, when it did and said so
+	Window  string // the window's name, which the launcher may have given
 }
 
 // StartedIn reads what the launcher in pane recorded.
 func (e *Env) StartedIn(ctx context.Context, pane string) (Started, error) {
 	out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane,
-		"#{"+optSession+"}\x1f#{"+optRun+"}\x1f#{@attention_reason}")
+		"#{"+optSession+"}\x1f#{"+optRun+"}\x1f#{window_name}\x1f#{@attention_reason}")
 	if err != nil {
 		return Started{}, err
 	}
-	f := strings.SplitN(out, "\x1f", 3)
-	for len(f) < 3 {
+	f := strings.SplitN(out, "\x1f", 4)
+	for len(f) < 4 {
 		f = append(f, "")
 	}
-	return Started{Session: f[0], Running: f[1] != "", Reason: f[2]}, nil
+	return Started{Session: f[0], Running: f[1] != "", Window: f[2], Reason: f[3]}, nil
 }
 
 // AgentDir is the folder the agent in pane runs in, its process's: the

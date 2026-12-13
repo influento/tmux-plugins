@@ -212,6 +212,7 @@ Packages in `tmux-agent/internal/`:
   deleted), one per subagent in `<id>/subagents/<subagent id>.json`, the
   session's token tally in `<id>/usage.json`, and the lock.
 - `tally`: adds the tallies and subagent records up into `tokens`' rows.
+- `events`: the event log, `events.jsonl` (see below).
 - `theme`: the colours, from the palette in tmux.conf.
 - `sidebar`: the panel as a pane that follows its client (see below).
 - `ui`: fzf, notify-send, swaymsg. `cli`: the subcommands, wiring the rest.
@@ -923,6 +924,26 @@ Rules:
     runs a move, an undo, a stop and jobs that fire after a move on the
     real Claude Code (Haiku, a private server, about 7 min): run it after a
     Claude Code update, and after a change here.
+- The event log (`events`), `$XDG_STATE_HOME/tmux-agent/events.jsonl`
+  (to `events.jsonl.old` past 16 MiB): one JSON line for each thing
+  tmux-agent saw or did around a session, with its time, pane, window,
+  agent, session and `by` (the subcommand, or `sweep`), for debugging;
+  `tmux-agent log` reads it. No prompt or answer text, and no line for a
+  hook that changes nothing: the agent's transcript holds the content,
+  and each line names its session. The core knows no agent: it calls
+  `Core.OnFlag` at a change of a flag's state or look, with what
+  `Core.EventFormat` (the window, `@agent`, `@agent_session`) gave in the
+  read of the flag it makes anyway, so a line costs no tmux call. The
+  agent layer writes through `Env.Emit`, the cli through `app.emit`. A
+  session's end has a line from each part that tells it (the hook, the
+  launcher, the sweep), the launcher's also when its window closed. A
+  part that knows only the pane (a hook or launcher whose pane is gone, a
+  watcher's step) writes no window: `log` gives such a line its pane's
+  last window, and the pane's session until that session's end
+  (`events.Fill`). A close line is written only for a window that
+  closed, but the caller's own, before it closes. No lock and no fsync: two writers' lines never mix
+  (one write each), and a move to `.old` by two at once can lose the older
+  half.
 - The log, `$XDG_STATE_HOME/tmux-agent/log` (to `log.old` past 4 MiB),
   gets every error no caller can show: the hook's, the watcher's. It
   always gets the panel's trace: each move of a client or a panel and why,

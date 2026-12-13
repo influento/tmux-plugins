@@ -15,6 +15,7 @@ import (
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 )
 
 // The exit codes of send and read, besides 1 (an error) and 2 (usage).
@@ -194,7 +195,14 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 		defer cancelWait()
 	}
 	claimedAt := time.Now()
-	claim, heldID, err := a.env.ClaimForPrompt(ctx, p.Pane, text, a.callerName(ctx), channel)
+	caller := a.callerName(ctx)
+	sent := func(what, reason string) {
+		a.emit(events.Event{Kind: what, Pane: p.Pane, Window: p.WindowName, Agent: p.Agent, Session: p.Session, From: caller, To: p.WindowName, Reason: reason})
+	}
+	claim, heldID, err := a.env.ClaimForPrompt(ctx, p.Pane, text, caller, channel)
+	if err == nil && claim == agent.PromptHeld {
+		sent(events.SendHeld, "")
+	}
 	switch {
 	case errors.Is(err, agent.ErrNoAgentRuns):
 		return exitWith(exitNoAgent, "no agent runs in %s", fs.Arg(0))
@@ -222,7 +230,10 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 		defer cancelType()
 		// A signal stops the typing; the receipt's wait then sees it end,
 		// and gives the claim back.
-		if err := a.typePrompt(typeCtx, a.reg.Get(p.Agent), p.Pane, text, channel); err != nil && sigCtx.Err() == nil {
+		switch err := a.typePrompt(typeCtx, a.reg.Get(p.Agent), p.Pane, text, channel); {
+		case err == nil:
+			sent(events.SendTyped, "")
+		case sigCtx.Err() == nil:
 			return err
 		}
 	}
@@ -408,6 +419,7 @@ func (a *app) receipt(ctx context.Context, p agent.AgentPane, text string, claim
 				a.logf("prompt %s: label: %v", p.Pane, err)
 			}
 			a.logf("prompt %s (%s): the agent got other text than was sent", p.Pane, p.WindowName)
+			a.dropped(ctx, p, "the agent got other text")
 			return time.Time{}, agent.AgentPane{}, exitWith(exitNoTurn, "%s got other text than was sent: text in its input box joined it?", p.WindowName)
 		}
 		select {
@@ -436,6 +448,7 @@ func (a *app) noReceipt(ctx context.Context, p agent.AgentPane, claimed time.Tim
 		return exitWith(code, "%s took the prompt only after %s", p.WindowName, waited)
 	}
 	a.logf("prompt %s (%s): not submitted, no receipt in %s", p.Pane, p.WindowName, waited)
+	a.dropped(ctx, p, "no receipt in "+waited.String())
 	screen, _ := a.tmux.Output(ctx, "capture-pane", "-p", "-t", p.Pane)
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	lines = lines[max(0, len(lines)-screenTail):]
@@ -445,6 +458,11 @@ func (a *app) noReceipt(ctx context.Context, p agent.AgentPane, claimed time.Tim
 	}
 	return exitWith(code, "%s %s (no receipt in %s); its screen ends:\n%s",
 		p.WindowName, what, waited, strings.Join(lines, "\n"))
+}
+
+// dropped writes the event of a prompt to p that the agent did not take.
+func (a *app) dropped(ctx context.Context, p agent.AgentPane, why string) {
+	a.emit(events.Event{Kind: events.SendDropped, Pane: p.Pane, Window: p.WindowName, Agent: p.Agent, Session: p.Session, From: a.callerName(ctx), To: p.WindowName, Reason: why})
 }
 
 // promptLabel is the label of a failed delivery that says text.

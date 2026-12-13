@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -306,6 +307,7 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	for _, p := range keepTyped(readHeldPrompts(path), now) {
 		if p.Typed == 0 && now.Sub(time.UnixMilli(p.At)) >= hold {
 			e.logf("prompt %s: dropped a prompt from %s, held %s", e.Pane, p.From, hold)
+			e.emitFor(l, events.Event{Kind: events.SendDropped, From: p.From, To: l.windowName, Reason: "held " + hold.String()})
 			continue
 		}
 		ps = append(ps, p)
@@ -387,6 +389,7 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 			return true, err
 		}
 	}
+	e.emitFor(l, events.Event{Kind: events.SendTyped, From: first.From, To: l.windowName})
 	e.logf("prompt %s: typed the prompt from %s held since %s", e.Pane, first.From, time.UnixMilli(first.At).Format(time.TimeOnly))
 	return true, nil
 }
@@ -460,6 +463,9 @@ func (e *Env) dropHeldPrompts(ctx context.Context, pane, why string) error {
 	ps := readHeldPrompts(path)
 	if n := len(waitingOf(ps)); n > 0 {
 		e.logf("prompt %s: dropped %d held: %s", pane, n, why)
+	}
+	for _, p := range waitingOf(ps) {
+		e.emit(events.Event{Kind: events.SendDropped, Pane: pane, From: p.From, Reason: why})
 	}
 	if err := removeFile(path); err != nil {
 		return err

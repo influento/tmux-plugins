@@ -460,7 +460,7 @@ func (e *Env) newChat(ctx context.Context, w *watchState, l live) (bool, error) 
 	if err := e.paneOpts(ctx, opts); err != nil {
 		return false, err
 	}
-	e.markEnded(w.a, l.session, EndExited, "")
+	e.markEnded(w.a, l, l.session, EndExited, "")
 	e.changed(ctx)
 	return true, nil
 }

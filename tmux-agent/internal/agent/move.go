@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -101,6 +102,7 @@ func (e *Env) logHandoff(h store.Handoff) {
 		return
 	}
 	h.At = e.logTime()
+	e.emit(events.Event{Kind: handoffEvent(h.What), Pane: h.Pane, Agent: h.Agent, Session: h.Old, Step: string(h.What), From: h.Old, To: h.New, Reason: h.Why})
 	if err := e.Store.AddHandoff(h); err != nil {
 		e.logf("handoff log: %v", err)
 	}
@@ -198,7 +200,11 @@ func (e *Env) saveMove(m move) error {
 	if err := privateDir(e.dirOf(m.Old)); err != nil {
 		return err
 	}
-	return writeFile(e.movePath(m), data)
+	if err := writeFile(e.movePath(m), data); err != nil {
+		return err
+	}
+	e.emit(events.Event{Kind: events.MoveStep, Pane: m.Pane, Agent: m.Agent, Session: m.Old, Step: m.Step, From: m.Old, To: m.New})
+	return nil
 }
 
 // privateDir makes dir, for the user alone.

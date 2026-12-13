@@ -17,6 +17,7 @@ import (
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -213,6 +214,11 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 		return startedJSON{}, fmt.Errorf("%s in %s ended before it was ready%s", ag.Name(), opened.Pane, when(got.Reason))
 	}
 	opened.AgentSession = got.Session
+	ev := events.Event{Kind: events.AgentStarted, Pane: opened.Pane, Window: got.Window, Agent: ag.Name(), Session: got.Session, From: owner[attention.OptOwnerName]}
+	if o.bind {
+		ev.Task = task.Key()
+	}
+	a.emit(ev)
 	return opened, nil
 }
 
@@ -419,6 +425,7 @@ func (a *app) closeThese(ctx context.Context, ws []window, print func([]window) 
 		for _, w := range others {
 			if !slices.ContainsFunc(ws, func(x window) bool { return x.id == w.id }) {
 				closed = append(closed, w)
+				a.closedLine(w)
 			}
 		}
 	}
@@ -441,11 +448,18 @@ func (a *app) closeThese(ctx context.Context, ws []window, print func([]window) 
 		return nil
 	}
 	for _, w := range last {
+		// Before: the caller's process ends with its window.
+		a.closedLine(w)
 		if err := a.closeWindow(ctx, w); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// closedLine writes the event of the window w closed.
+func (a *app) closedLine(w window) {
+	a.emit(events.Event{Kind: events.AgentClosed, Window: w.name})
 }
 
 // closingWait is how long closing waits for the hook that started it.
@@ -458,12 +472,12 @@ const closingWait = 5 * time.Second
 // two closings of one pane close it once.
 func (a *app) closing(ctx context.Context, pane string) error {
 	out, err := a.tmux.Output(ctx, "display-message", "-p", "-t", pane,
-		"#{"+attention.OptClosing+"}\x1f#{@attention}\x1f#{window_id}\x1f#{session_name}")
+		"#{"+attention.OptClosing+"}\x1f#{@attention}\x1f#{window_id}\x1f#{session_name}\x1f#{window_name}")
 	if err != nil {
 		return ignoreGone(err)
 	}
-	f := strings.SplitN(strings.TrimSpace(out), "\x1f", 4)
-	if len(f) < 4 || f[0] == "" || f[2] == "" { // no mark, or the pane is gone
+	f := strings.SplitN(strings.TrimSpace(out), "\x1f", 5)
+	if len(f) < 5 || f[0] == "" || f[2] == "" { // no mark, or the pane is gone
 		return nil
 	}
 	if attention.State(f[1]) == attention.Working && !attention.PastDeadline(f[0], time.Now()) {
@@ -473,7 +487,18 @@ func (a *app) closing(ctx context.Context, pane string) error {
 		return ignoreGone(err)
 	}
 	a.tracef("closing: window %s of %s, its turn over", f[2], pane)
-	return ignoreGone(a.closeWindow(ctx, window{id: f[2], session: f[3]}))
+	w := window{id: f[2], session: f[3], name: f[4]}
+	if err := a.closeWindow(ctx, w); err != nil {
+		return ignoreGone(err)
+	}
+	ws, err := a.windows(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(ws, func(x window) bool { return x.id == w.id }) {
+		a.closedLine(w) // not the last session's, which the core keeps
+	}
+	return nil
 }
 
 // ignoreGone drops an error that says only that the target is gone.

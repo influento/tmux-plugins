@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -251,13 +252,17 @@ func (e *Env) orphan(ctx context.Context, p ownedPane) error {
 	}
 	if st == attention.Working || st == attention.NeedsYou {
 		opts[attention.OptAfterTurn], opts[attention.OptAfterTurnOwner] = f.Reason, f.Owner
-		return e.optsOf(ctx, p.id, opts)
 	}
 	if err := e.optsOf(ctx, p.id, opts); err != nil {
 		return err
 	}
-	_, _, err = e.Core.Set(ctx, p.id, f)
-	return err
+	if opts[attention.OptAfterTurn] == "" {
+		if _, _, err = e.Core.Set(ctx, p.id, f); err != nil {
+			return err
+		}
+	}
+	e.emit(events.Event{Kind: events.AgentOrphaned, Pane: p.id, Window: p.window, Agent: p.agent, Session: p.session, From: cmp.Or(p.ownerName, p.owner)})
+	return nil
 }
 
 // Adopt makes owner the owner of the agent in pane, and takes back the
@@ -293,6 +298,7 @@ func (e *Env) Adopt(ctx context.Context, owner, pane string) error {
 		return err
 	}
 	e.rememberOwner(p, o.session)
+	e.emit(events.Event{Kind: events.AgentAdopted, Pane: p.id, Window: p.window, Agent: p.agent, Session: p.session, From: p.ownerName, To: o.window})
 	st, reason, err := e.Core.FlagOf(ctx, pane)
 	if err != nil || st != attention.NeedsYou || !strings.HasPrefix(reason, OrphanPrefix) {
 		return err

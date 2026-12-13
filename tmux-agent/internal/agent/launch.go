@@ -17,6 +17,7 @@ import (
 	"unsafe"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -432,6 +433,11 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 		}
 	}()
 	l, err := e.readLive(ctx)
+	if isGone(err) {
+		// Its window closed: the hook's SessionEnd, if any, may have
+		// no window; the log takes the pane's last.
+		e.emit(events.Event{Kind: events.SessionEnd, Agent: a.Name(), Reason: string(runEnd(killed))})
+	}
 	if err != nil || l.run != strconv.Itoa(os.Getpid()) {
 		return // the pane is gone, or another run took it
 	}
@@ -467,9 +473,8 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 		e.logf("title end: %v", err)
 	}
 	opts := map[string]string{optRun: "", optOneShot: "", optResume: "", optStarted: "", optNamed: "", attention.OptOwner: "", attention.OptOwnerName: "", OptName: "", OptNameGiven: "", optHolds: "", attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: ""}
-	end := EndKilled
+	end := runEnd(killed)
 	if !killed {
-		end = EndExited
 		for _, o := range sessionOpts {
 			opts[o] = ""
 		}
@@ -480,5 +485,14 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	if err := e.dropGit(ctx, e.Pane); err != nil {
 		e.logf("git label end: %v", err)
 	}
-	e.markEnded(a, l.session, end, desc)
+	e.markEnded(a, l, l.session, end, desc)
+}
+
+// runEnd is how a run's session ended: killed by a signal the launcher
+// passed on, else exited.
+func runEnd(killed bool) End {
+	if killed {
+		return EndKilled
+	}
+	return EndExited
 }
