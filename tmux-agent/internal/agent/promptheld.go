@@ -396,8 +396,11 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 // in the input box (heldByDraft), or a screen with no box (heldByNoBox);
 // "" when the agent is not idle yet.
 func (e *Env) userInWay(ctx context.Context, a Agent, why string) (string, error) {
-	if why == whyKeys || why == whyMode {
+	switch why {
+	case whyKeys, whyMode:
 		return heldByDraft, nil
+	case whyClosing:
+		return "", nil // not the user's
 	}
 	return e.boxHolds(ctx, e.Pane, a)
 }

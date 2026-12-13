@@ -1,14 +1,43 @@
 package agent
 
 import (
+	"context"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
 // asksReasonMax is how many characters the reason of a turn's asks keeps.
 const asksReasonMax = 64
+
+// transcriptAsks is what the turn's last answer in the agent's transcript
+// asks, for an agent whose turn end carries no message (agy's Stop): an
+// answer from before the turn's working flag is an earlier turn's.
+func (e *Env) transcriptAsks(ctx context.Context, a Agent, ev Event, l live) string {
+	an, ok := a.(Answerer)
+	if !ok || ev.Answer != "" {
+		return ""
+	}
+	as := an.Answers(or(ev.Transcript, l.transcript), 1)
+	if len(as) == 0 {
+		return ""
+	}
+	out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{@attention}\x1f#{@attention_at}\x1f#{"+attention.OptAtMs+"}")
+	f := strings.SplitN(out, "\x1f", 3)
+	if err != nil || len(f) < 3 || attention.State(f[0]) != attention.Working {
+		return ""
+	}
+	start, ok := flagTime(f[1], f[2])
+	// An answer's time can be whole seconds (agy's).
+	if !ok || as[0].At.Before(start.Truncate(time.Second)) {
+		return ""
+	}
+	return AsksReason(as[0].Text)
+}
 
 // summaryReason is the reason of a turn whose last command showed the user
 // an item's summary: workbench then waits for the user's checks and merge.
@@ -106,8 +135,11 @@ func cut(s string) string {
 // asksOf is the reason a turn's end flags the pane needs-you with: the
 // Needs you section of its last message, else a last command that showed
 // an item's summary; "" for a plain done.
-func (e *Env) asksOf(a Agent, ev Event, l live) string {
+func (e *Env) asksOf(ctx context.Context, a Agent, ev Event, l live) string {
 	if r := AsksReason(ev.Answer); r != "" {
+		return r
+	}
+	if r := e.transcriptAsks(ctx, a, ev, l); r != "" {
 		return r
 	}
 	if c, ok := a.(LastCommander); ok && summary.MatchString(c.LastCommand(or(ev.Transcript, l.transcript))) {

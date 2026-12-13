@@ -181,6 +181,9 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 			return err
 		}
 		e.markEnded(e.Registry.Get(p.agent), p.session, EndUnknown, "")
+		if err := e.Core.CloseMarked(ctx, p.id); err != nil {
+			return err
+		}
 	}
 	return nil
 }

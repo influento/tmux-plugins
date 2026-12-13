@@ -115,8 +115,12 @@ var agents = []string{"claude", "fakeagent"}
 //	        runs, the turn starts a run of its own (tag inner, mode wait)
 //	        before its end, which runs on until inner.release. With the
 //	        file beside, a Stop runs another hook beside its own until that
-//	        file goes, and the status is idle only after it. $tag.stopped
-//	        tells that the hook of a Stop is over. "! COMMAND" is
+//	        file goes, and the status is idle only after it. With the file
+//	        tasks, a Stop lists a background shell that runs. $tag.stopped
+//	        tells that the hook of a Stop is over. "tool COMMAND" is a turn
+//	        whose tool call runs COMMAND below the agent before turn.hold
+//	        is waited on: its output in $tag.tool.out and .err, its exit
+//	        code in $tag.tool.rc. "! COMMAND" is
 //	        a shell command the model answers later: no prompt hook, a Stop. A prompt its hook blocks
 //	        leaves no turn, and comes back into the box if it was typed in.
 //	        What the hook tells the model goes into the transcript as
@@ -428,13 +432,14 @@ case ${STUB_MODE:-exit} in
     }
     # stop TEXT [PROMPT ID]: the end of a turn.
     stop() {
-      local jobs=[] beside=
+      local jobs=[] beside= tasks=[]
       [[ -s $d/jobs.$session ]] && jobs=$(cat "$d/jobs.$session")
+      [[ -e $d/tasks ]] && tasks='[{"id":"b1","type":"shell","status":"running","command":"make gate"}]'
       if [[ -e $d/beside ]]; then
         bash -c 'while [[ -e $1 ]]; do sleep 0.02; done' beside "$d/beside" &
         beside=$!
       fi
-      via=$beside hk Stop ",\"prompt_id\":\"${2:-$id}\",\"last_assistant_message\":$(json_str "$1"),\"session_crons\":$jobs,\"background_tasks\":[]"
+      via=$beside hk Stop ",\"prompt_id\":\"${2:-$id}\",\"last_assistant_message\":$(json_str "$1"),\"session_crons\":$jobs,\"background_tasks\":$tasks"
       : > "$d/$tag.stopped"
       [[ -z $beside ]] || wait "$beside"
     }
@@ -444,6 +449,10 @@ case ${STUB_MODE:-exit} in
       if prompt "$1"; then
         local said="done: $1"
         [[ -e $d/$tag.said ]] && said=$(cat "$d/$tag.said")
+        if [[ $1 == "tool "* ]]; then
+          bash -c "${1#tool }" > "$d/$tag.tool.out" 2> "$d/$tag.tool.err"
+          echo "$?" > "$d/$tag.tool.rc"
+        fi
         while [[ -e $d/turn.hold || -e $d/turn$nprompt.hold ]]; do read -r -t 0.02 -u "$nap" _ || true; done
         [[ $1 == turn-late ]] || call "$said"
         if [[ $1 == "worktree "* ]]; then

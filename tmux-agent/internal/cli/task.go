@@ -98,7 +98,7 @@ func (a *app) boundPanes(ctx context.Context, key string) ([]boundPane, error) {
 		if len(f) < 9 || f[1] == "" || (key != "" && f[1] != key) {
 			continue
 		}
-		bound = append(bound, boundPane{pane: f[0], task: f[1], win: window{f[2], f[3], f[4]},
+		bound = append(bound, boundPane{pane: f[0], task: f[1], win: window{id: f[2], session: f[3], name: f[4]},
 			agent: f[5], role: f[6], state: f[7], nestedRoles: f[8]})
 	}
 	return bound, nil
@@ -194,7 +194,7 @@ func (a *app) taskEnd(ctx context.Context, args []string) (int, error) {
 		if *asJSON {
 			out := endedJSON{Version: contractVersion, Task: taskOf(t), Closed: []windowJSON{}}
 			for _, w := range closed {
-				out.Closed = append(out.Closed, windowJSON{w.id, w.session, w.name})
+				out.Closed = append(out.Closed, w.json())
 			}
 			return json.NewEncoder(a.stdout).Encode(out)
 		}

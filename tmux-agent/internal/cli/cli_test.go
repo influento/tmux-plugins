@@ -250,6 +250,7 @@ func TestSpawnedReaped(t *testing.T) {
 		spawn func()
 	}{
 		{"notify", func() { a.spawnNotify("%0", attention.Done) }},
+		{"closing", func() { a.spawnClosing("%0") }},
 		{"subagents fill", func() { a.spawnFill(claude, agent.SessionFiles{Session: "s", Transcript: "t"}, []string{"a1"}) }},
 		{"subagents scan", a.spawnScan},
 		{"tokens scan", a.spawnTokenScan},

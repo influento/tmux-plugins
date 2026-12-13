@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
-	"github.com/influento/tmux-plugins/internal/tmux"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -196,6 +195,7 @@ type live struct {
 	promptsHeld                                                         int         // OptPromptHeld
 	windowID                                                            string
 	keep, warm                                                          string // OptKeep, attention.OptWarm
+	closing                                                             bool   // attention.OptClosing
 }
 
 var liveFormat = strings.Join([]string{
@@ -211,12 +211,12 @@ var liveFormat = strings.Join([]string{
 	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptMove + "}", "#{" + OptMoved + "}",
 	"#{" + OptArmed + "}", "#{" + optTurnEnded + "}", "#{" + optUsage + "}", "#{" + optPromptSent + "}",
 	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}", "#{pane_id}",
-	"#{window_id}", "#{" + OptKeep + "}", "#{" + attention.OptWarm + "}", handoffFormat,
+	"#{window_id}", "#{" + OptKeep + "}", "#{" + attention.OptWarm + "}", "#{" + attention.OptClosing + "}", handoffFormat,
 }, "\x1f")
 
 // liveFields is the fields of liveFormat, the last handoffFields of them
 // handoffFormat's.
-const liveFields = 43 + handoffFields
+const liveFields = 44 + handoffFields
 
 // errPaneGone is a read of a pane that is gone: tmux 3.8 answers
 // display-message for a missing pane with empty fields and exit 0.
@@ -252,7 +252,7 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 		window: f[28], model: f[29], move: f[30], moved: f[31],
 		armed: f[32] != "", turnEnded: turnEnded,
 		usage: f[34], promptSent: f[35], contextTokens: f[36], asks: f[37], promptsHeld: atoi(f[38]), windowID: f[40],
-		keep: f[41], warm: f[42],
+		keep: f[41], warm: f[42], closing: f[43] != "",
 		handoff: parseHandoffOpts(f[liveFields-handoffFields:]),
 	}, nil
 }
@@ -749,7 +749,7 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 	l.asks = ""
 	if !ev.Canceled && !e.moving(l) {
 		// The handoff turn's end is no news for the user.
-		l.asks = e.asksOf(a, ev, l)
+		l.asks = e.asksOf(ctx, a, ev, l)
 	}
 	if !ev.Canceled && len(ev.Subagents) == 0 && ev.Awaits {
 		// The agent's background tasks wake it when they end: its answer
@@ -948,11 +948,7 @@ func (e *Env) markEnded(a Agent, session string, end End, exit string) {
 
 // isGone reports whether a tmux error says only that the pane is gone.
 func isGone(err error) bool {
-	if errors.Is(err, errPaneGone) {
-		return true
-	}
-	te, ok := errors.AsType[*tmux.Error](err)
-	return ok && (strings.Contains(te.Stderr, "can't find") || strings.Contains(te.Stderr, "no such"))
+	return errors.Is(err, errPaneGone) || attention.IsGone(err)
 }
 
 func or(v, def string) string {

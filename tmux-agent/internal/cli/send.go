@@ -198,6 +198,8 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 	switch {
 	case errors.Is(err, agent.ErrNoAgentRuns):
 		return exitWith(exitNoAgent, "no agent runs in %s", fs.Arg(0))
+	case errors.Is(err, agent.ErrClosing):
+		return exitWith(exitNoAgent, "%s: %v", fs.Arg(0), err)
 	case err != nil:
 		return err
 	case claim == agent.PromptHeld && !*wait:

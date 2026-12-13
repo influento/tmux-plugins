@@ -945,6 +945,23 @@ func writeFile(path string, data []byte) error {
 // pause, wait for that.
 func (e *Env) LeftPane(pane string) { e.wake(pane, wakeLook) }
 
+// LeftAsking closes the window of a pane marked attention.OptClosing whose
+// turn ended asking the user (optAsks), now that the user left the pane:
+// they saw what it asks. A needs-you in a turn has no asks: its turn goes
+// on once answered.
+func (e *Env) LeftAsking(ctx context.Context, pane string) error {
+	out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane,
+		"#{"+attention.OptClosing+"}\x1f#{@attention}\x1f#{"+optAsks+"}")
+	if err != nil {
+		return err
+	}
+	f := strings.SplitN(out, "\x1f", 3)
+	if len(f) < 3 || f[0] == "" || attention.State(f[1]) != attention.NeedsYou || f[2] == "" {
+		return nil
+	}
+	return e.Core.CloseMarked(ctx, pane)
+}
+
 // HandoffUndo leaves the pane's session for the one its last move left,
 // typed into the agent's input box while it idles there. The jobs go back
 // with it, as they are now.

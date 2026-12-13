@@ -363,6 +363,18 @@ func OneShotHook(a Agent, names []string, run, server int) bool {
 	return ok && o.OneShot(args)
 }
 
+// CallerInAgent reports whether the calling process runs below an agent
+// process of the pane whose first process is panePid: a tool call of
+// that pane's agent.
+func (e *Env) CallerInAgent(panePid int) bool {
+	chain := inPane(os.Getppid(), e.server())
+	if len(chain) == 0 || chain[len(chain)-1].pid != panePid {
+		return false
+	}
+	names := e.Registry.ProcessNames()
+	return slices.ContainsFunc(chain, func(p proc) bool { return isAgentProc(p, names) })
+}
+
 // InsideAgent reports whether the calling process runs under an agent
 // process, which a launcher started from an agent's tool call does: it
 // must leave the pane to the outer run.

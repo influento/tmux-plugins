@@ -285,6 +285,8 @@ func TestPromptHeldOutlivesSession(t *testing.T) {
 // that agy 1.5.28 draws above it, or a dialog with no box, as the file
 // $tag.screen says (empty, queued, dialog). It takes each line typed in
 // as a prompt: it notes it in $tag.lines and sends the hooks of a turn.
+// "tool COMMAND" is a turn whose tool call runs COMMAND below the agent,
+// then waits while turn.hold is there, as the Claude Code stub's.
 const agyStandIn = `#!/usr/bin/env bash
 set -uo pipefail
 d=%[1]s tag=%[2]s sid=%[3]s
@@ -317,6 +319,11 @@ while :; do
     line=${line//\[201~/}
     printf '%%s\n' "$line" >> "$d/$tag.lines"
     hook PreInvocation ",\"invocationNum\":0,\"lastUserInput\":\"$line\""
+    if [[ $line == "tool "* ]]; then
+      bash -c "${line#tool }" > "$d/$tag.tool.out" 2> "$d/$tag.tool.err"
+      echo "$?" > "$d/$tag.tool.rc"
+      while [[ -e $d/turn.hold ]]; do sleep 0.02; done
+    fi
     printf '{"type":"PLANNER_RESPONSE","created_at":"%%s","content":"reply: %%s"}\n' "$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)" "$line" >> "$tr"
     hook Stop ',"terminationReason":"STOP","fullyIdle":true'
     shown=-

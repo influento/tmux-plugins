@@ -11,10 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -302,7 +304,15 @@ func (a *app) repoDir(ctx context.Context, name string) (string, error) {
 }
 
 // window is one window of the server.
-type window struct{ id, session, name string }
+type window struct {
+	id, session, name string
+	closing           string // closingTurnEnd for one that closes later
+}
+
+// closingTurnEnd says that a window closes at the end of its agent's turn.
+const closingTurnEnd = "turn-end"
+
+func (w window) json() windowJSON { return windowJSON{w.id, w.session, w.name, w.closing} }
 
 // windows lists every window of the server.
 func (a *app) windows(ctx context.Context) ([]window, error) {
@@ -313,7 +323,7 @@ func (a *app) windows(ctx context.Context) ([]window, error) {
 	var ws []window
 	for _, l := range strings.Split(out, "\n") {
 		if f := strings.SplitN(l, "\x1f", 3); len(f) == 3 {
-			ws = append(ws, window{f[0], f[1], f[2]})
+			ws = append(ws, window{id: f[0], session: f[1], name: f[2]})
 		}
 	}
 	return ws, nil
@@ -343,6 +353,7 @@ type windowJSON struct {
 	Window  string `json:"window"`
 	Session string `json:"session"`
 	Name    string `json:"name"`
+	Closing string `json:"closing,omitempty"`
 }
 
 // closeWindows closes every window with one of the names, in any session,
@@ -371,13 +382,18 @@ func (a *app) closeWindows(ctx context.Context, args []string) error {
 
 // closeThese closes the windows, as the panel's kill does, the caller's
 // own last: closing it ends the caller. Before that one, it gives print
-// what it closes, the caller's window included.
+// what it closes, the caller's window included. Run by its pane's agent
+// (a tool call), the caller's window closes at the end of the agent's
+// turn (attention.OptClosing): closing it now would kill the agent
+// mid-turn, and what it does after.
 func (a *app) closeThese(ctx context.Context, ws []window, print func([]window) error) error {
-	own := ""
-	if pane := a.getenv("TMUX_PANE"); pane != "" {
-		var err error
-		if own, err = a.tmux.Display(ctx, pane, "#{window_id}"); err != nil {
-			own = "" // the caller's pane is gone: nothing of it to keep
+	pane, own, panePid := a.getenv("TMUX_PANE"), "", 0
+	if pane != "" {
+		out, err := a.tmux.Display(ctx, pane, "#{window_id} #{pane_pid}")
+		if err == nil { // else the caller's pane is gone: nothing of it to keep
+			id, pid, _ := strings.Cut(out, " ")
+			own = id
+			panePid, _ = strconv.Atoi(pid) // 0 matches no pane
 		}
 	}
 	var others, last []window
@@ -406,10 +422,23 @@ func (a *app) closeThese(ctx context.Context, ws []window, print func([]window) 
 			}
 		}
 	}
+	atTurnEnd := len(last) > 0 && a.env.CallerInAgent(panePid)
+	if atTurnEnd {
+		for i := range last {
+			last[i].closing = closingTurnEnd
+		}
+		at := strconv.FormatInt(time.Now().UnixMilli(), 10)
+		if _, err := a.tmux.Run(ctx, "set-option", "-p", "-t", pane, attention.OptClosing, at); err != nil {
+			return err
+		}
+	}
 	// The caller's window: what it closes is said first, since it ends
 	// the caller.
 	if err := print(append(closed, last...)); err != nil {
 		return err
+	}
+	if atTurnEnd {
+		return nil
 	}
 	for _, w := range last {
 		if err := a.closeWindow(ctx, w); err != nil {
@@ -417,6 +446,42 @@ func (a *app) closeThese(ctx context.Context, ws []window, print func([]window) 
 		}
 	}
 	return nil
+}
+
+// closingWait is how long closing waits for the hook that started it.
+const closingWait = 5 * time.Second
+
+// closing closes the window of a pane marked attention.OptClosing, which
+// spawnClosing starts once its turn ended. A pane that works again, its
+// mark not past the deadline, started a new turn meanwhile (while closing
+// waited for the hook): that turn's end closes it. The mark goes first:
+// two closings of one pane close it once.
+func (a *app) closing(ctx context.Context, pane string) error {
+	out, err := a.tmux.Output(ctx, "display-message", "-p", "-t", pane,
+		"#{"+attention.OptClosing+"}\x1f#{@attention}\x1f#{window_id}\x1f#{session_name}")
+	if err != nil {
+		return ignoreGone(err)
+	}
+	f := strings.SplitN(strings.TrimSpace(out), "\x1f", 4)
+	if len(f) < 4 || f[0] == "" || f[2] == "" { // no mark, or the pane is gone
+		return nil
+	}
+	if attention.State(f[1]) == attention.Working && !attention.PastDeadline(f[0], time.Now()) {
+		return nil
+	}
+	if _, err := a.tmux.Run(ctx, "set-option", "-pu", "-t", pane, attention.OptClosing); err != nil {
+		return ignoreGone(err)
+	}
+	a.tracef("closing: window %s of %s, its turn over", f[2], pane)
+	return ignoreGone(a.closeWindow(ctx, window{id: f[2], session: f[3]}))
+}
+
+// ignoreGone drops an error that says only that the target is gone.
+func ignoreGone(err error) error {
+	if attention.IsGone(err) {
+		return nil
+	}
+	return err
 }
 
 func (a *app) closeWindow(ctx context.Context, w window) error {
@@ -431,12 +496,16 @@ func (a *app) printClosed(ws []window, asJSON bool) error {
 	if asJSON {
 		out := closedJSON{Version: contractVersion, Closed: []windowJSON{}}
 		for _, w := range ws {
-			out.Closed = append(out.Closed, windowJSON{w.id, w.session, w.name})
+			out.Closed = append(out.Closed, w.json())
 		}
 		return json.NewEncoder(a.stdout).Encode(out)
 	}
 	for _, w := range ws {
-		if _, err := fmt.Fprintf(a.stdout, "%s %s\n", w.id, w.name); err != nil {
+		later := ""
+		if w.closing != "" {
+			later = " (closes at the end of the turn)"
+		}
+		if _, err := fmt.Fprintf(a.stdout, "%s %s%s\n", w.id, w.name, later); err != nil {
 			return err
 		}
 	}

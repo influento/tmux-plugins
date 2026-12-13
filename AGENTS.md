@@ -511,6 +511,28 @@ Rules:
   matches window names in every session and closes the caller's own
   window last, through the panel's kill. Agents run workbench, not the
   user: tmux-agent has no keys, menus or palette for workbench commands.
+- An agent that closes its own window (`close`, `task end --close` from a
+  tool call: a process below an agent process of the caller's pane) keeps
+  its turn: closing it at once killed the agent mid-turn, and the
+  worktree's Stop hook goes with a merge, so workbench cannot wait. The
+  pane gets `@attention_closing` (the ask's time in ms) and the JSON
+  `"closing": "turn-end"`. The core closes the window at the turn's real
+  end, the flag's change to done or a busy flag cleared (a cut-short
+  turn, the session's end), as `send --wait` ends there: a turn held by
+  Stop hooks, tasks or runs goes on. A turn that ends asking the user
+  (needs-you with `@agent_asks`) stays open until the user leaves the
+  pane (`pane-focus-out`); a needs-you within the turn has no asks. Also
+  the launcher's end, the sweep of an agent gone without a word, and a
+  sweep `attention.CloseDeadline` (10 min) after the ask or the start of
+  a later turn (an answer to the asks), unless the pane waits on the
+  user, close it. The close runs in a process of its own
+  (`closing PANE`, spawned): the caller can be in the window; a hook's
+  waits for the hook to exit, and the launcher closes it last. A pane
+  that works again with a mark short of the deadline started a turn
+  meanwhile (a turn's start, a wake from awaiting too, moves the mark):
+  closing leaves it to that turn's end. While
+  marked, `send` refuses the pane (exit 4), the roster leaves it out,
+  and the watcher types nothing in (`whyClosing`).
 - Owners: `start` from a pane where an agent process (or the launcher
   of `@agent_run`) runs makes that
   pane the new agent's owner (`@agent_owner`, and `@agent_owner_name`,
@@ -924,7 +946,9 @@ Rules:
   `## ✅ Done` section, then an optional `## 🔴 Needs you` section, last
   (workshop's rule `response-ending.md`; dotfiles' mod `needs-you-card`
   draws them). At a turn's end the agent layer (`agent/asks.go`) reads the
-  turn's last message (`Event.Answer`): a last heading outside a code
+  turn's last message (`Event.Answer`; for an agent whose turn end
+  carries none, agy's, the transcript's last answer, `Answerer`, if it
+  is from the turn): a last heading outside a code
   fence that names "Needs you", with content under it, flags the pane
   needs-you, not done, with `<n> asks: <first point>` or the section's
   first line as the reason. A turn whose last tool call ran `workbench

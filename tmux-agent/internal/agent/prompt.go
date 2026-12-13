@@ -121,6 +121,10 @@ const PromptSource = "prompt"
 // stopped: the pane's shell would read the prompt as a command.
 var ErrNoAgentRuns = errors.New("no agent runs in the pane")
 
+// ErrClosing is a prompt's pane whose window closes at the end of its
+// agent's turn (attention.OptClosing): the agent is done.
+var ErrClosing = errors.New("the window closes at the end of its agent's turn")
+
 // ClaimForPrompt takes the pane for one prompt, text, under the lock, so
 // that two prompts never both find it free. It reads the pane again. A
 // prompt to an agent that works (not one whose turn only background tasks
@@ -143,6 +147,9 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane, text, from, wait string)
 	l, err := e.liveOf(ctx, pane)
 	if err != nil {
 		return promptNone, "", err
+	}
+	if l.closing {
+		return promptNone, "", ErrClosing
 	}
 	a := e.Registry.Get(p.Agent)
 	takes, err := e.takesPrompt(ctx, pane, l)

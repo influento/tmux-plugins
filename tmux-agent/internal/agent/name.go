@@ -304,6 +304,9 @@ const (
 	whyMode  = "the pane is in a mode"
 	whyReady = "the agent is not idle at an empty input box"
 	whyKeys  = "a key in the pane just now"
+	// whyClosing: the agent asked to close its window, which closes once
+	// its turn ends; text typed in would start work no one sees.
+	whyClosing = "the window closes at the end of the turn"
 )
 
 // typeIn types text into the input box of the pane's agent, process pid,
@@ -333,6 +336,9 @@ func (e *Env) typeIn(ctx context.Context, a Agent, pid int, l live, text string,
 // dialog or queue behind a turn. Nothing ("") when the agent idles at an
 // empty box, the pane is in no mode, and the user's keys there pause.
 func (e *Env) readyFor(ctx context.Context, a Agent, pid int, l live) (why string, err error) {
+	if l.closing {
+		return whyClosing, nil
+	}
 	if pid <= 0 {
 		return whyReady, nil
 	}

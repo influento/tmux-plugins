@@ -409,6 +409,20 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	defer e.lock(context.Background())()
 	ctx, cancel := context.WithTimeout(context.Background(), launchWorkTimeout)
 	defer cancel()
+	// A window its agent asked to close closes once the run's end is
+	// done, the last of it: the close ends the launcher too. The flag's
+	// end below closes none meanwhile (the watcher has stopped).
+	ours, closeWindow := false, e.Core.Close
+	e.Core.Close = nil
+	defer func() {
+		e.Core.Close = closeWindow
+		if !ours {
+			return
+		}
+		if err := e.Core.CloseMarked(ctx, e.Pane); err != nil {
+			e.logf("close end: %v", err)
+		}
+	}()
 	// The agents this one owns lose their owner now, not at the next
 	// sweep: also when the pane is gone (its window closed, which no hook
 	// sweeps after).
@@ -421,6 +435,7 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	if err != nil || l.run != strconv.Itoa(os.Getpid()) {
 		return // the pane is gone, or another run took it
 	}
+	ours = true
 	// A start still waiting learns that the run ended, once the pane says
 	// how.
 	defer e.signalStart(ctx, l.starting)

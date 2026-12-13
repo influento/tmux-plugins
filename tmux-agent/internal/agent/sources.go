@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -195,6 +196,17 @@ func (x *exitWatch) report(pid int) {
 }
 
 func (x *exitWatch) close() { x.set(nil) }
+
+// WaitExit returns once process pid exited, or ctx ended.
+func WaitExit(ctx context.Context, pid int) {
+	x := newExitWatch()
+	defer x.close()
+	x.set([]int{pid})
+	select {
+	case <-x.exited:
+	case <-ctx.Done():
+	}
+}
 
 // Wakes are what a hook tells a pane's watcher, one word per datagram.
 const (

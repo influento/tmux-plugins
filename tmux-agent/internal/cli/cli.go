@@ -87,10 +87,15 @@ const usage = `usage:
                                        the agent's last N answers (1), oldest first
   tmux-agent task end ID --source S [--close] [--json]
                                        forget a task; with --close, close its windows,
-                                       the caller's own last. Exit 4: no such task
+                                       the caller's own last (as close). Exit 4: no
+                                       such task
   tmux-agent task list [--json]        the open tasks, their windows and roles
   tmux-agent close [--json] NAME...    close every window with one of the names, in
-                                       any session, the caller's own last; prints each
+                                       any session, the caller's own last; prints each.
+                                       Run by its pane's agent, the caller's own window
+                                       closes at the end of the agent's turn ("closing":
+                                       "turn-end"); a turn that ends asking the user
+                                       keeps it until the user saw it
   tmux-agent revive AGENT SESSION      resume a session through the launcher, as a
                                        restore types it; nothing when it is gone
   tmux-agent hook AGENT                handle one hook event (JSON on stdin)
@@ -225,6 +230,10 @@ type app struct {
 	self    string // the tmux-agent executable
 	logPath string // the log; none when empty
 	debug   bool   // TMUX_AGENT_DEBUG: hook events and share changes go to the log
+	// hook is set for a run of an agent's hook: a window its turn's end
+	// closes waits for the hook to exit, or the agent dies before the
+	// hook's work is done.
+	hook bool
 }
 
 // Registry is every agent tmux-agent knows: one line per adapter.
@@ -266,6 +275,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "hook":
+		a.hook = true
 		return a.fromAgent(cmd, rest, stdin, a.env.Hook)
 	case "statusline":
 		return a.fromAgent(cmd, rest, stdin, a.env.Status)
@@ -342,7 +352,7 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 	a.logPath = filepath.Join(store.StateDir(getenv), "log")
 	a.debug = getenv("TMUX_AGENT_DEBUG") != ""
 	a.tmux = &tmux.Client{Timeout: 2 * time.Second}
-	a.core = &attention.Core{Tmux: a.tmux, Agents: a.reg.CommandNames(), Marks: marks(a.reg), Notify: a.spawnNotify, OwnerRuns: agent.OwnerRuns}
+	a.core = &attention.Core{Tmux: a.tmux, Agents: a.reg.CommandNames(), Marks: marks(a.reg), Notify: a.spawnNotify, OwnerRuns: agent.OwnerRuns, Close: a.spawnClosing}
 	a.env = &agent.Env{
 		Tmux: a.tmux, Core: a.core, Registry: a.reg,
 		Store:    &store.Store{Dir: store.StateDir(getenv)},
@@ -428,6 +438,16 @@ func (a *app) spawn(args ...string) {
 // and re-reads the flag, so a prompt that resolves at once stays quiet.
 func (a *app) spawnNotify(pane string, s attention.State) {
 	a.spawn("notify", pane, string(s))
+}
+
+// spawnClosing starts `closing` for a pane whose turn ended: the caller
+// can run in the window it closes. A hook's closing waits for the hook.
+func (a *app) spawnClosing(pane string) {
+	if a.hook {
+		a.spawn("closing", pane, strconv.Itoa(os.Getpid()))
+		return
+	}
+	a.spawn("closing", pane)
 }
 
 // spawnFill starts `subagents fill` for subagents that ended: it waits for
@@ -888,6 +908,9 @@ func (a *app) command(ctx context.Context, cmd string, args []string) error {
 		}
 		if len(args) == 2 {
 			a.env.LeftPane(args[1])
+			if err := a.env.LeftAsking(ctx, args[1]); err != nil {
+				return err
+			}
 		}
 		return errors.Join(a.env.Renamed(ctx, args[0]), a.env.RenamedOwners(ctx), a.reloadPanels(ctx))
 	case "list":
@@ -927,6 +950,20 @@ func (a *app) command(ctx context.Context, cmd string, args []string) error {
 		return a.core.Kill(ctx, args[0])
 	case "jump":
 		return a.jump(ctx, args)
+	case "closing":
+		if len(args) != 1 && len(args) != 2 {
+			return errUsage
+		}
+		if len(args) == 2 {
+			pid, err := strconv.Atoi(args[1])
+			if err != nil {
+				return errUsage
+			}
+			wait, cancel := context.WithTimeout(ctx, closingWait)
+			agent.WaitExit(wait, pid)
+			cancel()
+		}
+		return a.closing(ctx, args[0])
 	case "notify":
 		if len(args) != 2 {
 			return errUsage
@@ -2031,9 +2068,9 @@ func (a *app) tmuxInit(ctx context.Context) error {
 			// Only a pane whose agent waits on its new name or holds a
 			// prompt (the user may have left a draft that held it), or
 			// whose handoff waits for the user to leave: armed, or ready to
-			// switch.
-			cmd = fmt.Sprintf(`if-shell -F "#{||:#{||:#{&&:#{%s},#{!=:#{%s},#{%s}}},#{%s}},#{||:#{%s},#{%s}}}" '%s'`, agent.OptName, agent.OptName, agent.OptNameGiven,
-				agent.OptPromptHeld, agent.OptArmed, agent.OptMove, cmd)
+			// switch; or whose window closes once the user saw it.
+			cmd = fmt.Sprintf(`if-shell -F "#{||:#{||:#{&&:#{%s},#{!=:#{%s},#{%s}}},#{%s}},#{||:#{||:#{%s},#{%s}},#{%s}}}" '%s'`, agent.OptName, agent.OptName, agent.OptNameGiven,
+				agent.OptPromptHeld, agent.OptArmed, agent.OptMove, attention.OptClosing, cmd)
 		}
 		if h.event == "after-select-pane" {
 			cmd += " ; " + sidebar.RecordLast

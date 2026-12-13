@@ -81,9 +81,10 @@ var aroundFormat = strings.Join([]string{
 	"#{" + optOneShot + "}", "#{" + optPromptSent + "}", "#{" + attention.OptLabels + "}", "#{" + optPromptFrom + "}",
 	"#{" + optRun + "}", "#{" + attention.OptOwner + "}", "#{@attention}", "#{@attention_at}",
 	"#{" + attention.OptIdleAt + "}", "#{" + optStarted + "}", "#{" + optNudged + "}", "#{@attention_reason}",
+	"#{" + attention.OptClosing + "}",
 }, "\x1f")
 
-const aroundFields = 17
+const aroundFields = 18
 
 // lookAround reads the live agents and the pane's own record, for an event
 // whose hook can tell the agent text.
@@ -113,7 +114,8 @@ func (e *Env) lookAround(ctx context.Context, a Agent, ev Event) (around, error)
 	}
 	now := e.now().Unix()
 	ar.now = now
-	live := func(f []string) bool { return f[3] != "" || (f[9] != "" && f[5] != "1") }
+	// An agent whose window closes at its turn's end is done: no peer.
+	live := func(f []string) bool { return f[17] == "" && (f[3] != "" || (f[9] != "" && f[5] != "1")) }
 	marks := map[string]string{} // by window
 	var ownOwner string
 	for _, f := range rows {

@@ -145,7 +145,7 @@ func (c *Core) Borders(ctx context.Context, window string) error {
 		// The id: the window goes into LabelLines' commands unquoted.
 		id, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", window, "#{window_id}")
 		switch {
-		case err != nil && !isGone(err):
+		case err != nil && !IsGone(err):
 			return err
 		case err == nil:
 			if _, err := c.Tmux.Run(ctx, LabelLines(strings.TrimSpace(id))...); err != nil {

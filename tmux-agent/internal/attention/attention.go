@@ -126,6 +126,10 @@ type Core struct {
 	// scale (1 to EffortLevels, 0 for unknown). "" for an agent it does not
 	// know.
 	ModelParts func(agent, model string) (name string, level int)
+	// Close, when set, closes the window of a pane marked OptClosing, once
+	// its turn ended. It must return at once: the caller can run in that
+	// window.
+	Close func(pane string)
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -213,6 +217,20 @@ const (
 	OptAfterTurnOwner = "@attention_after_turn_owner"
 )
 
+// OptClosing marks a pane whose window closes at the end of its turn: its
+// agent asked to close its own window, and closing it at once would kill
+// the agent mid-turn. It holds the ask's time, unix ms, then the start of
+// each later turn: a turn the user starts long after the ask (an answer to
+// what the last turn asked) is no turn that never ends. The flag's change
+// to done, or from busy to cleared, closes the window, and so does a sweep
+// that drops its flag; a needs-you keeps it open for the user.
+const OptClosing = "@attention_closing"
+
+// CloseDeadline is how long after the ask, or the start of a later turn,
+// a sweep closes a marked window whose turn never ended, unless it waits
+// on the user.
+const CloseDeadline = 10 * time.Minute
+
 // OptUnread holds, on a pane, the flag it had before a turn that is not
 // the user's, when the user still has to look: a done flag nobody saw yet,
 // or a needs-you nobody answered yet. Its time in unix milliseconds, then
@@ -282,23 +300,53 @@ func (c *Core) afterTurn(ctx context.Context, pane string) error {
 
 // FlagOf returns the pane's state and reason.
 func (c *Core) FlagOf(ctx context.Context, pane string) (State, string, error) {
-	st, reason, _, _, err := c.read(ctx, pane)
-	return st, reason, err
+	r, err := c.read(ctx, pane)
+	return r.st, r.reason, err
 }
 
 // look is how a flag looks besides its state: failed (done) or awaiting
 // (working).
 type look struct{ failed, awaits bool }
 
-// read returns the pane's state, reason, look and waiter.
-func (c *Core) read(ctx context.Context, pane string) (st State, reason string, lk look, wait string, err error) {
+// paneRead is a pane's flag as read reads it.
+type paneRead struct {
+	st      State
+	reason  string
+	lk      look
+	wait    string // its waiter
+	closing bool   // OptClosing
+}
+
+// read returns the pane's flag.
+func (c *Core) read(ctx context.Context, pane string) (paneRead, error) {
 	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane,
-		"#{@attention}"+sep+"#{@attention_reason}"+sep+"#{@attention_failed}"+sep+"#{"+OptWait+"}"+sep+"#{"+OptAwaits+"}")
+		"#{@attention}"+sep+"#{@attention_reason}"+sep+"#{@attention_failed}"+sep+"#{"+OptWait+"}"+sep+"#{"+OptAwaits+"}"+sep+"#{"+OptClosing+"}")
 	if err != nil {
-		return Idle, "", look{}, "", err
+		return paneRead{}, err
 	}
-	f := split(out, 5)
-	return State(f[0]), f[1], look{failed: f[2] == "1", awaits: f[4] == "1"}, f[3], nil
+	f := split(out, 6)
+	return paneRead{State(f[0]), f[1], look{failed: f[2] == "1", awaits: f[4] == "1"}, f[3], f[5] != ""}, nil
+}
+
+// closeMarked closes the window of a pane marked OptClosing.
+func (c *Core) closeMarked(pane string, closing bool) {
+	if closing && c.Close != nil {
+		c.Close(pane)
+	}
+}
+
+// CloseMarked closes the window of pane if it is marked OptClosing: its
+// agent's run ended. A pane that is gone is none.
+func (c *Core) CloseMarked(ctx context.Context, pane string) error {
+	_, ok, err := c.Tmux.Option(ctx, "-p", pane, OptClosing)
+	if err != nil {
+		if IsGone(err) {
+			return nil
+		}
+		return err
+	}
+	c.closeMarked(pane, ok)
+	return nil
 }
 
 // signalArgs wake the waiter of a pane whose flag changed to s.
@@ -381,10 +429,11 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 	if f.Awaits && f.State != Working {
 		return Idle, false, fmt.Errorf("set: only a working flag can await, not %s", f.State)
 	}
-	cur, reason, lk, wait, err := c.read(ctx, pane)
+	r, err := c.read(ctx, pane)
 	if err != nil {
 		return Idle, false, err
 	}
+	cur, reason, lk, wait := r.st, r.reason, r.lk, r.wait
 	want := look{failed: f.Failed, awaits: f.Awaits}
 	if cur == f.State {
 		if reason == f.Reason && lk == want {
@@ -397,6 +446,11 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 			}
 			c.changed(ctx)
 			return cur, false, nil
+		}
+		if f.State == Working && lk.awaits && !want.awaits && r.closing {
+			// A turn that background work's end woke starts, as a prompt's
+			// does: before the sweep that Status runs below.
+			args = append(args, ";", "set-option", "-p", "-t", pane, OptClosing, strconv.FormatInt(c.now().UnixMilli(), 10))
 		}
 		// The look changed, and with it the window's and the counts.
 		col := c.colours(ctx)
@@ -422,6 +476,10 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 	}
 	col := c.colours(ctx)
 	args = append(args, markArgs(pane, f.State, want, col)...)
+	if f.State == Working && r.closing {
+		// Before the sweep that Status runs below.
+		args = append(args, "set-option", "-p", "-t", pane, OptClosing, strconv.FormatInt(now.UnixMilli(), 10), ";")
+	}
 	if f.Owner != "" {
 		args = append(args, "set-option", "-p", "-t", pane, "@attention_owner", f.Owner)
 	} else {
@@ -444,6 +502,7 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 		c.Notify(pane, f.State)
 	}
 	if f.State == Done {
+		c.closeMarked(pane, r.closing)
 		return cur, true, c.afterTurn(ctx, pane)
 	}
 	return cur, true, nil
@@ -460,12 +519,13 @@ func unflagArgs(pane string) []string {
 }
 
 // Clear sets the pane back to idle. A pane without a flag is left alone.
+// A busy flag cleared ends the turn: a turn cut short, the session's end.
 func (c *Core) Clear(ctx context.Context, pane string) error {
-	cur, _, _, wait, err := c.read(ctx, pane)
-	if err != nil || cur == Idle {
+	r, err := c.read(ctx, pane)
+	if err != nil || r.st == Idle {
 		return err
 	}
-	args := append(unflagArgs(pane), signalArgs(pane, wait, Idle)...)
+	args := append(unflagArgs(pane), signalArgs(pane, r.wait, Idle)...)
 	args = append(args, "set-option", "-pu", "-t", pane, "@attention_gone")
 	if _, err := c.Tmux.Run(ctx, args...); err != nil {
 		return err
@@ -476,6 +536,10 @@ func (c *Core) Clear(ctx context.Context, pane string) error {
 	c.changed(ctx)
 	if err := c.Status(ctx); err != nil {
 		return err
+	}
+	if r.st != Done {
+		// After the flag went: the close reads it.
+		c.closeMarked(pane, r.closing)
 	}
 	return c.afterTurn(ctx, pane)
 }
@@ -569,7 +633,7 @@ func (c *Core) Redraw(ctx context.Context) error {
 	for _, w := range windows {
 		args = append(args, rollUpArgs(w, panes[w], col)...)
 	}
-	if err := c.runAll(ctx, args); err != nil && !isGone(err) {
+	if err := c.runAll(ctx, args); err != nil && !IsGone(err) {
 		return err
 	}
 	return c.Status(ctx)
@@ -580,7 +644,7 @@ func (c *Core) Redraw(ctx context.Context) error {
 // reports whether it dropped any.
 func (c *Core) Sweep(ctx context.Context) (bool, error) {
 	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F",
-		"#{pane_id}"+sep+"#{@attention}"+sep+"#{@attention_owner}"+sep+"#{pane_current_command}"+sep+"#{"+OptWait+"}"+sep+"#{pane_pid}")
+		"#{pane_id}"+sep+"#{@attention}"+sep+"#{@attention_owner}"+sep+"#{pane_current_command}"+sep+"#{"+OptWait+"}"+sep+"#{pane_pid}"+sep+"#{"+OptClosing+"}")
 	if err != nil {
 		return false, err
 	}
@@ -589,8 +653,14 @@ func (c *Core) Sweep(ctx context.Context) (bool, error) {
 	// A window in two sessions, grouped or linked, is listed once in each.
 	swept := map[string]bool{}
 	for _, l := range lines(out) {
-		f := split(l, 6)
+		f := split(l, 7)
 		id, st, owner, cmd := f[0], f[1], f[2], f[3]
+		closing := f[6] != ""
+		if closing && !swept[id] && State(st) != NeedsYou && c.pastDeadline(f[6]) {
+			swept[id] = true
+			c.closeMarked(id, true)
+			continue
+		}
 		if st == "" || owner == "" || owner == cmd || swept[id] {
 			continue
 		}
@@ -601,16 +671,17 @@ func (c *Core) Sweep(ctx context.Context) (bool, error) {
 		args := append(unflagArgs(id), signalArgs(id, f[4], Idle)...)
 		args = append(args, "set-option", "-p", "-t", id, "@attention_gone", st+" · "+owner+" exited")
 		if _, err := c.Tmux.Run(ctx, args...); err != nil {
-			if isGone(err) {
+			if IsGone(err) {
 				continue
 			}
 			return dropped, err
 		}
+		c.closeMarked(id, closing) // after the flag went: the close reads it
 		if col == nil {
 			cc := c.colours(ctx)
 			col = &cc
 		}
-		if err := c.rollUp(ctx, id, *col); err != nil && !isGone(err) {
+		if err := c.rollUp(ctx, id, *col); err != nil && !IsGone(err) {
 			return true, err
 		}
 		dropped = true
@@ -621,6 +692,16 @@ func (c *Core) Sweep(ctx context.Context) (bool, error) {
 	return dropped, nil
 }
 
+// pastDeadline reports whether the OptClosing mark at is CloseDeadline old.
+func (c *Core) pastDeadline(at string) bool { return PastDeadline(at, c.now()) }
+
+// PastDeadline reports whether the OptClosing mark at (unix ms) is
+// CloseDeadline old at now.
+func PastDeadline(at string, now time.Time) bool {
+	ms, err := strconv.ParseInt(at, 10, 64)
+	return err == nil && now.Sub(time.UnixMilli(ms)) >= CloseDeadline
+}
+
 // changed tells the open panels, through Changed, that rows changed.
 func (c *Core) changed(ctx context.Context) {
 	if c.Changed != nil {
@@ -628,9 +709,9 @@ func (c *Core) changed(ctx context.Context) {
 	}
 }
 
-// isGone reports whether a tmux error says only that the target no longer
+// IsGone reports whether a tmux error says only that the target no longer
 // exists: panes and windows close between two calls.
-func isGone(err error) bool {
+func IsGone(err error) bool {
 	te, ok := errors.AsType[*tmux.Error](err)
 	return ok && (strings.Contains(te.Stderr, "can't find") || strings.Contains(te.Stderr, "no such"))
 }
