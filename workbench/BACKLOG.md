@@ -33,19 +33,6 @@ section the entry to take first is first.
 
 ## tmux-agent: contract
 
-- The tmux-peers skill's rules move into the session-start context
-  (feature; the user agreed 2026-12-06, through workshop): beside the
-  commands' usage (`cli/tools.go`), tmux-agent tells every agent what the
-  skill still holds, then workshop deletes the skill. The text is
-  workshop's `skills/tmux-peers/SKILL.md` at ec29077; its commit message
-  has the blind runs per sentence. Only the sentences that changed
-  behaviour move: a `--timeout` on `--wait`, and `--wait` in the
-  background for a long turn; no text that starts with `/` or `!`, never
-  `--raw`; on exit 3 tell the user and send nothing again; one agent
-  unless the user names each one (a plural word: ask which). Exits 2, 4
-  and 6 and the choice of `--wait` changed nothing: left out. Once a
-  release has it, tell workshop (its backlog: "delete skills/tmux-peers
-  when that release ships").
 - Each agent says its own state, and compaction mid-work (spike): the
   user (2026-12-05) asks whether tmux-agent should track the work per
   agent, with the agent itself saying whether it works or is done/idle,
