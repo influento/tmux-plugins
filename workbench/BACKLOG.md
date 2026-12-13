@@ -15,10 +15,6 @@ section the entry to take first is first.
   fires in the new session, which goes on with it (`check-move.sh`, Claude
   Code 2.1.336). Seen 2026-12-04: the coordinator's goal was met at 03:00, before
   its move at 03:50, so nothing was lost that time.
-- The context share counts too big a window for a pane whose agent has no
-  status line command (bug, minor): the catalog gives the most a model
-  takes, and Claude Code counts with less for a model whose long window is
-  an opt-in, or an account held to less. Only the status line tells it.
 
 ## tmux-agent: speed
 
