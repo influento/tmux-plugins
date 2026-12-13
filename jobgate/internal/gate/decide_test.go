@@ -41,10 +41,18 @@ func TestDecideHeavy(t *testing.T) {
 		{"the machine unread", short, nil, nil, true, ""},
 		{"the 1 min job before the 20 min one", short, []Job{long}, quiet, true, ""},
 		{"the 20 min job after the 1 min one", long, []Job{short}, quiet, false, "1 shorter job first"},
-		{"a 20 min job that waited 25 min goes first",
-			heavy("long", Waiting, 20*time.Minute, 25*time.Minute), []Job{short}, quiet, true, ""},
-		{"the 1 min job that just came waits for it",
-			short, []Job{heavy("long", Waiting, 20*time.Minute, 25*time.Minute)}, quiet, false, "1 shorter job first"},
+		{
+			"a 20 min job that waited 25 min goes first",
+			heavy("long", Waiting, 20*time.Minute, 25*time.Minute),
+			[]Job{short},
+			quiet, true, "",
+		},
+		{
+			"the 1 min job that just came waits for it",
+			short,
+			[]Job{heavy("long", Waiting, 20*time.Minute, 25*time.Minute)},
+			quiet, false, "1 shorter job first",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

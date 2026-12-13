@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,18 +26,20 @@ const (
 
 func TestMain(m *testing.M) {
 	tmuxtest.SelfMain(m, selfEnv, func() int {
-		a := &App{Version: "selftest", Stdout: os.Stdout, Stderr: os.Stderr,
-			Getenv: os.Getenv, Proc: os.Getenv(procEnv), Limits: gate.DefaultLimits}
+		a := &App{
+			Version: "selftest", Stdout: os.Stdout, Stderr: os.Stderr,
+			Getenv: os.Getenv, Proc: os.Getenv(procEnv), Limits: gate.DefaultLimits,
+		}
 		return a.Main(os.Args[1:])
 	})
 }
 
 // quietProc is a proc folder of a machine with room to spare.
-func quietProc(t testing.TB, dir string) string {
-	t.Helper()
+func quietProc(tb testing.TB, dir string) string {
+	tb.Helper()
 	proc := filepath.Join(dir, "proc")
 	if err := os.MkdirAll(filepath.Join(proc, "pressure"), 0o700); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	files := map[string]string{
 		"pressure/cpu": "some avg10=1.00 avg60=1.00 avg300=1.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
@@ -44,7 +47,7 @@ func quietProc(t testing.TB, dir string) string {
 	}
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(proc, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
+			tb.Fatal(err)
 		}
 	}
 	return proc
@@ -96,7 +99,8 @@ func (j *job) wait(t *testing.T, timeout time.Duration) (string, int) {
 		t.Fatalf("job %v still runs after %v; output: %s", j.cmd.Args, timeout, j.out.String())
 	}
 	code := 0
-	if ee, ok := j.err.(*exec.ExitError); ok {
+	ee := &exec.ExitError{}
+	if errors.As(j.err, &ee) {
 		code = ee.ExitCode()
 	}
 	return strings.TrimSpace(j.out.String()), code
@@ -233,7 +237,9 @@ func TestExclusivesNeverOverlap(t *testing.T) {
 func TestKilledHolderFreesWaiters(t *testing.T) {
 	t.Parallel()
 	sb := sandbox(t)
-	ex := start(t, sb, "run", "--exclusive", "--", "sleep", "30")
+	began := filepath.Join(sb.Dir, "began")
+	ex := start(t, sb, "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 30")
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
 	h := start(t, sb, "run", "--", "echo", "ran")
 	waiting(t, sb, gate.Heavy)
 	if err := ex.cmd.Process.Kill(); err != nil {
@@ -338,8 +344,10 @@ func TestStats(t *testing.T) {
 	if err := json.Unmarshal(out, &st); err != nil {
 		t.Fatal(err)
 	}
-	want := gate.KeyStats{Key: "repo make gate", Runs: 4,
-		Wait: gate.Spread{P50: 2000, P90: 4000, Max: 4000}, Run: gate.Spread{P50: 120000, P90: 240000, Max: 240000}}
+	want := gate.KeyStats{
+		Key: "repo make gate", Runs: 4,
+		Wait: gate.Spread{P50: 2000, P90: 4000, Max: 4000}, Run: gate.Spread{P50: 120000, P90: 240000, Max: 240000},
+	}
 	if len(st) != 1 || st[0] != want {
 		t.Errorf("stats = %+v, want %+v", st, want)
 	}

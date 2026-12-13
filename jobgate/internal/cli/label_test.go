@@ -6,6 +6,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 )
@@ -69,5 +70,27 @@ func TestCancelledWaitClearsLabel(t *testing.T) {
 	got := reports(srv, paneB)
 	if len(got) != 2 || !strings.HasSuffix(got[1], " --clear") {
 		t.Errorf("tmux-agent calls:\n%s\nwant the label set, then cleared", strings.Join(got, "\n"))
+	}
+}
+
+// tmux-agent report refuses a label text past 64 characters, so a wait
+// behind a window with a long name still shows within them.
+func TestLongWaitLabelFits(t *testing.T) {
+	t.Parallel()
+	srv, paneA, paneB := labelServer(t)
+	srv.MustTmux(t, "rename-window", "-t", paneA, "tmux-plugins-claude-with-a-long-name")
+	began := srv.Dir + "/began"
+	ex := startCmd(t, srv.Command(t, paneA, "jobgate", "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 1"))
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
+	startCmd(t, srv.Command(t, paneB, "jobgate", "run", "--", "true")).wait(t, 5*time.Second)
+	ex.wait(t, 5*time.Second)
+	var text string
+	for _, c := range srv.Calls("tmux-agent") {
+		if i := slices.Index(c.Args, "--text"); i >= 0 && slices.Contains(c.Args, paneB) {
+			text = c.Args[i+1]
+		}
+	}
+	if n := utf8.RuneCountInString(text); n == 0 || n > 64 || !strings.HasPrefix(text, "waiting for resources: tmux-plugins-claude") {
+		t.Errorf("label text %q (%d characters); want the wait within 64", text, n)
 	}
 }

@@ -13,7 +13,9 @@ import (
 var version = "dev"
 
 func main() {
-	a := &cli.App{Version: version, Stdout: os.Stdout, Stderr: os.Stderr,
-		Getenv: os.Getenv, Proc: "/proc", Limits: gate.DefaultLimits}
+	a := &cli.App{
+		Version: version, Stdout: os.Stdout, Stderr: os.Stderr,
+		Getenv: os.Getenv, Proc: "/proc", Limits: gate.DefaultLimits,
+	}
 	os.Exit(a.Main(os.Args[1:]))
 }

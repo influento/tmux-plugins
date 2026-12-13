@@ -173,6 +173,21 @@ baseline that `jobgate stats` is compared with.
 
 ## Review
 
+Reviewed by tmux-plugins-agy in place of `workbench review`, which needs a
+worktree ("he's your copilot here", the user, 2026-12-14):
+
+- real: a wait label past 64 characters (`waiting for resources: ` and a long
+  window name) was refused by `tmux-agent report` (`bad label: text longer
+  than 64 characters`), so no label showed. Fixed: jobgate cuts the text to
+  64 characters with an ellipsis; guard `TestLongWaitLabelFits` (red: a 74
+  character text); seen on a private server with the real binaries.
+- real: `TestKilledHolderFreesWaiters` started the heavy job before the
+  exclusive one joined, so it could run at once. Fixed: the test waits
+  for the exclusive command first.
+- real: go-gate's findings in `jobgate/` (an unchecked type assertion,
+  `exec.Command` without a context, a helper's `testing.TB` name, format).
+  Fixed; `gate.sh --local` passes.
+
 ## Notes
 
 Design agreed with tmux-plugins-agy (2026-12-13/14): no cpuset pinning (a

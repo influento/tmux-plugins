@@ -31,6 +31,9 @@ const (
 	heavyNice = "19"
 	// labelSource is the tmux-agent source of the wait's label.
 	labelSource = "jobgate"
+	// labelMax is the longest label text tmux-agent report takes
+	// (attention.MaxLabelText); it refuses a longer one.
+	labelMax = 64
 	// exitNotFound is a shell's exit code for a command it cannot find.
 	exitNotFound = 127
 )
@@ -126,12 +129,15 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, waitMax time.Duration, sigs
 			if err := lease.Update(*job); err != nil {
 				a.logf("job %s: %v", job.ID, err)
 			}
-			shown = a.report(job.Pane, "--text", "waiting for resources: "+why,
+			shown = a.report(job.Pane, "--text", fit("waiting for resources: "+why, labelMax),
 				"--ttl", (waitMax+time.Minute).String()) || shown
 		}
 		select {
 		case s := <-sigs:
-			return s.(syscall.Signal), false
+			if sig, ok := s.(syscall.Signal); ok {
+				return sig, false
+			}
+			return syscall.SIGTERM, false
 		case <-tick.C:
 		}
 	}
@@ -187,7 +193,7 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, maxRun time.Duration, sigs <
 	if job.Kind == gate.Heavy || lease == nil {
 		argv = append([]string{"nice", "-n", heavyNice}, argv...)
 	}
-	c := exec.Command(argv[0], argv[1:]...)
+	c := exec.CommandContext(context.Background(), argv[0], argv[1:]...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, a.Stdout, a.Stderr
 	c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
 	if err := c.Start(); err != nil {
@@ -230,8 +236,7 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, maxRun time.Duration, sigs <
 	if err == nil {
 		return 0, rel
 	}
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 			return 128 + int(ws.Signal()), rel
 		}
@@ -259,6 +264,15 @@ func (a *App) report(pane string, args ...string) bool {
 		return false
 	}
 	return true
+}
+
+// fit cuts s to at most n characters, its last one an ellipsis.
+func fit(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
 }
 
 // name is what a wait behind this job calls it: its tmux window's name,
