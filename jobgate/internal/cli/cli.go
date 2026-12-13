@@ -27,9 +27,12 @@ const usage = `usage:
                                        measurement: no new job starts, the running
                                        ones end first, CMD runs at your priority, and
                                        the others go on when it ends or after --max
-                                       (20m). After --wait-max (30m) a job runs anyway.
-                                       Exits with CMD's code. Run it from a background
-                                       shell: a waiting agent still takes messages
+                                       (20m); two exclusive commands never run at once.
+                                       After --wait-max (30m) a job runs anyway, past
+                                       heavy jobs. A jobgate run inside CMD is part of
+                                       the job and runs at once. Exits with CMD's code.
+                                       Run it from a background shell: a waiting agent
+                                       still takes messages
   jobgate status [--json]              the running and the waiting jobs, and why each waits
   jobgate stats [--json]               each job's runs: wait and run time, median, p90, worst
   jobgate --version`

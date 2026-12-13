@@ -188,6 +188,29 @@ worktree ("he's your copilot here", the user, 2026-12-14):
   `exec.Command` without a context, a helper's `testing.TB` name, format).
   Fixed; `gate.sh --local` passes.
 
+Second review, by a fresh agent at the user's word ("can you run another
+agent to review it first", 2026-12-14):
+
+- real: an exclusive run past `--wait-max` started beside another
+  exclusive one. Fixed: `--wait-max` takes an exclusive job past heavy
+  jobs only (`Job.WaitMax`, decided in `gate.Decide`); guard
+  `TestExclusiveWaitMaxNeverOverlaps` (red: the second ran beside the first).
+- real: an exclusive run past `--max` (released) let a second exclusive
+  start. Fixed: a released exclusive still holds other exclusives back (the
+  approved "two exclusive runs never overlap"); guard
+  `TestReleasedExclusiveHoldsExclusives` (red: the second ran beside it).
+- real: a jobgate run inside a jobgate run waited on its own parent until
+  `--wait-max`. Fixed: a job's command carries `JOBGATE_JOB`; a run inside
+  a live job runs at once, as it is; guards `TestNestedRunStartsAtOnce`,
+  `TestNestedRunBesideWaitingExclusive` (red: still running after 5 s).
+- edge, fixed: a missing command given as a path exited 1 when exclusive,
+  127 when heavy; now 127 both.
+- edge, left: a waiting job stopped with SIGSTOP or Ctrl-Z keeps its place
+  in line, and holds the jobs ranked after it until their `--wait-max`.
+- edge, left: when a job's command ends by a signal, only its direct child
+  gets it (SIGTERM passed on, Pdeathsig); grandchildren run on, beside a
+  later exclusive run.
+
 ## Notes
 
 Design agreed with tmux-plugins-agy (2026-12-13/14): no cpuset pinning (a

@@ -37,28 +37,43 @@ func (l Load) full(lim Limits) string {
 	return ""
 }
 
-// Decide says whether me may start now, and if not, why it waits. jobs are
-// the live jobs, me among them or not; load is nil when the machine could
-// not be read: then only the jobs decide.
+// Decide says whether me may start now, and why it waits; a job that
+// starts with a why waited its WaitMax and runs anyway. jobs are the live
+// jobs, me among them or not; load is nil when the machine could not be
+// read: then only the jobs decide.
 func Decide(me Job, jobs []Job, load *Load, lim Limits, now time.Time) (start bool, why string) {
 	others := slices.DeleteFunc(slices.Clone(jobs), func(j Job) bool { return j.ID == me.ID })
+	var hard bool
 	if me.Kind == Exclusive {
-		return decideExclusive(me, others)
+		hard, why = decideExclusive(me, others)
+	} else {
+		why = decideHeavy(me, others, load, lim, now)
 	}
+	switch {
+	case why == "":
+		return true, ""
+	case !hard && me.WaitMax > 0 && now.Sub(me.Asked) >= me.WaitMax:
+		return true, fmt.Sprintf("waited %s: runs anyway (%s)", me.WaitMax, why)
+	}
+	return false, why
+}
+
+// decideHeavy says why a heavy job waits, or "".
+func decideHeavy(me Job, others []Job, load *Load, lim Limits, now time.Time) string {
 	for _, j := range others {
 		if j.Kind != Exclusive {
 			continue
 		}
 		switch j.State {
 		case Running:
-			return false, j.Name + " runs exclusive"
+			return j.Name + " runs exclusive"
 		case Waiting:
-			return false, j.Name + " waits to run exclusive"
+			return j.Name + " waits to run exclusive"
 		}
 	}
 	if load != nil {
 		if why := load.full(lim); why != "" {
-			return false, why
+			return why
 		}
 	}
 	ahead := 0
@@ -68,19 +83,23 @@ func Decide(me Job, jobs []Job, load *Load, lim Limits, now time.Time) (start bo
 		}
 	}
 	if ahead > 0 {
-		return false, fmt.Sprintf("%d shorter %s first", ahead, plural(ahead, "job", "jobs"))
+		return fmt.Sprintf("%d shorter %s first", ahead, plural(ahead, "job", "jobs"))
 	}
-	return true, ""
+	return ""
 }
 
-func decideExclusive(me Job, others []Job) (bool, string) {
+// decideExclusive says why an exclusive job waits, or "". hard is a wait
+// that WaitMax does not end: another exclusive job's, whose command runs
+// (released or not) or was asked first. Two exclusive commands never run
+// at once.
+func decideExclusive(me Job, others []Job) (hard bool, why string) {
 	var running []string
 	for _, j := range others {
 		switch {
-		case j.Kind == Exclusive && j.State == Running:
-			return false, j.Name + " runs exclusive"
+		case j.Kind == Exclusive && (j.State == Running || j.State == Released):
+			return true, j.Name + " runs exclusive"
 		case j.Kind == Exclusive && j.State == Waiting && first(j, me):
-			return false, j.Name + " is first to run exclusive"
+			return true, j.Name + " is first to run exclusive"
 		case j.Kind == Heavy && j.State == Running:
 			running = append(running, j.Name)
 		}
@@ -89,7 +108,7 @@ func decideExclusive(me Job, others []Job) (bool, string) {
 		return false, fmt.Sprintf("%d running %s end first: %s",
 			len(running), plural(len(running), "job", "jobs"), strings.Join(running, ", "))
 	}
-	return true, ""
+	return false, ""
 }
 
 // before says whether a starts before b: shortest expected run first, less

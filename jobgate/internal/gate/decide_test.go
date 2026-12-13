@@ -99,12 +99,60 @@ func TestDecideExclusive(t *testing.T) {
 		{"another exclusive runs", []Job{exclusive("ex", Running, 0)}, false, "ex runs exclusive"},
 		{"another exclusive asked first", []Job{exclusive("ex", Waiting, time.Minute)}, false, "ex is first to run exclusive"},
 		{"another exclusive asked later", []Job{exclusive("ex", Waiting, 0)}, true, ""},
-		{"a released exclusive runs", []Job{exclusive("ex", Released, time.Minute)}, true, ""},
+		{"a released exclusive still runs", []Job{exclusive("ex", Released, time.Minute)}, false, "ex runs exclusive"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			start, why := Decide(me, append(tt.jobs, me), &Load{CPUStall: 99}, DefaultLimits, t0)
+			if start != tt.start || why != tt.why {
+				t.Errorf("Decide = %v %q, want %v %q", start, why, tt.start, tt.why)
+			}
+		})
+	}
+}
+
+func TestDecideWaitMax(t *testing.T) {
+	t.Parallel()
+	over := func(j Job) Job { j.WaitMax = time.Minute; j.Asked = t0.Add(-2 * time.Minute); return j }
+	tests := []struct {
+		name  string
+		me    Job
+		jobs  []Job
+		start bool
+		why   string
+	}{
+		{
+			"a heavy job past a running exclusive", over(heavy("me", Waiting, 0, 0)),
+			[]Job{exclusive("ex", Running, 0)},
+			true, "waited 1m0s: runs anyway (ex runs exclusive)",
+		},
+		{
+			"an exclusive past running heavy jobs", over(exclusive("me", Waiting, 0)),
+			[]Job{heavy("a", Running, 0, 0)},
+			true, "waited 1m0s: runs anyway (1 running job end first: a)",
+		},
+		{
+			"an exclusive never past a running one", over(exclusive("me", Waiting, 0)),
+			[]Job{exclusive("ex", Running, 0)},
+			false, "ex runs exclusive",
+		},
+		{
+			"an exclusive never past a released one", over(exclusive("me", Waiting, 0)),
+			[]Job{exclusive("ex", Released, 0)},
+			false, "ex runs exclusive",
+		},
+		{
+			"an exclusive never past one asked first", over(exclusive("me", Waiting, 0)),
+			[]Job{exclusive("ex", Waiting, time.Hour)},
+			false, "ex is first to run exclusive",
+		},
+		{"not yet past its wait", heavy("me", Waiting, 0, 0), []Job{exclusive("ex", Running, 0)}, false, "ex runs exclusive"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			start, why := Decide(tt.me, append(tt.jobs, tt.me), quiet, DefaultLimits, t0)
 			if start != tt.start || why != tt.why {
 				t.Errorf("Decide = %v %q, want %v %q", start, why, tt.start, tt.why)
 			}

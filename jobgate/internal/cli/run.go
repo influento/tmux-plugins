@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -36,6 +38,9 @@ const (
 	labelMax = 64
 	// exitNotFound is a shell's exit code for a command it cannot find.
 	exitNotFound = 127
+	// jobEnv names, in a job's command, the job it runs in: a jobgate run
+	// inside it is part of it.
+	jobEnv = "JOBGATE_JOB"
 )
 
 func (a *App) run(args []string) int {
@@ -63,6 +68,10 @@ func (a *App) run(args []string) int {
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
 
+	if a.inJob() {
+		code, _ := a.exec(gate.Job{Cmd: cmd}, nil, false, 0, sigs)
+		return code
+	}
 	runs, err := gate.ReadRuns(a.runsPath())
 	if err != nil {
 		a.logf("read runs: %v", err)
@@ -72,25 +81,25 @@ func (a *App) run(args []string) int {
 		ID: fmt.Sprintf("%d-%d", os.Getpid(), now.UnixNano()), PID: os.Getpid(),
 		Kind: kind, State: gate.Waiting, Key: *key, Cmd: cmd,
 		Name: a.name(cmd), Pane: a.Getenv("TMUX_PANE"), Asked: now,
-		Expect: gate.Expect(runs, *key),
+		Expect: gate.Expect(runs, *key), WaitMax: *waitMax,
 	}
 	rec := gate.Run{Key: job.Key, Kind: kind, Asked: now}
 	lease, err := a.dir().Join(job)
 	if err != nil {
 		a.failOpen(err)
-		code, _ := a.exec(job, nil, 0, sigs)
+		code, _ := a.exec(job, nil, true, 0, sigs)
 		return code
 	}
 	defer lease.Leave()
 
-	sig, forced := a.wait(&job, lease, *waitMax, sigs)
+	sig, forced := a.wait(&job, lease, sigs)
 	rec.Why, rec.Forced = job.Why, forced
 	if sig != 0 {
 		return 128 + int(sig)
 	}
 	start := time.Now()
 	rec.WaitMS = start.Sub(now).Milliseconds()
-	code, released := a.exec(job, lease, *maxRun, sigs)
+	code, released := a.exec(job, lease, kind == gate.Heavy, *maxRun, sigs)
 	rec.RunMS = time.Since(start).Milliseconds()
 	rec.Exit, rec.Released = code, released
 	if b, err := json.Marshal(rec); err == nil {
@@ -108,7 +117,7 @@ func (a *App) failOpen(err error) {
 // wait waits until the job may start, its longest wait is over, or a
 // signal comes, which it returns. The job is running in its file when wait
 // returns without a signal.
-func (a *App) wait(job *gate.Job, lease *gate.Lease, waitMax time.Duration, sigs <-chan os.Signal) (sig syscall.Signal, forced bool) {
+func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) (sig syscall.Signal, forced bool) {
 	shown := false
 	defer func() {
 		if shown {
@@ -119,18 +128,17 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, waitMax time.Duration, sigs
 	defer tick.Stop()
 	for {
 		if start, why := a.decide(job, lease); start {
-			return 0, false
-		} else if time.Since(job.Asked) >= waitMax {
-			a.logf("%s waited %s: runs anyway (%s)", job.Name, waitMax, why)
-			a.started(job, lease)
-			return 0, true
+			if why != "" {
+				a.logf("%s %s", job.Name, why)
+			}
+			return 0, why != ""
 		} else if why != job.Why {
 			job.Why = why
 			if err := lease.Update(*job); err != nil {
 				a.logf("job %s: %v", job.ID, err)
 			}
 			shown = a.report(job.Pane, "--text", fit("waiting for resources: "+why, labelMax),
-				"--ttl", (waitMax+time.Minute).String()) || shown
+				"--ttl", (job.WaitMax+time.Minute).String()) || shown
 		}
 		select {
 		case s := <-sigs:
@@ -176,6 +184,21 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (bool, string) {
 	return start, why
 }
 
+// inJob says whether this run is inside a live job's command: then it is
+// part of that job, which already has its place, and runs at once, as it
+// is. A job that ended leaves its name to nothing.
+func (a *App) inJob() bool {
+	id := a.Getenv(jobEnv)
+	if id == "" {
+		return false
+	}
+	jobs, err := a.dir().Jobs()
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(jobs, func(j gate.Job) bool { return j.ID == id })
+}
+
 // started marks the job running in its file.
 func (a *App) started(job *gate.Job, lease *gate.Lease) {
 	job.State, job.Started = gate.Running, time.Now()
@@ -184,21 +207,24 @@ func (a *App) started(job *gate.Job, lease *gate.Lease) {
 	}
 }
 
-// exec runs the command: a heavy one at low priority. lease is nil when
-// the job has no place among the others. An exclusive job's lease turns
-// released after maxRun. It returns the exit code, and whether the
-// exclusive run was released.
-func (a *App) exec(job gate.Job, lease *gate.Lease, maxRun time.Duration, sigs <-chan os.Signal) (int, bool) {
+// exec runs the command, at low priority when nice. lease is nil when the
+// job has no place among the others; else the command's jobgate runs are
+// part of the job. An exclusive job's lease turns released after maxRun.
+// It returns the exit code, and whether the exclusive run was released.
+func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Duration, sigs <-chan os.Signal) (int, bool) {
 	argv := job.Cmd
-	if job.Kind == gate.Heavy || lease == nil {
+	if nice {
 		argv = append([]string{"nice", "-n", heavyNice}, argv...)
 	}
 	c := exec.CommandContext(context.Background(), argv[0], argv[1:]...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, a.Stdout, a.Stderr
+	if lease != nil {
+		c.Env = append(os.Environ(), jobEnv+"="+job.ID)
+	}
 	c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
 	if err := c.Start(); err != nil {
 		fmt.Fprintf(a.Stderr, "jobgate: %v\n", err)
-		if errors.Is(err, exec.ErrNotFound) {
+		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
 			return exitNotFound, false
 		}
 		return 1, false

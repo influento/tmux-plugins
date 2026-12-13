@@ -1135,10 +1135,16 @@ jobgate's usage at a session's start when jobgate is on PATH (`MoreTools`).
   first, one each 200 ms look. The expected time is the median of the
   key's last runs in `$XDG_STATE_HOME/jobgate/runs.jsonl`.
 - An exclusive job waits for the running heavy jobs and earlier exclusive
-  ones, runs at the caller's priority, and turns released after `--max`.
-- Every wait ends: `--wait-max`, a lock or a read that fails (the job
-  runs), a jobs folder it cannot write (the job runs at nice 19). What no
-  caller sees goes to `$XDG_STATE_HOME/jobgate/log`.
+  ones, runs at the caller's priority, and turns released after `--max`:
+  heavy jobs go on, but no other exclusive command starts while its
+  command runs. Two measurements at once spoil both.
+- A job's command has `JOBGATE_JOB` (its id): a jobgate run inside it
+  (a gate an agent wrapped that wraps its own steps) is part of the job,
+  and runs at once, as it is. Waiting there would wait on its own parent.
+- Every wait ends: `--wait-max` (an exclusive job's only past heavy jobs),
+  a lock or a read that fails (the job runs), a jobs folder it cannot
+  write (the job runs at nice 19). What no caller sees goes to
+  `$XDG_STATE_HOME/jobgate/log`.
 - Pinning a measurement to its own cores was tried and dropped: on this
   machine (one L3, one power budget) a build on the other cores slowed a
   single-core benchmark by 8%, pinned or not. ionice does nothing with the

@@ -96,7 +96,7 @@ func (j *job) wait(t *testing.T, timeout time.Duration) (string, int) {
 	select {
 	case <-j.done:
 	case <-time.After(timeout):
-		t.Fatalf("job %v still runs after %v; output: %s", j.cmd.Args, timeout, j.out.String())
+		t.Fatalf("job %v still runs after %v", j.cmd.Args, timeout) // its output is still being written
 	}
 	code := 0
 	ee := &exec.ExitError{}
@@ -350,5 +350,62 @@ func TestStats(t *testing.T) {
 	}
 	if len(st) != 1 || st[0] != want {
 		t.Errorf("stats = %+v, want %+v", st, want)
+	}
+}
+
+func TestExclusiveWaitMaxNeverOverlaps(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	began, end := filepath.Join(sb.Dir, "s1"), filepath.Join(sb.Dir, "e1")
+	first := start(t, sb, "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 2; touch "+end)
+	tmuxtest.WaitFor(t, 3*time.Second, "the first exclusive command", exists(began))
+	second := start(t, sb, "run", "--exclusive", "--wait-max", "500ms", "--", "sh", "-c", "test -e "+end+" && echo after")
+	if out, _ := second.wait(t, 5*time.Second); out != "after" {
+		t.Errorf("second exclusive printed %q, want after: it ran beside the first", out)
+	}
+	first.wait(t, 5*time.Second)
+}
+
+func TestReleasedExclusiveHoldsExclusives(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	began, end := filepath.Join(sb.Dir, "s1"), filepath.Join(sb.Dir, "e1")
+	first := start(t, sb, "run", "--exclusive", "--max", "500ms", "--", "sh", "-c", "touch "+began+"; sleep 2; touch "+end)
+	tmuxtest.WaitFor(t, 3*time.Second, "the first exclusive command", exists(began))
+	second := start(t, sb, "run", "--exclusive", "--", "sh", "-c", "test -e "+end+" && echo after")
+	if out, _ := second.wait(t, 5*time.Second); out != "after" {
+		t.Errorf("second exclusive printed %q, want after: it ran beside the released first", out)
+	}
+	first.wait(t, 5*time.Second)
+}
+
+func TestNestedRunStartsAtOnce(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	for _, outer := range [][]string{{"run", "--"}, {"run", "--exclusive", "--"}} {
+		for _, inner := range []string{"jobgate run -- echo inner", "jobgate run --exclusive -- echo inner"} {
+			began := time.Now()
+			out, code := start(t, sb, append(outer, "sh", "-c", inner)...).wait(t, 5*time.Second)
+			if out != "inner" || code != 0 || time.Since(began) > 2*time.Second {
+				t.Errorf("%v %q: %q, exit %d after %v; want inner at once", outer, inner, out, code, time.Since(began))
+			}
+		}
+	}
+}
+
+func TestNestedRunBesideWaitingExclusive(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	began := filepath.Join(sb.Dir, "began")
+	outer := start(t, sb, "run", "--", "sh", "-c", "touch "+began+"; sleep 1; jobgate run -- echo inner")
+	tmuxtest.WaitFor(t, 3*time.Second, "the outer command", exists(began))
+	ex := start(t, sb, "run", "--exclusive", "--", "true")
+	asked := time.Now()
+	if out, _ := outer.wait(t, 5*time.Second); out != "inner" {
+		t.Errorf("outer printed %q, want inner", out)
+	}
+	ex.wait(t, 5*time.Second)
+	if d := time.Since(asked); d > 3*time.Second {
+		t.Errorf("the exclusive ended %v after it was asked: the inner run waited on it", d)
 	}
 }

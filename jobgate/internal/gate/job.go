@@ -54,6 +54,9 @@ type Job struct {
 	Asked   time.Time     `json:"asked"`
 	Started time.Time     `json:"started,omitzero"`
 	Expect  time.Duration `json:"expect"`
+	// WaitMax is how long it waits before it runs anyway, past the heavy
+	// jobs; no other exclusive job's command runs beside an exclusive one.
+	WaitMax time.Duration `json:"wait_max,omitempty"`
 	Why     string        `json:"why,omitempty"`
 }
 
