@@ -694,10 +694,10 @@ func (e *env) dump(t *testing.T) {
 }
 
 // each runs fn for every agent, each in its own server.
-func each(t *testing.T, fn func(t *testing.T, e *env, agent string)) {
+func each(t *testing.T, name string, fn func(t *testing.T, e *env, agent string)) {
 	t.Helper()
 	for _, a := range agents {
-		t.Run(a, func(t *testing.T) {
+		t.Run(strings.TrimSpace(name+" "+a), func(t *testing.T) {
 			t.Parallel()
 			fn(t, newEnv(t), a)
 		})
@@ -924,7 +924,7 @@ func waitState(t *testing.T, pid int, want byte) byte {
 // when it takes one, its window's name.
 func TestRunProcessTree(t *testing.T) {
 	t.Parallel()
-	each(t, func(t *testing.T, e *env, agent string) {
+	each(t, "", func(t *testing.T, e *env, agent string) {
 		e.launch(t, "rc", "STUB_MODE=wait tmux-agent run "+agent+" --model x 'two words'")
 		got := e.args(t, "agent")
 		want := []string{"--model", "x", "two words"}
@@ -969,7 +969,7 @@ func TestRunProcessTree(t *testing.T) {
 // fails is flagged.
 func TestRunExitCode(t *testing.T) {
 	t.Parallel()
-	each(t, func(t *testing.T, e *env, agent string) {
+	each(t, "", func(t *testing.T, e *env, agent string) {
 		e.launch(t, "rc", "STUB_CODE=3 tmux-agent run "+agent)
 		if rc := e.number(t, "rc"); rc != 3 {
 			t.Errorf("exit code = %d, want 3", rc)
@@ -982,7 +982,7 @@ func TestRunExitCode(t *testing.T) {
 // sees 128+n.
 func TestRunSignalDeath(t *testing.T) {
 	t.Parallel()
-	each(t, func(t *testing.T, e *env, agent string) {
+	each(t, "", func(t *testing.T, e *env, agent string) {
 		e.launch(t, "rc", "STUB_MODE=die tmux-agent run "+agent+" && echo ran > \"$STUB_DIR/next\"")
 		if rc := e.number(t, "rc"); rc != 128+int(syscall.SIGTERM) {
 			t.Errorf("exit code = %d, want %d", rc, 128+int(syscall.SIGTERM))
@@ -1025,18 +1025,16 @@ func TestRunCtrlCTrapped(t *testing.T) {
 		{"Ctrl-C", "C-c", "INT"},
 		{`Ctrl-\`, `C-\`, "QUIT"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			each(t, func(t *testing.T, e *env, agent string) {
-				e.launch(t, "rc", "STUB_TRAP=1 STUB_MODE=wait tmux-agent run "+agent)
-				e.file(t, "agent.pid")
-				e.keys(t, c.key)
-				e.file(t, "agent."+c.sig)
-				e.release(t)
-				if rc := e.number(t, "rc"); rc != 0 {
-					t.Errorf("exit code = %d, want 0: the agent's", rc)
-				}
-				e.wantFlag(t, "", "")
-			})
+		each(t, c.name, func(t *testing.T, e *env, agent string) {
+			e.launch(t, "rc", "STUB_TRAP=1 STUB_MODE=wait tmux-agent run "+agent)
+			e.file(t, "agent.pid")
+			e.keys(t, c.key)
+			e.file(t, "agent."+c.sig)
+			e.release(t)
+			if rc := e.number(t, "rc"); rc != 0 {
+				t.Errorf("exit code = %d, want 0: the agent's", rc)
+			}
+			e.wantFlag(t, "", "")
 		})
 	}
 }
@@ -1046,7 +1044,7 @@ func TestRunCtrlCTrapped(t *testing.T) {
 // without the launcher.
 func TestRunCtrlCKills(t *testing.T) {
 	t.Parallel()
-	each(t, func(t *testing.T, e *env, agent string) {
+	each(t, "", func(t *testing.T, e *env, agent string) {
 		e.launch(t, "rc", "STUB_MODE=wait tmux-agent run "+agent)
 		e.file(t, "agent.pid")
 		e.keys(t, "C-c")
@@ -1071,40 +1069,38 @@ func TestRunCtrlZ(t *testing.T) {
 		{"raw", "raw", "agent.raw"},
 		{"cooked", "wait", "agent.pid"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			each(t, func(t *testing.T, e *env, agent string) {
-				e.launch(t, "rc1", "STUB_MODE="+c.mode+" tmux-agent run "+agent)
-				e.file(t, c.ready)
-				pid, run := e.number(t, "agent.pid"), e.run(t)
-				e.keys(t, "C-z")
-				if rc := e.number(t, "rc1"); rc != 128+int(syscall.SIGTSTP) {
-					t.Fatalf("the shell's $? = %d, want %d: the job stopped", rc, 128+int(syscall.SIGTSTP))
+		each(t, c.name, func(t *testing.T, e *env, agent string) {
+			e.launch(t, "rc1", "STUB_MODE="+c.mode+" tmux-agent run "+agent)
+			e.file(t, c.ready)
+			pid, run := e.number(t, "agent.pid"), e.run(t)
+			e.keys(t, "C-z")
+			if rc := e.number(t, "rc1"); rc != 128+int(syscall.SIGTSTP) {
+				t.Fatalf("the shell's $? = %d, want %d: the job stopped", rc, 128+int(syscall.SIGTSTP))
+			}
+			// The terminal stops the launcher and the agent together, but
+			// the shell reports the job stopped as soon as the launcher is:
+			// the agent may still be on its way.
+			for _, p := range []struct {
+				name string
+				pid  int
+			}{{"agent", pid}, {"launcher", run}} {
+				if state := waitState(t, p.pid, 'T'); state != 'T' {
+					t.Errorf("the %s is in state %c, want stopped", p.name, state)
 				}
-				// The terminal stops the launcher and the agent together, but
-				// the shell reports the job stopped as soon as the launcher is:
-				// the agent may still be on its way.
-				for _, p := range []struct {
-					name string
-					pid  int
-				}{{"agent", pid}, {"launcher", run}} {
-					if state := waitState(t, p.pid, 'T'); state != 'T' {
-						t.Errorf("the %s is in state %c, want stopped", p.name, state)
-					}
-				}
-				e.wantOpt(t, "@agent_run", strconv.Itoa(run))
+			}
+			e.wantOpt(t, "@agent_run", strconv.Itoa(run))
 
-				e.typeLine(t, `fg; echo $? > "$STUB_DIR/rc2"`)
-				if c.mode == "raw" {
-					e.file(t, "agent.cont")
-					e.keys(t, "-l", "q")
-				} else {
-					e.release(t)
-				}
-				if rc := e.number(t, "rc2"); rc != 0 {
-					t.Errorf("fg = %d, want 0: both resumed and the agent ended", rc)
-				}
-				e.wantFlag(t, "", "")
-			})
+			e.typeLine(t, `fg; echo $? > "$STUB_DIR/rc2"`)
+			if c.mode == "raw" {
+				e.file(t, "agent.cont")
+				e.keys(t, "-l", "q")
+			} else {
+				e.release(t)
+			}
+			if rc := e.number(t, "rc2"); rc != 0 {
+				t.Errorf("fg = %d, want 0: both resumed and the agent ended", rc)
+			}
+			e.wantFlag(t, "", "")
 		})
 	}
 }

@@ -64,13 +64,14 @@ func TestReviveCommandOfAGoneAgent(t *testing.T) {
 			t.Fatalf("exit code = %d, want %d", rc, 128+int(syscall.SIGKILL))
 		}
 		for _, cmd := range []string{"status", "seen", "sweep"} {
-			t.Run(cmd, func(t *testing.T) {
-				e.MustTmux(t, "set-option", "-p", "-t", e.pane, "@revive_cmd", resume)
-				e.MustTmux(t, "set-option", "-p", "-t", e.pane, "@agent", "claude")
-				e.agent(t, cmd)
-				e.wantOpt(t, "@revive_cmd", "")
-				e.wantOpt(t, "@agent", "")
-			})
+			e.MustTmux(t, "set-option", "-p", "-t", e.pane, "@revive_cmd", resume)
+			e.MustTmux(t, "set-option", "-p", "-t", e.pane, "@agent", "claude")
+			e.agent(t, cmd)
+			for _, o := range []string{"@revive_cmd", "@agent"} {
+				if got := e.opt(t, o); got != "" {
+					t.Errorf("%s after %s = %q, want none", o, cmd, got)
+				}
+			}
 		}
 	})
 	t.Run("stopped", func(t *testing.T) {

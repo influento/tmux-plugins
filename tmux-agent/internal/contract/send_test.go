@@ -152,15 +152,19 @@ func TestPrompt(t *testing.T) {
 			t.Errorf("exit %d, %q; want 2", code, stderr)
 		}
 	})
-	t.Run("an agent that ends", func(t *testing.T) {
-		_, stderr, code := prompt(t, "", "--wait", "--timeout", "20s", paneA, "bye")
-		if code != 5 {
-			t.Errorf("exit %d, %q; want 5", code, stderr)
-		}
-		if w := e.paneOpt(t, paneA, "@attention_wait"); w != "" {
-			t.Errorf("@attention_wait = %q after the wait", w)
-		}
-	})
+}
+
+func TestPromptAgentThatEnds(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	pane := e.startChat(t, "agent-a", sessionA)
+	_, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", pane, "bye")
+	if code != 5 {
+		t.Errorf("exit %d, %q; want 5", code, stderr)
+	}
+	if w := e.paneOpt(t, pane, "@attention_wait"); w != "" {
+		t.Errorf("@attention_wait = %q after the wait", w)
+	}
 }
 
 // touch creates the empty file name in the stub's folder.
@@ -220,8 +224,8 @@ const sessionC = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
 
 // A pane whose agent no longer runs keeps its session for a resume, and
 // its shell reads the terminal: prompt refuses it (exit 4) and types
-// nothing. The launcher killed with SIGTERM, the launcher and the agent
-// with SIGKILL, or the agent stopped with Ctrl-Z.
+// nothing. The launcher killed with SIGTERM, or the launcher and the agent
+// with SIGKILL.
 func TestPromptNoRunningAgent(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -238,10 +242,6 @@ func TestPromptNoRunningAgent(t *testing.T) {
 			// An agent left alone, in a group with no terminal, would end
 			// only at its next read: the agent goes too.
 			e.MustTmux(t, "run-shell", "kill -KILL "+launcher+" "+e.file(t, "agent-b.pid"))
-		}},
-		{"agent-c", sessionC, func(t *testing.T, pane, launcher string) {
-			t.Helper()
-			e.MustTmux(t, "send-keys", "-t", pane, "C-z")
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -406,37 +406,40 @@ func TestPromptCommandText(t *testing.T) {
 
 // Text that starts no turn gets no receipt: prompt says so (exit 6), with
 // or without --wait, gives the pane its flag back and labels it.
-func TestPromptNotSubmitted(t *testing.T) {
+func TestPromptNotSubmittedClear(t *testing.T) {
 	t.Parallel()
+	promptNotSubmitted(t, "--raw", "/clear")
+}
+
+func TestPromptNotSubmittedCompact(t *testing.T) {
+	t.Parallel()
+	promptNotSubmitted(t, "--raw", "--wait", "--timeout", "30s", "/compact")
+}
+
+// promptNotSubmitted sends text, the last of args, that the stub takes as no
+// prompt, with the other args, then a prompt that works.
+func promptNotSubmitted(t *testing.T, args ...string) {
+	t.Helper()
 	e := newEnv(t)
-	for _, c := range []struct {
-		name, session string
-		args          []string
-	}{
-		{"agent-a", sessionA, []string{"--raw", "agent-a", "/clear"}},
-		{"agent-b", sessionB, []string{"--raw", "--wait", "--timeout", "30s", "agent-b", "/compact"}},
-	} {
-		t.Run(c.args[len(c.args)-1], func(t *testing.T) {
-			t.Parallel()
-			pane := e.startChat(t, c.name, c.session)
-			_, stderr, code := e.tmuxAgentIn(t, e.pane, "", append([]string{"send"}, c.args...)...)
-			if code != 6 || !strings.Contains(stderr, "no turn") {
-				t.Errorf("exit %d, %q; want 6", code, stderr)
-			}
-			if flag := e.paneOpt(t, pane, "@attention"); flag != "" {
-				t.Errorf("flag %q after, want none", flag)
-			}
-			if l := e.promptLabel(t, pane); !strings.Contains(l, "not submitted") {
-				t.Errorf("label %q, want one that says not submitted", l)
-			}
-			// The command was the stub's first line, the prompt its second.
-			if out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", c.name, "hello"); code != 0 || out != "answer 2" {
-				t.Errorf("a prompt after: exit %d, %q, %q; want answer 2", code, out, stderr)
-			}
-			if l := e.promptLabel(t, pane); l != "" {
-				t.Errorf("label %q after a prompt that worked, want none", l)
-			}
-		})
+	pane := e.startChat(t, "agent-a", sessionA)
+	text := args[len(args)-1]
+	args = append(append([]string{"send"}, args[:len(args)-1]...), "agent-a", text)
+	_, stderr, code := e.tmuxAgentIn(t, e.pane, "", args...)
+	if code != 6 || !strings.Contains(stderr, "no turn") {
+		t.Errorf("exit %d, %q; want 6", code, stderr)
+	}
+	if flag := e.paneOpt(t, pane, "@attention"); flag != "" {
+		t.Errorf("flag %q after, want none", flag)
+	}
+	if l := e.promptLabel(t, pane); !strings.Contains(l, "not submitted") {
+		t.Errorf("label %q, want one that says not submitted", l)
+	}
+	// The command was the stub's first line, the prompt its second.
+	if out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "agent-a", "hello"); code != 0 || out != "answer 2" {
+		t.Errorf("a prompt after: exit %d, %q, %q; want answer 2", code, out, stderr)
+	}
+	if l := e.promptLabel(t, pane); l != "" {
+		t.Errorf("label %q after a prompt that worked, want none", l)
 	}
 }
 

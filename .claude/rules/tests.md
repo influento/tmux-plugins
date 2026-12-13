@@ -19,6 +19,12 @@ adds:
 - A test that presses panel keys waits for the panel's settled rows
   (`waitPanelRows`), not one name on the screen, as a reload can still
   move the cursor.
+- In the contract package, a case that takes 5 s or more is a top-level
+  test, and a case has no cases of its own. go test starts parallel
+  top-level tests in no fixed order, and a parallel subtest only once its
+  parent has run, behind every top-level test still waiting; a case's own
+  cases wait at the back twice. A long case that starts late ends the run
+  alone.
 - A new test keeps the time limit of its type (`.claude/workshop.conf`).
   When one of CI's test jobs (contract; vet and the rest) grows past
   3 min, split it again.

@@ -958,22 +958,27 @@ func TestHandoffInputBox(t *testing.T) {
 
 // A start hook that fails at the switch leaves the pane to the watcher,
 // which the process's file tells.
-func TestHandoffNoHook(t *testing.T) {
+func TestHandoffNoHookNoHook(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"sw.nohook", "sw.nostart"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-			h := newHandoff(t, nil)
-			h.answer(t, goodBlock)
-			h.write(t, mode, "")
-			h.turn(t, "comes "+notice, "stop")
-			h.say(t, "turn")
-			session := h.waitMoved(t)
-			h.waitDelivered(t, session, notice)
-			h.wantOpt(t, "@agent_role", "proj-role")
-			h.wantHandoff(t, session, "Goal: proj-a.")
-		})
-	}
+	handoffNoHook(t, "sw.nohook")
+}
+
+func TestHandoffNoHookNoStart(t *testing.T) {
+	t.Parallel()
+	handoffNoHook(t, "sw.nostart")
+}
+
+func handoffNoHook(t *testing.T, mode string) {
+	t.Helper()
+	h := newHandoff(t, nil)
+	h.answer(t, goodBlock)
+	h.write(t, mode, "")
+	h.turn(t, "comes "+notice, "stop")
+	h.say(t, "turn")
+	session := h.waitMoved(t)
+	h.waitDelivered(t, session, notice)
+	h.wantOpt(t, "@agent_role", "proj-role")
+	h.wantHandoff(t, session, "Goal: proj-a.")
 }
 
 // So does a watcher of an agent the launcher did not start, and the pane's
@@ -1594,15 +1599,7 @@ func TestHandoffStops(t *testing.T) {
 	const unprepared = "the new session could not be prepared"
 	const without = "the new session does not hold the handoff"
 	const past = "a message got past the hold"
-	for _, tc := range []struct {
-		name    string
-		opts    map[string]string
-		stubEnv []string
-		files   []string
-		text    string
-		turn    []string
-		why     string
-	}{
+	for _, tc := range []handoffStop{
 		{name: "no block", text: "No block here.", why: "the answer has no handoff block"},
 		{name: "two blocks", text: goodBlock + "\n" + goodBlock, why: "the answer has 2 handoff blocks"},
 		{name: "an empty block", text: "~~~handoff\n\n~~~", why: "the handoff block is empty"},
@@ -1612,7 +1609,6 @@ func TestHandoffStops(t *testing.T) {
 		{name: "Agent", turn: []string{"tool Agent", "stop"}, why: "the handoff turn called Agent"},
 		{name: "TaskStop", turn: []string{"tool TaskStop", "stop"}, why: "the handoff turn called TaskStop"},
 		{name: "a permission ask", turn: []string{"ask"}, why: "the agent asked: Bash(ls)"},
-		{name: "an interrupt", turn: []string{"esc"}, why: "the handoff turn was cut short"},
 		{name: "a background shell", turn: []string{"shell"}, why: "a background shell runs"},
 		{name: "another turn's end", turn: []string{"stop px"}, why: past},
 		{name: "no answer in time", opts: map[string]string{"@agent_handoff_timeout": "2s"}, turn: []string{"wait gate", "stop"}, files: []string{"gate"}, why: "not done in 2s"},
@@ -1623,29 +1619,7 @@ func TestHandoffStops(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h := newHandoff(t, tc.opts, tc.stubEnv...)
-			for _, f := range tc.files {
-				h.write(t, f, "")
-			}
-			h.answer(t, cmp.Or(tc.text, goodBlock))
-			h.turn(t, append([]string{"comes " + notice}, stepsOr(tc.turn)...)...)
-			h.say(t, "turn")
-			h.waitLabel(t, "↻ stopped: "+tc.why)
-			h.waitLog(t, "handoff "+h.pane+": stopped: "+tc.why)
-			if tc.name == "no answer in time" {
-				h.remove(t, "gate")
-			}
-			if tc.name != "a permission ask" { // the box is a dialog's
-				h.waitDelivered(t, sessionA, notice)
-				h.wantNote(t, sessionA, byItself, notice)
-				if got, want := h.lines(), []string{"turn", "/handoff auto", wakeStopped}; !slices.Equal(got, want) {
-					t.Errorf("typed %q, want %q", got, want)
-				}
-			}
-			h.wantOpt(t, "@agent_session", sessionA)
-			h.wantOpt(t, "@agent_move", "")
-			h.wantOpt(t, "@agent_handoff_armed", "")
-			h.wantSessions(t, 1)
+			handoffStops(t, tc)
 		})
 	}
 	t.Run("turned off", func(t *testing.T) {
@@ -1682,6 +1656,51 @@ func TestHandoffStops(t *testing.T) {
 		h.waitDropped(t, 2)
 		h.waitLog(t, "stopped: the session changed")
 	})
+}
+
+func TestHandoffStopsInterrupt(t *testing.T) {
+	t.Parallel()
+	handoffStops(t, handoffStop{name: "an interrupt", turn: []string{"esc"}, why: "the handoff turn was cut short"})
+}
+
+// handoffStop is a way a move stops: the handoff turn's steps, or the
+// options, the stub's environment, files and answer that stop it, and the
+// reason it shows.
+type handoffStop struct {
+	name    string
+	opts    map[string]string
+	stubEnv []string
+	files   []string
+	text    string
+	turn    []string
+	why     string
+}
+
+func handoffStops(t *testing.T, tc handoffStop) {
+	t.Helper()
+	h := newHandoff(t, tc.opts, tc.stubEnv...)
+	for _, f := range tc.files {
+		h.write(t, f, "")
+	}
+	h.answer(t, cmp.Or(tc.text, goodBlock))
+	h.turn(t, append([]string{"comes " + notice}, stepsOr(tc.turn)...)...)
+	h.say(t, "turn")
+	h.waitLabel(t, "↻ stopped: "+tc.why)
+	h.waitLog(t, "handoff "+h.pane+": stopped: "+tc.why)
+	if tc.name == "no answer in time" {
+		h.remove(t, "gate")
+	}
+	if tc.name != "a permission ask" { // the box is a dialog's
+		h.waitDelivered(t, sessionA, notice)
+		h.wantNote(t, sessionA, byItself, notice)
+		if got, want := h.lines(), []string{"turn", "/handoff auto", wakeStopped}; !slices.Equal(got, want) {
+			t.Errorf("typed %q, want %q", got, want)
+		}
+	}
+	h.wantOpt(t, "@agent_session", sessionA)
+	h.wantOpt(t, "@agent_move", "")
+	h.wantOpt(t, "@agent_handoff_armed", "")
+	h.wantSessions(t, 1)
 }
 
 func stepsOr(steps []string) []string {
@@ -1933,58 +1952,64 @@ func TestHandoffArmed(t *testing.T) {
 // nothing, and a move that stops leaves the flag too.
 func TestHandoffAsks(t *testing.T) {
 	t.Parallel()
-	const asks = "2 asks: Approve the entry"
-	start := func(t *testing.T) *handoffEnv {
-		t.Helper()
-		h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
-		h.answer(t, goodBlock)
-		h.write(t, "prep.hold", "")
-		h.write(t, "agent.said", "The entry is written.\n\n## 🔴 Needs you\n\n1. **Approve** the entry\n2. **Merge?**\n")
-		h.say(t, "turn")
-		h.remove(t, "agent.said")
-		h.wantFlag(t, "needs-you", asks)
-		tmuxtest.WaitFor(t, 5*time.Second, "the turn's notification", func() bool { return len(h.notifications()) > 0 })
-		h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
-		h.look(t)
-		h.file(t, "prep.runs")
-		h.wantFlag(t, "done", "turn ended")
-		return h
-	}
-	t.Run("nobody answers", func(t *testing.T) {
-		t.Parallel()
-		h := start(t)
-		at := h.opt(t, "@attention_unread")
-		h.remove(t, "prep.hold")
-		session := h.waitMoved(t)
-		h.wantFlag(t, "needs-you", asks)
-		if got := h.opt(t, "@attention_at_ms"); !strings.HasPrefix(at, got+" ") {
-			t.Errorf("the flag's time = %s, want the turn's, from %q", got, at)
-		}
-		if got := h.record(t, session).State; got != "needs-you" {
-			t.Errorf("the record's state = %q, want needs-you", got)
-		}
-		h.wantOpt(t, "@attention_unread", "")
-		h.wantNotification(t, notification{"proj-a-claude needs you", asks})
-	})
 	t.Run("the user looks", func(t *testing.T) {
 		t.Parallel()
-		h := start(t)
+		h := asksStart(t)
 		if _, stderr, code := h.tmuxAgent(t, "seen", h.pane); code != 0 {
 			t.Fatalf("seen: exit %d, %s", code, stderr)
 		}
 		h.remove(t, "prep.hold")
 		h.waitMoved(t)
-		h.wantFlag(t, "needs-you", asks)
+		h.wantFlag(t, "needs-you", handoffAsks)
 	})
 	t.Run("the move stops", func(t *testing.T) {
 		t.Parallel()
-		h := start(t)
+		h := asksStart(t)
 		h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_handoff", "off")
 		h.look(t)
 		h.waitLabel(t, "↻ stopped: auto-handoff was turned off")
-		h.wantFlag(t, "needs-you", asks)
+		h.wantFlag(t, "needs-you", handoffAsks)
 		h.wantOpt(t, "@attention_unread", "")
 	})
+}
+
+func TestHandoffAsksNobodyAnswers(t *testing.T) {
+	t.Parallel()
+	h := asksStart(t)
+	at := h.opt(t, "@attention_unread")
+	h.remove(t, "prep.hold")
+	session := h.waitMoved(t)
+	h.wantFlag(t, "needs-you", handoffAsks)
+	if got := h.opt(t, "@attention_at_ms"); !strings.HasPrefix(at, got+" ") {
+		t.Errorf("the flag's time = %s, want the turn's, from %q", got, at)
+	}
+	if got := h.record(t, session).State; got != "needs-you" {
+		t.Errorf("the record's state = %q, want needs-you", got)
+	}
+	h.wantOpt(t, "@attention_unread", "")
+	h.wantNotification(t, notification{"proj-a-claude needs you", handoffAsks})
+}
+
+// handoffAsks is the reason of a turn that ends with two asks.
+const handoffAsks = "2 asks: Approve the entry"
+
+// asksStart ends a turn with asks, then fires a move that waits on
+// prep.hold.
+func asksStart(t *testing.T) *handoffEnv {
+	t.Helper()
+	h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
+	h.answer(t, goodBlock)
+	h.write(t, "prep.hold", "")
+	h.write(t, "agent.said", "The entry is written.\n\n## 🔴 Needs you\n\n1. **Approve** the entry\n2. **Merge?**\n")
+	h.say(t, "turn")
+	h.remove(t, "agent.said")
+	h.wantFlag(t, "needs-you", handoffAsks)
+	tmuxtest.WaitFor(t, 5*time.Second, "the turn's notification", func() bool { return len(h.notifications()) > 0 })
+	h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
+	h.look(t)
+	h.file(t, "prep.runs")
+	h.wantFlag(t, "done", "turn ended")
+	return h
 }
 
 // A turn's done flag that nobody saw goes with the move: the new session
@@ -1992,70 +2017,10 @@ func TestHandoffAsks(t *testing.T) {
 // own. Looked at during the move, the pane has none after it.
 func TestHandoffUnread(t *testing.T) {
 	t.Parallel()
-	start := func(t *testing.T, kept string) *handoffEnv {
-		t.Helper()
-		h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
-		h.answer(t, goodBlock)
-		h.write(t, "prep.hold", "")
-		h.say(t, "turn")
-		h.wantFlag(t, "done", "turn ended")
-		tmuxtest.WaitFor(t, 5*time.Second, "the turn's notification", func() bool { return len(h.notifications()) > 0 })
-		h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@attention_reason", kept)
-		h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
-		return h
-	}
-	fire := func(t *testing.T, h *handoffEnv) {
-		t.Helper()
-		h.look(t)
-		h.file(t, "prep.runs")
-		h.wantFlag(t, "done", "turn ended")
-	}
-	list := func(t *testing.T, h *handoffEnv) (move string) {
-		t.Helper()
-		out, stderr, code := h.tmuxAgent(t, "list", "--json")
-		var rows []struct{ Pane, Move string }
-		if err := json.Unmarshal([]byte(out), &rows); code != 0 || err != nil {
-			t.Fatalf("list --json: exit %d, %v, %s", code, err, stderr)
-		}
-		for _, r := range rows {
-			if r.Pane == h.pane {
-				return r.Move
-			}
-		}
-		t.Fatalf("list has no pane %s: %s", h.pane, out)
-		return ""
-	}
-	t.Run("nobody looks", func(t *testing.T) {
-		t.Parallel()
-		h := start(t, "my #{reason}, with a comma")
-		at := h.opt(t, "@attention_at_ms")
-		fire(t, h)
-		if got := list(t, h); got != "checking" {
-			t.Errorf("list's move = %q, want checking", got)
-		}
-		out, _, _ := h.tmuxAgent(t, "pick-rows")
-		if !strings.Contains(out, "└ ↻ ") || !strings.Contains(out, "checking") {
-			t.Errorf("pick-rows shows no move:\n%s", out)
-		}
-		h.remove(t, "prep.hold")
-		session := h.waitMoved(t)
-		h.wantFlag(t, "done", "my #{reason}, with a comma")
-		if got := h.opt(t, "@attention_at_ms"); got != at {
-			t.Errorf("the flag's time = %s, want the turn's, %s", got, at)
-		}
-		if got := h.record(t, session).State; got != "done" {
-			t.Errorf("the record's state = %q, want done", got)
-		}
-		if got := list(t, h); got != "" {
-			t.Errorf("list's move after it = %q, want none", got)
-		}
-		h.wantOpt(t, "@attention_unread", "")
-		h.wantNotification(t, notification{"proj-a-claude is done", "turn ended"})
-	})
 	t.Run("the user looks", func(t *testing.T) {
 		t.Parallel()
-		h := start(t, "turn ended")
-		fire(t, h)
+		h := unreadStart(t, "turn ended")
+		unreadFire(t, h)
 		if _, stderr, code := h.tmuxAgent(t, "seen", h.pane); code != 0 {
 			t.Fatalf("seen: exit %d, %s", code, stderr)
 		}
@@ -2065,12 +2030,80 @@ func TestHandoffUnread(t *testing.T) {
 	})
 	t.Run("the move stops", func(t *testing.T) {
 		t.Parallel()
-		h := start(t, "turn ended")
-		fire(t, h)
+		h := unreadStart(t, "turn ended")
+		unreadFire(t, h)
 		h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@agent_handoff", "off")
 		h.look(t)
 		h.waitLabel(t, "↻ stopped: auto-handoff was turned off")
 		h.wantFlag(t, "done", "turn ended")
 		h.wantOpt(t, "@attention_unread", "")
 	})
+}
+
+func TestHandoffUnreadNobodyLooks(t *testing.T) {
+	t.Parallel()
+	h := unreadStart(t, "my #{reason}, with a comma")
+	at := h.opt(t, "@attention_at_ms")
+	unreadFire(t, h)
+	if got := listMove(t, h); got != "checking" {
+		t.Errorf("list's move = %q, want checking", got)
+	}
+	out, _, _ := h.tmuxAgent(t, "pick-rows")
+	if !strings.Contains(out, "└ ↻ ") || !strings.Contains(out, "checking") {
+		t.Errorf("pick-rows shows no move:\n%s", out)
+	}
+	h.remove(t, "prep.hold")
+	session := h.waitMoved(t)
+	h.wantFlag(t, "done", "my #{reason}, with a comma")
+	if got := h.opt(t, "@attention_at_ms"); got != at {
+		t.Errorf("the flag's time = %s, want the turn's, %s", got, at)
+	}
+	if got := h.record(t, session).State; got != "done" {
+		t.Errorf("the record's state = %q, want done", got)
+	}
+	if got := listMove(t, h); got != "" {
+		t.Errorf("list's move after it = %q, want none", got)
+	}
+	h.wantOpt(t, "@attention_unread", "")
+	h.wantNotification(t, notification{"proj-a-claude is done", "turn ended"})
+}
+
+// unreadStart ends a turn that a move then waits on (prep.hold), its
+// notification sent and its reason set to kept.
+func unreadStart(t *testing.T, kept string) *handoffEnv {
+	t.Helper()
+	h := newHandoff(t, map[string]string{"@agent_handoff_lead": "1m"})
+	h.answer(t, goodBlock)
+	h.write(t, "prep.hold", "")
+	h.say(t, "turn")
+	h.wantFlag(t, "done", "turn ended")
+	tmuxtest.WaitFor(t, 5*time.Second, "the turn's notification", func() bool { return len(h.notifications()) > 0 })
+	h.MustTmux(t, "set-option", "-p", "-t", h.pane, "@attention_reason", kept)
+	h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", fireSoon)
+	return h
+}
+
+// unreadFire fires the move and waits until it prepares.
+func unreadFire(t *testing.T, h *handoffEnv) {
+	t.Helper()
+	h.look(t)
+	h.file(t, "prep.runs")
+	h.wantFlag(t, "done", "turn ended")
+}
+
+// listMove is list --json's move of the pane.
+func listMove(t *testing.T, h *handoffEnv) (move string) {
+	t.Helper()
+	out, stderr, code := h.tmuxAgent(t, "list", "--json")
+	var rows []struct{ Pane, Move string }
+	if err := json.Unmarshal([]byte(out), &rows); code != 0 || err != nil {
+		t.Fatalf("list --json: exit %d, %v, %s", code, err, stderr)
+	}
+	for _, r := range rows {
+		if r.Pane == h.pane {
+			return r.Move
+		}
+	}
+	t.Fatalf("list has no pane %s: %s", h.pane, out)
+	return ""
 }

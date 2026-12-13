@@ -68,54 +68,52 @@ func TestHandoffLog(t *testing.T) {
 		prompt.From, turn.After = from, contextAfter
 		return []handoffLine{movedLine("moved", session, "idle"), prompt, turn}
 	}
-	t.Run("moved", func(t *testing.T) {
-		for _, tc := range []struct{ name, from, turn, say, prompt string }{
-			{name: "the user", from: "the user", say: "turn"},
-			{name: "another agent", from: byItself, say: "comes " + notice},
-			{name: "tmux-agent send", from: byItself, prompt: "turn"},
-			{name: "held messages", from: "tmux-agent", turn: "comes " + notice},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				h := newHandoff(t, nil)
-				h.answer(t, goodBlock)
-				if tc.turn != "" {
-					h.turn(t, tc.turn, "stop", "tokens 30000")
-				}
-				h.say(t, "turn")
-				session := h.waitMoved(t)
-				if tc.turn == "" {
-					h.wantHandoffs(t, movedLine("moved", session, "idle"))
-					h.write(t, "tokens", "30000")
-					h.MustTmux(t, "set-option", "-g", "@agent_handoff", "off")
-				}
-				if tc.say != "" {
-					h.say(t, tc.say)
-				}
-				if tc.prompt != "" {
-					other := h.MustTmux(t, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", h.pane)
-					if _, stderr, code := h.tmuxAgentIn(t, other, "", "send", h.pane, tc.prompt); code != 0 {
-						t.Fatalf("prompt: exit %d, %s", code, stderr)
-					}
-				}
-				want := first(session, tc.from)
-				if tc.turn != "" {
-					// The held messages' turn ends with the handoff on: it
-					// arms the next move, which a small context skips.
-					want = append(want, handoffLine{
-						What: "skipped", Old: session, Trigger: "idle", Before: contextAfter,
-						Why: fmt.Sprintf("context %d under 120000 tokens", contextAfter),
-					})
-				}
-				h.wantHandoffs(t, want...)
-				// Only the first prompt and its turn.
+	for _, tc := range []struct{ name, from, turn, say, prompt string }{
+		{name: "the user", from: "the user", say: "turn"},
+		{name: "another agent", from: byItself, say: "comes " + notice},
+		{name: "tmux-agent send", from: byItself, prompt: "turn"},
+		{name: "held messages", from: "tmux-agent", turn: "comes " + notice},
+	} {
+		t.Run("moved "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHandoff(t, nil)
+			h.answer(t, goodBlock)
+			if tc.turn != "" {
+				h.turn(t, tc.turn, "stop", "tokens 30000")
+			}
+			h.say(t, "turn")
+			session := h.waitMoved(t)
+			if tc.turn == "" {
+				h.wantHandoffs(t, movedLine("moved", session, "idle"))
+				h.write(t, "tokens", "30000")
 				h.MustTmux(t, "set-option", "-g", "@agent_handoff", "off")
-				h.say(t, "turn")
-				h.looked(t, "proj-a-win")
-				h.wantHandoffs(t, want...)
-			})
-		}
-	})
+			}
+			if tc.say != "" {
+				h.say(t, tc.say)
+			}
+			if tc.prompt != "" {
+				other := h.MustTmux(t, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", h.pane)
+				if _, stderr, code := h.tmuxAgentIn(t, other, "", "send", h.pane, tc.prompt); code != 0 {
+					t.Fatalf("prompt: exit %d, %s", code, stderr)
+				}
+			}
+			want := first(session, tc.from)
+			if tc.turn != "" {
+				// The held messages' turn ends with the handoff on: it
+				// arms the next move, which a small context skips.
+				want = append(want, handoffLine{
+					What: "skipped", Old: session, Trigger: "idle", Before: contextAfter,
+					Why: fmt.Sprintf("context %d under 120000 tokens", contextAfter),
+				})
+			}
+			h.wantHandoffs(t, want...)
+			// Only the first prompt and its turn.
+			h.MustTmux(t, "set-option", "-g", "@agent_handoff", "off")
+			h.say(t, "turn")
+			h.looked(t, "proj-a-win")
+			h.wantHandoffs(t, want...)
+		})
+	}
 	// The turn's end can leave the pane needing its user.
 	t.Run("a turn that ends as needs-you", func(t *testing.T) {
 		t.Parallel()
@@ -138,42 +136,40 @@ func TestHandoffLog(t *testing.T) {
 		h.say(t, "turn")
 		h.wantHandoffs(t, movedLine("moved", h.waitMoved(t), "full"))
 	})
-	t.Run("stopped", func(t *testing.T) {
-		t.Run("a stop", func(t *testing.T) {
+	t.Run("stopped a stop", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, nil)
+		h.turn(t, "ask")
+		h.say(t, "turn")
+		l := movedLine("stopped", "", "idle")
+		l.Why = "the agent asked: Bash(ls)"
+		h.wantHandoffs(t, l)
+	})
+	for _, tc := range []struct {
+		name, why string
+		end       func(t *testing.T, h *handoffEnv)
+	}{
+		{"the agent ends", "the agent ended", func(t *testing.T, h *handoffEnv) { t.Helper(); h.keys(t, "C-d") }},
+		{"its pane closes", "the pane closed", func(t *testing.T, h *handoffEnv) {
+			t.Helper()
+			h.MustTmux(t, "new-window", "-d", "-t", "proj-a:")
+			h.MustTmux(t, "kill-pane", "-t", h.pane)
+		}},
+	} {
+		t.Run("stopped "+tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := newHandoff(t, nil)
-			h.turn(t, "ask")
+			h.answer(t, goodBlock)
+			h.write(t, "prep.hold", "")
 			h.say(t, "turn")
-			l := movedLine("stopped", "", "idle")
-			l.Why = "the agent asked: Bash(ls)"
+			h.file(t, "prep.runs")
+			session := h.moveRecord(t)["new"].(string)
+			tc.end(t, h)
+			l := movedLine("stopped", session, "idle")
+			l.Why = tc.why
 			h.wantHandoffs(t, l)
 		})
-		for _, tc := range []struct {
-			name, why string
-			end       func(t *testing.T, h *handoffEnv)
-		}{
-			{"the agent ends", "the agent ended", func(t *testing.T, h *handoffEnv) { t.Helper(); h.keys(t, "C-d") }},
-			{"its pane closes", "the pane closed", func(t *testing.T, h *handoffEnv) {
-				t.Helper()
-				h.MustTmux(t, "new-window", "-d", "-t", "proj-a:")
-				h.MustTmux(t, "kill-pane", "-t", h.pane)
-			}},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				h := newHandoff(t, nil)
-				h.answer(t, goodBlock)
-				h.write(t, "prep.hold", "")
-				h.say(t, "turn")
-				h.file(t, "prep.runs")
-				session := h.moveRecord(t)["new"].(string)
-				tc.end(t, h)
-				l := movedLine("stopped", session, "idle")
-				l.Why = tc.why
-				h.wantHandoffs(t, l)
-			})
-		}
-	})
+	}
 	t.Run("skipped", func(t *testing.T) {
 		t.Parallel()
 		h := newHandoff(t, nil, "STUB_TOKENS=1000")

@@ -119,31 +119,6 @@ func TestPromptHeld(t *testing.T) {
 			t.Errorf("flag = %q, want %q", got, want)
 		}
 	})
-	t.Run("cleared", func(t *testing.T) {
-		t.Parallel()
-		e := newEnv(t)
-		h := startBoxed(t, e, "agent-a")
-		h.typeLine(t, "draft hello")
-		if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi"); code != 0 {
-			t.Fatalf("exit %d, %q", code, stderr)
-		}
-		h.seenByWatcher(t)
-		h.typeLine(t, "clear") // no event, no file: only the held prompt's own look sees it
-		if h.got("peer says hi") {
-			t.Fatal("fixture: delivered before the draft was cleared")
-		}
-		tmuxtest.WaitFor(t, 12*time.Second, "the held prompt", func() bool { return h.got("peer says hi") })
-		tmuxtest.WaitFor(t, 2*time.Second, "the working flag", func() bool {
-			return strings.HasPrefix(h.flag(t), "working") || strings.HasPrefix(h.flag(t), "done")
-		})
-		if f := h.flag(t); strings.Contains(f, "waits behind") {
-			t.Errorf("flag = %q after the delivery", f)
-		}
-		tmuxtest.WaitFor(t, 5*time.Second, "the held prompt's turn to end", func() bool { return strings.HasPrefix(h.flag(t), "done") })
-		if f := h.flag(t); strings.Contains(f, "waits behind") || !strings.HasPrefix(f, "done") {
-			t.Errorf("flag = %q after the held prompt's turn, want done", f)
-		}
-	})
 	t.Run("left", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t)
@@ -184,20 +159,6 @@ func TestPromptHeld(t *testing.T) {
 		tmuxtest.WaitFor(t, 10*time.Second, "the held prompt", func() bool { return h.got("peer says hi") })
 		if got := h.lines(); len(got) != 3 || got[1] != "hello_world" || got[2] != "peer_says_hi" {
 			t.Errorf("the agent got %q, want the draft's turn, then the held prompt", got)
-		}
-	})
-	t.Run("wait", func(t *testing.T) {
-		t.Parallel()
-		e := newEnv(t)
-		h := startBoxed(t, e, "agent-a")
-		h.typeLine(t, "draft hello")
-		done := e.promptBackground(t, "--wait", "--timeout", "14s", "agent-a", "peer says hi")
-		tmuxtest.WaitFor(t, 5*time.Second, "the hold", func() bool { return strings.Contains(h.flag(t), "waits behind") })
-		h.seenByWatcher(t)
-		h.typeLine(t, "clear")
-		r := <-done
-		if r.code != 0 || r.out != "done: peer says hi" {
-			t.Errorf("exit %d, %q, %q; want 0 and the answer", r.code, r.out, r.stderr)
 		}
 	})
 	t.Run("keys", func(t *testing.T) {
@@ -253,6 +214,47 @@ func TestPromptHeld(t *testing.T) {
 			t.Errorf("the agent got %q, want the prompt at once", h.lines())
 		}
 	})
+}
+
+func TestPromptHeldWait(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	h := startBoxed(t, e, "agent-a")
+	h.typeLine(t, "draft hello")
+	done := e.promptBackground(t, "--wait", "--timeout", "14s", "agent-a", "peer says hi")
+	tmuxtest.WaitFor(t, 5*time.Second, "the hold", func() bool { return strings.Contains(h.flag(t), "waits behind") })
+	h.seenByWatcher(t)
+	h.typeLine(t, "clear")
+	r := <-done
+	if r.code != 0 || r.out != "done: peer says hi" {
+		t.Errorf("exit %d, %q, %q; want 0 and the answer", r.code, r.out, r.stderr)
+	}
+}
+
+func TestPromptHeldCleared(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	h := startBoxed(t, e, "agent-a")
+	h.typeLine(t, "draft hello")
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi"); code != 0 {
+		t.Fatalf("exit %d, %q", code, stderr)
+	}
+	h.seenByWatcher(t)
+	h.typeLine(t, "clear") // no event, no file: only the held prompt's own look sees it
+	if h.got("peer says hi") {
+		t.Fatal("fixture: delivered before the draft was cleared")
+	}
+	tmuxtest.WaitFor(t, 12*time.Second, "the held prompt", func() bool { return h.got("peer says hi") })
+	tmuxtest.WaitFor(t, 2*time.Second, "the working flag", func() bool {
+		return strings.HasPrefix(h.flag(t), "working") || strings.HasPrefix(h.flag(t), "done")
+	})
+	if f := h.flag(t); strings.Contains(f, "waits behind") {
+		t.Errorf("flag = %q after the delivery", f)
+	}
+	tmuxtest.WaitFor(t, 5*time.Second, "the held prompt's turn to end", func() bool { return strings.HasPrefix(h.flag(t), "done") })
+	if f := h.flag(t); strings.Contains(f, "waits behind") || !strings.HasPrefix(f, "done") {
+		t.Errorf("flag = %q after the held prompt's turn, want done", f)
+	}
 }
 
 // A held prompt waits for the pane's agent, not for its session: a
@@ -368,48 +370,49 @@ func (a *agyPane) flag(t *testing.T) string {
 // A prompt to an agy whose user queued a prompt during its turn, or that
 // shows no input box, is held until agy shows an empty box: agy would
 // send a queued prompt and the text as one, and a dialog would take it.
-func TestPromptHeldAgy(t *testing.T) {
+func TestPromptHeldAgyQueued(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name, screen, shows, reason string
-		atOnce                      bool // flagged as send holds it, not after a second look
-	}{
-		{"queued", "queued", "alt+m to send immediately", "waits behind your draft", true},
-		{"no box", "dialog", "Gemini 4 Hydrogen", "waits for the input box", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			e := newEnv(t)
-			e.MustTmux(t, "rename-window", "-t", e.pane, callerWindow)
-			// The watcher logs each look that keeps a prompt held.
-			e.MustTmux(t, "set-environment", "-g", "TMUX_AGENT_DEBUG", "1")
-			a := startAgy(t, e, "agy-a")
-			a.show(t, tc.screen, tc.shows)
-			if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agy-a", "peer says hi"); code != 0 {
-				t.Fatalf("send: exit %d, %q; want 0", code, stderr)
-			}
-			if got := a.lines(); got != "" {
-				t.Errorf("the stand-in got %q, want nothing while it shows %s", got, tc.screen)
-			}
-			want := "needs-you prompt from " + callerWindow + " " + tc.reason
-			if got := a.flag(t); tc.atOnce && got != want {
-				t.Errorf("flag = %q, want %q", got, want)
-			} else if !tc.atOnce && strings.HasPrefix(got, "needs-you") {
-				t.Errorf("flag = %q as send held the prompt, want none before a second look", got)
-			}
-			tmuxtest.WaitFor(t, 3*time.Second, "the flag "+want, func() bool { return a.flag(t) == want })
-			tmuxtest.WaitFor(t, 5*time.Second, "the watcher to keep the prompt held", func() bool {
-				b, _ := os.ReadFile(filepath.Join(e.StateHome, "tmux-agent", "log"))
-				return strings.Contains(string(b), "prompt "+a.pane+": held, ")
-			})
-			if got := a.lines(); got != "" {
-				t.Errorf("the stand-in got %q from the watcher while it shows %s", got, tc.screen)
-			}
-			a.show(t, "empty", "? for shortcuts")
-			tmuxtest.WaitFor(t, 8*time.Second, "the held prompt", func() bool { return a.lines() != "" })
-			if got := a.lines(); got != "peer says hi\n" {
-				t.Errorf("the stand-in got %q, want the held prompt alone", got)
-			}
-		})
+	promptHeldAgy(t, "queued", "alt+m to send immediately", "waits behind your draft", true)
+}
+
+func TestPromptHeldAgyNoBox(t *testing.T) {
+	t.Parallel()
+	promptHeldAgy(t, "dialog", "Gemini 4 Hydrogen", "waits for the input box", false)
+}
+
+// promptHeldAgy holds a prompt to an agy that shows screen, until it shows
+// an empty box. atOnce: flagged as send holds it, not after a second look.
+func promptHeldAgy(t *testing.T, screen, shows, reason string, atOnce bool) {
+	t.Helper()
+	e := newEnv(t)
+	e.MustTmux(t, "rename-window", "-t", e.pane, callerWindow)
+	// The watcher logs each look that keeps a prompt held.
+	e.MustTmux(t, "set-environment", "-g", "TMUX_AGENT_DEBUG", "1")
+	a := startAgy(t, e, "agy-a")
+	a.show(t, screen, shows)
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agy-a", "peer says hi"); code != 0 {
+		t.Fatalf("send: exit %d, %q; want 0", code, stderr)
+	}
+	if got := a.lines(); got != "" {
+		t.Errorf("the stand-in got %q, want nothing while it shows %s", got, screen)
+	}
+	want := "needs-you prompt from " + callerWindow + " " + reason
+	if got := a.flag(t); atOnce && got != want {
+		t.Errorf("flag = %q, want %q", got, want)
+	} else if !atOnce && strings.HasPrefix(got, "needs-you") {
+		t.Errorf("flag = %q as send held the prompt, want none before a second look", got)
+	}
+	tmuxtest.WaitFor(t, 3*time.Second, "the flag "+want, func() bool { return a.flag(t) == want })
+	tmuxtest.WaitFor(t, 5*time.Second, "the watcher to keep the prompt held", func() bool {
+		b, _ := os.ReadFile(filepath.Join(e.StateHome, "tmux-agent", "log"))
+		return strings.Contains(string(b), "prompt "+a.pane+": held, ")
+	})
+	if got := a.lines(); got != "" {
+		t.Errorf("the stand-in got %q from the watcher while it shows %s", got, screen)
+	}
+	a.show(t, "empty", "? for shortcuts")
+	tmuxtest.WaitFor(t, 8*time.Second, "the held prompt", func() bool { return a.lines() != "" })
+	if got := a.lines(); got != "peer says hi\n" {
+		t.Errorf("the stand-in got %q, want the held prompt alone", got)
 	}
 }
