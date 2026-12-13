@@ -92,8 +92,8 @@ func (a *App) run(args []string) int {
 	}
 	defer lease.Leave()
 
-	sig, forced := a.wait(&job, lease, sigs)
-	rec.Why, rec.Forced = job.Why, forced
+	sig, why, forced := a.wait(&job, lease, sigs)
+	rec.Why, rec.Forced = why, forced
 	if sig != 0 {
 		return 128 + int(sig)
 	}
@@ -116,8 +116,8 @@ func (a *App) failOpen(err error) {
 
 // wait waits until the job may start, its longest wait is over, or a
 // signal comes, which it returns. The job is running in its file when wait
-// returns without a signal.
-func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) (sig syscall.Signal, forced bool) {
+// returns without a signal. why is the last reason it waited for.
+func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) (sig syscall.Signal, why string, forced bool) {
 	shown := false
 	defer func() {
 		if shown {
@@ -127,11 +127,13 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) (sig
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
 	for {
+		last := job.Why
 		if start, why := a.decide(job, lease); start {
 			if why != "" {
 				a.logf("%s %s", job.Name, why)
+				return 0, why, true
 			}
-			return 0, why != ""
+			return 0, last, false
 		} else if why != job.Why {
 			job.Why = why
 			if err := lease.Update(*job); err != nil {
@@ -143,9 +145,9 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) (sig
 		select {
 		case s := <-sigs:
 			if sig, ok := s.(syscall.Signal); ok {
-				return sig, false
+				return sig, job.Why, false
 			}
-			return syscall.SIGTERM, false
+			return syscall.SIGTERM, job.Why, false
 		case <-tick.C:
 		}
 	}
@@ -201,7 +203,7 @@ func (a *App) inJob() bool {
 
 // started marks the job running in its file.
 func (a *App) started(job *gate.Job, lease *gate.Lease) {
-	job.State, job.Started = gate.Running, time.Now()
+	job.State, job.Started, job.Why = gate.Running, time.Now(), ""
 	if err := lease.Update(*job); err != nil {
 		a.logf("job %s: %v", job.ID, err)
 	}
@@ -334,10 +336,17 @@ func repoRoot(dir string) string {
 			return d
 		}
 		if err == nil {
+			// A linked worktree's .git names its gitdir in the main
+			// checkout's .git/worktrees; a submodule's is a repository of
+			// its own.
 			b, err := os.ReadFile(git)
 			if err == nil {
 				gitdir := strings.TrimSpace(strings.TrimPrefix(string(b), "gitdir:"))
-				if main, _, ok := strings.Cut(gitdir, string(filepath.Separator)+".git"+string(filepath.Separator)); ok {
+				if !filepath.IsAbs(gitdir) {
+					gitdir = filepath.Join(d, gitdir)
+				}
+				sep := string(filepath.Separator)
+				if main, _, ok := strings.Cut(gitdir, sep+".git"+sep+"worktrees"+sep); ok {
 					return main
 				}
 			}

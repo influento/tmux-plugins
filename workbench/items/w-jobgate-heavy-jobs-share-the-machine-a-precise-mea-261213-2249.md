@@ -211,6 +211,20 @@ agent to review it first", 2026-12-14):
   gets it (SIGTERM passed on, Pdeathsig); grandchildren run on, beside a
   later exclusive run.
 
+Third review, by tmux-plugins-agy at the user's word ("ask
+tmux-plugins-agy for review now", 2026-12-14): the second review's fixes
+hold; two edge findings, both fixed:
+
+- edge: a job that had waited kept its reason while it ran, so `status`
+  said a running job waits. Fixed: a start clears it; the log of runs
+  keeps the last reason; guard `TestStartedJobShowsNoWait` (red: `sh runs
+  exclusive` on a running job).
+- edge: a relative `gitdir:` (a submodule, a worktree made with
+  `--relative-paths`) gave the key `..`, shared across repositories.
+  Fixed: it resolves from the `.git` file's folder, and only a
+  `.git/worktrees/` gitdir counts as its main checkout's; guard
+  `TestRepoRoot` (red: `repoRoot(.../repo/sub) = ..`).
+
 ## Notes
 
 Design agreed with tmux-plugins-agy (2026-12-13/14): no cpuset pinning (a

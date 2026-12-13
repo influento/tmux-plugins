@@ -409,3 +409,50 @@ func TestNestedRunBesideWaitingExclusive(t *testing.T) {
 		t.Errorf("the exclusive ended %v after it was asked: the inner run waited on it", d)
 	}
 }
+
+func TestStartedJobShowsNoWait(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	began, ran := filepath.Join(sb.Dir, "began"), filepath.Join(sb.Dir, "ran")
+	start(t, sb, "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 0.5")
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
+	start(t, sb, "run", "--", "sh", "-c", "touch "+ran+"; sleep 5")
+	waiting(t, sb, gate.Heavy)
+	tmuxtest.WaitFor(t, 3*time.Second, "the heavy command", exists(ran))
+	for _, j := range status(t, sb) {
+		if j.State == gate.Running && j.Why != "" {
+			t.Errorf("running job %v still says it waits: %q", j.Cmd, j.Why)
+		}
+	}
+}
+
+func TestRepoRoot(t *testing.T) {
+	t.Parallel()
+	d := t.TempDir()
+	write := func(path, body string) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := filepath.Join(d, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".git", "modules", "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(repo, "sub", ".git"), "gitdir: ../.git/modules/sub\n")
+	write(filepath.Join(repo, ".worktrees", "w", ".git"), "gitdir: ../../.git/worktrees/w\n")
+	write(filepath.Join(d, "abs", ".git"), "gitdir: "+repo+"/.git/worktrees/a\n")
+	tests := map[string]string{
+		filepath.Join(repo, "sub"):             filepath.Join(repo, "sub"),
+		filepath.Join(repo, ".worktrees", "w"): repo,
+		filepath.Join(d, "abs"):                repo,
+		repo:                                   repo,
+	}
+	for dir, want := range tests {
+		if got := repoRoot(dir); got != want {
+			t.Errorf("repoRoot(%s) = %s, want %s", dir, got, want)
+		}
+	}
+}
