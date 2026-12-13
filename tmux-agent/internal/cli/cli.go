@@ -372,16 +372,17 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 	a.core = &attention.Core{Tmux: a.tmux, Agents: a.reg.CommandNames(), Marks: marks(a.reg), Notify: a.spawnNotify, OwnerRuns: agent.OwnerRuns, Close: a.spawnClosing}
 	a.env = &agent.Env{
 		Tmux: a.tmux, Core: a.core, Registry: a.reg,
-		Store:    &store.Store{Dir: store.StateDir(getenv)},
-		Pane:     getenv("TMUX_PANE"),
-		Run:      agent.RunFromEnv(getenv),
-		LockPath: filepath.Join(store.RuntimeDir(getenv), "lock"),
-		Fill:     a.spawnFill,
-		Watcher:  a.spawnWatch,
-		Getenv:   getenv,
-		NotesDir: filepath.Join(store.RuntimeDir(getenv), "agents"),
-		Tools:    agentTools(usage),
-		Emit:     a.emit,
+		Store:     &store.Store{Dir: store.StateDir(getenv)},
+		Pane:      getenv("TMUX_PANE"),
+		Run:       agent.RunFromEnv(getenv),
+		LockPath:  filepath.Join(store.RuntimeDir(getenv), "lock"),
+		Fill:      a.spawnFill,
+		Watcher:   a.spawnWatch,
+		Getenv:    getenv,
+		NotesDir:  filepath.Join(store.RuntimeDir(getenv), "agents"),
+		Tools:     agentTools(usage),
+		MoreTools: jobgateTools,
+		Emit:      a.emit,
 	}
 	a.core.ChangedGuard = "#{" + sidebar.OptOpen + "}"
 	a.core.EventFormat = agent.EventFormat

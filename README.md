@@ -1,7 +1,7 @@
 # tmux-plugins
 
-Custom tmux plugins, written in Go, released together as static binaries
-through GitHub Releases. Linux amd64 and arm64. No dependencies beyond tmux
+Custom tmux plugins, and jobgate, written in Go, released together as static
+binaries through GitHub Releases. Linux amd64 and arm64. No dependencies beyond tmux
 (and fzf for the agent pickers).
 
 ## Plugins
@@ -117,6 +117,19 @@ purpose: it saves and captures first, and the windows that were open close
 instead of restoring; the next terminal you open restores as always. In zsh,
 `eval "$(tmux-revive shell-init zsh)"` saves the folder on each `cd`.
 
+### jobgate
+
+Lets the agents on one machine share it. Run each heavy job (a gate, a
+build, a test suite) as `jobgate run -- CMD`: it starts at once at nice 19,
+beside the others, and waits only while the machine is full (then the
+shortest job goes first) or a precise measurement runs. Run that
+measurement as `jobgate run --exclusive -- CMD`: no new job starts, the
+running ones end first, and the others go on when it ends or after `--max`
+(20m). No job waits more than `--wait-max` (30m), and a job whose holder
+died waits for nothing. `jobgate status` shows who runs and who waits and
+why, `jobgate stats` each job's wait and run times. In a tmux pane the wait
+shows as the pane's label in tmux-agent's panel.
+
 ## Installation
 
 Each release carries every binary for both architectures, `tmux-warp.sh`,
@@ -145,7 +158,7 @@ The binding works in the foreground and with `run-shell -b`.
 ## Building from source
 
 ```bash
-make build        # bin/tmux-warp, bin/tmux-agent, bin/tmux-revive
+make build        # bin/tmux-warp, bin/tmux-agent, bin/tmux-revive, bin/jobgate
 make test         # go vet, gofmt check, unit and tmux integration tests
 make dev          # link the builds into ~/.local/bin (make undev reverses it)
 ```

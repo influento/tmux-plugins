@@ -1,0 +1,157 @@
+# w-jobgate-heavy-jobs-share-the-machine-a-precise-mea-261213-2249 — jobgate: heavy jobs share the machine, a precise measurement runs alone
+
+## Why
+
+Agents on one machine run heavy jobs (gates, builds, test suites) and
+precise measurements. A host-wide lock made every job wait for the whole
+session of whoever held it, while most cores sat idle, and the waiting
+agents counted as busy. jobgate lets heavy jobs share the machine at low
+priority at once, holds them back only while a precise measurement runs
+or the machine is full, and never leaves a job stuck.
+
+User: "Im not approving shit on that big boss ask tmux-plugins-agy he's your copilot here", 2026-12-14
+User (tmux-plugins-agy, as the user asked): "approved, with four small changes before coding": two exclusive runs never overlap and an exclusive command is not niced; a cancelled wait clears its label; a Decision for a key with no history; a waiting agent still takes `send`. 2026-12-14
+
+## Entries
+
+### feature: a heavy job runs at once, at low priority
+
+What changes: `jobgate run -- CMD...` runs CMD at nice 19 when nothing
+holds it back, and exits with CMD's exit code.
+
+Checks:
+
+- `bin/jobgate run -- sh -c 'ps -o ni= -p $$'` prints `19`.
+- `bin/jobgate run -- sh -c 'exit 3'; echo $?` prints `3`.
+- Two heavy jobs started together run at the same time (a test: both
+  commands are running at one moment).
+
+### feature: an exclusive run holds heavy jobs back, only while it runs
+
+What changes: `jobgate run --exclusive -- CMD...` lets no new heavy job
+start, waits for the running heavy jobs and any other exclusive run to
+end, runs CMD at the caller's priority, and lets the heavy jobs go when CMD
+ends. Two exclusive runs never overlap.
+
+Checks:
+
+- A test: a heavy job started while an exclusive command runs starts its
+  command only after the exclusive command ended.
+- A test: an exclusive asked while a heavy command runs starts its command
+  only after the heavy command ended, and a heavy job asked meanwhile
+  starts after the exclusive one.
+- A test: of two exclusive runs asked together, the second's command
+  starts only after the first's ended.
+- `bin/jobgate run --exclusive -- sh -c 'ps -o ni= -p $$'` prints `0`.
+
+### feature: no job stays stuck
+
+What changes: every wait ends. A killed holder frees the others at once;
+an exclusive run past `--max` (default 20m) lets heavy jobs in and goes on
+running; a heavy job that waited `--wait-max` (default 30m) runs anyway;
+when jobgate cannot read its state or the machine's, CMD runs at nice 19.
+Each of these writes a line to jobgate's log.
+
+Checks:
+
+- A test: SIGKILL of an exclusive jobgate lets a waiting heavy job start
+  within 1 s.
+- A test: an exclusive run with `--max 1s` whose command runs 3 s lets a
+  waiting heavy job start after about 1 s, and its own command still ends
+  with its exit code.
+- A test: a heavy job with `--wait-max 1s` behind a longer exclusive run
+  starts after about 1 s.
+- A test: with `XDG_RUNTIME_DIR` an unwritable folder, `jobgate run -- sh
+  -c 'ps -o ni= -p $$'` prints `19` and exits 0.
+
+### feature: when the machine is full, the shortest job goes first
+
+What changes: a heavy job waits while CPU stall (`/proc/pressure/cpu`) is
+over its limit or `MemAvailable` is under its floor. Of the waiting jobs,
+the one with the least expected run time minus time waited starts first.
+The expected run time is the median of the last runs of the same key (the
+git repository's root and the command; `--key` sets it), from jobgate's
+log of runs.
+
+Checks:
+
+- A unit test: with stall over the limit no job starts; when it drops, of
+  a waiting 1 min job and a waiting 20 min job the 1 min job starts first.
+- A unit test: a 20 min job that has waited 25 min starts before a 1 min
+  job that just came.
+- A unit test: memory under the floor holds a job back like stall does.
+
+Decision: a key with no runs in the log counts as 60 s: a new command
+neither jumps ahead of a short gate nor starves behind long ones.
+
+### feature: status and stats
+
+What changes: `jobgate status [--json]` lists the running and the waiting
+jobs, with why each waits; `jobgate stats [--json]` gives each key's
+number of runs and its wait and run times (median, p90, worst) from the log
+of runs.
+
+Checks:
+
+- A test: `jobgate status --json` lists a running exclusive job, and a
+  waiting heavy job whose reason names the exclusive one.
+- A test: `jobgate stats --json` over a log of known runs gives the
+  medians, p90s and worst times computed by hand.
+
+### feature: the agent's pane shows the wait
+
+What changes: a job that waits in a tmux pane sets the pane's label
+(`tmux-agent report --source jobgate`) to `waiting for resources: <why>`,
+which names the holder (its window's name when it runs in a pane); the
+label goes when the job starts, or when the wait ends with SIGINT or
+SIGTERM. Without tmux-agent nothing is shown. An agent that runs jobgate
+as a background shell still takes `tmux-agent send` while it waits: that
+is tmux-agent's hold of a turn that awaits tasks, which
+`TestSendReachesTasksHeldAgent` covers already.
+
+Checks:
+
+- A test on a private tmux server: a heavy job waiting in a pane behind an
+  exclusive one in window `proj-a` sets the label text `waiting for
+  resources: proj-a runs exclusive`; once the job starts the label is
+  gone.
+- A test on a private tmux server: a waiting job that gets SIGTERM exits
+  and leaves no `jobgate` label on its pane.
+
+### feature: agents learn jobgate
+
+What changes: what tmux-agent tells an agent of its commands (at a
+session's start, resume, `/clear` and compaction) includes jobgate's usage
+when jobgate is on PATH.
+
+Checks:
+
+- A test: the commands text tmux-agent gives an agent contains `jobgate
+  run` when a jobgate is on PATH, and no jobgate line when none is.
+
+### feature: jobgate is released with the plugins
+
+What changes: `make build` and `make dist` build jobgate too; the release
+has `jobgate-linux-amd64` and `jobgate-linux-arm64` in `SHA256SUMS`.
+
+Checks:
+
+- `make dist` lists `jobgate-linux-amd64` and `jobgate-linux-arm64` in
+  `dist/SHA256SUMS`.
+- `bin/jobgate --version` prints the version `make build` gave it.
+
+Outside: dotfiles installs jobgate from the release. The workshop gates and
+the other projects' scripts call `jobgate run`, and their precise measurements
+`jobgate run --exclusive`; the host lock they used before (run-live) goes.
+Before they switch, they log how long gates wait under run-live, the
+baseline that `jobgate stats` is compared with.
+
+## Review
+
+## Notes
+
+Design agreed with tmux-plugins-agy (2026-12-13/14): no cpuset pinning (a
+test on this machine: a heavy build on the other cores slowed a
+single-core benchmark by 8%, pinned or not; pinning saved 2 points and
+needs root); no declared CPU, memory or duration; no rewriting of agents'
+commands in hooks. The NVMe scheduler is `none`, so ionice does nothing.

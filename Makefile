@@ -1,10 +1,10 @@
-# Build, test, link for development, and release the three plugins.
+# Build, test, link for development, and release the plugins and jobgate.
 
 SHELL := bash
 .SHELLFLAGS := -euo pipefail -c
 .DEFAULT_GOAL := build
 
-PLUGINS := tmux-warp tmux-agent tmux-revive
+PLUGINS := tmux-warp tmux-agent tmux-revive jobgate
 ARCHES := amd64 arm64
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 GOFLAGS_BUILD := -trimpath -ldflags "-s -w -X main.version=$(VERSION)"
@@ -16,7 +16,7 @@ DOTFILES_REF := $(shell sed -n 's/^[[:space:]]*DOTFILES_REF:[[:space:]]*//p' .gi
 
 .PHONY: build test test-run vet dist dev undev release clean
 
-## build: the three binaries for this machine, in bin/
+## build: the binaries for this machine, in bin/
 build:
 	@mkdir -p bin
 	@for p in $(PLUGINS); do CGO_ENABLED=0 go build $(GOFLAGS_BUILD) -o "bin/$$p" "./$$p"; done

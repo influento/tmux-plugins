@@ -1,0 +1,159 @@
+// Package gate decides when a job may run: a heavy job shares the machine
+// at low priority, an exclusive one runs while no other job does. Each job
+// is a JSON file in a folder that every jobgate on the machine reads,
+// beside a lock its process holds while it lives, so a job whose process
+// died counts for nothing.
+package gate
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/influento/tmux-plugins/internal/lockfile"
+)
+
+// Kind is what a job asks of the machine.
+type Kind string
+
+const (
+	// Heavy shares the machine at low priority.
+	Heavy Kind = "heavy"
+	// Exclusive runs while no other job starts or runs.
+	Exclusive Kind = "exclusive"
+)
+
+// State is where a job is in its life.
+type State string
+
+const (
+	Waiting State = "waiting"
+	Running State = "running"
+	// Released is an exclusive job past its time: its command runs on,
+	// and it holds nothing back.
+	Released State = "released"
+)
+
+// Job is one run of jobgate.
+type Job struct {
+	ID    string   `json:"id"`
+	PID   int      `json:"pid"`
+	Kind  Kind     `json:"kind"`
+	State State    `json:"state"`
+	Key   string   `json:"key"`
+	Cmd   []string `json:"cmd"`
+	// Name is what a wait behind this job calls it: its tmux window's
+	// name, else its command's.
+	Name    string        `json:"name"`
+	Pane    string        `json:"pane,omitempty"`
+	Asked   time.Time     `json:"asked"`
+	Started time.Time     `json:"started,omitzero"`
+	Expect  time.Duration `json:"expect"`
+	Why     string        `json:"why,omitempty"`
+}
+
+// Dir is the folder of the machine's jobs.
+type Dir struct{ Path string }
+
+// lockName is the lock every decision is made under.
+const lockName = "gate.lock"
+
+func (d Dir) file(id, ext string) string { return filepath.Join(d.Path, id+ext) }
+
+// Lease is a job's place in Dir, held while its process lives.
+type Lease struct {
+	dir    Dir
+	id     string
+	unlock func()
+}
+
+// Join adds j to the folder. Its lock is taken before its file is written,
+// so no reader takes a new job for a dead one.
+func (d Dir) Join(j Job) (*Lease, error) {
+	if err := os.MkdirAll(d.Path, 0o700); err != nil {
+		return nil, fmt.Errorf("jobs folder: %w", err)
+	}
+	unlock, ok, err := lockfile.TryLock(d.file(j.ID, ".lock"))
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("job %s: lock held", j.ID)
+	}
+	l := &Lease{dir: d, id: j.ID, unlock: unlock}
+	if err := l.Update(j); err != nil {
+		l.Leave()
+		return nil, err
+	}
+	return l, nil
+}
+
+// Update writes j over the lease's file, whole: a reader sees the old file
+// or the new one.
+func (l *Lease) Update(j Job) error {
+	b, err := json.Marshal(j)
+	if err != nil {
+		return err
+	}
+	path := l.dir.file(l.id, ".json")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return fmt.Errorf("write job: %w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("write job: %w", err)
+	}
+	return nil
+}
+
+// Leave removes the job from the folder.
+func (l *Lease) Leave() {
+	_ = os.Remove(l.dir.file(l.id, ".json")) // gone already is fine
+	_ = os.Remove(l.dir.file(l.id, ".lock"))
+	l.unlock()
+}
+
+// Jobs reads every live job. A job whose lock is free has lost its process:
+// its files go.
+func (d Dir) Jobs() ([]Job, error) {
+	names, err := filepath.Glob(filepath.Join(d.Path, "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	var jobs []Job
+	for _, name := range names {
+		id := strings.TrimSuffix(filepath.Base(name), ".json")
+		unlock, free, err := lockfile.TryLock(d.file(id, ".lock"))
+		if err != nil {
+			return nil, err
+		}
+		if free {
+			_ = os.Remove(name) // a dead job's; another reader may be first
+			_ = os.Remove(d.file(id, ".lock"))
+			unlock()
+			continue
+		}
+		b, err := os.ReadFile(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // it left meanwhile
+		}
+		if err != nil {
+			return nil, err
+		}
+		var j Job
+		if err := json.Unmarshal(b, &j); err != nil {
+			return nil, fmt.Errorf("job %s: %w", id, err)
+		}
+		jobs = append(jobs, j)
+	}
+	return jobs, nil
+}
+
+// LockPath is the lock that each decision holds, so two jobs never both
+// take the last room.
+func (d Dir) LockPath() string { return filepath.Join(d.Path, lockName) }

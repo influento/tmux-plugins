@@ -222,3 +222,31 @@ func TestListNoNative(t *testing.T) {
 	}
 	t.Errorf("no row of %s in\n%s", paneB, out)
 }
+
+// jobgateUsage stands in for jobgate --help.
+const jobgateUsage = "#!/bin/sh\nprintf 'usage:\\n  jobgate run [--exclusive] -- CMD\\n'\n"
+
+// With jobgate on PATH, a session's start tells the agent its usage after
+// tmux-agent's.
+func TestSessionStartJobgate(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.Stub(t, "jobgate", jobgateUsage)
+	e.startChat(t, "proj-b", sessionB)
+	e.waitExists(t, "proj-b.started")
+	ctx := e.readReply(t, "proj-b.start").Specific.Context
+	if !strings.Contains(ctx, "  jobgate run [--exclusive] -- CMD") || !strings.Contains(ctx, "jobgate run --exclusive") {
+		t.Errorf("the context has no jobgate usage:\n%s", ctx)
+	}
+}
+
+// Without jobgate, a session's start tells nothing of it.
+func TestSessionStartNoJobgate(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.startChat(t, "proj-b", sessionB)
+	e.waitExists(t, "proj-b.started")
+	if ctx := e.readReply(t, "proj-b.start").Specific.Context; strings.Contains(ctx, "jobgate") {
+		t.Errorf("the context tells of jobgate:\n%s", ctx)
+	}
+}

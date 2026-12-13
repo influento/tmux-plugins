@@ -1,7 +1,7 @@
 # tmux-plugins
 
-Custom tmux plugins, written in Go, released together as prebuilt binaries
-through GitHub Releases. The repository is public.
+Custom tmux plugins, and jobgate, written in Go, released together as
+prebuilt binaries through GitHub Releases. The repository is public.
 
 ## Repository Structure
 
@@ -21,6 +21,8 @@ tmux-plugins/
     internal/          # its packages; the compiler keeps them from tmux-revive
   tmux-revive/         # save and restore all of tmux, attach (P0 step 3)
     internal/
+  jobgate/             # heavy jobs share the machine; a measurement runs alone
+    internal/
   .github/workflows/
     ci.yml             # vet + tests on every push; a v* tag also publishes
 ```
@@ -32,7 +34,7 @@ root `internal/`.
 
 ## Build, test, release
 
-- `make build`: the three binaries in `bin/`. `make vet`: go vet, gofmt, and
+- `make build`: the binaries in `bin/`. `make vet`: go vet, gofmt, and
   a check that every action in `.github/workflows` is pinned by commit SHA.
 - `make test`: vet, then `go test -race ./...` (`make test-run`: the tests
   of `PKGS` alone). The characterization tests run the bash scripts of
@@ -61,7 +63,7 @@ root `internal/`.
   Neither the tag's job nor `make release` runs tests: testing the same
   commit again was half of a release's time.
 - Tests run in parallel: `.claude/rules/tests.md` (loaded with a test file).
-- Release assets: `<plugin>-linux-{amd64,arm64}` for all three plugins,
+- Release assets: `<binary>-linux-{amd64,arm64}` for each binary (`PLUGINS`),
   `tmux-warp.sh`, and `SHA256SUMS` over all of them. Dotfiles pins
   `TMUX_PLUGINS_VERSION` and the sha256 of `SHA256SUMS`. The asset names
   `tmux-warp-linux-*` must not change: older dotfiles installs follow
@@ -1111,6 +1113,36 @@ Rules:
   break of panes or windows have no `after-` hooks in 3.8, so the next
   save picks them up; a pane has no `@revive_pane` until its first save,
   so capture skips it until then.
+
+## jobgate
+
+Runs the machine's heavy jobs (gates, builds, test suites) and its precise
+measurements so that no job waits while the machine has room, and none
+stays stuck. It knows no tmux but for two things: a waiting job names a
+holder by its tmux window, and shows its wait as the pane's label through
+`tmux-agent report --source jobgate`. tmux-agent tells each agent
+jobgate's usage at a session's start when jobgate is on PATH (`MoreTools`).
+`jobgate --help` gives the command line.
+
+- A job is a JSON file in `$XDG_RUNTIME_DIR/jobgate/` beside a lock its
+  jobgate process holds: a job whose process died counts for nothing, and
+  the next reader removes it. Each decision holds `gate.lock`, and marks a
+  starting job running before it lets go.
+- A heavy job runs at nice 19 beside the others. It waits while an
+  exclusive job runs or waits, or while the machine is full (CPU stall,
+  `/proc/pressure/cpu` some avg10, or `MemAvailable`; `gate.DefaultLimits`);
+  of the waiting ones, the least expected run time less time waited goes
+  first, one each 200 ms look. The expected time is the median of the
+  key's last runs in `$XDG_STATE_HOME/jobgate/runs.jsonl`.
+- An exclusive job waits for the running heavy jobs and earlier exclusive
+  ones, runs at the caller's priority, and turns released after `--max`.
+- Every wait ends: `--wait-max`, a lock or a read that fails (the job
+  runs), a jobs folder it cannot write (the job runs at nice 19). What no
+  caller sees goes to `$XDG_STATE_HOME/jobgate/log`.
+- Pinning a measurement to its own cores was tried and dropped: on this
+  machine (one L3, one power budget) a build on the other cores slowed a
+  single-core benchmark by 8%, pinned or not. ionice does nothing with the
+  NVMe scheduler `none`.
 
 ## How Dotfiles Consumes This
 

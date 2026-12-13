@@ -1,0 +1,346 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/jobgate/internal/gate"
+)
+
+// selfEnv marks a run of the test binary as jobgate; procEnv names the
+// proc folder it reads, so the tests never depend on the machine's load.
+const (
+	selfEnv = "JOBGATE_SELFTEST"
+	procEnv = "JOBGATE_TEST_PROC"
+)
+
+func TestMain(m *testing.M) {
+	tmuxtest.SelfMain(m, selfEnv, func() int {
+		a := &App{Version: "selftest", Stdout: os.Stdout, Stderr: os.Stderr,
+			Getenv: os.Getenv, Proc: os.Getenv(procEnv), Limits: gate.DefaultLimits}
+		return a.Main(os.Args[1:])
+	})
+}
+
+// quietProc is a proc folder of a machine with room to spare.
+func quietProc(t testing.TB, dir string) string {
+	t.Helper()
+	proc := filepath.Join(dir, "proc")
+	if err := os.MkdirAll(filepath.Join(proc, "pressure"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"pressure/cpu": "some avg10=1.00 avg60=1.00 avg300=1.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+		"meminfo":      "MemTotal: 60000000 kB\nMemAvailable: 30000000 kB\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(proc, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return proc
+}
+
+// sandbox holds the test binary as jobgate on a quiet machine.
+func sandbox(t *testing.T) *tmuxtest.Sandbox {
+	t.Helper()
+	sb := tmuxtest.NewSandbox(t)
+	sb.InstallSelf(t, "jobgate", selfEnv)
+	sb.Setenv(procEnv, quietProc(t, sb.Dir))
+	return sb
+}
+
+// job is a jobgate run in the background.
+type job struct {
+	cmd  *exec.Cmd
+	out  bytes.Buffer
+	done chan struct{}
+	err  error
+}
+
+func start(t *testing.T, sb *tmuxtest.Sandbox, args ...string) *job {
+	t.Helper()
+	return startCmd(t, sb.Cmd(t, "jobgate", args...))
+}
+
+func startCmd(t *testing.T, cmd *exec.Cmd) *job {
+	t.Helper()
+	j := &job{cmd: cmd, done: make(chan struct{})}
+	j.cmd.Stdout, j.cmd.Stderr = &j.out, &j.out
+	if err := j.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { j.err = j.cmd.Wait(); close(j.done) }()
+	t.Cleanup(func() {
+		_ = j.cmd.Process.Kill() // ended already is fine
+		<-j.done
+	})
+	return j
+}
+
+// wait waits for the job's end and returns its output and exit code.
+func (j *job) wait(t *testing.T, timeout time.Duration) (string, int) {
+	t.Helper()
+	select {
+	case <-j.done:
+	case <-time.After(timeout):
+		t.Fatalf("job %v still runs after %v; output: %s", j.cmd.Args, timeout, j.out.String())
+	}
+	code := 0
+	if ee, ok := j.err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	}
+	return strings.TrimSpace(j.out.String()), code
+}
+
+func (j *job) ended() bool {
+	select {
+	case <-j.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func exists(path string) func() bool {
+	return func() bool { _, err := os.Stat(path); return err == nil }
+}
+
+// status is jobgate status --json.
+func status(t *testing.T, sb *tmuxtest.Sandbox) []gate.Job {
+	t.Helper()
+	out, err := sb.Cmd(t, "jobgate", "status", "--json").Output()
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	var jobs []gate.Job
+	if err := json.Unmarshal(out, &jobs); err != nil {
+		t.Fatalf("status: %v: %s", err, out)
+	}
+	return jobs
+}
+
+// waiting waits until a job of kind waits.
+func waiting(t *testing.T, sb *tmuxtest.Sandbox, kind gate.Kind) gate.Job {
+	t.Helper()
+	var w gate.Job
+	tmuxtest.WaitFor(t, 3*time.Second, "a waiting "+string(kind)+" job", func() bool {
+		for _, j := range status(t, sb) {
+			if j.Kind == kind && j.State == gate.Waiting && j.Why != "" {
+				w = j
+				return true
+			}
+		}
+		return false
+	})
+	return w
+}
+
+const niceCmd = "ps -o ni= -p $$"
+
+func TestHeavyRunsNiced(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	if out, code := start(t, sb, "run", "--", "sh", "-c", niceCmd).wait(t, 5*time.Second); out != "19" || code != 0 {
+		t.Errorf("niceness %q, exit %d; want 19, 0", out, code)
+	}
+	if _, code := start(t, sb, "run", "--", "sh", "-c", "exit 3").wait(t, 5*time.Second); code != 3 {
+		t.Errorf("exit %d, want 3", code)
+	}
+}
+
+func TestExclusiveNotNiced(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	own, err := syscall.Getpriority(syscall.PRIO_PROCESS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Linux's getpriority returns 20 - nice.
+	want := strconv.Itoa(20 - own)
+	if out, code := start(t, sb, "run", "--exclusive", "--", "sh", "-c", niceCmd).wait(t, 5*time.Second); out != want || code != 0 {
+		t.Errorf("niceness %q, exit %d; want %s, 0", out, code, want)
+	}
+}
+
+func TestHeavyJobsOverlap(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	a, b := filepath.Join(sb.Dir, "a"), filepath.Join(sb.Dir, "b")
+	// Each ends only once the other has started.
+	ja := start(t, sb, "run", "--", "sh", "-c", "touch "+a+"; while [ ! -e "+b+" ]; do sleep 0.05; done")
+	jb := start(t, sb, "run", "--", "sh", "-c", "touch "+b+"; while [ ! -e "+a+" ]; do sleep 0.05; done")
+	for _, j := range []*job{ja, jb} {
+		if out, code := j.wait(t, 5*time.Second); code != 0 {
+			t.Errorf("exit %d: %s", code, out)
+		}
+	}
+}
+
+func TestHeavyWaitsForExclusive(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	began, end := filepath.Join(sb.Dir, "began"), filepath.Join(sb.Dir, "end")
+	ex := start(t, sb, "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 1; touch "+end)
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
+	h := start(t, sb, "run", "--", "sh", "-c", "test -e "+end+" && echo after")
+	if out, _ := h.wait(t, 5*time.Second); out != "after" {
+		t.Errorf("heavy job printed %q, want after: it ran during the exclusive one", out)
+	}
+	ex.wait(t, 5*time.Second)
+}
+
+func TestExclusiveWaitsForRunningHeavy(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	hBegan, hEnd, xEnd := filepath.Join(sb.Dir, "h"), filepath.Join(sb.Dir, "hend"), filepath.Join(sb.Dir, "xend")
+	h := start(t, sb, "run", "--", "sh", "-c", "touch "+hBegan+"; sleep 1; touch "+hEnd)
+	tmuxtest.WaitFor(t, 3*time.Second, "the heavy command", exists(hBegan))
+	ex := start(t, sb, "run", "--exclusive", "--", "sh", "-c", "test -e "+hEnd+" && echo ok; sleep 0.3; touch "+xEnd)
+	waiting(t, sb, gate.Exclusive)
+	later := start(t, sb, "run", "--", "sh", "-c", "test -e "+xEnd+" && echo after")
+	if out, _ := ex.wait(t, 5*time.Second); out != "ok" {
+		t.Errorf("exclusive printed %q, want ok: it ran beside the heavy job", out)
+	}
+	if out, _ := later.wait(t, 5*time.Second); out != "after" {
+		t.Errorf("later heavy job printed %q, want after: it ran during the exclusive one", out)
+	}
+	h.wait(t, 5*time.Second)
+}
+
+func TestExclusivesNeverOverlap(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	began, end := filepath.Join(sb.Dir, "s1"), filepath.Join(sb.Dir, "e1")
+	first := start(t, sb, "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 1; touch "+end)
+	tmuxtest.WaitFor(t, 3*time.Second, "the first exclusive command", exists(began))
+	second := start(t, sb, "run", "--exclusive", "--", "sh", "-c", "test -e "+end+" && echo after")
+	if out, _ := second.wait(t, 5*time.Second); out != "after" {
+		t.Errorf("second exclusive printed %q, want after", out)
+	}
+	first.wait(t, 5*time.Second)
+}
+
+func TestKilledHolderFreesWaiters(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	ex := start(t, sb, "run", "--exclusive", "--", "sleep", "30")
+	h := start(t, sb, "run", "--", "echo", "ran")
+	waiting(t, sb, gate.Heavy)
+	if err := ex.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	killed := time.Now()
+	if out, _ := h.wait(t, 3*time.Second); out != "ran" {
+		t.Errorf("heavy job printed %q, want ran", out)
+	}
+	if d := time.Since(killed); d > time.Second {
+		t.Errorf("heavy job ended %v after the holder's kill, want within 1s", d)
+	}
+}
+
+func TestExclusiveReleasedAfterMax(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	began, ran := filepath.Join(sb.Dir, "began"), filepath.Join(sb.Dir, "ran")
+	ex := start(t, sb, "run", "--exclusive", "--max", "1s", "--", "sh", "-c", "touch "+began+"; sleep 3; exit 4")
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
+	start(t, sb, "run", "--", "touch", ran)
+	tmuxtest.WaitFor(t, 2*time.Second, "the heavy job past the exclusive's --max", exists(ran))
+	if ex.ended() {
+		t.Error("the exclusive command ended before its time")
+	}
+	if _, code := ex.wait(t, 5*time.Second); code != 4 {
+		t.Errorf("exclusive exit %d, want 4", code)
+	}
+}
+
+func TestWaitMax(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	began := filepath.Join(sb.Dir, "began")
+	start(t, sb, "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 5")
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
+	asked := time.Now()
+	out, _ := start(t, sb, "run", "--wait-max", "1s", "--", "echo", "ran").wait(t, 3*time.Second)
+	if out != "ran" {
+		t.Errorf("heavy job printed %q, want ran", out)
+	}
+	if d := time.Since(asked); d < time.Second {
+		t.Errorf("heavy job ended %v after it was asked: it did not wait", d)
+	}
+}
+
+func TestFailOpen(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	ro := filepath.Join(sb.Dir, "ro")
+	if err := os.Mkdir(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	sb.Setenv("XDG_RUNTIME_DIR", ro)
+	out, code := start(t, sb, "run", "--", "sh", "-c", niceCmd).wait(t, 5*time.Second)
+	if lines := strings.Split(out, "\n"); strings.TrimSpace(lines[len(lines)-1]) != "19" || code != 0 {
+		t.Errorf("output %q, exit %d; want niceness 19 last, exit 0", out, code)
+	}
+}
+
+func TestStatus(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	began := filepath.Join(sb.Dir, "began")
+	start(t, sb, "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 30")
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
+	start(t, sb, "run", "--", "true")
+	w := waiting(t, sb, gate.Heavy)
+	if w.Why != "sh runs exclusive" {
+		t.Errorf("waiting job's reason %q, want %q", w.Why, "sh runs exclusive")
+	}
+	var running int
+	for _, j := range status(t, sb) {
+		if j.Kind == gate.Exclusive && j.State == gate.Running {
+			running++
+		}
+	}
+	if running != 1 {
+		t.Errorf("%d running exclusive jobs, want 1", running)
+	}
+}
+
+func TestStats(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	dir := filepath.Join(sb.StateHome, "jobgate")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	for _, ms := range []int{1000, 2000, 3000, 4000} {
+		log.WriteString(`{"key":"repo make gate","wait_ms":` + strconv.Itoa(ms) + `,"run_ms":` + strconv.Itoa(ms*60) + "}\n")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "runs.jsonl"), []byte(log.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := sb.Cmd(t, "jobgate", "stats", "--json").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st []gate.KeyStats
+	if err := json.Unmarshal(out, &st); err != nil {
+		t.Fatal(err)
+	}
+	want := gate.KeyStats{Key: "repo make gate", Runs: 4,
+		Wait: gate.Spread{P50: 2000, P90: 4000, Max: 4000}, Run: gate.Spread{P50: 120000, P90: 240000, Max: 240000}}
+	if len(st) != 1 || st[0] != want {
+		t.Errorf("stats = %+v, want %+v", st, want)
+	}
+}

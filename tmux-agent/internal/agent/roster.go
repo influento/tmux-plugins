@@ -194,6 +194,11 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 			return err
 		}
 		text := e.Tools
+		if e.MoreTools != nil {
+			if more := e.MoreTools(); more != "" {
+				text += "\n" + more
+			}
+		}
 		if n, ok := a.(ToolNoter); ok {
 			text += "\n" + n.ToolNote()
 		}

@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"context"
+	"os/exec"
 	"slices"
 	"strings"
+	"time"
 )
 
 // agentCommands are the commands an agent runs, which a session's start
@@ -33,4 +36,27 @@ func agentTools(text string) string {
 		}
 	}
 	return b.String()
+}
+
+const jobgateHead = "jobgate: run each heavy job (a gate, a build, a test suite) as `jobgate run -- CMD`, " +
+	"and a precise timing measurement as `jobgate run --exclusive -- CMD`, from a background shell, " +
+	"so jobs share the machine and a waiting agent still takes messages. As `jobgate --help` gives it:"
+
+// jobgateTimeout bounds the run of jobgate --help.
+const jobgateTimeout = 2 * time.Second
+
+// jobgateTools is what an agent is told of jobgate, when it is on PATH:
+// its usage, as its --help gives it.
+func jobgateTools() string {
+	path, err := exec.LookPath("jobgate")
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), jobgateTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, path, "--help").Output()
+	if err != nil {
+		return ""
+	}
+	return jobgateHead + "\n" + strings.TrimRight(string(out), "\n")
 }

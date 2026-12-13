@@ -75,6 +75,10 @@ type Env struct {
 	// Tools is what a session's start tells the agent of the tmux-agent
 	// commands it runs; nothing when empty.
 	Tools string
+	// MoreTools is what it tells after Tools of the other commands on the
+	// machine an agent runs (jobgate); read only when it tells, as it runs
+	// them. Nothing when nil or empty.
+	MoreTools func() string
 	// Emit writes a line to the event log; none when nil.
 	Emit func(events.Event)
 	// ThenShell is a shell the launcher becomes, as a login shell, once its
