@@ -23,6 +23,7 @@ section the entry to take first is first.
   of its 289 s of CPU, and every real hook pays them too. One batched
   read and one batched write per hook would cut most of them. Measured
   2026-12-04 (item w-the-contract-e2e-tests-take-104-s-make-the-slowest).
+
 ## tmux-agent: contract
 
 - Each agent says its own state, and compaction mid-work (spike): the
