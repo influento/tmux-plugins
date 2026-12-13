@@ -50,9 +50,6 @@ section the entry to take first is first.
   and 6 and the choice of `--wait` changed nothing: left out. Once a
   release has it, tell workshop (its backlog: "delete skills/tmux-peers
   when that release ships").
-- Warm a session under `@agent_handoff_min_tokens` (120k) too: the skip
-  is a move's, and a ping at 69k costs about a cent against about 50 cents
-  to write the cache again.
 - Each agent says its own state, and compaction mid-work (spike): the
   user (2026-12-05) asks whether tmux-agent should track the work per
   agent, with the agent itself saying whether it works or is done/idle,
@@ -121,12 +118,6 @@ section the entry to take first is first.
   the git label shows the branch and `wt` only. `↑3 ↓1` for commits ahead and
   behind, and `*` for uncommitted changes, were left out because each costs
   one more git call per hook event.
-- A second agent's adapter (idea; waits for a need): the agent layer takes
-  another agent with one adapter package, one registry line and its hook
-  config in dotfiles. Codex is the likely next: hooks for turns, the pane
-  title (through tmux's `pane-title-changed` hook) for working and needs input
-  where its hooks lack them, and `codex exec` as a one-shot run. Without an
-  adapter an agent already gets a failed flag on a non-zero exit.
 - Process tracker (feature; optional, waits for the user to want it): a list
   of every process an agent started (shells, background jobs, dev servers,
   apps), under its session; what an ended session left shows as "no session",
@@ -201,23 +192,12 @@ section the entry to take first is first.
 Follow-up work to bring the Antigravity CLI (`agy`) adapter closer to Claude
 Code's feature set.
 
-- Model list prices (`Pricer`) (feature): add Gemini model prices in
-  `agy/price.go` so `tokens spenders` reports dollar estimates instead of `?`.
-- In-process session switch (`ResumeInputer`) (feature): support `/resume
-  <id>` in-process if `agy` accepts a conversation ID directly.
-- Hold `send` behind an unsent draft (`DraftReader`) (feature): inspect
-  `capture-pane -e` for `agy`'s input box chrome to distinguish the faint
-  placeholder from typed user text.
-- Permission prompt `needs-you` notifications (feature): `agy` has no
-  `PermissionRequest` hook; detect `agy`'s approval prompt in the watcher
-  via `capture-pane` when `working` and quiet, and flag `needs-you`.
-- Live idle detection (`Idler`) (feature): query
-  `ConversationService/GetConversation` (`state.runState`) as the equivalent
-  of Claude Code's `sessions/<pid>.json`, and handle `Stop:USER_CANCELED`
-  clearing the flag cleanly.
 - Account quota / rate limits (`StatusReader`), cache warming (`Warmer`),
   auto-handoff (`Handoffer`), and cross-session channel blocking (`Peer`)
   (parked): Claude-specific features without direct `agy` equivalents today.
+  `Handoffer` alone now looks possible: agy's language server creates a
+  conversation (`ConversationService/CreateConversation`), and the adapter
+  has `ResumeInputer` and `Compactor`.
 
 ## Cross-machine
 
