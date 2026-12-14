@@ -58,6 +58,15 @@ listed=$(TMUX="$sock,0,0" XDG_STATE_HOME="$d/state" XDG_RUNTIME_DIR="$d/runtime"
   "$bin/tmux-agent" list --json | python3 -c 'import json,sys; print(" ".join(r.get("box","") for r in json.load(sys.stdin)))')
 check "list --json" "$listed" "$want"
 
+# A sample (jobgate run --exclusive) from outside the box caps it at 5% of
+# a core while it runs, and gives it its cpu.max back at its end. Its own
+# jobs folder keeps the machine's other jobs out of it.
+max="/sys/fs/cgroup$(sed -n 's/^0:://p' "/proc/$(cat "$d/agent.pid")/cgroup")/cpu.max"
+before=$(cat "$max")
+during=$(XDG_RUNTIME_DIR="$d/runtime" XDG_STATE_HOME="$d/state" "$bin/jobgate" run --exclusive -- cat "$max")
+check "the box's cpu.max during a sample" "$during" "5000 100000"
+check "the box's cpu.max after it" "$(cat "$max")" "$before"
+
 # The login shell a run leaves behind (start's --then-shell) is the user's,
 # not the agent's: it leaves the box.
 printf '#!/usr/bin/env bash\nexit 0\n' >"$d/bin/quickagent"

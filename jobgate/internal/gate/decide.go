@@ -40,7 +40,20 @@ const (
 	ReasonMemLow Reason = "mem_low"
 	// ReasonQueue: shorter jobs wait to go first.
 	ReasonQueue Reason = "queue"
+	// ReasonGap: the last sample held a job or throttled a box, and the
+	// others get as long again before the next one.
+	ReasonGap Reason = "gap"
 )
+
+// View is what a decision sees: the live jobs, the machine's load (nil
+// when it could not be read), the last sample, and whether the agents run
+// in boxes that a sample caps.
+type View struct {
+	Jobs  []Job
+	Load  *Load
+	Last  *Sample
+	Boxed bool
+}
 
 // Verdict is a decision on one job: start it now, or why it waits. A job
 // that starts Forced waited its WaitMax and runs anyway; Reason and Why
@@ -50,6 +63,8 @@ type Verdict struct {
 	Forced bool
 	Reason Reason
 	Why    string
+	// By is the exclusive job a heavy job waits for.
+	By string
 }
 
 // ShortMemWait is how long low memory holds a short job: past it the job
@@ -78,17 +93,17 @@ func (l Load) memLow(lim Limits) (v Verdict, ok bool) {
 	return Verdict{}, false
 }
 
-// Decide says whether me may start now, and why it waits. jobs are the
-// live jobs, me among them or not; load is nil when the machine could not
-// be read: then only the jobs decide.
-func Decide(me Job, jobs []Job, load *Load, lim Limits, now time.Time) Verdict {
-	others := slices.DeleteFunc(slices.Clone(jobs), func(j Job) bool { return j.ID == me.ID })
+// Decide says whether me may start now, and why it waits. The view's jobs
+// are the live jobs, me among them or not; a load not read leaves the
+// decision to the jobs.
+func Decide(me Job, view View, lim Limits, now time.Time) Verdict {
+	others := slices.DeleteFunc(slices.Clone(view.Jobs), func(j Job) bool { return j.ID == me.ID })
 	var hard bool
 	var v Verdict
 	if me.Kind == Exclusive {
-		hard, v = decideExclusive(me, others)
+		hard, v = decideExclusive(me, others, view, now)
 	} else {
-		v = decideHeavy(me, others, load, lim, now)
+		v = decideHeavy(me, others, view.Load, lim, now)
 	}
 	waitMax := me.WaitMax
 	if me.Kind == Heavy && me.short() && v.Reason == ReasonMemLow && waitMax > ShortMemWait {
@@ -115,11 +130,13 @@ func decideHeavy(me Job, others []Job, load *Load, lim Limits, now time.Time) Ve
 		if j.Kind != Exclusive {
 			continue
 		}
-		switch j.State {
-		case Running:
-			return Verdict{Reason: ReasonExclusive, Why: j.Name + " runs exclusive"}
-		case Waiting:
-			return Verdict{Reason: ReasonExclusive, Why: j.Name + " waits to run exclusive"}
+		switch {
+		case j.State == Running:
+			return Verdict{Reason: ReasonExclusive, Why: j.Name + " runs exclusive", By: j.ID}
+		case j.State == Waiting && j.Reason == ReasonRunning:
+			// It waits for running jobs no cap reaches: new ones would
+			// keep it waiting without end.
+			return Verdict{Reason: ReasonExclusive, Why: j.Name + " waits to run exclusive", By: j.ID}
 		}
 	}
 	if load != nil {
@@ -148,8 +165,11 @@ func decideHeavy(me Job, others []Job, load *Load, lim Limits, now time.Time) Ve
 // decideExclusive says why an exclusive job waits; an empty Why lets it
 // start. hard is a wait that WaitMax does not end: another exclusive job's,
 // whose command runs (released or not) or was asked first. Two exclusive
-// commands never run at once.
-func decideExclusive(me Job, others []Job) (hard bool, v Verdict) {
+// commands never run at once. A running heavy job in another agent's box
+// is capped for the sample and holds nothing; one outside a box, or in
+// the sample's own, runs on as it is, so the sample waits for it. After a
+// sample that cost the others, the next waits a gap as long.
+func decideExclusive(me Job, others []Job, view View, now time.Time) (hard bool, v Verdict) {
 	var running []string
 	for _, j := range others {
 		switch {
@@ -157,8 +177,14 @@ func decideExclusive(me Job, others []Job) (hard bool, v Verdict) {
 			return true, Verdict{Reason: ReasonExclusive, Why: j.Name + " runs exclusive"}
 		case j.Kind == Exclusive && j.State == Waiting && first(j, me):
 			return true, Verdict{Reason: ReasonExclusive, Why: j.Name + " is first to run exclusive"}
-		case j.Kind == Heavy && j.State == Running:
+		case j.Kind == Heavy && j.State == Running && !(view.Boxed && j.Box != "" && j.Box != me.Box):
 			running = append(running, j.Name)
+		}
+	}
+	if l := view.Last; l != nil && l.costly() {
+		if until := l.Ended.Add(l.Length); now.Before(until) {
+			return false, Verdict{Reason: ReasonGap, Why: fmt.Sprintf("a gap after %s's sample: %s",
+				l.Name, until.Sub(now).Round(time.Second))}
 		}
 	}
 	if len(running) > 0 {

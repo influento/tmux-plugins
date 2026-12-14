@@ -166,6 +166,20 @@ type Summary struct {
 	NewRanLong   int            `json:"new_ran_long"`
 	Errors       map[string]int `json:"errors"`
 	Keys         []KeyStats     `json:"keys"`
+	Samples      SampleStats    `json:"samples"`
+}
+
+// SampleStats sums the samples up: their lengths, the boxes they capped
+// and how long those waited under the caps, how many held a job, the
+// gaps exclusive runs waited, and the caps lifted for a holder that died.
+type SampleStats struct {
+	Count       int    `json:"count"`
+	Length      Spread `json:"length_ms"`
+	Boxes       int    `json:"boxes_capped"`
+	ThrottledMS int64  `json:"throttled_ms"`
+	Held        int    `json:"held"`
+	Gaps        int    `json:"gaps"`
+	Recovered   int    `json:"recovered"`
 }
 
 // Summarize sums the runs and the error events up. Only heavy jobs count
@@ -194,18 +208,34 @@ func Summarize(runs []Run, events []Event) Summary {
 		}
 	}
 	errs := map[string]int{}
+	var samples SampleStats
+	var lengths []int64
 	for _, e := range events {
-		if e.Event == EventError {
+		switch {
+		case e.Event == EventError:
 			errs[e.Where]++
+		case e.Event == EventCapOff:
+			lengths = append(lengths, e.LengthMS)
+			samples.Boxes += len(e.Boxes)
+			samples.ThrottledMS += e.ThrottledMS
+			if e.Held {
+				samples.Held++
+			}
+			if e.OffReason == OffRecovered {
+				samples.Recovered++
+			}
+		case e.Event == EventWait && e.Reason == ReasonGap:
+			samples.Gaps++
 		}
 	}
+	samples.Count, samples.Length = len(lengths), spread(lengths)
 	return Summary{
 		Short:        ClassStats{Runs: len(short), Wait: spread(short)},
 		Long:         ClassStats{Runs: len(long), Wait: spread(long)},
 		TargetMS:     ShortWaitTarget.Milliseconds(),
 		ShortRanLong: shortLong, NewRanLong: newLong,
 		Errors: errs,
-		Keys:   Stats(runs),
+		Keys:   Stats(runs), Samples: samples,
 	}
 }
 

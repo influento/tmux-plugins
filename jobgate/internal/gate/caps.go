@@ -1,0 +1,229 @@
+package gate
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/influento/tmux-plugins/internal/agentbox"
+)
+
+// CapValue is the cpu.max a sample gives every other agent's box: 5% of one
+// core. The spike found it removes a build's effect on a single-core
+// benchmark; 1% did no better.
+const CapValue = "5000 100000"
+
+// Boxes are the agents' boxes in the user's cgroup tree.
+type Boxes struct {
+	// Slice is the agents' slice folder; "" when the machine has none.
+	Slice string
+}
+
+// FindBoxes finds the agents' slice from the cgroup self is in (a
+// /proc/self/cgroup path), under the cgroup root. A process outside the
+// user's systemd finds none.
+func FindBoxes(root, self string) Boxes {
+	parts := strings.Split(self, "/")
+	for i, p := range parts {
+		if strings.HasPrefix(p, "user@") && strings.HasSuffix(p, ".service") {
+			slice := filepath.Join(root, strings.Join(parts[:i+1], "/"), agentbox.Slice)
+			if fi, err := os.Stat(slice); err == nil && fi.IsDir() {
+				return Boxes{Slice: slice}
+			}
+			return Boxes{}
+		}
+	}
+	return Boxes{}
+}
+
+// List is the boxes' names.
+func (b Boxes) List() ([]string, error) {
+	if b.Slice == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(b.Slice)
+	if err != nil {
+		return nil, fmt.Errorf("agents' boxes: %w", err)
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() && agentbox.InCgroup("/"+agentbox.Slice+"/"+e.Name()) == e.Name() {
+			names = append(names, e.Name())
+		}
+	}
+	return names, nil
+}
+
+// throttled is how long the box's processes waited under its cap so far.
+func (b Boxes) throttled(box string) (time.Duration, error) {
+	data, err := os.ReadFile(filepath.Join(b.Slice, box, "cpu.stat"))
+	if err != nil {
+		return 0, err
+	}
+	s := bufio.NewScanner(bytes.NewReader(data))
+	for s.Scan() {
+		if v, ok := strings.CutPrefix(s.Text(), "throttled_usec "); ok {
+			us, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return 0, fmt.Errorf("%s cpu.stat: %w", box, err)
+			}
+			return time.Duration(us) * time.Microsecond, nil
+		}
+	}
+	return 0, fmt.Errorf("%s cpu.stat: no throttled_usec", box)
+}
+
+func (b Boxes) cpuMax(box string) string { return filepath.Join(b.Slice, box, "cpu.max") }
+
+// Capped is a box under a sample's cap: what its cpu.max was, and its
+// throttled time when the cap began.
+type Capped struct {
+	Box       string        `json:"box"`
+	Prev      string        `json:"prev"`
+	Throttled time.Duration `json:"throttled"`
+}
+
+// Caps is the sample under way: the exclusive job that holds it, and the
+// boxes it capped. One at most, in the jobs folder, so that any jobgate
+// can lift the caps of a holder that died.
+type Caps struct {
+	Holder string    `json:"holder"`
+	Name   string    `json:"name"`
+	Since  time.Time `json:"since"`
+	Boxes  []Capped  `json:"boxes"`
+	// Held: a job waited for the sample.
+	Held bool `json:"held,omitempty"`
+}
+
+// Sample is the last sample's end: the next exclusive run waits a gap as
+// long as it, if it held a job or throttled a box.
+type Sample struct {
+	Name      string        `json:"name"`
+	Ended     time.Time     `json:"ended"`
+	Length    time.Duration `json:"length"`
+	Held      bool          `json:"held,omitempty"`
+	Throttled time.Duration `json:"throttled,omitempty"`
+}
+
+// costly says whether the sample cost the others anything.
+func (s Sample) costly() bool { return s.Held || s.Throttled > 0 }
+
+// capsName and sampleName are the sample under way and the last one's end,
+// beside the jobs: a name that ends in .json would be a job's.
+const (
+	capsName   = "gate.caps"
+	sampleName = "gate.sample"
+)
+
+// Cap caps every box but own for holder's sample, and records it. Run it
+// under the decision lock. A box it cannot cap is in err, and the others
+// stay capped.
+func (d Dir) Cap(b Boxes, holder Job, own string, now time.Time) (Caps, error) {
+	c := Caps{Holder: holder.ID, Name: holder.Name, Since: now}
+	names, err := b.List()
+	if err != nil {
+		return c, err
+	}
+	var errs []error
+	for _, box := range names {
+		if box == own {
+			continue
+		}
+		prev, err := os.ReadFile(b.cpuMax(box))
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		thr, err := b.throttled(box)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if err := os.WriteFile(b.cpuMax(box), []byte(CapValue+"\n"), 0); err != nil {
+			errs = append(errs, fmt.Errorf("cap %s: %w", box, err))
+			continue
+		}
+		c.Boxes = append(c.Boxes, Capped{Box: box, Prev: strings.TrimSpace(string(prev)), Throttled: thr})
+	}
+	return c, errors.Join(d.writeJSON(capsName, c), errors.Join(errs...))
+}
+
+// ReadCaps reads the sample under way; ok is false for none.
+func (d Dir) ReadCaps() (c Caps, ok bool, err error) {
+	ok, err = d.readJSON(capsName, &c)
+	return c, ok, err
+}
+
+// MarkHeld notes that a job waited for the sample of holder.
+func (d Dir) MarkHeld(holder string) error {
+	c, ok, err := d.ReadCaps()
+	if err != nil || !ok || c.Holder != holder || c.Held {
+		return err
+	}
+	c.Held = true
+	return d.writeJSON(capsName, c)
+}
+
+// Uncap lifts the sample's caps, gives each box its cpu.max back, and
+// records the sample's end for the gap. Run it under the decision lock.
+// A box gone meanwhile (its agent ended) costs nothing.
+func (d Dir) Uncap(b Boxes, c Caps, now time.Time) (Sample, error) {
+	s := Sample{Name: c.Name, Ended: now, Length: now.Sub(c.Since), Held: c.Held}
+	var errs []error
+	for _, cb := range c.Boxes {
+		if thr, err := b.throttled(cb.Box); err == nil && thr > cb.Throttled {
+			s.Throttled += thr - cb.Throttled
+		}
+		err := os.WriteFile(b.cpuMax(cb.Box), []byte(cb.Prev+"\n"), 0)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("uncap %s: %w", cb.Box, err))
+		}
+	}
+	errs = append(errs, d.writeJSON(sampleName, s))
+	if err := os.Remove(filepath.Join(d.Path, capsName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
+	return s, errors.Join(errs...)
+}
+
+// LastSample reads the last sample's end; ok is false for none.
+func (d Dir) LastSample() (s Sample, ok bool, err error) {
+	ok, err = d.readJSON(sampleName, &s)
+	return s, ok, err
+}
+
+func (d Dir) writeJSON(name string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(d.Path, name)
+	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", name, err)
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		return fmt.Errorf("write %s: %w", name, err)
+	}
+	return nil
+}
+
+func (d Dir) readJSON(name string, v any) (bool, error) {
+	data, err := os.ReadFile(filepath.Join(d.Path, name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		return false, fmt.Errorf("%s: %w", name, err)
+	}
+	return true, nil
+}

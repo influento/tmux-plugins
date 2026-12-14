@@ -42,12 +42,18 @@ const (
 	// jobEnv names, in a job's command, the job it runs in: a jobgate run
 	// inside it is part of it.
 	jobEnv = "JOBGATE_JOB"
+	// sampleMax is an exclusive run's default --max: one sample of a
+	// measurement, not the whole of it.
+	sampleMax = 2 * time.Minute
+	// guardEvery is how often a sample's guard looks whether its holder
+	// still lives.
+	guardEvery = 500 * time.Millisecond
 )
 
 func (a *App) run(args []string) int {
 	fs := a.flags("run")
 	exclusive := fs.Bool("exclusive", false, "run alone, for a precise measurement")
-	maxRun := fs.Duration("max", 20*time.Minute, "an exclusive run holds back other jobs at most this long")
+	maxRun := fs.Duration("max", sampleMax, "an exclusive run (one sample) holds back other jobs at most this long")
 	waitMax := fs.Duration("wait-max", 30*time.Minute, "run anyway after waiting this long")
 	key := fs.String("key", "", "what the job's run times are kept under (default: the repository and the command)")
 	if fs.Parse(args) != nil {
@@ -78,19 +84,20 @@ func (a *App) run(args []string) int {
 	}
 	class, expect := gate.Classify(runs, *key)
 	now := time.Now()
+	self, err := agentbox.CgroupOf(a.Proc, "self")
+	if err != nil {
+		a.logf("read the box: %v", err)
+	}
+	a.boxes = gate.FindBoxes(a.Cgroup, self)
 	job := gate.Job{
 		ID: fmt.Sprintf("%d-%d", os.Getpid(), now.UnixNano()), PID: os.Getpid(),
 		Kind: kind, State: gate.Waiting, Key: *key, Cmd: cmd,
 		Name: a.name(cmd), Pane: a.Getenv("TMUX_PANE"), Asked: now,
-		Expect: expect, Class: class, WaitMax: *waitMax,
-	}
-	box, err := agentbox.Of(a.Proc, os.Getpid())
-	if err != nil {
-		a.logf("read the box: %v", err)
+		Expect: expect, Class: class, WaitMax: *waitMax, Box: agentbox.InCgroup(self),
 	}
 	a.emit(gate.Event{
 		Event: gate.EventAsk, JobID: job.ID, Key: job.Key, Kind: kind, Class: class,
-		ExpectMS: expect.Milliseconds(), Window: job.Name, Pane: job.Pane, Box: box, Boxed: new(box != ""),
+		ExpectMS: expect.Milliseconds(), Window: job.Name, Pane: job.Pane, Box: job.Box, Boxed: new(job.Box != ""),
 	})
 	rec := gate.Run{Key: job.Key, Kind: kind, Asked: now, Class: class, ExpectMS: expect.Milliseconds()}
 	lease, err := a.dir().Join(job)
@@ -200,8 +207,8 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) wait
 			}
 			return waited{verdict: v, load: seen.load, running: seen.running}
 		}
-		if v.Why != job.Why {
-			job.Why = v.Why
+		if v.Why != job.Why || v.Reason != job.Reason {
+			job.Why, job.Reason = v.Why, v.Reason
 			if err := lease.Update(*job); err != nil {
 				a.fail(job.ID, "update the job", err)
 			}
@@ -267,11 +274,146 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 			s.running++
 		}
 	}
-	v := gate.Decide(*job, jobs, s.load, a.Limits, time.Now())
+	a.recover(jobs)
+	view := gate.View{Jobs: jobs, Load: s.load, Boxed: a.boxes.Slice != ""}
+	if last, ok, err := d.LastSample(); err != nil {
+		a.fail(job.ID, "read the last sample", err)
+	} else if ok {
+		view.Last = &last
+	}
+	now := time.Now()
+	v := gate.Decide(*job, view, a.Limits, now)
+	if !v.Start && v.By != "" {
+		if err := d.MarkHeld(v.By); err != nil {
+			a.fail(job.ID, "mark the sample held", err)
+		}
+	}
 	if v.Start {
 		a.started(job, lease)
+		if job.Kind == gate.Exclusive && view.Boxed {
+			a.capOthers(*job, now)
+		}
 	}
 	return v, s, nil
+}
+
+// capOthers caps every other agent's box for the job's sample, and starts
+// the guard that lifts the caps if the job dies. Run it under the
+// decision lock.
+func (a *App) capOthers(job gate.Job, now time.Time) {
+	caps, err := a.dir().Cap(a.boxes, job, job.Box, now)
+	if err != nil {
+		a.fail(job.ID, "cap the boxes", err)
+	}
+	names := make([]string, 0, len(caps.Boxes))
+	for _, c := range caps.Boxes {
+		names = append(names, c.Box)
+	}
+	a.emit(gate.Event{Event: gate.EventCapOn, JobID: job.ID, Boxes: names})
+	exe, err := os.Executable()
+	if err != nil {
+		a.fail(job.ID, "start the guard", err)
+		return
+	}
+	g := exec.CommandContext(context.Background(), exe, "guard", job.ID)
+	g.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // the holder's kill must not reach it
+	if err := g.Start(); err != nil {
+		a.fail(job.ID, "start the guard", err)
+		return
+	}
+	_ = g.Process.Release() // it outlives the holder; nothing waits on it
+}
+
+// uncap lifts the caps of holder's sample, if they are still its own,
+// under the decision lock, and logs the sample's end.
+func (a *App) uncap(holder string, why gate.OffReason) {
+	d := a.dir()
+	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
+	defer cancel()
+	unlock, err := lockfile.Lock(ctx, d.LockPath())
+	if err != nil {
+		a.fail(holder, "uncap", err)
+	} else {
+		defer unlock()
+	}
+	caps, ok, err := d.ReadCaps()
+	if err != nil {
+		a.fail(holder, "uncap", err)
+		return
+	}
+	if ok && caps.Holder == holder {
+		a.uncapNow(caps, why)
+	}
+}
+
+// uncapNow lifts caps and logs it. Run it under the decision lock.
+func (a *App) uncapNow(caps gate.Caps, why gate.OffReason) {
+	s, err := a.dir().Uncap(a.boxes, caps, time.Now())
+	if err != nil {
+		a.fail(caps.Holder, "uncap", err)
+	}
+	names := make([]string, 0, len(caps.Boxes))
+	for _, c := range caps.Boxes {
+		names = append(names, c.Box)
+	}
+	a.emit(gate.Event{
+		Event: gate.EventCapOff, JobID: caps.Holder, OffReason: why, Boxes: names,
+		LengthMS: s.Length.Milliseconds(), ThrottledMS: s.Throttled.Milliseconds(), Held: s.Held,
+	})
+}
+
+// recover lifts the caps of a sample whose holder no longer runs it: it
+// died, or it was released and died before it lifted them. Run it under
+// the decision lock, with the live jobs.
+func (a *App) recover(jobs []gate.Job) {
+	caps, ok, err := a.dir().ReadCaps()
+	if err != nil {
+		a.fail("", "read the caps", err)
+		return
+	}
+	if !ok || slices.ContainsFunc(jobs, func(j gate.Job) bool { return j.ID == caps.Holder && j.State == gate.Running }) {
+		return
+	}
+	a.uncapNow(caps, gate.OffRecovered)
+}
+
+// guard lifts the caps of the sample of job id once its holder dies, and
+// ends when the caps are gone or another sample's. The holder's kill
+// leaves it: it runs in a session of its own.
+func (a *App) guard(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(a.Stderr, "jobgate guard: one job id")
+		return 2
+	}
+	id := args[0]
+	self, err := agentbox.CgroupOf(a.Proc, "self")
+	if err != nil {
+		a.logf("guard: read the box: %v", err)
+	}
+	a.boxes = gate.FindBoxes(a.Cgroup, self)
+	d := a.dir()
+	tick := time.NewTicker(guardEvery)
+	defer tick.Stop()
+	for range tick.C {
+		caps, ok, err := d.ReadCaps()
+		if err != nil {
+			a.fail(id, "guard", err)
+			continue
+		}
+		if !ok || caps.Holder != id {
+			return 0
+		}
+		jobs, err := d.Jobs()
+		if err != nil {
+			a.fail(id, "guard", err)
+			continue
+		}
+		if !slices.ContainsFunc(jobs, func(j gate.Job) bool { return j.ID == id }) {
+			a.uncap(id, gate.OffRecovered)
+			return 0
+		}
+	}
+	return 0
 }
 
 // inJob says whether this run is inside a live job's command: then it is
@@ -346,6 +488,7 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 				if err := lease.Update(job); err != nil {
 					a.fail(job.ID, "update the job", err)
 				}
+				a.uncap(job.ID, gate.OffReleased)
 				a.logf("%s ran exclusive for %s: the others go on", job.Name, maxRun)
 				rel, release = true, nil
 			case <-done:
@@ -356,6 +499,9 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 	err := c.Wait()
 	close(done)
 	r := execResult{released: <-released}
+	if job.Kind == gate.Exclusive && lease != nil && !r.released {
+		a.uncap(job.ID, gate.OffEnd)
+	}
 	if ps := c.ProcessState; ps != nil {
 		r.cpu = ps.UserTime() + ps.SystemTime()
 	}

@@ -25,17 +25,20 @@ const usage = `usage:
                                        run CMD once the machine has room: a heavy job
                                        (gate, build, tests) at nice 19, beside other
                                        heavy jobs. A short job (1 min or less by its
-                                       last runs, or new) waits only while an
-                                       exclusive job runs or waits, or memory is low
-                                       (5 min at most); a long one also while the CPU
-                                       is full, behind every short one, then the
-                                       shortest goes first. --exclusive is for a precise
-                                       measurement: no new job starts, the running
-                                       ones end first, CMD runs at your priority, and
-                                       the others go on when it ends or after --max
-                                       (20m); two exclusive commands never run at once.
-                                       After --wait-max (30m) a job runs anyway, past
-                                       heavy jobs. A jobgate run inside CMD is part of
+                                       last runs, or new) waits only while a sample
+                                       runs, or memory is low (5 min at most); a long
+                                       one also while the CPU is full, behind every
+                                       short one, then the shortest goes first.
+                                       --exclusive is one sample of a precise
+                                       measurement: wrap each run, not the series. It
+                                       starts at once, caps every other agent's box at
+                                       5% of a core and holds new jobs while CMD runs
+                                       at your priority, until it ends or --max (2m).
+                                       Two never run at once; after one that held or
+                                       slowed a job, the next waits as long again.
+                                       Without the agents' boxes it waits for the
+                                       running jobs first. After --wait-max (30m) a
+                                       job runs anyway, past heavy jobs. A jobgate run inside CMD is part of
                                        the job and runs at once. Exits with CMD's code.
                                        Run it from a background shell: a waiting agent
                                        still takes messages
@@ -44,7 +47,7 @@ const usage = `usage:
                                        errors, and each job's runs: wait and run time,
                                        median, p90, worst
   jobgate log [--since D] [--json]     every event: each job's ask, waits, start and
-                                       end, and errors
+                                       end, each sample's caps, and errors
   jobgate --version`
 
 // App is jobgate with the machine it reads.
@@ -56,7 +59,12 @@ type App struct {
 	// RuntimeBase holds each user's runtime folder (/run/user), the
 	// shared one when XDG_RUNTIME_DIR is unset.
 	RuntimeBase string
-	Limits      gate.Limits
+	// Cgroup is the cgroup tree's root (/sys/fs/cgroup), where a sample
+	// caps the agents' boxes.
+	Cgroup string
+	Limits gate.Limits
+
+	boxes gate.Boxes // the agents' boxes, found by run and guard
 }
 
 // logLimit, runsLimit and eventsLimit are where the logs move to .old.
@@ -73,6 +81,8 @@ func (a *App) Main(args []string) int {
 		return 2
 	}
 	switch args[0] {
+	case "guard": // a sample's own: lifts its caps if it dies
+		return a.guard(args[1:])
 	case "run":
 		return a.run(args[1:])
 	case "status":
@@ -204,6 +214,10 @@ func (a *App) stats(args []string) int {
 	fmt.Fprintf(a.Stdout, "RAN LONG: %d short %s and %d new %s ran over %s\n",
 		sum.ShortRanLong, gate.Plural(sum.ShortRanLong, "job", "jobs"), sum.NewRanLong, gate.Plural(sum.NewRanLong, "job", "jobs"), gate.ShortMax)
 	class("LONG JOBS", sum.Long, "")
+	sm := sum.Samples
+	fmt.Fprintf(a.Stdout, "SAMPLES: %d, length p50 %s, worst %s; %d %s capped, throttled %s; %d held a job; %d %s waited; %d recovered\n",
+		sm.Count, ms(sm.Length.P50), ms(sm.Length.Max), sm.Boxes, gate.Plural(sm.Boxes, "box", "boxes"), ms(sm.ThrottledMS),
+		sm.Held, sm.Gaps, gate.Plural(sm.Gaps, "gap", "gaps"), sm.Recovered)
 	errs := "none"
 	if len(sum.Errors) > 0 {
 		var parts []string
@@ -315,6 +329,15 @@ func detail(e gate.Event) string {
 		return s
 	case gate.EventError:
 		return e.Where + ": " + e.Err
+	case gate.EventCapOn:
+		return fmt.Sprintf("capped %d %s: %s", len(e.Boxes), gate.Plural(len(e.Boxes), "box", "boxes"), strings.Join(e.Boxes, ", "))
+	case gate.EventCapOff:
+		s := fmt.Sprintf("%s after %s, %d %s throttled %s", e.OffReason, d(e.LengthMS),
+			len(e.Boxes), gate.Plural(len(e.Boxes), "box", "boxes"), d(e.ThrottledMS))
+		if e.Held {
+			s += ", held a job"
+		}
+		return s
 	}
 	return ""
 }

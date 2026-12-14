@@ -24,13 +24,14 @@ const (
 	selfEnv    = "JOBGATE_SELFTEST"
 	procEnv    = "JOBGATE_TEST_PROC"
 	runBaseEnv = "JOBGATE_TEST_RUNBASE"
+	cgroupEnv  = "JOBGATE_TEST_CGROUP"
 )
 
 func TestMain(m *testing.M) {
 	tmuxtest.SelfMain(m, selfEnv, func() int {
 		a := &App{
 			Version: "selftest", Stdout: os.Stdout, Stderr: os.Stderr,
-			Getenv: os.Getenv, Proc: os.Getenv(procEnv), RuntimeBase: os.Getenv(runBaseEnv),
+			Getenv: os.Getenv, Proc: os.Getenv(procEnv), RuntimeBase: os.Getenv(runBaseEnv), Cgroup: os.Getenv(cgroupEnv),
 			Limits: gate.DefaultLimits,
 		}
 		return a.Main(os.Args[1:])
@@ -63,6 +64,7 @@ func sandbox(t *testing.T) *tmuxtest.Sandbox {
 	sb.InstallSelf(t, "jobgate", selfEnv)
 	sb.Setenv(procEnv, quietProc(t, sb.Dir))
 	sb.Setenv(runBaseEnv, filepath.Join(sb.Dir, "run"))
+	sb.Setenv(cgroupEnv, filepath.Join(sb.Dir, "no-cgroup")) // no boxes, and never the machine's
 	return sb
 }
 

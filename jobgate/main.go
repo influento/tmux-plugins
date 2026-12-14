@@ -15,7 +15,8 @@ var version = "dev"
 func main() {
 	a := &cli.App{
 		Version: version, Stdout: os.Stdout, Stderr: os.Stderr,
-		Getenv: os.Getenv, Proc: "/proc", RuntimeBase: "/run/user", Limits: gate.DefaultLimits,
+		Getenv: os.Getenv, Proc: "/proc", RuntimeBase: "/run/user", Cgroup: "/sys/fs/cgroup",
+		Limits: gate.DefaultLimits,
 	}
 	os.Exit(a.Main(os.Args[1:]))
 }

@@ -37,6 +37,15 @@ type Event struct {
 	CPUMS    int64 `json:"cpu_ms,omitempty"`
 	Released bool  `json:"released,omitempty"`
 
+	// cap_on: the boxes a sample capped; cap_off: also why the caps went,
+	// how long they held, how long the capped boxes waited under them, and
+	// whether a job waited for the sample.
+	Boxes       []string  `json:"boxes,omitempty"`
+	OffReason   OffReason `json:"off_reason,omitempty"`
+	LengthMS    int64     `json:"length_ms,omitempty"`
+	ThrottledMS int64     `json:"throttled_ms,omitempty"`
+	Held        bool      `json:"held,omitempty"`
+
 	// error
 	Where string `json:"where,omitempty"`
 	Err   string `json:"error,omitempty"`
@@ -51,6 +60,23 @@ const (
 	EventStart EventKind = "start"
 	EventEnd   EventKind = "end"
 	EventError EventKind = "error"
+	// EventCapOn and EventCapOff: a sample capped the other boxes, and
+	// the caps went.
+	EventCapOn  EventKind = "cap_on"
+	EventCapOff EventKind = "cap_off"
+)
+
+// OffReason is why a sample's caps went.
+type OffReason string
+
+const (
+	// OffEnd: the sample's command ended.
+	OffEnd OffReason = "end"
+	// OffReleased: the sample ran past its --max.
+	OffReleased OffReason = "released"
+	// OffRecovered: the sample's holder died, and another jobgate lifted
+	// its caps.
+	OffRecovered OffReason = "recovered"
 )
 
 // LoadSeen is the machine's load a decision read.

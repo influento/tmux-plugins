@@ -56,10 +56,14 @@ type Job struct {
 	Expect  time.Duration `json:"expect"`
 	// Class says whether the job is short (or new) or long, by Expect.
 	Class Class `json:"class,omitempty"`
+	// Box is the agent's box the job runs in; "" for none.
+	Box string `json:"box,omitempty"`
 	// WaitMax is how long it waits before it runs anyway, past the heavy
 	// jobs; no other exclusive job's command runs beside an exclusive one.
 	WaitMax time.Duration `json:"wait_max,omitempty"`
 	Why     string        `json:"why,omitempty"`
+	// Reason is what a waiting job waits for.
+	Reason Reason `json:"reason,omitempty"`
 }
 
 // Dir is the folder of the machine's jobs.
@@ -101,19 +105,7 @@ func (d Dir) Join(j Job) (*Lease, error) {
 // Update writes j over the lease's file, whole: a reader sees the old file
 // or the new one.
 func (l *Lease) Update(j Job) error {
-	b, err := json.Marshal(j)
-	if err != nil {
-		return err
-	}
-	path := l.dir.file(l.id, ".json")
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return fmt.Errorf("write job: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("write job: %w", err)
-	}
-	return nil
+	return l.dir.writeJSON(l.id+".json", j)
 }
 
 // Leave removes the job from the folder.

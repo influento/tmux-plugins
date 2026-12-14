@@ -41,7 +41,7 @@ func Name(pid int) string { return prefix + strconv.Itoa(pid) + ".scope" }
 // (/proc).
 func Create(ctx context.Context, proc string, pid int) (name, from string, err error) {
 	name = Name(pid)
-	from, err = cgroupOf(proc, pid)
+	from, err = CgroupOf(proc, strconv.Itoa(pid))
 	if err != nil {
 		return "", "", err
 	}
@@ -86,7 +86,7 @@ func scope(ctx context.Context, proc string, pid int, name, slice string, props 
 	tick := time.NewTicker(movePoll)
 	defer tick.Stop()
 	for {
-		if path, _ := cgroupOf(proc, pid); filepath.Base(path) == name {
+		if path, _ := CgroupOf(proc, strconv.Itoa(pid)); filepath.Base(path) == name {
 			return nil
 		}
 		select {
@@ -97,18 +97,9 @@ func scope(ctx context.Context, proc string, pid int, name, slice string, props 
 	}
 }
 
-// Of is the box the process pid runs in, from its cgroup; "" for none.
-func Of(proc string, pid int) (string, error) {
-	path, err := cgroupOf(proc, pid)
-	if err != nil {
-		return "", err
-	}
-	return InCgroup(path), nil
-}
-
-// cgroupOf is the cgroup v2 path of the process pid.
-func cgroupOf(proc string, pid int) (string, error) {
-	b, err := os.ReadFile(filepath.Join(proc, strconv.Itoa(pid), "cgroup"))
+// CgroupOf is the cgroup v2 path of the process who: a pid, or self.
+func CgroupOf(proc, who string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(proc, who, "cgroup"))
 	if err != nil {
 		return "", err
 	}
@@ -118,7 +109,7 @@ func cgroupOf(proc string, pid int) (string, error) {
 			return path, nil
 		}
 	}
-	return "", fmt.Errorf("no cgroup v2 path in %s", filepath.Join(proc, strconv.Itoa(pid), "cgroup"))
+	return "", fmt.Errorf("no cgroup v2 path in %s", filepath.Join(proc, who, "cgroup"))
 }
 
 // InCgroup is the box a cgroup v2 path is in, such as

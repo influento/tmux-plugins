@@ -180,6 +180,35 @@ Checks:
 - Without boxes, an exclusive run waits for a running heavy job, as
   today.
 
+Tests: `TestSampleCapsOtherBoxes`, `TestHeavyStartsAtSampleEnd`,
+`TestGapAfterSample`, `TestKilledSampleUncaps` (cli, a fake cgroup tree;
+checks 1-4), `TestExclusiveWaitsForRunningHeavy` (check 5, old),
+`TestDecideSample` (gate), `TestStatsSamples`; the real cgroups:
+`tmux-agent/scripts/check-box.sh` caps and uncaps a real box.
+
+Failed before (the tests on 6d4dc62, with only the names they need):
+- `TestSampleCapsOtherBoxes`: `the exclusive run began 2.013955342s after it was asked, beside a heavy job in another box: want at once`
+- `TestGapAfterSample`: `an exclusive run after a 1 s sample that held a job took 3.174227ms: want a gap of about 1 s`
+- `TestKilledSampleUncaps`: `agent-2's cpu.max during the sample: "max 100000", want "5000 100000"`
+- `TestHeavyStartsAtSampleEnd` passed there: the old exclusive run held
+  heavy jobs until its end or `--max` too. What the entry changes there is
+  the default `--max`, 20 min to 2 min, which no test runs.
+
+Decision: the caps of a holder that died go through the holder's guard
+(`jobgate guard ID`, its own session, a look each 0.5 s) and each
+jobgate decision, not tmux-agent's sweep: the guard needs no other
+program to run within the 10 s, and tmux-agent stays without jobgate's
+files.
+
+Decision: a waiting exclusive run holds new heavy jobs only while it
+waits for running jobs no cap reaches (without boxes: all of them);
+waiting for a gap or another exclusive run, it holds none.
+
+Old test: jobgate/internal/gate/decide_test.go — `TestDecideHeavy`'s
+"behind a waiting exclusive" expected every waiting exclusive run to
+hold a heavy job; now only one that waits for running jobs does, and two
+cases show that a wait for a gap or another exclusive run holds nothing.
+
 ## Review
 
 Step reviews by the jobgate agent (the user's word: it reviews each step).

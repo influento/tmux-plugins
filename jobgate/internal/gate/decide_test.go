@@ -38,7 +38,9 @@ func TestDecideHeavy(t *testing.T) {
 		{"nothing else runs", short, nil, quiet, true, ""},
 		{"beside running heavy jobs", short, []Job{heavy("a", Running, time.Minute, 0)}, quiet, true, ""},
 		{"behind a running exclusive", short, []Job{exclusive("ex", Running, 0)}, quiet, false, "ex runs exclusive"},
-		{"behind a waiting exclusive", short, []Job{exclusive("ex", Waiting, 0)}, quiet, false, "ex waits to run exclusive"},
+		{"behind an exclusive that waits for running jobs", short, []Job{waitsFor(exclusive("ex", Waiting, 0), ReasonRunning)}, quiet, false, "ex waits to run exclusive"},
+		{"not behind an exclusive that waits for a gap", short, []Job{waitsFor(exclusive("ex", Waiting, 0), ReasonGap)}, quiet, true, ""},
+		{"not behind one that waits for another exclusive", short, []Job{waitsFor(exclusive("ex", Waiting, 0), ReasonExclusive)}, quiet, true, ""},
 		{"a released exclusive holds nothing", short, []Job{exclusive("ex", Released, 0)}, quiet, true, ""},
 		{"CPU stall over the limit", long, nil, full, false, "machine busy: CPU stall 80%"},
 		{"memory under the floor", short, nil, lowMem, false, "memory low: 2.0 GiB free"},
@@ -61,7 +63,7 @@ func TestDecideHeavy(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			v := Decide(tt.me, append(tt.jobs, tt.me), tt.load, DefaultLimits, t0)
+			v := Decide(tt.me, View{Jobs: append(tt.jobs, tt.me), Load: tt.load}, DefaultLimits, t0)
 			start, why := v.Start, v.Why
 			if start != tt.start || why != tt.why {
 				t.Errorf("Decide = %v %q, want %v %q", start, why, tt.start, tt.why)
@@ -76,16 +78,16 @@ func TestDecideFullThenShortestFirst(t *testing.T) {
 	long := heavy("long", Waiting, 20*time.Minute, 2*time.Minute)
 	jobs := []Job{short, long}
 	full := &Load{CPUStall: 90, MemAvailable: 30 << 30, MemTotal: 60 << 30}
-	if Decide(long, jobs, full, DefaultLimits, t0).Start {
+	if Decide(long, View{Jobs: jobs, Load: full}, DefaultLimits, t0).Start {
 		t.Fatal("the 20 min job started on a full machine")
 	}
-	if !Decide(short, jobs, full, DefaultLimits, t0).Start {
+	if !Decide(short, View{Jobs: jobs, Load: full}, DefaultLimits, t0).Start {
 		t.Fatal("the 1 min job waited for a full CPU")
 	}
-	if Decide(long, jobs, quiet, DefaultLimits, t0).Start {
+	if Decide(long, View{Jobs: jobs, Load: quiet}, DefaultLimits, t0).Start {
 		t.Error("the 20 min job started before the 1 min one")
 	}
-	if !Decide(short, jobs, quiet, DefaultLimits, t0).Start {
+	if !Decide(short, View{Jobs: jobs, Load: quiet}, DefaultLimits, t0).Start {
 		t.Error("the 1 min job did not start once the machine had room")
 	}
 }
@@ -110,7 +112,7 @@ func TestDecideExclusive(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			v := Decide(me, append(tt.jobs, me), &Load{CPUStall: 99}, DefaultLimits, t0)
+			v := Decide(me, View{Jobs: append(tt.jobs, me), Load: &Load{CPUStall: 99}}, DefaultLimits, t0)
 			start, why := v.Start, v.Why
 			if start != tt.start || why != tt.why {
 				t.Errorf("Decide = %v %q, want %v %q", start, why, tt.start, tt.why)
@@ -159,7 +161,7 @@ func TestDecideWaitMax(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			v := Decide(tt.me, append(tt.jobs, tt.me), quiet, DefaultLimits, t0)
+			v := Decide(tt.me, View{Jobs: append(tt.jobs, tt.me), Load: quiet}, DefaultLimits, t0)
 			start, why := v.Start, v.Why
 			if start != tt.start || why != tt.why {
 				t.Errorf("Decide = %v %q, want %v %q", start, why, tt.start, tt.why)
@@ -205,7 +207,7 @@ func TestDecideShortAndLong(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			v := Decide(tt.me, append(tt.jobs, tt.me), tt.load, DefaultLimits, t0)
+			v := Decide(tt.me, View{Jobs: append(tt.jobs, tt.me), Load: tt.load}, DefaultLimits, t0)
 			if v.Start != tt.start || v.Forced != tt.forced || v.Reason != tt.reason {
 				t.Errorf("Decide = start %v forced %v reason %q (%s), want %v %v %q",
 					v.Start, v.Forced, v.Reason, v.Why, tt.start, tt.forced, tt.reason)
@@ -217,3 +219,41 @@ func TestDecideShortAndLong(t *testing.T) {
 func waited(j Job, d time.Duration) Job { j.Asked = t0.Add(-d); return j }
 
 func noCap(j Job) Job { j.WaitMax = 0; return j }
+
+func waitsFor(j Job, r Reason) Job { j.Reason = r; return j }
+
+// With boxes, a sample waits only for the running heavy jobs its caps do
+// not reach: outside a box, or in its own. After a sample that cost the
+// others, it waits a gap as long.
+func TestDecideSample(t *testing.T) {
+	t.Parallel()
+	me := exclusive("me", Waiting, 0)
+	me.Box = "agent-1.scope"
+	in := func(j Job, box string) Job { j.Box = box; return j }
+	ended := t0.Add(-30 * time.Second)
+	tests := []struct {
+		name   string
+		view   View
+		start  bool
+		reason Reason
+	}{
+		{"a heavy job in another box", View{Jobs: []Job{in(heavy("a", Running, 0, 0), "agent-2.scope")}, Boxed: true}, true, ""},
+		{"a heavy job in its own box", View{Jobs: []Job{in(heavy("a", Running, 0, 0), "agent-1.scope")}, Boxed: true}, false, ReasonRunning},
+		{"a heavy job outside a box", View{Jobs: []Job{heavy("a", Running, 0, 0)}, Boxed: true}, false, ReasonRunning},
+		{"no boxes", View{Jobs: []Job{in(heavy("a", Running, 0, 0), "agent-2.scope")}}, false, ReasonRunning},
+		{"a 1 min sample that held a job ended 30 s ago", View{Boxed: true, Last: &Sample{Ended: ended, Length: time.Minute, Held: true}}, false, ReasonGap},
+		{"one that throttled a box", View{Boxed: true, Last: &Sample{Ended: ended, Length: time.Minute, Throttled: time.Second}}, false, ReasonGap},
+		{"one that cost nothing", View{Boxed: true, Last: &Sample{Ended: ended, Length: time.Minute}}, true, ""},
+		{"a 20 s one that held a job", View{Boxed: true, Last: &Sample{Ended: ended, Length: 20 * time.Second, Held: true}}, true, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.view.Jobs = append(tt.view.Jobs, me)
+			v := Decide(me, tt.view, DefaultLimits, t0)
+			if v.Start != tt.start || v.Reason != tt.reason {
+				t.Errorf("Decide = %v %q (%s), want %v %q", v.Start, v.Reason, v.Why, tt.start, tt.reason)
+			}
+		})
+	}
+}

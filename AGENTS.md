@@ -1155,10 +1155,24 @@ jobgate's usage at a session's start when jobgate is on PATH (`MoreTools`).
   a full CPU costs the long ones little; waiting behind them cost it its
   whole run. `jobgate stats` counts the short and new jobs that ran over
   1 min (`RAN LONG`).
-- An exclusive job waits for the running heavy jobs and earlier exclusive
-  ones, runs at the caller's priority, and turns released after `--max`:
-  heavy jobs go on, but no other exclusive command starts while its
-  command runs. Two measurements at once spoil both.
+- An exclusive job is one sample of a measurement (`--max` 2 min). It
+  runs at the caller's priority, after earlier exclusive ones, and, with
+  the agents' boxes (tmux-agent's), at once: under the decision lock it
+  writes `gate.CapValue` (5% of a core, the spike's) to `cpu.max` of every
+  `agents.slice/agent-*.scope` but its own, and holds new heavy jobs while
+  its command runs. It still waits for the running heavy jobs no cap
+  reaches (outside a box, or in its own), as it does for all of them
+  without boxes; while it waits for those it holds new ones, or it would
+  wait without end. At its end or its `--max` (released: heavy jobs go
+  on, no other exclusive command starts while its command runs) it gives
+  each box its `cpu.max` back. `gate.caps` in the jobs folder holds the
+  sample under way, so any jobgate lifts the caps of a holder that died
+  (each decision), and the holder's guard (`jobgate guard ID`, in a
+  session of its own) does within 0.5 s of its death. `gate.sample` keeps
+  the last one's end: after a sample that held a job or throttled a box
+  (`throttled_usec` in `cpu.stat`), the next waits a gap as long. Two
+  measurements at once spoil both. The jobs folder's `*.json` are jobs
+  only: a reader removes one whose lock is free.
 - A job's command has `JOBGATE_JOB` (its id): a jobgate run inside it
   (a gate an agent wrapped that wraps its own steps) is part of the job,
   and runs at once, as it is. Waiting there would wait on its own parent.
@@ -1170,9 +1184,12 @@ jobgate's usage at a session's start when jobgate is on PATH (`MoreTools`).
 - `$XDG_STATE_HOME/jobgate/events.jsonl` (to `.old` past 16 MiB) has a
   JSON line for each thing that happens: a job's `ask`, `wait` (a
   `reason_code` stats count by, only when it changes), `start` (the load
-  the decision read), `end`, and every `error`; one job's lines share its
-  `job_id`. `jobgate log` reads it, `jobgate stats` judges it: short jobs'
-  waits beside the 2 min target, long jobs', errors by kind. `runs.jsonl`
+  the decision read), `end`, a sample's `cap_on` and `cap_off` (why:
+  `end`, `released`, `recovered`; its length, the capped boxes' throttled
+  time, whether it held a job), and every `error`; one job's lines share
+  its `job_id`. `jobgate log` reads it, `jobgate stats` judges it: short
+  jobs' waits beside the 2 min target, long jobs', the samples, errors by
+  kind. `runs.jsonl`
   keeps one line per run, the expected times' source.
 - Pinning a measurement to its own cores was tried and dropped: on this
   machine (one L3, one power budget) a build on the other cores slowed a

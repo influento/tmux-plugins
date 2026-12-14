@@ -1,0 +1,246 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/jobgate/internal/gate"
+)
+
+// userService is the user's systemd service in the fake cgroup tree.
+const userService = "/user.slice/user-1000.slice/user@1000.service"
+
+// uncapped is a box's cpu.max with no cap: systemd's default.
+const uncapped = "max 100000"
+
+// boxTree is a fake cgroup tree with the agents' boxes, and a proc folder
+// for each box that a jobgate run in it reads as its own.
+type boxTree struct {
+	root  string            // the cgroup root
+	slice string            // agents.slice in it
+	procs map[string]string // by box: a proc folder whose self is in it
+}
+
+func newBoxTree(t *testing.T, sb *tmuxtest.Sandbox, boxes ...string) boxTree {
+	t.Helper()
+	b := boxTree{root: filepath.Join(sb.Dir, "cgroup"), procs: map[string]string{}}
+	b.slice = filepath.Join(b.root, userService, "agents.slice")
+	for _, box := range boxes {
+		dir := filepath.Join(b.slice, box)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		files := map[string]string{
+			"cpu.max":  uncapped + "\n",
+			"cpu.stat": "usage_usec 100\nnr_periods 0\nnr_throttled 0\nthrottled_usec 0\n",
+		}
+		for name, body := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		proc := quietProc(t, filepath.Join(sb.Dir, "in-"+box))
+		self := filepath.Join(proc, "self")
+		if err := os.MkdirAll(self, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cg := "0::" + userService + "/agents.slice/" + box + "\n"
+		if err := os.WriteFile(filepath.Join(self, "cgroup"), []byte(cg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b.procs[box] = proc
+	}
+	sb.Setenv(cgroupEnv, b.root)
+	return b
+}
+
+// in starts jobgate with args as a run in box.
+func (b boxTree) in(t *testing.T, sb *tmuxtest.Sandbox, box string, args ...string) *job {
+	t.Helper()
+	c := sb.Cmd(t, "jobgate", args...)
+	c.Env = append(without(c, procEnv).Env, procEnv+"="+b.procs[box])
+	return startCmd(t, c)
+}
+
+func (b boxTree) cpuMax(t *testing.T, box string) string {
+	t.Helper()
+	v, err := os.ReadFile(filepath.Join(b.slice, box, "cpu.max"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(v))
+}
+
+// An exclusive run starts at once beside a running heavy job in another
+// box, caps every other agent's box and not its own, and removes the caps
+// at its end.
+func TestSampleCapsOtherBoxes(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	b := newBoxTree(t, sb, "agent-1.scope", "agent-2.scope", "agent-3.scope")
+	hBegan, xBegan, seen := filepath.Join(sb.Dir, "h"), filepath.Join(sb.Dir, "x"), filepath.Join(sb.Dir, "seen")
+	h := b.in(t, sb, "agent-2.scope", "run", "--", "sh", "-c", "touch "+hBegan+"; sleep 2")
+	tmuxtest.WaitFor(t, 3*time.Second, "the heavy command", exists(hBegan))
+	asked := time.Now()
+	read := "cat " + strings.Join([]string{
+		filepath.Join(b.slice, "agent-1.scope", "cpu.max"),
+		filepath.Join(b.slice, "agent-2.scope", "cpu.max"),
+		filepath.Join(b.slice, "agent-3.scope", "cpu.max"),
+	}, " ") + " > " + seen
+	x := b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--", "sh", "-c", "touch "+xBegan+"; "+read)
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(xBegan))
+	if d := time.Since(asked); d > time.Second {
+		t.Errorf("the exclusive run began %v after it was asked, beside a heavy job in another box: want at once", d)
+	}
+	if h.ended() {
+		t.Fatal("the heavy job ended before the exclusive began: the test shows nothing")
+	}
+	x.wait(t, 5*time.Second)
+	got, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{uncapped, gate.CapValue, gate.CapValue}
+	if lines := strings.Split(strings.TrimSpace(string(got)), "\n"); !slices.Equal(lines, want) {
+		t.Errorf("cpu.max of agent-1 (its own), 2 and 3 during the sample: %q, want %q", lines, want)
+	}
+	for _, box := range []string{"agent-1.scope", "agent-2.scope", "agent-3.scope"} {
+		if v := b.cpuMax(t, box); v != uncapped {
+			t.Errorf("%s's cpu.max after the sample: %q, want %q", box, v, uncapped)
+		}
+	}
+	h.wait(t, 5*time.Second)
+}
+
+// A heavy job asked during a sample starts at the sample's end, and at
+// most --max after its ask.
+func TestHeavyStartsAtSampleEnd(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	b := newBoxTree(t, sb, "agent-1.scope", "agent-2.scope")
+	xBegan, xEnd := filepath.Join(sb.Dir, "x"), filepath.Join(sb.Dir, "xend")
+	x := b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--", "sh", "-c", "touch "+xBegan+"; sleep 1; touch "+xEnd)
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(xBegan))
+	h := b.in(t, sb, "agent-2.scope", "run", "--", "sh", "-c", "test -e "+xEnd+" && echo after")
+	if out, _ := h.wait(t, 5*time.Second); out != "after" {
+		t.Errorf("heavy job printed %q, want after: it ran during the sample", out)
+	}
+	x.wait(t, 5*time.Second)
+
+	// A sample past its --max lets the heavy job go.
+	xBegan2 := filepath.Join(sb.Dir, "x2")
+	x2 := b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--max", "1s", "--", "sh", "-c", "touch "+xBegan2+"; sleep 3")
+	tmuxtest.WaitFor(t, 3*time.Second, "the second exclusive command", exists(xBegan2))
+	asked := time.Now()
+	b.in(t, sb, "agent-2.scope", "run", "--", "true").wait(t, 5*time.Second)
+	if d := time.Since(asked); d > 1500*time.Millisecond {
+		t.Errorf("heavy job ended %v after its ask, during a sample with --max 1s: want at most --max", d)
+	}
+	if x2.ended() {
+		t.Error("the sample's command ended before its --max: the test shows nothing")
+	}
+	if v := b.cpuMax(t, "agent-2.scope"); v != uncapped {
+		t.Errorf("agent-2's cpu.max after the sample's --max: %q, want %q", v, uncapped)
+	}
+	x2.wait(t, 5*time.Second)
+}
+
+// After a sample that held a job, the next exclusive run waits a gap as
+// long as that sample; after one that held and throttled nothing, it
+// starts at once.
+func TestGapAfterSample(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	b := newBoxTree(t, sb, "agent-1.scope", "agent-2.scope")
+	sample := func(name string) {
+		began := filepath.Join(sb.Dir, name)
+		b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 1").wait(t, 5*time.Second)
+	}
+	// A sample that held nothing and throttled nothing: no gap.
+	sample("s1")
+	asked := time.Now()
+	b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--", "true").wait(t, 5*time.Second)
+	if d := time.Since(asked); d > 700*time.Millisecond {
+		t.Errorf("an exclusive run after a sample that held nothing took %v: want at once", d)
+	}
+	// A sample that held a job: a gap of its length, 1 s.
+	began := filepath.Join(sb.Dir, "s2")
+	x := b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 1")
+	tmuxtest.WaitFor(t, 3*time.Second, "the second sample", exists(began))
+	b.in(t, sb, "agent-2.scope", "run", "--", "true").wait(t, 5*time.Second)
+	x.wait(t, 5*time.Second)
+	asked = time.Now()
+	b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--", "true").wait(t, 5*time.Second)
+	if d := time.Since(asked); d < 700*time.Millisecond {
+		t.Errorf("an exclusive run after a 1 s sample that held a job took %v: want a gap of about 1 s", d)
+	}
+	var gaps int
+	for _, e := range logged(t, sb) {
+		if e.Event == gate.EventWait && e.Reason == gate.ReasonGap {
+			gaps++
+		}
+	}
+	if gaps != 1 {
+		t.Errorf("%d waits for a gap, want 1", gaps)
+	}
+}
+
+// After the holder of a sample is killed with SIGKILL, the caps are gone
+// within 10 s, and the cap_off line says recovered.
+func TestKilledSampleUncaps(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	b := newBoxTree(t, sb, "agent-1.scope", "agent-2.scope")
+	began := filepath.Join(sb.Dir, "began")
+	x := b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 30")
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
+	if v := b.cpuMax(t, "agent-2.scope"); v != gate.CapValue {
+		t.Fatalf("agent-2's cpu.max during the sample: %q, want %q", v, gate.CapValue)
+	}
+	if err := x.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	tmuxtest.WaitFor(t, 10*time.Second, "agent-2's cap gone", func() bool { return b.cpuMax(t, "agent-2.scope") == uncapped })
+	for _, e := range logged(t, sb) {
+		if e.Event == gate.EventCapOff {
+			if e.OffReason != gate.OffRecovered {
+				t.Errorf("cap_off says %q, want %q", e.OffReason, gate.OffRecovered)
+			}
+			return
+		}
+	}
+	t.Error("no cap_off line")
+}
+
+// stats counts the samples: their lengths, the boxes they capped and how
+// long those waited under the caps, the gaps waited, and the caps lifted
+// for a holder that died.
+func TestStatsSamples(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	dir := filepath.Join(sb.StateHome, "jobgate")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	events := `{"event":"cap_off","job_id":"a","off_reason":"end","boxes":["agent-2.scope","agent-3.scope"],"length_ms":60000,"throttled_ms":4000,"held":true}
+{"event":"cap_off","job_id":"b","off_reason":"released","boxes":["agent-2.scope"],"length_ms":120000}
+{"event":"cap_off","job_id":"c","off_reason":"recovered","boxes":["agent-2.scope"],"length_ms":30000,"throttled_ms":1000}
+{"event":"wait","job_id":"d","reason_code":"gap","why":"a gap"}
+`
+	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(events), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := sb.Cmd(t, "jobgate", "stats").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "SAMPLES: 3, length p50 1m0s, worst 2m0s; 4 boxes capped, throttled 5s; 1 held a job; 1 gap waited; 1 recovered"
+	if !strings.Contains(string(out), want) {
+		t.Errorf("stats printed:\n%s\nwant the line %q", out, want)
+	}
+}
