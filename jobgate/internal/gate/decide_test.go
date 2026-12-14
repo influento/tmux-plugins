@@ -8,7 +8,11 @@ import (
 var t0 = time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 
 func heavy(id string, state State, expect, waited time.Duration) Job {
-	return Job{ID: id, Name: id, Kind: Heavy, State: state, Expect: expect, Asked: t0.Add(-waited)}
+	class := Long
+	if expect <= ShortMax {
+		class = Short
+	}
+	return Job{ID: id, Name: id, Kind: Heavy, State: state, Class: class, Expect: expect, Asked: t0.Add(-waited)}
 }
 
 func exclusive(id string, state State, waited time.Duration) Job {
@@ -36,22 +40,22 @@ func TestDecideHeavy(t *testing.T) {
 		{"behind a running exclusive", short, []Job{exclusive("ex", Running, 0)}, quiet, false, "ex runs exclusive"},
 		{"behind a waiting exclusive", short, []Job{exclusive("ex", Waiting, 0)}, quiet, false, "ex waits to run exclusive"},
 		{"a released exclusive holds nothing", short, []Job{exclusive("ex", Released, 0)}, quiet, true, ""},
-		{"CPU stall over the limit", short, nil, full, false, "machine busy: CPU stall 80%"},
+		{"CPU stall over the limit", long, nil, full, false, "machine busy: CPU stall 80%"},
 		{"memory under the floor", short, nil, lowMem, false, "memory low: 2.0 GiB free"},
 		{"the machine unread", short, nil, nil, true, ""},
 		{"the 1 min job before the 20 min one", short, []Job{long}, quiet, true, ""},
 		{"the 20 min job after the 1 min one", long, []Job{short}, quiet, false, "1 shorter job first"},
 		{
-			"a 20 min job that waited 25 min goes first",
+			"a 20 min job that waited 25 min still waits for the 1 min one",
 			heavy("long", Waiting, 20*time.Minute, 25*time.Minute),
 			[]Job{short},
-			quiet, true, "",
+			quiet, false, "1 shorter job first",
 		},
 		{
-			"the 1 min job that just came waits for it",
+			"the 1 min job that just came goes first",
 			short,
 			[]Job{heavy("long", Waiting, 20*time.Minute, 25*time.Minute)},
-			quiet, false, "1 shorter job first",
+			quiet, true, "",
 		},
 	}
 	for _, tt := range tests {
@@ -72,10 +76,11 @@ func TestDecideFullThenShortestFirst(t *testing.T) {
 	long := heavy("long", Waiting, 20*time.Minute, 2*time.Minute)
 	jobs := []Job{short, long}
 	full := &Load{CPUStall: 90, MemAvailable: 30 << 30, MemTotal: 60 << 30}
-	for _, j := range jobs {
-		if Decide(j, jobs, full, DefaultLimits, t0).Start {
-			t.Fatalf("%s started on a full machine", j.ID)
-		}
+	if Decide(long, jobs, full, DefaultLimits, t0).Start {
+		t.Fatal("the 20 min job started on a full machine")
+	}
+	if !Decide(short, jobs, full, DefaultLimits, t0).Start {
+		t.Fatal("the 1 min job waited for a full CPU")
 	}
 	if Decide(long, jobs, quiet, DefaultLimits, t0).Start {
 		t.Error("the 20 min job started before the 1 min one")
@@ -162,3 +167,50 @@ func TestDecideWaitMax(t *testing.T) {
 		})
 	}
 }
+
+// A short job (1 min or less, or new) never waits for a full CPU or a long
+// job; a long one queues behind every short one, aging only among the
+// long ones. Low memory holds every new job: a short one 5 min at most.
+func TestDecideShortAndLong(t *testing.T) {
+	t.Parallel()
+	cpuFull := &Load{CPUStall: 60, MemAvailable: 30 << 30, MemTotal: 60 << 30}
+	lowMem := &Load{CPUStall: 5, MemAvailable: 2 << 30, MemTotal: 60 << 30}
+	fresh := Job{ID: "new", Name: "new", Kind: Heavy, State: Waiting, Class: Unknown, Expect: ShortMax, Asked: t0, WaitMax: 30 * time.Minute}
+	ten := heavy("ten", Waiting, 10*time.Minute, 0)
+	ten.WaitMax = 30 * time.Minute
+	gate := heavy("gate", Waiting, 20*time.Second, 0)
+	gate.WaitMax = 30 * time.Minute
+	oldLong := heavy("old", Waiting, 20*time.Minute, 25*time.Minute)
+	oldLong.WaitMax = 30 * time.Minute
+	tests := []struct {
+		name   string
+		me     Job
+		jobs   []Job
+		load   *Load
+		start  bool
+		forced bool
+		reason Reason
+	}{
+		{"a new job at 60% CPU stall", fresh, nil, cpuFull, true, false, ""},
+		{"a short job at 60% CPU stall", gate, nil, cpuFull, true, false, ""},
+		{"a 10 min job at 60% CPU stall", ten, nil, cpuFull, false, false, ReasonCPUFull},
+		{"a long job that waited 25 min, beside a waiting short one", oldLong, []Job{gate}, quiet, false, false, ReasonQueue},
+		{"the short one beside it", gate, []Job{oldLong}, quiet, true, false, ""},
+		{"a long job that waited long, before a newer long one", oldLong, []Job{ten}, quiet, true, false, ""},
+		{"a short job, memory low", gate, nil, lowMem, false, false, ReasonMemLow},
+		{"a short job, memory low for 5 min", waited(gate, 5*time.Minute), nil, lowMem, true, true, ReasonMemLow},
+		{"a long job, memory low for 5 min", waited(ten, 5*time.Minute), nil, lowMem, false, false, ReasonMemLow},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			v := Decide(tt.me, append(tt.jobs, tt.me), tt.load, DefaultLimits, t0)
+			if v.Start != tt.start || v.Forced != tt.forced || v.Reason != tt.reason {
+				t.Errorf("Decide = start %v forced %v reason %q (%s), want %v %v %q",
+					v.Start, v.Forced, v.Reason, v.Why, tt.start, tt.forced, tt.reason)
+			}
+		})
+	}
+}
+
+func waited(j Job, d time.Duration) Job { j.Asked = t0.Add(-d); return j }

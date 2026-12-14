@@ -156,11 +156,16 @@ type ClassStats struct {
 // Summary judges the runs against the rules: short jobs' waits (new ones
 // count as short) beside the target, long jobs' waits, and each key's runs.
 type Summary struct {
-	Short    ClassStats     `json:"short"`
-	Long     ClassStats     `json:"long"`
-	TargetMS int64          `json:"short_target_ms"`
-	Errors   map[string]int `json:"errors"`
-	Keys     []KeyStats     `json:"keys"`
+	Short    ClassStats `json:"short"`
+	Long     ClassStats `json:"long"`
+	TargetMS int64      `json:"short_target_ms"`
+	// ShortRanLong and NewRanLong count the short and the new jobs that
+	// ran over ShortMax: a short job's place ahead of the long ones was
+	// wrong for them.
+	ShortRanLong int            `json:"short_ran_long"`
+	NewRanLong   int            `json:"new_ran_long"`
+	Errors       map[string]int `json:"errors"`
+	Keys         []KeyStats     `json:"keys"`
 }
 
 // Summarize sums the runs and the error events up. Only heavy jobs count
@@ -168,6 +173,7 @@ type Summary struct {
 // counts in its key only.
 func Summarize(runs []Run, events []Event) Summary {
 	var short, long []int64
+	var shortLong, newLong int
 	for _, r := range runs {
 		if r.Kind != Heavy {
 			continue
@@ -178,6 +184,14 @@ func Summarize(runs []Run, events []Event) Summary {
 		case Long:
 			long = append(long, r.WaitMS)
 		}
+		if r.RunMS > ShortMax.Milliseconds() {
+			switch r.Class {
+			case Short:
+				shortLong++
+			case Unknown:
+				newLong++
+			}
+		}
 	}
 	errs := map[string]int{}
 	for _, e := range events {
@@ -186,11 +200,12 @@ func Summarize(runs []Run, events []Event) Summary {
 		}
 	}
 	return Summary{
-		Short:    ClassStats{Runs: len(short), Wait: spread(short)},
-		Long:     ClassStats{Runs: len(long), Wait: spread(long)},
-		TargetMS: ShortWaitTarget.Milliseconds(),
-		Errors:   errs,
-		Keys:     Stats(runs),
+		Short:        ClassStats{Runs: len(short), Wait: spread(short)},
+		Long:         ClassStats{Runs: len(long), Wait: spread(long)},
+		TargetMS:     ShortWaitTarget.Milliseconds(),
+		ShortRanLong: shortLong, NewRanLong: newLong,
+		Errors: errs,
+		Keys:   Stats(runs),
 	}
 }
 

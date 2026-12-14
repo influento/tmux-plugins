@@ -52,11 +52,26 @@ type Verdict struct {
 	Why    string
 }
 
-// full says why the machine has no room; ok is false when it has.
-func (l Load) full(lim Limits) (v Verdict, ok bool) {
+// ShortMemWait is how long low memory holds a short job: past it the job
+// runs, as a short job costs little memory for long.
+const ShortMemWait = 5 * time.Minute
+
+// short says whether j goes before the long jobs: short, or new, whose
+// time no run tells yet.
+func (j Job) short() bool { return j.Class != Long }
+
+// cpuFull says why the CPU has no room for a long job; ok is false when it
+// has.
+func (l Load) cpuFull(lim Limits) (v Verdict, ok bool) {
 	if l.CPUStall >= lim.CPUStall {
 		return Verdict{Reason: ReasonCPUFull, Why: fmt.Sprintf("machine busy: CPU stall %.0f%%", l.CPUStall)}, true
 	}
+	return Verdict{}, false
+}
+
+// memLow says why memory has no room for a new job; ok is false when it
+// has.
+func (l Load) memLow(lim Limits) (v Verdict, ok bool) {
 	if l.MemTotal > 0 && float64(l.MemAvailable) < lim.MemFloor*float64(l.MemTotal) {
 		return Verdict{Reason: ReasonMemLow, Why: fmt.Sprintf("memory low: %.1f GiB free", float64(l.MemAvailable)/(1<<30))}, true
 	}
@@ -75,17 +90,26 @@ func Decide(me Job, jobs []Job, load *Load, lim Limits, now time.Time) Verdict {
 	} else {
 		v = decideHeavy(me, others, load, lim, now)
 	}
+	waitMax := me.WaitMax
+	if me.Kind == Heavy && me.short() && v.Reason == ReasonMemLow && (waitMax == 0 || waitMax > ShortMemWait) {
+		waitMax = ShortMemWait
+	}
 	switch {
 	case v.Why == "":
 		return Verdict{Start: true}
-	case !hard && me.WaitMax > 0 && now.Sub(me.Asked) >= me.WaitMax:
+	case !hard && waitMax > 0 && now.Sub(me.Asked) >= waitMax:
 		v.Start, v.Forced = true, true
-		v.Why = fmt.Sprintf("waited %s: runs anyway (%s)", me.WaitMax, v.Why)
+		v.Why = fmt.Sprintf("waited %s: runs anyway (%s)", waitMax, v.Why)
 	}
 	return v
 }
 
-// decideHeavy says why a heavy job waits; an empty Why lets it start.
+// decideHeavy says why a heavy job waits; an empty Why lets it start. A
+// short job waits only for an exclusive one and for memory: beside a long
+// job on a full CPU it costs that job little, and waiting behind it costs
+// the short job its whole run. A long job waits for room on the CPU, then
+// behind every waiting short job, and among the long ones the shortest
+// goes first, less the time each waited.
 func decideHeavy(me Job, others []Job, load *Load, lim Limits, now time.Time) Verdict {
 	for _, j := range others {
 		if j.Kind != Exclusive {
@@ -99,18 +123,24 @@ func decideHeavy(me Job, others []Job, load *Load, lim Limits, now time.Time) Ve
 		}
 	}
 	if load != nil {
-		if v, ok := load.full(lim); ok {
+		if v, ok := load.memLow(lim); ok {
+			return v
+		}
+		if v, ok := load.cpuFull(lim); ok && !me.short() {
 			return v
 		}
 	}
+	if me.short() {
+		return Verdict{}
+	}
 	ahead := 0
 	for _, j := range others {
-		if j.Kind == Heavy && j.State == Waiting && before(j, me, now) {
+		if j.Kind == Heavy && j.State == Waiting && (j.short() || before(j, me, now)) {
 			ahead++
 		}
 	}
 	if ahead > 0 {
-		return Verdict{Reason: ReasonQueue, Why: fmt.Sprintf("%d shorter %s first", ahead, plural(ahead, "job", "jobs"))}
+		return Verdict{Reason: ReasonQueue, Why: fmt.Sprintf("%d shorter %s first", ahead, Plural(ahead, "job", "jobs"))}
 	}
 	return Verdict{}
 }
@@ -133,7 +163,7 @@ func decideExclusive(me Job, others []Job) (hard bool, v Verdict) {
 	}
 	if len(running) > 0 {
 		return false, Verdict{Reason: ReasonRunning, Why: fmt.Sprintf("%d running %s end first: %s",
-			len(running), plural(len(running), "job", "jobs"), strings.Join(running, ", "))}
+			len(running), Plural(len(running), "job", "jobs"), strings.Join(running, ", "))}
 	}
 	return false, Verdict{}
 }
@@ -157,7 +187,8 @@ func first(a, b Job) bool {
 	return cmp.Less(a.ID, b.ID)
 }
 
-func plural(n int, one, many string) string {
+// Plural is one when n is 1, else many.
+func Plural(n int, one, many string) string {
 	if n == 1 {
 		return one
 	}

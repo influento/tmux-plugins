@@ -132,6 +132,25 @@ Checks:
 - `jobgate stats` counts the jobs that counted as short and ran over
   1 min, apart from the unknown ones.
 
+Tests: `TestFullCPUShortStartsLongWaits` (cli, check 1),
+`TestDecideShortAndLong` (gate: checks 2 and 3, with a fixed clock: the
+5 min and the 25 min cannot run for real), `TestStatsRanLong` (cli,
+check 4).
+
+Failed before:
+- `TestFullCPUShortStartsLongWaits`: `job [jobgate run --key repo new -- true] still runs after 5s`
+- `TestDecideShortAndLong`: `Decide = start true forced false reason "" (), want false false "queue"` (the long job that waited 25 min),
+  `Decide = start false forced false reason "mem_low" (memory low: 2.0 GiB free), want true true "mem_low"`
+- `TestStatsRanLong`: `stats --json: short_ran_long 0, new_ran_long 0, want 2 and 1`
+
+Old test: jobgate/internal/gate/decide_test.go — `TestDecideHeavy` expected
+a 1 min job to wait at 80% CPU stall, a 20 min job that waited 25 min to
+go before a new 1 min one, and that 1 min job to wait; now the CPU case
+is the 20 min job's, the long job waits and the short one goes first.
+`TestDecideFullThenShortestFirst` expected the 1 min job to wait on a
+full CPU; now it starts. The entry changes both: a short job never waits
+for a full CPU or a long job.
+
 ### feature: a measurement caps the other boxes for one sample
 
 What changes: `--exclusive` is one sample, `--max` 2 min by default. It

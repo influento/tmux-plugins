@@ -82,7 +82,7 @@ func (a *App) run(args []string) int {
 		ID: fmt.Sprintf("%d-%d", os.Getpid(), now.UnixNano()), PID: os.Getpid(),
 		Kind: kind, State: gate.Waiting, Key: *key, Cmd: cmd,
 		Name: a.name(cmd), Pane: a.Getenv("TMUX_PANE"), Asked: now,
-		Expect: expect, WaitMax: *waitMax,
+		Expect: expect, Class: class, WaitMax: *waitMax,
 	}
 	box, err := agentbox.Of(a.Proc, os.Getpid())
 	if err != nil {

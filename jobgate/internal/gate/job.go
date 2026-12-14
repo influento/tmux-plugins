@@ -54,6 +54,8 @@ type Job struct {
 	Asked   time.Time     `json:"asked"`
 	Started time.Time     `json:"started,omitzero"`
 	Expect  time.Duration `json:"expect"`
+	// Class says whether the job is short (or new) or long, by Expect.
+	Class Class `json:"class,omitempty"`
 	// WaitMax is how long it waits before it runs anyway, past the heavy
 	// jobs; no other exclusive job's command runs beside an exclusive one.
 	WaitMax time.Duration `json:"wait_max,omitempty"`

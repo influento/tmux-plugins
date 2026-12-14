@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -202,4 +203,95 @@ func TestAskWithoutBox(t *testing.T) {
 		}
 	}
 	t.Error("no ask event")
+}
+
+// busyProc is a proc folder of a machine whose CPU stall is 60%.
+func busyProc(tb testing.TB, dir string) string {
+	tb.Helper()
+	proc := quietProc(tb, dir)
+	body := "some avg10=60.00 avg60=60.00 avg300=60.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+	if err := os.WriteFile(filepath.Join(proc, "pressure", "cpu"), []byte(body), 0o600); err != nil {
+		tb.Fatal(err)
+	}
+	return proc
+}
+
+// With the CPU stall at 60%, a job with no runs starts at once, and a job
+// whose key's median is 10 min waits for room, with reason cpu_full.
+func TestFullCPUShortStartsLongWaits(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	sb.Setenv(procEnv, busyProc(t, sb.Dir))
+	dir := filepath.Join(sb.StateHome, "jobgate")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var runs strings.Builder
+	for range 3 {
+		runs.WriteString(`{"key":"repo suite","kind":"heavy","run_ms":600000,"exit":0}` + "\n")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "runs.jsonl"), []byte(runs.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	start(t, sb, "run", "--key", "repo new", "--", "true").wait(t, 5*time.Second)
+	if d := time.Since(began); d > 2*time.Second {
+		t.Errorf("the new job took %s to run at 60%% CPU stall, want at once", d)
+	}
+	start(t, sb, "run", "--key", "repo suite", "--wait-max", "1s", "--", "true").wait(t, 5*time.Second)
+	var waits []gate.Reason
+	key := map[string]string{} // by job id
+	for _, e := range logged(t, sb) {
+		switch e.Event {
+		case gate.EventAsk:
+			key[e.JobID] = e.Key
+		case gate.EventWait:
+			waits = append(waits, e.Reason)
+			if key[e.JobID] != "repo suite" {
+				t.Errorf("%s waited (%s), want only the 10 min job to", key[e.JobID], e.Why)
+			}
+		}
+	}
+	if !slices.Equal(waits, []gate.Reason{gate.ReasonCPUFull}) {
+		t.Errorf("wait reasons %v, want [cpu_full] for the 10 min job", waits)
+	}
+}
+
+// stats counts the jobs that counted as short and ran over 1 min, apart
+// from the new ones.
+func TestStatsRanLong(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	dir := filepath.Join(sb.StateHome, "jobgate")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runs := `{"key":"repo gate","kind":"heavy","class":"short","run_ms":90000}
+{"key":"repo gate","kind":"heavy","class":"short","run_ms":70000}
+{"key":"repo gate","kind":"heavy","class":"short","run_ms":20000}
+{"key":"repo new","kind":"heavy","class":"unknown","run_ms":300000}
+{"key":"repo suite","kind":"heavy","class":"long","run_ms":1500000}
+`
+	if err := os.WriteFile(filepath.Join(dir, "runs.jsonl"), []byte(runs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := sb.Cmd(t, "jobgate", "stats").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "RAN LONG: 2 short jobs and 1 new job ran over 1m0s"
+	if !strings.Contains(string(out), want) {
+		t.Errorf("stats printed:\n%s\nwant the line %q", out, want)
+	}
+	var s gate.Summary
+	jout, err := sb.Cmd(t, "jobgate", "stats", "--json").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(jout, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.ShortRanLong != 2 || s.NewRanLong != 1 {
+		t.Errorf("stats --json: short_ran_long %d, new_ran_long %d, want 2 and 1", s.ShortRanLong, s.NewRanLong)
+	}
 }

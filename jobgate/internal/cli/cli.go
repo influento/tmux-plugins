@@ -24,10 +24,12 @@ const usage = `usage:
   jobgate run [--exclusive] [--max D] [--wait-max D] [--key KEY] -- CMD [ARGS...]
                                        run CMD once the machine has room: a heavy job
                                        (gate, build, tests) at nice 19, beside other
-                                       heavy jobs; it waits only while an exclusive
-                                       job runs or waits, or CPU stall or memory says
-                                       the machine is full (then the shortest job goes
-                                       first). --exclusive is for a precise
+                                       heavy jobs. A short job (1 min or less by its
+                                       last runs, or new) waits only while an
+                                       exclusive job runs or waits, or memory is low
+                                       (5 min at most); a long one also while the CPU
+                                       is full, behind every short one, then the
+                                       shortest goes first. --exclusive is for a precise
                                        measurement: no new job starts, the running
                                        ones end first, CMD runs at your priority, and
                                        the others go on when it ends or after --max
@@ -199,6 +201,8 @@ func (a *App) stats(args []string) int {
 	}
 	class("SHORT JOBS (expected "+gate.ShortMax.String()+" or less, or new)", sum.Short,
 		", target "+ms(sum.TargetMS))
+	fmt.Fprintf(a.Stdout, "RAN LONG: %d short %s and %d new %s ran over %s\n",
+		sum.ShortRanLong, gate.Plural(sum.ShortRanLong, "job", "jobs"), sum.NewRanLong, gate.Plural(sum.NewRanLong, "job", "jobs"), gate.ShortMax)
 	class("LONG JOBS", sum.Long, "")
 	errs := "none"
 	if len(sum.Errors) > 0 {

@@ -1143,12 +1143,18 @@ jobgate's usage at a session's start when jobgate is on PATH (`MoreTools`).
   jobgate process holds: a job whose process died counts for nothing, and
   the next reader removes it. Each decision holds `gate.lock`, and marks a
   starting job running before it lets go.
-- A heavy job runs at nice 19 beside the others. It waits while an
-  exclusive job runs or waits, or while the machine is full (CPU stall,
-  `/proc/pressure/cpu` some avg10, or `MemAvailable`; `gate.DefaultLimits`);
-  of the waiting ones, the least expected run time less time waited goes
-  first, one each 200 ms look. The expected time is the median of the
-  key's last runs in `$XDG_STATE_HOME/jobgate/runs.jsonl`.
+- A heavy job runs at nice 19 beside the others. Its class is short (an
+  expected time of 1 min or less, or a key with no runs) or long; the
+  expected time is the median of the key's last runs in
+  `$XDG_STATE_HOME/jobgate/runs.jsonl`. Every heavy job waits while an
+  exclusive job runs or waits, or while `MemAvailable` is under the floor
+  (a short job 5 min at most). A long job also waits while the CPU is
+  full (`/proc/pressure/cpu` some avg10; `gate.DefaultLimits`), and behind
+  every waiting short job; among the long ones the least expected run
+  time less time waited goes first, one each 200 ms look. A short job on
+  a full CPU costs the long ones little; waiting behind them cost it its
+  whole run. `jobgate stats` counts the short and new jobs that ran over
+  1 min (`RAN LONG`).
 - An exclusive job waits for the running heavy jobs and earlier exclusive
   ones, runs at the caller's priority, and turns released after `--max`:
   heavy jobs go on, but no other exclusive command starts while its
