@@ -170,15 +170,20 @@ length, gaps, boxes capped and their throttled time.
 Checks:
 - An exclusive run starts at once beside a running heavy job, caps every
   other agent's box and not its own, and removes the caps at its end.
+  pass, 2026-12-14, dc00f9c
 - A heavy job asked during a sample starts at the sample's end, at most
   `--max` after its ask.
+  pass, 2026-12-14, dc00f9c
 - After a sample that held a job, the next exclusive run waits a gap as
   long as that sample; after one that held and throttled nothing, it
   starts at once.
+  pass, 2026-12-14, dc00f9c
 - After the holder of a sample is killed with SIGKILL, the caps are gone
   within 10 s, and the `cap_off` line says `recovered`.
+  pass, 2026-12-14, dc00f9c
 - Without boxes, an exclusive run waits for a running heavy job, as
   today.
+  pass, 2026-12-14, dc00f9c
 
 Tests: `TestSampleCapsOtherBoxes`, `TestHeavyStartsAtSampleEnd`,
 `TestGapAfterSample`, `TestKilledSampleUncaps` (cli, a fake cgroup tree;
