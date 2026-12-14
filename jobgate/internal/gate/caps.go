@@ -124,8 +124,9 @@ const (
 )
 
 // Cap caps every box but own for holder's sample, and records it. Run it
-// under the decision lock. A box it cannot cap is in err, and the others
-// stay capped.
+// under the decision lock. The record comes first: a cap that no record
+// names would stay on for good. A box it cannot cap is in err, and the
+// others are capped.
 func (d Dir) Cap(b Boxes, holder Job, own string, now time.Time) (Caps, error) {
 	c := Caps{Holder: holder.ID, Name: holder.Name, Since: now}
 	names, err := b.List()
@@ -146,13 +147,17 @@ func (d Dir) Cap(b Boxes, holder Job, own string, now time.Time) (Caps, error) {
 		if err != nil {
 			errs = append(errs, err)
 		}
-		if err := os.WriteFile(b.cpuMax(box), []byte(CapValue+"\n"), 0); err != nil {
-			errs = append(errs, fmt.Errorf("cap %s: %w", box, err))
-			continue
-		}
 		c.Boxes = append(c.Boxes, Capped{Box: box, Prev: strings.TrimSpace(string(prev)), Throttled: thr})
 	}
-	return c, errors.Join(d.writeJSON(capsName, c), errors.Join(errs...))
+	if err := d.writeJSON(capsName, c); err != nil {
+		return Caps{}, errors.Join(err, errors.Join(errs...))
+	}
+	for _, cb := range c.Boxes {
+		if err := os.WriteFile(b.cpuMax(cb.Box), []byte(CapValue+"\n"), 0); err != nil {
+			errs = append(errs, fmt.Errorf("cap %s: %w", cb.Box, err))
+		}
+	}
+	return c, errors.Join(errs...)
 }
 
 // ReadCaps reads the sample under way; ok is false for none.

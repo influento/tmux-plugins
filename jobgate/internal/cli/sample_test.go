@@ -244,3 +244,21 @@ func TestStatsSamples(t *testing.T) {
 		t.Errorf("stats printed:\n%s\nwant the line %q", out, want)
 	}
 }
+
+// A sample whose command cannot start lifts its caps at once, as an end.
+func TestMissingCommandUncaps(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	b := newBoxTree(t, sb, "agent-1.scope", "agent-2.scope")
+	if _, code := b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--", "no-such-command-here").wait(t, 5*time.Second); code != 127 {
+		t.Errorf("exit %d, want 127", code)
+	}
+	if v := b.cpuMax(t, "agent-2.scope"); v != uncapped {
+		t.Errorf("agent-2's cpu.max once the run exited: %q, want %q", v, uncapped)
+	}
+	for _, e := range logged(t, sb) {
+		if e.Event == gate.EventCapOff && e.OffReason != gate.OffEnd {
+			t.Errorf("cap_off says %q, want %q", e.OffReason, gate.OffEnd)
+		}
+	}
+}

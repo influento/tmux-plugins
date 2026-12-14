@@ -253,4 +253,20 @@ Step 3 (51aa6cf), by the jobgate agent:
   memory; short jobs wait only while those hold, so they cannot starve a
   long one; a job file from an older jobgate counts as short.
 
+Step 4 (dc00f9c), by the jobgate agent:
+- real, fixed: a sample whose command could not start (exit 127) left
+  its caps for the guard, logged as `recovered`; the uncap now runs on
+  every way out of the command (guard: `TestMissingCommandUncaps`, failed
+  before with `agent-2's cpu.max once the run exited: "5000 100000"`).
+- real, fixed: `Cap` wrote `cpu.max` before `gate.caps`, so a death or a
+  failed write in between left caps that no record named, for good. The
+  record now comes first (guard: `TestCapRecordsFirst`, failed before
+  with `agent-2's cpu.max: "5000 100000" ... capped with no record`).
+- edge, fixed: the guard took a released holder for a live one, and a
+  broken `gate.caps` made it log twice a second; it now lifts the caps
+  once its holder does not run, and logs each error once.
+- edge, left: a box made during a sample runs uncapped for that sample;
+  an older jobgate (v0.6.1) waits behind an exclusive that waits for a
+  gap, until it is upgraded.
+
 ## Notes

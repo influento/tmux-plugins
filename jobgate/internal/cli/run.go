@@ -394,22 +394,22 @@ func (a *App) guard(args []string) int {
 	d := a.dir()
 	tick := time.NewTicker(guardEvery)
 	defer tick.Stop()
+	var lastErr string
 	for range tick.C {
-		caps, ok, err := d.ReadCaps()
-		if err != nil {
-			a.fail(id, "guard", err)
+		jobs, err := d.Jobs()
+		if err == nil && !slices.ContainsFunc(jobs, func(j gate.Job) bool { return j.ID == id && j.State == gate.Running }) {
+			a.uncap(id, gate.OffRecovered) // nothing when the caps are gone or another's
+			return 0
+		}
+		caps, ok, cerr := d.ReadCaps()
+		if err = errors.Join(err, cerr); err != nil {
+			if err.Error() != lastErr {
+				lastErr = err.Error()
+				a.fail(id, "guard", err)
+			}
 			continue
 		}
 		if !ok || caps.Holder != id {
-			return 0
-		}
-		jobs, err := d.Jobs()
-		if err != nil {
-			a.fail(id, "guard", err)
-			continue
-		}
-		if !slices.ContainsFunc(jobs, func(j gate.Job) bool { return j.ID == id }) {
-			a.uncap(id, gate.OffRecovered)
 			return 0
 		}
 	}
@@ -451,6 +451,11 @@ type execResult struct {
 // job has no place among the others; else the command's jobgate runs are
 // part of the job. An exclusive job's lease turns released after maxRun.
 func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Duration, sigs <-chan os.Signal) execResult {
+	if job.Kind == gate.Exclusive && lease != nil {
+		// A command that never started ends the sample too; one released
+		// at its --max lifted the caps then, and this finds none.
+		defer a.uncap(job.ID, gate.OffEnd)
+	}
 	argv := job.Cmd
 	if nice {
 		argv = append([]string{"nice", "-n", heavyNice}, argv...)
@@ -499,9 +504,6 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 	err := c.Wait()
 	close(done)
 	r := execResult{released: <-released}
-	if job.Kind == gate.Exclusive && lease != nil && !r.released {
-		a.uncap(job.ID, gate.OffEnd)
-	}
 	if ps := c.ProcessState; ps != nil {
 		r.cpu = ps.UserTime() + ps.SystemTime()
 	}
