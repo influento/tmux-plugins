@@ -125,12 +125,16 @@ among long jobs. Memory below the floor holds every new job: a short one
 Checks:
 - With CPU stall at 60%, a job with no runs starts at once, and a job
   whose key's median is 10 min waits with `reason_code` `cpu_full`.
+  pass, 2026-12-14, 51aa6cf
 - A long job that has waited 25 min does not start before a short job
   that waits beside it.
+  pass, 2026-12-14, 51aa6cf
 - With memory below the floor, a short job waits, then starts after
   5 min with `forced` in its `end` line.
+  pass, 2026-12-14, 51aa6cf
 - `jobgate stats` counts the jobs that counted as short and ran over
   1 min, apart from the unknown ones.
+  pass, 2026-12-14, 51aa6cf
 
 Tests: `TestFullCPUShortStartsLongWaits` (cli, check 1),
 `TestDecideShortAndLong` (gate: checks 2 and 3, with a fixed clock: the
