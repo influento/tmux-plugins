@@ -91,7 +91,7 @@ func Decide(me Job, jobs []Job, load *Load, lim Limits, now time.Time) Verdict {
 		v = decideHeavy(me, others, load, lim, now)
 	}
 	waitMax := me.WaitMax
-	if me.Kind == Heavy && me.short() && v.Reason == ReasonMemLow && (waitMax == 0 || waitMax > ShortMemWait) {
+	if me.Kind == Heavy && me.short() && v.Reason == ReasonMemLow && waitMax > ShortMemWait {
 		waitMax = ShortMemWait
 	}
 	switch {

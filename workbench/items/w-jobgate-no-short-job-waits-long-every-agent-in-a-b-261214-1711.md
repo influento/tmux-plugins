@@ -210,4 +210,13 @@ Step 2 (b7f7c6f), by the jobgate agent:
   the agent in its box with no `@agent_box`; step 4's caps go by the
   cgroup tree, not the option, so it is still capped.
 
+Step 3 (51aa6cf), by the jobgate agent:
+- edge, fixed: `--wait-max 0` (never forced) still forced a short job
+  past low memory at 5 min; the 5 min cap now only shortens a longer
+  cap (guard: `TestDecideShortAndLong`, "a short job with no wait cap",
+  failed before with `want false false "mem_low"`).
+- checked: a short job waits only for an exclusive (until step 4) or low
+  memory; short jobs wait only while those hold, so they cannot starve a
+  long one; a job file from an older jobgate counts as short.
+
 ## Notes

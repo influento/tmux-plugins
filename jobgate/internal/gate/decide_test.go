@@ -200,6 +200,7 @@ func TestDecideShortAndLong(t *testing.T) {
 		{"a short job, memory low", gate, nil, lowMem, false, false, ReasonMemLow},
 		{"a short job, memory low for 5 min", waited(gate, 5*time.Minute), nil, lowMem, true, true, ReasonMemLow},
 		{"a long job, memory low for 5 min", waited(ten, 5*time.Minute), nil, lowMem, false, false, ReasonMemLow},
+		{"a short job with no wait cap, memory low for 5 min", noCap(waited(gate, 5*time.Minute)), nil, lowMem, false, false, ReasonMemLow},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -214,3 +215,5 @@ func TestDecideShortAndLong(t *testing.T) {
 }
 
 func waited(j Job, d time.Duration) Job { j.Asked = t0.Add(-d); return j }
+
+func noCap(j Job) Job { j.WaitMax = 0; return j }
