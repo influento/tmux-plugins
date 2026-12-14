@@ -133,12 +133,6 @@ Code's feature set.
 
 ## jobgate
 
-- Check that jobgate cut the gates' waits (from 2026-12-17): compare
-  `jobgate stats` (wait p50, p90, worst of the gate keys) with the
-  baseline under the old host lock: a gate ran about 1 min, and merges
-  waited 23 min and over 1 h behind one measurement, on a machine at load
-  ~3 of 16. If waits still pile up, find what holds them (`jobgate
-  status`, the log).
 - A waiting job stopped with Ctrl-Z keeps its place in line, so the jobs
   ranked after it wait until their `--wait-max` (edge, second review).
 - A killed job's grandchildren can run on for a moment after its lease
