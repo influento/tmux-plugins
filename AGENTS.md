@@ -300,8 +300,9 @@ Rules:
   end. Inside tmux-agent the turn stays held (`@agent_held` `tasks`):
   its flag carries `@attention_goes_on` (`Flag.GoesOn`), so a `send
   --wait` goes on waiting and a window marked to close stays open, until
-  a flag without it; the work's end wakes the agent, and the next turn
-  end that awaits none ends the hold.
+  a flag without it, a cancel or the session's end (`Core.Clear`); the
+  user's look (`Seen`) clears the flag but keeps the mark. The work's end
+  wakes the agent, and the next turn end that awaits none ends the hold.
   A cancel, a prompt and the session's end drop the hold; the watcher's
   idle look leaves it. A dev server started as a background shell holds
   it until it exits. `send` and held prompts type in as at an idle

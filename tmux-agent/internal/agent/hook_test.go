@@ -263,6 +263,45 @@ func TestTurnHeldByTasks(t *testing.T) {
 	})
 }
 
+// A turn held by background tasks keeps its waiter (send --wait) waiting
+// for the turn the tasks wake; a cancel or the session's end ends that
+// turn for good and wakes the waiter, also after the user looked at the
+// pane.
+func TestHeldTurnEndWakesItsWaiter(t *testing.T) {
+	t.Parallel()
+	const channel = "wait-held"
+	for _, c := range []struct {
+		name  string
+		seen  bool
+		after Event
+	}{
+		{"a cancel", false, Event{Kind: TurnEnd, Canceled: true}},
+		{"the session's end", false, Event{Kind: SessionEnd, End: EndExited}},
+		{"a cancel after the user looked", true, Event{Kind: TurnEnd, Canceled: true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e, _, s, apply, _ := tasksEnv(t)
+			s.MustTmux(t, "set-option", "-p", "-t", e.Pane, attention.OptWait, channel)
+			apply(Event{Kind: TurnEnd, Awaits: 1, Answer: "Running the gate."})
+			if c.seen {
+				if err := e.Core.Seen(context.Background(), e.Pane); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := s.Display(t, e.Pane, "#{"+attention.OptWait+"}"); got != channel {
+				t.Fatalf("wait = %q while the tasks run, want %q: its turn goes on", got, channel)
+			}
+			apply(c.after)
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			if err := s.Client.WaitFor(ctx, channel); err != nil {
+				t.Errorf("the waiter was not woken after %s: %v", c.name, err)
+			}
+		})
+	}
+}
+
 // A turn the user cuts short is not held by the agent's background
 // tasks: the cancel clears the flag, also of a turn that was held.
 func TestCanceledTurnNotHeldByTasks(t *testing.T) {

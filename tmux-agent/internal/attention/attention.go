@@ -554,21 +554,36 @@ func unflagArgs(pane string) []string {
 	return args
 }
 
-// Clear sets the pane back to idle. A pane without a flag is left alone.
-// A busy flag cleared ends the turn: a turn cut short, the session's end.
+// Clear sets the pane back to idle, and ends its turn for good: a turn cut
+// short, the session's end. A turn that goes on ends here too, also one
+// whose flag a look cleared: the work it waited for ends with it. A pane
+// without a flag, or a turn going on, is left alone.
 func (c *Core) Clear(ctx context.Context, pane string) error {
+	return c.clear(ctx, pane, true)
+}
+
+// clear sets the pane back to idle. ends tells whether the turn ends;
+// Seen's look does not end a turn that goes on: the pane keeps its
+// goes-on mark, and its waiter waits on.
+func (c *Core) clear(ctx context.Context, pane string, ends bool) error {
 	r, err := c.read(ctx, pane)
-	if err != nil || r.st == Idle {
+	if err != nil || (r.st == Idle && !r.lk.goesOn) {
 		return err
 	}
-	args := append(unflagArgs(pane), signalArgs(pane, r.wait, Idle, r.lk.goesOn)...)
+	goesOn := r.lk.goesOn && !ends
+	args := append(unflagArgs(pane), signalArgs(pane, r.wait, Idle, goesOn)...)
+	if goesOn {
+		args = append(args, "set-option", "-p", "-t", pane, OptGoesOn, "1", ";")
+	}
 	args = append(args, "set-option", "-pu", "-t", pane, "@attention_gone")
 	if _, err := c.settle(ctx, pane, args, r); err != nil {
 		return err
 	}
-	c.onFlag(pane, r, Idle, look{}, "", false)
-	c.changedIf(ctx, r)
-	if r.st != Done && !r.lk.goesOn {
+	if r.st != Idle {
+		c.onFlag(pane, r, Idle, look{}, "", false)
+		c.changedIf(ctx, r)
+	}
+	if (r.st != Done || r.lk.goesOn) && !goesOn {
 		// After the flag went: the close reads it.
 		c.closeMarked(pane, r.closing)
 	}
@@ -601,7 +616,7 @@ func (c *Core) Seen(ctx context.Context, pane string) error {
 	if State(f[0]) != Done {
 		return nil
 	}
-	return c.Clear(ctx, pane)
+	return c.clear(ctx, pane, false)
 }
 
 // paneFlags is the format rollUpArgs reads, one line per pane.
