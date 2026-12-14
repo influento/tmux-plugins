@@ -28,8 +28,9 @@ type Env struct {
 	Pane string
 	// Run is the launcher's pid from $TMUX_AGENT_RUN; 0 without one.
 	Run int
-	// runBox is the box the launcher's agent runs in; "" for none.
-	runBox string
+	// runBox is the box the launcher's agent runs in, "" for none, and
+	// runFrom the cgroup the launcher left for it.
+	runBox, runFrom string
 	// LockPath is the lock file; no locking when empty.
 	LockPath string
 	// LockWait bounds the wait for the lock. Past it the event goes ahead

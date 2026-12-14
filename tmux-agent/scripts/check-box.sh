@@ -57,6 +57,20 @@ check "the box of a process the agent started" "$(box_of "$(cat "$d/child.pid")"
 listed=$(TMUX="$sock,0,0" XDG_STATE_HOME="$d/state" XDG_RUNTIME_DIR="$d/runtime" \
   "$bin/tmux-agent" list --json | python3 -c 'import json,sys; print(" ".join(r.get("box","") for r in json.load(sys.stdin)))')
 check "list --json" "$listed" "$want"
+
+# The login shell a run leaves behind (start's --then-shell) is the user's,
+# not the agent's: it leaves the box.
+printf '#!/usr/bin/env bash\nexit 0\n' >"$d/bin/quickagent"
+chmod +x "$d/bin/quickagent"
+tmux -S "$sock" new-window -d -n after \
+  "env PATH='$bin:$d/bin:$PATH' XDG_STATE_HOME='$d/state' XDG_RUNTIME_DIR='$d/runtime' \
+    DBUS_SESSION_BUS_ADDRESS='unix:path=$real_runtime/bus' tmux-agent run --then-shell /bin/sh quickagent"
+for _ in $(seq 100); do
+  [[ $(tmux -S "$sock" display-message -p -t after '#{pane_current_command}') == sh ]] && break
+  sleep 0.05
+done
+shell=$(tmux -S "$sock" display-message -p -t after '#{pane_pid}')
+check "the box of the shell after the run" "$(box_of "$shell")" ""
 if ((fail)); then
   echo "--- the launcher's log:"
   cat "$d/state/tmux-agent/log" 2>/dev/null || echo "(none)"

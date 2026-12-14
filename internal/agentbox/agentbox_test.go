@@ -5,10 +5,10 @@ import "testing"
 func TestInCgroup(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, file, want string }{
-		{"a box", "0::/user.slice/user-1000.slice/user@1000.service/agents.slice/agent-42.scope\n", "agent-42.scope"},
-		{"an app's scope", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-foot.scope\n", ""},
-		{"a scope named agent- elsewhere", "0::/user.slice/user-1000.slice/user@1000.service/app.slice/agent-1.scope\n", ""},
-		{"cgroup v1 lines only", "12:cpu:/user.slice\n", ""},
+		{"a box", "/user.slice/user-1000.slice/user@1000.service/agents.slice/agent-42.scope", "agent-42.scope"},
+		{"a cgroup below a box", "/user.slice/user-1000.slice/user@1000.service/agents.slice/agent-42.scope/sub", "agent-42.scope"},
+		{"an app's scope", "/user.slice/user-1000.slice/user@1000.service/app.slice/app-foot.scope", ""},
+		{"a scope named agent- elsewhere", "/user.slice/user-1000.slice/user@1000.service/app.slice/agent-1.scope", ""},
 		{"empty", "", ""},
 	}
 	for _, tt := range tests {

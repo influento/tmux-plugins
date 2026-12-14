@@ -173,4 +173,18 @@ Step 1 (39bd811):
   TestSignalledEndShowsWait). `tmux-agent report` errors now carry the
   job's id.
 
+Step 2 (b7f7c6f), by the jobgate agent:
+- real, fixed: the login shell after a run (`--then-shell`) stayed in the
+  agent's box, so a measurement's cap would have slowed the user's plain
+  shell. The launcher now moves to `tmux-shell-<pid>.scope` in the slice
+  it came from before it becomes the shell (tmux's pane scope is gone by
+  then). Guard: `check-box.sh`, failed before with `FAIL: the box of the
+  shell after the run: agent-2859228.scope, want` (empty).
+- edge, fixed: a cgroup below a box did not count as the box; `InCgroup`
+  now finds `agents.slice/agent-*.scope` anywhere in the path (guard:
+  `TestInCgroup`, "a cgroup below a box").
+- edge, left: systemd moving the launcher just after the 2 s limit leaves
+  the agent in its box with no `@agent_box`; step 4's caps go by the
+  cgroup tree, not the option, so it is still capped.
+
 ## Notes

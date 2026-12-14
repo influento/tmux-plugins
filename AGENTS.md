@@ -587,8 +587,10 @@ Rules:
   before the agent starts, so the agent and every process it starts are in
   it, in any repository; `@agent_box` names it, and `list --json` gives it
   as `box`. No user systemd, or no answer within 2 s: the agent runs as
-  before, with no box. The login shell after the run stays in it. jobgate
-  caps the boxes for a measurement. `tmux-agent/scripts/check-box.sh`
+  before, with no box. The login shell after the run (start's) is the
+  user's: the launcher first moves to a scope of its own,
+  `tmux-shell-<pid>.scope`, in the slice it came from (tmux's pane scope
+  ended when it left). jobgate caps the boxes for a measurement. `tmux-agent/scripts/check-box.sh`
   (after `make build`) checks it on the real machine.
 - A one-shot run (`claude -p`) is flagged working at launch and done or
   failed at exit by the launcher; its own hooks only name the session.

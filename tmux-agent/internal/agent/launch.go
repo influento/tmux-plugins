@@ -39,6 +39,13 @@ func (e *Env) Launch(a Agent, args, self []string, stderr io.Writer) int {
 	// left for the shell, and its login profile must not run.
 	if e.ThenShell != "" && !hungUp {
 		_ = os.Unsetenv(StartEnv) // the shell's agents are no start's
+		if e.runBox != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), boxTimeout)
+			if err := agentbox.Leave(ctx, procRoot, e.runFrom, os.Getpid()); err != nil {
+				e.logf("leave %s: %v", e.runBox, err)
+			}
+			cancel()
+		}
 		err := syscall.Exec(e.ThenShell, []string{e.ThenShell, "-l"}, os.Environ())
 		fmt.Fprintf(stderr, "tmux-agent: %s: %v\n", e.ThenShell, err)
 	}
@@ -77,7 +84,7 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 	if o, ok := a.(OneShotter); ok {
 		oneShot = o.OneShot(args)
 	}
-	e.runBox = e.box()
+	e.runBox, e.runFrom = e.box()
 	if name := e.register(a, args, oneShot); name != "" {
 		args = a.(Namer).WithName(args, name)
 	}
@@ -507,14 +514,14 @@ const boxTimeout = 2 * time.Second
 // and every process it starts are in it, whatever repository they run in:
 // jobgate caps the box while a measurement runs elsewhere. It returns the
 // box's name, "" when the machine has none to give (no user systemd): the
-// agent then runs as before.
-func (e *Env) box() string {
+// agent then runs as before; and the cgroup the launcher left.
+func (e *Env) box() (name, from string) {
 	ctx, cancel := context.WithTimeout(context.Background(), boxTimeout)
 	defer cancel()
-	name, err := agentbox.Create(ctx, procRoot, os.Getpid())
+	name, from, err := agentbox.Create(ctx, procRoot, os.Getpid())
 	if err != nil {
 		e.logf("box: %v", err)
-		return ""
+		return "", ""
 	}
-	return name
+	return name, from
 }
