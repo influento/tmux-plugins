@@ -85,6 +85,9 @@ func (a *App) run(args []string) int {
 	}
 	rec := gate.Run{Key: job.Key, Kind: kind, Asked: now}
 	lease, err := a.dir().Join(job)
+	if err != nil && kind == gate.Exclusive {
+		return a.noExclusive(err)
+	}
 	if err != nil {
 		a.failOpen(err)
 		code, _ := a.exec(job, nil, true, 0, sigs)
@@ -92,7 +95,10 @@ func (a *App) run(args []string) int {
 	}
 	defer lease.Leave()
 
-	sig, why, forced := a.wait(&job, lease, sigs)
+	sig, why, forced, err := a.wait(&job, lease, sigs)
+	if err != nil {
+		return a.noExclusive(err)
+	}
 	rec.Why, rec.Forced = why, forced
 	if sig != 0 {
 		return 128 + int(sig)
@@ -108,6 +114,16 @@ func (a *App) run(args []string) int {
 	return code
 }
 
+// exitNoExclusive is an exclusive run's exit when it cannot see the other
+// jobs: run beside them, a measurement would give wrong times and exit 0.
+const exitNoExclusive = 1
+
+func (a *App) noExclusive(err error) int {
+	fmt.Fprintf(a.Stderr, "jobgate: %v; an exclusive run needs the other jobs, so it does not run\n", err)
+	a.logf("exclusive without the other jobs: %v", err)
+	return exitNoExclusive
+}
+
 // failOpen tells why the job runs without a place among the others.
 func (a *App) failOpen(err error) {
 	fmt.Fprintf(a.Stderr, "jobgate: %v; running now\n", err)
@@ -117,7 +133,7 @@ func (a *App) failOpen(err error) {
 // wait waits until the job may start, its longest wait is over, or a
 // signal comes, which it returns. The job is running in its file when wait
 // returns without a signal. why is the last reason it waited for.
-func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) (sig syscall.Signal, why string, forced bool) {
+func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) (sig syscall.Signal, why string, forced bool, err error) {
 	shown := false
 	defer func() {
 		if shown {
@@ -128,12 +144,16 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) (sig
 	defer tick.Stop()
 	for {
 		last := job.Why
-		if start, why := a.decide(job, lease); start {
+		start, why, err := a.decide(job, lease)
+		if err != nil {
+			return 0, "", false, err
+		}
+		if start {
 			if why != "" {
 				a.logf("%s %s", job.Name, why)
-				return 0, why, true
+				return 0, why, true, nil
 			}
-			return 0, last, false
+			return 0, last, false, nil
 		} else if why != job.Why {
 			job.Why = why
 			if err := lease.Update(*job); err != nil {
@@ -145,9 +165,9 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) (sig
 		select {
 		case s := <-sigs:
 			if sig, ok := s.(syscall.Signal); ok {
-				return sig, job.Why, false
+				return sig, job.Why, false, nil
 			}
-			return syscall.SIGTERM, job.Why, false
+			return syscall.SIGTERM, job.Why, false, nil
 		case <-tick.C:
 		}
 	}
@@ -155,23 +175,27 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) (sig
 
 // decide says whether the job may start now, and if so marks it running
 // before the lock goes, so the next decision counts it. What it cannot
-// read lets the job start: no failure here holds a job back.
-func (a *App) decide(job *gate.Job, lease *gate.Lease) (bool, string) {
+// read lets a heavy job start: no failure holds one back. An exclusive job
+// gets the error.
+func (a *App) decide(job *gate.Job, lease *gate.Lease) (bool, string, error) {
 	d := a.dir()
 	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
 	defer cancel()
 	unlock, err := lockfile.Lock(ctx, d.LockPath())
-	if err != nil {
-		a.logf("decide: %v", err)
-		a.started(job, lease)
-		return true, ""
+	if err == nil {
+		defer unlock()
 	}
-	defer unlock()
-	jobs, err := d.Jobs()
+	var jobs []gate.Job
+	if err == nil {
+		jobs, err = d.Jobs()
+	}
 	if err != nil {
+		if job.Kind == gate.Exclusive {
+			return false, "", err
+		}
 		a.logf("decide: %v", err)
 		a.started(job, lease)
-		return true, ""
+		return true, "", nil
 	}
 	var load *gate.Load
 	if l, err := (gate.Machine{Proc: a.Proc}).Read(); err != nil {
@@ -183,7 +207,7 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (bool, string) {
 	if start {
 		a.started(job, lease)
 	}
-	return start, why
+	return start, why, nil
 }
 
 // inJob says whether this run is inside a live job's command: then it is

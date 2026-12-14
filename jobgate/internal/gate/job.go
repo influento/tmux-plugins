@@ -124,13 +124,20 @@ func (l *Lease) Leave() {
 // Jobs reads every live job. A job whose lock is free has lost its process:
 // its files go.
 func (d Dir) Jobs() ([]Job, error) {
-	names, err := filepath.Glob(filepath.Join(d.Path, "*.json"))
+	entries, err := os.ReadDir(d.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil // no job has run yet
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("jobs folder: %w", err)
 	}
 	var jobs []Job
-	for _, name := range names {
-		id := strings.TrimSuffix(filepath.Base(name), ".json")
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok {
+			continue
+		}
+		name := filepath.Join(d.Path, e.Name())
 		unlock, free, err := lockfile.TryLock(d.file(id, ".lock"))
 		if err != nil {
 			return nil, err

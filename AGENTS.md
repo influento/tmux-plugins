@@ -1124,7 +1124,8 @@ holder by its tmux window, and shows its wait as the pane's label through
 jobgate's usage at a session's start when jobgate is on PATH (`MoreTools`).
 `jobgate --help` gives the command line.
 
-- A job is a JSON file in `$XDG_RUNTIME_DIR/jobgate/` beside a lock its
+- A job is a JSON file in `$XDG_RUNTIME_DIR/jobgate/` (unset:
+  `/run/user/<uid>/jobgate/`, never a folder of its own) beside a lock its
   jobgate process holds: a job whose process died counts for nothing, and
   the next reader removes it. Each decision holds `gate.lock`, and marks a
   starting job running before it lets go.
@@ -1142,8 +1143,9 @@ jobgate's usage at a session's start when jobgate is on PATH (`MoreTools`).
   (a gate an agent wrapped that wraps its own steps) is part of the job,
   and runs at once, as it is. Waiting there would wait on its own parent.
 - Every wait ends: `--wait-max` (an exclusive job's only past heavy jobs),
-  a lock or a read that fails (the job runs), a jobs folder it cannot
-  write (the job runs at nice 19). What no caller sees goes to
+  a lock or a read that fails, a jobs folder it cannot write: a heavy job
+  then runs (at nice 19), an exclusive one exits 1 and runs nothing, as
+  beside unseen jobs a measurement gives wrong times. What no caller sees goes to
   `$XDG_STATE_HOME/jobgate/log`.
 - Pinning a measurement to its own cores was tried and dropped: on this
   machine (one L3, one power budget) a build on the other cores slowed a

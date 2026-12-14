@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"text/tabwriter"
 	"time"
 
@@ -43,7 +44,10 @@ type App struct {
 	Stdout, Stderr io.Writer
 	Getenv         func(string) string
 	Proc           string // /proc
-	Limits         gate.Limits
+	// RuntimeBase holds each user's runtime folder (/run/user), the
+	// shared one when XDG_RUNTIME_DIR is unset.
+	RuntimeBase string
+	Limits      gate.Limits
 }
 
 // logLimit and runsLimit are where the logs move to .old.
@@ -79,8 +83,9 @@ func (a *App) Main(args []string) int {
 func (a *App) dir() gate.Dir {
 	rt := a.Getenv("XDG_RUNTIME_DIR")
 	if rt == "" {
-		rt = filepath.Join(os.TempDir(), fmt.Sprintf("jobgate-%d", os.Getuid()))
-		return gate.Dir{Path: rt}
+		// Where every other job on the machine is: a folder of its own
+		// would see none of them.
+		rt = filepath.Join(a.RuntimeBase, strconv.Itoa(os.Getuid()))
 	}
 	return gate.Dir{Path: filepath.Join(rt, "jobgate")}
 }

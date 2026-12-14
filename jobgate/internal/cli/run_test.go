@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -20,15 +21,17 @@ import (
 // selfEnv marks a run of the test binary as jobgate; procEnv names the
 // proc folder it reads, so the tests never depend on the machine's load.
 const (
-	selfEnv = "JOBGATE_SELFTEST"
-	procEnv = "JOBGATE_TEST_PROC"
+	selfEnv    = "JOBGATE_SELFTEST"
+	procEnv    = "JOBGATE_TEST_PROC"
+	runBaseEnv = "JOBGATE_TEST_RUNBASE"
 )
 
 func TestMain(m *testing.M) {
 	tmuxtest.SelfMain(m, selfEnv, func() int {
 		a := &App{
 			Version: "selftest", Stdout: os.Stdout, Stderr: os.Stderr,
-			Getenv: os.Getenv, Proc: os.Getenv(procEnv), Limits: gate.DefaultLimits,
+			Getenv: os.Getenv, Proc: os.Getenv(procEnv), RuntimeBase: os.Getenv(runBaseEnv),
+			Limits: gate.DefaultLimits,
 		}
 		return a.Main(os.Args[1:])
 	})
@@ -59,6 +62,7 @@ func sandbox(t *testing.T) *tmuxtest.Sandbox {
 	sb := tmuxtest.NewSandbox(t)
 	sb.InstallSelf(t, "jobgate", selfEnv)
 	sb.Setenv(procEnv, quietProc(t, sb.Dir))
+	sb.Setenv(runBaseEnv, filepath.Join(sb.Dir, "run"))
 	return sb
 }
 
@@ -454,5 +458,61 @@ func TestRepoRoot(t *testing.T) {
 		if got := repoRoot(dir); got != want {
 			t.Errorf("repoRoot(%s) = %s, want %s", dir, got, want)
 		}
+	}
+}
+
+// without drops the variable name from a command's environment.
+func without(cmd *exec.Cmd, name string) *exec.Cmd {
+	cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool { return strings.HasPrefix(kv, name+"=") })
+	return cmd
+}
+
+func TestNoRuntimeDirSeesOthers(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	own := filepath.Join(sb.Dir, "run", strconv.Itoa(os.Getuid()))
+	if err := os.MkdirAll(own, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sb.Setenv("XDG_RUNTIME_DIR", own)
+	began := filepath.Join(sb.Dir, "began")
+	start(t, sb, "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 30")
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
+	h := startCmd(t, without(sb.Cmd(t, "jobgate", "run", "--", "echo", "ran"), "XDG_RUNTIME_DIR"))
+	time.Sleep(time.Second)
+	if h.ended() {
+		out, _ := h.wait(t, time.Second)
+		t.Errorf("a job without XDG_RUNTIME_DIR ran beside the exclusive one: %q", out)
+	}
+}
+
+func TestStatusUnreadable(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	dir := filepath.Join(sb.RuntimeDir, "jobgate")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // so the sandbox can go
+	out, err := sb.Cmd(t, "jobgate", "status").CombinedOutput()
+	if err == nil {
+		t.Errorf("status of an unreadable jobs folder exited 0: %s", out)
+	}
+}
+
+func TestExclusiveWithoutFolderFails(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	ro := filepath.Join(sb.Dir, "ro")
+	if err := os.Mkdir(ro, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	sb.Setenv("XDG_RUNTIME_DIR", ro)
+	out, code := start(t, sb, "run", "--exclusive", "--", "echo", "ran").wait(t, 5*time.Second)
+	if code != 1 || strings.Contains(out, "ran") {
+		t.Errorf("exclusive without its folder: %q, exit %d; want exit 1, the command not run", out, code)
 	}
 }
