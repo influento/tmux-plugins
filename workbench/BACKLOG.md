@@ -122,9 +122,9 @@ section the entry to take first is first.
 
 ## tmux-agent: panel and views
 
-- Usage and quota page (idea): what each agent subscription has used and when
-  it resets, beside `tmux-agent tokens`. Offered, not decided. The readings
-  are in tmux-agent's `usage.jsonl`.
+- The dashboard's Act lines name agy "Agy" (edge, release review):
+  `cli/dashboard.go` capitalises an agent's name; everywhere else it is
+  `agy`.
 
 ## tmux-agent: agy
 
