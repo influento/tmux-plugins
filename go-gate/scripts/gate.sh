@@ -26,12 +26,16 @@ if [ -f vendor/modules.txt ]; then GOFLAGS=-mod=vendor; else GOFLAGS=-mod=readon
 export GOFLAGS
 # shellcheck source-path=SCRIPTDIR source=toolchain.sh
 . go-gate/scripts/toolchain.sh
+# shellcheck source-path=SCRIPTDIR/../../../shared source=lib.sh
+. go-gate/scripts/lib.sh
+# shellcheck source-path=SCRIPTDIR/../../../shared source=test-lock.sh
+. go-gate/scripts/test-lock.sh
 
 # The gate's tools, each in its own module under go-gate/ (outside ./...): the
 # path of the cached build, which then runs with the project's settings.
 tool() {
   local bin
-  bin=$(GOWORK=off GOFLAGS=-mod=readonly go -C "$1" tool -n "$2" 2>"$TMP/build.err") && { echo "$bin"; return; }
+  bin=$(GOWORK=off GOFLAGS=-mod=readonly jobgate_run go -C "$1" tool -n "$2" 2>"$TMP/build.err") && { echo "$bin"; return; }
   cat "$TMP/build.err" >&2
   echo "go-gate could not build $2 from $1 (a first build downloads its modules)" >&2
   return 1
@@ -40,10 +44,6 @@ LINT_BIN=$(tool go-gate/golangci golangci-lint) || exit 1
 CHECK_BIN=$(tool go-gate check) || exit 1
 DEADCODE_BIN=$(tool go-gate deadcode) || exit 1
 check() { "$CHECK_BIN" "$PWD" "$@"; }
-# shellcheck source-path=SCRIPTDIR/../../../shared source=lib.sh
-. go-gate/scripts/lib.sh
-# shellcheck source-path=SCRIPTDIR/../../../shared source=test-lock.sh
-. go-gate/scripts/test-lock.sh
 run() { "$@" || FAIL=1; }
 LINT_FLAGS=(--output.text.print-issued-lines=false --show-stats=false)
 
@@ -59,13 +59,13 @@ fi
 
 if [ "$MODE" = "--fix" ]; then
   [ ${#PKGS[@]} -gt 0 ] || { echo "no Go packages"; exit 0; }
-  "$LINT_BIN" run -c "$CONFIG" "${LINT_FLAGS[@]}" --fix ./...; l=$?
+  jobgate_run "$LINT_BIN" run -c "$CONFIG" "${LINT_FLAGS[@]}" --fix ./...; l=$?
   "$LINT_BIN" fmt -c "$CONFIG" ./...; f=$?
   exit $((l > f ? l : f))
 fi
 
 if [ "$MODE" = "--legacy" ]; then
-  { [ ${#PKGS[@]} -eq 0 ] || "$LINT_BIN" run -c "$CONFIG" "${LINT_FLAGS[@]}" ./...; check rules; check only-tests "$DEADCODE_BIN"; } 2>&1 | check legacy
+  { [ ${#PKGS[@]} -eq 0 ] || jobgate_run "$LINT_BIN" run -c "$CONFIG" "${LINT_FLAGS[@]}" ./...; jobgate_run "$CHECK_BIN" "$PWD" rules; jobgate_run "$CHECK_BIN" "$PWD" only-tests "$DEADCODE_BIN"; } 2>&1 | check legacy
   exit 0
 fi
 
@@ -111,7 +111,7 @@ lint() {
   [ ${#PKGS[@]} -gt 0 ] || return 0
   local cfg="$CONFIG" out
   [ "$MODE" != "--local" ] || cfg="$TMP/golangci-local.yml"
-  out=$("$LINT_BIN" run -c "$cfg" "${LINT_FLAGS[@]}" ./... 2>&1) && return
+  out=$(jobgate_run "$LINT_BIN" run -c "$cfg" "${LINT_FLAGS[@]}" ./... 2>&1) && return
   printf '%s\n' "$out"
   grep -qE '\((gofumpt|goimports)\)$' <<<"$out" && echo "Run bash go-gate/scripts/gate.sh --fix to format these files."
   return 1
@@ -161,8 +161,8 @@ run tidy
 run check deps
 run lint
 run fmt
-run check rules
-run check only-tests "$DEADCODE_BIN"
+run jobgate_run "$CHECK_BIN" "$PWD" rules
+run jobgate_run "$CHECK_BIN" "$PWD" only-tests "$DEADCODE_BIN"
 run tests
 if [ -z "$MODE" ]; then
   mapfile -t LEGACY < <(check legacy-files)

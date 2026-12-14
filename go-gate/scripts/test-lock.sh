@@ -8,8 +8,9 @@ TEST_LOCK_WAIT_LOCAL=240
 # flock's exit code when the wait runs out.
 TEST_LOCK_TIMED_OUT=75
 
+_TL_DIR=${BASH_SOURCE[0]%/*}; [ "$_TL_DIR" != "${BASH_SOURCE[0]}" ] || _TL_DIR=.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+. "$_TL_DIR/lib.sh"
 
 test_workers() { conf_count test_workers; }
 
@@ -21,15 +22,15 @@ test_locked() {
   local gate="$1" mode="$2" lock holder rc
   shift 2
   # A test that runs a gate inside a gate's test run: the outer run holds the lock.
-  [ -z "${WORKSHOP_TEST_LOCK_HELD:-}" ] || { "$@"; return; }
+  [ -z "${WORKSHOP_TEST_LOCK_HELD:-}" ] || { jobgate_run "$@"; return; }
   lock=${WORKSHOP_TEST_LOCK:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/workshop-tests-$(id -u).lock}
   if ! command -v flock >/dev/null; then
     echo "$gate: flock is not installed, so this test run can overlap with another session's."
-    "$@"; return
+    jobgate_run "$@"; return
   fi
   if ! { : >> "$lock"; } 2>/dev/null; then
     echo "$gate: cannot write the test lock $lock, so this test run can overlap with another session's."
-    "$@"; return
+    jobgate_run "$@"; return
   fi
   local wait=()
   [ "$mode" != --local ] || wait=(-w "${WORKSHOP_TEST_LOCK_WAIT:-$TEST_LOCK_WAIT_LOCAL}")
@@ -43,7 +44,7 @@ test_locked() {
   # -o: the command and what it starts do not inherit the lock, so a process
   # that a test leaks cannot hold it after the run ends.
   # shellcheck disable=SC2016  # the inner shell's $0 and $@
-  WORKSHOP_TEST_LOCK_HELD=1 flock -o "${wait[@]}" -E "$TEST_LOCK_TIMED_OUT" "$lock" \
+  WORKSHOP_TEST_LOCK_HELD=1 jobgate_run flock -o "${wait[@]}" -E "$TEST_LOCK_TIMED_OUT" "$lock" \
     sh -c 'printf "%s\n" "$PWD" > "$0"; exec "$@"' "$lock" "$@"
   rc=$?
   if [ "$rc" -eq "$TEST_LOCK_TIMED_OUT" ] && [ "$mode" = --local ]; then

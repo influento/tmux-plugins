@@ -4,6 +4,17 @@
 # repository, so a change here reaches them at once; it names nothing outside
 # itself.
 
+# jobgate_run <command> [<arg>...]: runs a heavy command through jobgate when
+# it is on PATH (nice 19; waits while an exclusive measurement runs or the
+# machine is full); else runs the command directly.
+jobgate_run() {
+  if command -v jobgate >/dev/null 2>&1; then
+    jobgate run -- "$@"
+  else
+    "$@"
+  fi
+}
+
 # conf_file: the project's workshop.conf path (.workshop/workshop.conf, or
 # .claude/workshop.conf while an older project has not migrated), else nothing.
 conf_file() {
