@@ -199,6 +199,11 @@ Failed before (the tests on 6d4dc62, with only the names they need):
   heavy jobs until its end or `--max` too. What the entry changes there is
   the default `--max`, 20 min to 2 min, which no test runs.
 
+User: on the 2 min default without a test, and on the release and the
+archive (2026-12-14): "If we are done, then yes, you can release that
+shit. Default check. Yeah, release check, whatever do. Archive shit, you
+know what to do, my friend. Go on."
+
 Decision: the caps of a holder that died go through the holder's guard
 (`jobgate guard ID`, its own session, a look each 0.5 s) and each
 jobgate decision, not tmux-agent's sweep: the guard needs no other
