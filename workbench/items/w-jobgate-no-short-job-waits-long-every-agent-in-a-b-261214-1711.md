@@ -94,9 +94,16 @@ jobgate's `ask` line name the box.
 Checks:
 - An agent the launcher starts, and a process that agent starts, are in
   the same `agent-<n>.scope` (`/proc/<pid>/cgroup`).
+  pass, 2026-12-14, b7f7c6f
 - Without `systemd-run`, the agent starts as before, and jobgate's `ask`
   line has `boxed: false`.
+  pass, 2026-12-14, b7f7c6f
 - `tmux-agent list --json` shows each agent's box.
+  pass, 2026-12-14, b7f7c6f
+
+Failed before: `check-box.sh` on the binaries of b58b969: `FAIL: the pane's
+box: , want agent-2685980.scope`, and the same for the agent, its child and
+`list --json`.
 
 Decision: the launcher makes its box through systemd's D-Bus call
 `StartTransientUnit` (busctl), not the scope command: that one starts a
