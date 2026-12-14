@@ -64,12 +64,25 @@ against the 2 min target) and errors by kind.
 Checks:
 - After `jobgate run -- true`, `jobgate log --json` shows an `ask`, a
   `start` and an `end` line with one `job_id`.
+  pass, 2026-12-14, 39bd811
 - A heavy job held by an exclusive one writes one `wait` line with
   `reason_code` `exclusive`, and no second one while the reason stays.
+  pass, 2026-12-14, 39bd811
 - An unreadable jobs folder writes an `error` line.
+  pass, 2026-12-14, 39bd811
 - `events.jsonl` past 16 MiB moves to `events.jsonl.old`.
+  pass, 2026-12-14, 39bd811
 - `jobgate stats` shows the short jobs' wait p50, p90 and worst, and the
   2 min target beside them.
+  pass, 2026-12-14, 39bd811
+
+Failed before: `jobgate: unknown command "log"`; `jobgate stats` printed
+no SHORT JOBS line (its first line: `RUNS  WAIT p50  p90  worst ...`).
+Old test: jobgate/internal/cli/run_test.go — TestStats reads `stats
+--json` as an object now (its `keys` are the old list); same expectations.
+Old test: jobgate/internal/gate/decide_test.go and runs_test.go — call
+`Decide` through its verdict, and `Classify` for the expected time; same
+expectations.
 
 ### feature: every agent runs in a box of its own
 
