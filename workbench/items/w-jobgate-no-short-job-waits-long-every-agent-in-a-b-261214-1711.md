@@ -1,0 +1,122 @@
+# w-jobgate-no-short-job-waits-long-every-agent-in-a-b-261214-1711 — jobgate: no short job waits long; every agent in a box; an events log
+
+## Why
+
+A short job (a 20 s gate) must never wait long behind long jobs or a
+measurement, whichever agent runs it and whether its repository has
+workshop or not. Today it can wait up to the 30 min cap in three ways
+(a waiting exclusive, a full CPU, an aged long job). tmux-agent owns the
+whole logic: it puts every agent in a box of its own, and jobgate decides
+from what it sees there, registered or not. An events log keeps every
+decision, so the history shows whether it is efficient, what to improve,
+and every error.
+
+Agreed with the jobgate agent, 2026-12-14; the deck:
+https://claude.ai/artifact/39p7rtoi57vDADRhEGvXCS
+
+User: "approve. build it here. use jobgate as 2nd brain and reviewer of what
+you or the agent you will create to build it will do" (2026-12-14): the
+entries and their checks, built on main, the jobgate agent reviewing.
+
+## Entries
+
+### spike: a cap on the other boxes keeps a measurement's timings
+
+Questions:
+- Does `cpu.max` on the other agents' scopes remove the 8-10% slowdown a
+  build on the other cores gives a single-core benchmark? At 5% of a
+  core, at 1%?
+- Can the user write `cpu.max` of a `systemd-run --user --scope` scope
+  without root here?
+If no cap protects the timings: stop, and ask the user.
+
+Findings:
+
+### feature: an events log, and stats that judge the rules
+
+What changes: `$XDG_STATE_HOME/jobgate/events.jsonl`, one JSON line per
+event, moved to `.old` past 16 MiB. Every line has `ts`, `event`,
+`job_id`. Events: `ask` (key, kind, class short/long/unknown, expected
+ms, window, pane, box, boxed), `wait` (`reason_code`: exclusive, cooldown,
+cpu_full, mem_low, queue; only when it changes), `start` (waited ms, CPU
+stall, memory available, running count), `end` (run ms, exit, CPU ms,
+forced, released), `cap_on`/`cap_off` (sample, boxes, each box's CPU ms
+and throttled ms, `off_reason` end/released/recovered), `sample` (length,
+gap before, jobs held, CPU stall at start and end), `error` (where, what).
+`runs.jsonl` gains class, expected ms, held ms. `jobgate log [--since D]
+[--json]` reads the events. Each `stats` section comes with the step that
+writes its events: here, short and long jobs' waits (p50, p90, worst,
+against the 2 min target) and errors by kind.
+
+Checks:
+- After `jobgate run -- true`, `jobgate log --json` shows an `ask`, a
+  `start` and an `end` line with one `job_id`.
+- A heavy job held by an exclusive one writes one `wait` line with
+  `reason_code` `exclusive`, and no second one while the reason stays.
+- An unreadable jobs folder writes an `error` line.
+- `events.jsonl` past 16 MiB moves to `events.jsonl.old`.
+- `jobgate stats` shows the short jobs' wait p50, p90 and worst, and the
+  2 min target beside them.
+
+### feature: every agent runs in a box of its own
+
+What changes: tmux-agent's launcher runs each agent in
+`agents.slice/agent-<n>.scope` (`systemd-run --user --scope`); a machine
+without it starts the agent as before. `tmux-agent list --json` and
+jobgate's `ask` line name the box.
+
+Checks:
+- An agent the launcher starts, and a process that agent starts, are in
+  the same `agent-<n>.scope` (`/proc/<pid>/cgroup`).
+- Without `systemd-run`, the agent starts as before, and jobgate's `ask`
+  line has `boxed: false`.
+- `tmux-agent list --json` shows each agent's box.
+
+### feature: a short job never waits for a full CPU or a long job
+
+What changes: a job whose expected time (median of its key's last runs)
+is 1 min or less, or whose key has no runs, is short: it starts at once
+while the CPU is full. A long job queues then, shortest first, aging only
+among long jobs. Memory below the floor holds every new job: a short one
+5 min at most, a long one 30.
+
+Checks:
+- With CPU stall at 60%, a job with no runs starts at once, and a job
+  whose key's median is 10 min waits with `reason_code` `cpu_full`.
+- A long job that has waited 25 min does not start before a short job
+  that waits beside it.
+- With memory below the floor, a short job waits, then starts after
+  5 min with `forced` in its `end` line.
+- `jobgate stats` counts the jobs that counted as short and ran over
+  1 min, apart from the unknown ones.
+
+### feature: a measurement caps the other boxes for one sample
+
+What changes: `--exclusive` is one sample, `--max` 2 min by default. It
+starts at once, only behind another exclusive run, and caps every other
+agent's box (`cpu.max`, the spike's value) while it runs; new registered
+jobs wait for it. After a sample that held a job or throttled a box, the
+next exclusive run waits a gap as long as that sample. The caps go at the
+sample's end, at `--max`, and when its holder dies (the next jobgate call
+and tmux-agent's sweep). Without boxes, an exclusive run waits for the
+running registered jobs, as today. `jobgate stats` adds samples: count,
+length, gaps, boxes capped and their throttled time.
+
+Checks:
+- An exclusive run starts at once beside a running heavy job, caps every
+  other agent's box and not its own, and removes the caps at its end.
+- A heavy job asked during a sample starts at the sample's end, at most
+  `--max` after its ask.
+- After a sample that held a job, the next exclusive run waits a gap as
+  long as that sample; after one that held and throttled nothing, it
+  starts at once.
+- After the holder of a sample is killed with SIGKILL, the caps are gone
+  within 10 s, and the `cap_off` line says `recovered`.
+- Without boxes, an exclusive run waits for a running heavy job, as
+  today.
+
+## Review
+
+<each finding and its fix, or 'Review skipped: <the user's words>, <date>'>
+
+## Notes
