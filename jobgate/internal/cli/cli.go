@@ -7,9 +7,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -35,7 +38,11 @@ const usage = `usage:
                                        Run it from a background shell: a waiting agent
                                        still takes messages
   jobgate status [--json]              the running and the waiting jobs, and why each waits
-  jobgate stats [--json]               each job's runs: wait and run time, median, p90, worst
+  jobgate stats [--json]               short and long jobs' waits beside the target,
+                                       errors, and each job's runs: wait and run time,
+                                       median, p90, worst
+  jobgate log [--since D] [--json]     every event: each job's ask, waits, start and
+                                       end, and errors
   jobgate --version`
 
 // App is jobgate with the machine it reads.
@@ -50,10 +57,11 @@ type App struct {
 	Limits      gate.Limits
 }
 
-// logLimit and runsLimit are where the logs move to .old.
+// logLimit, runsLimit and eventsLimit are where the logs move to .old.
 const (
-	logLimit  = 1 << 20
-	runsLimit = 4 << 20
+	logLimit    = 1 << 20
+	runsLimit   = 4 << 20
+	eventsLimit = 16 << 20
 )
 
 // Main runs one command and returns the exit code.
@@ -69,6 +77,8 @@ func (a *App) Main(args []string) int {
 		return a.status(args[1:])
 	case "stats":
 		return a.stats(args[1:])
+	case "log":
+		return a.log(args[1:])
 	case "--version", "version":
 		fmt.Fprintln(a.Stdout, a.Version)
 		return 0
@@ -98,12 +108,28 @@ func (a *App) stateDir() string {
 	return filepath.Join(s, "jobgate")
 }
 
-func (a *App) runsPath() string { return filepath.Join(a.stateDir(), "runs.jsonl") }
+func (a *App) runsPath() string   { return filepath.Join(a.stateDir(), "runs.jsonl") }
+func (a *App) eventsPath() string { return filepath.Join(a.stateDir(), "events.jsonl") }
 
 // logf writes a line to jobgate's log: what no caller can show.
 func (a *App) logf(format string, args ...any) {
 	applog.Append(filepath.Join(a.stateDir(), "log"), logLimit,
 		time.Now().Format(time.RFC3339)+" "+fmt.Sprintf(format, args...))
+}
+
+// emit writes an event to the events log, stamped now.
+func (a *App) emit(e gate.Event) {
+	e.TS = time.Now()
+	if b, err := json.Marshal(e); err == nil {
+		applog.Append(a.eventsPath(), eventsLimit, string(b))
+	}
+}
+
+// fail records an error no caller can show: in the log, and as an error
+// event of the job id (none for jobgate's own).
+func (a *App) fail(id, where string, err error) {
+	a.logf("%s: %v", where, err)
+	a.emit(gate.Event{Event: gate.EventError, JobID: id, Where: where, Err: err.Error()})
 }
 
 func (a *App) flags(name string) *flag.FlagSet {
@@ -157,14 +183,35 @@ func (a *App) stats(args []string) int {
 		fmt.Fprintf(a.Stderr, "jobgate: %v\n", err)
 		return 1
 	}
-	st := gate.Stats(runs)
+	events, err := a.events()
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "jobgate: %v\n", err)
+		return 1
+	}
+	sum := gate.Summarize(runs, events)
 	if *asJSON {
-		return a.printJSON(st)
+		return a.printJSON(sum)
 	}
 	ms := func(v int64) string { return (time.Duration(v) * time.Millisecond).Round(time.Second).String() }
+	class := func(name string, c gate.ClassStats, target string) {
+		fmt.Fprintf(a.Stdout, "%s: %d runs, wait p50 %s, p90 %s, worst %s%s\n",
+			name, c.Runs, ms(c.Wait.P50), ms(c.Wait.P90), ms(c.Wait.Max), target)
+	}
+	class("SHORT JOBS (expected "+gate.ShortMax.String()+" or less, or new)", sum.Short,
+		", target "+ms(sum.TargetMS))
+	class("LONG JOBS", sum.Long, "")
+	errs := "none"
+	if len(sum.Errors) > 0 {
+		var parts []string
+		for _, k := range slices.Sorted(maps.Keys(sum.Errors)) {
+			parts = append(parts, fmt.Sprintf("%s %d", k, sum.Errors[k]))
+		}
+		errs = strings.Join(parts, ", ")
+	}
+	fmt.Fprintf(a.Stdout, "ERRORS: %s\n\n", errs)
 	w := tabwriter.NewWriter(a.Stdout, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "RUNS\tWAIT p50\tp90\tworst\tRUN p50\tp90\tworst\tKEY")
-	for _, s := range st {
+	for _, s := range sum.Keys {
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Runs,
 			ms(s.Wait.P50), ms(s.Wait.P90), ms(s.Wait.Max), ms(s.Run.P50), ms(s.Run.P90), ms(s.Run.Max), s.Key)
 	}
@@ -172,6 +219,93 @@ func (a *App) stats(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// events reads the events log, the moved-away part first.
+func (a *App) events() ([]gate.Event, error) {
+	var all []gate.Event
+	for _, p := range []string{a.eventsPath() + ".old", a.eventsPath()} {
+		ev, err := gate.ReadEvents(p)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, ev...)
+	}
+	return all, nil
+}
+
+func (a *App) log(args []string) int {
+	fs := a.flags("log")
+	asJSON := fs.Bool("json", false, "print JSON lines")
+	since := fs.Duration("since", 0, "only the events of the last D")
+	if fs.Parse(args) != nil {
+		return 2
+	}
+	events, err := a.events()
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "jobgate: %v\n", err)
+		return 1
+	}
+	if *since > 0 {
+		from := time.Now().Add(-*since)
+		events = slices.DeleteFunc(events, func(e gate.Event) bool { return e.TS.Before(from) })
+	}
+	if *asJSON {
+		enc := json.NewEncoder(a.Stdout)
+		for _, e := range events {
+			if err := enc.Encode(e); err != nil {
+				return 1
+			}
+		}
+		return 0
+	}
+	w := tabwriter.NewWriter(a.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "TIME\tEVENT\tJOB\tDETAIL")
+	for _, e := range events {
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.TS.Local().Format(time.DateTime), e.Event, e.JobID, detail(e))
+	}
+	if err := w.Flush(); err != nil {
+		return 1
+	}
+	return 0
+}
+
+// detail is an event's line in words.
+func detail(e gate.Event) string {
+	d := func(ms int64) string { return (time.Duration(ms) * time.Millisecond).Round(time.Second).String() }
+	switch e.Event {
+	case gate.EventAsk:
+		return fmt.Sprintf("%s %s, expected %s, %s: %s", e.Kind, e.Class, d(e.ExpectMS), e.Window, e.Key)
+	case gate.EventWait:
+		return fmt.Sprintf("%s: %s", e.Reason, e.Why)
+	case gate.EventStart:
+		s := "waited " + d(e.WaitedMS)
+		if e.Load != nil {
+			s += fmt.Sprintf(", CPU stall %.0f%%, %d MiB free", e.Load.CPUStall, e.Load.MemAvailMB)
+		}
+		if e.Running != nil {
+			s += fmt.Sprintf(", %d running", *e.Running)
+		}
+		if e.Forced {
+			s += ", forced: " + e.Why
+		}
+		return s
+	case gate.EventEnd:
+		s := "ran " + d(e.RunMS)
+		if e.Exit != nil {
+			s = fmt.Sprintf("exit %d, %s", *e.Exit, s)
+		}
+		if e.CPUMS > 0 {
+			s += ", CPU " + d(e.CPUMS)
+		}
+		if e.Released {
+			s += ", released"
+		}
+		return s
+	case gate.EventError:
+		return e.Where + ": " + e.Err
+	}
+	return ""
 }
 
 func (a *App) printJSON(v any) int {

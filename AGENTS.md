@@ -1149,6 +1149,13 @@ jobgate's usage at a session's start when jobgate is on PATH (`MoreTools`).
   then runs (at nice 19), an exclusive one exits 1 and runs nothing, as
   beside unseen jobs a measurement gives wrong times. What no caller sees goes to
   `$XDG_STATE_HOME/jobgate/log`.
+- `$XDG_STATE_HOME/jobgate/events.jsonl` (to `.old` past 16 MiB) has a
+  JSON line for each thing that happens: a job's `ask`, `wait` (a
+  `reason_code` stats count by, only when it changes), `start` (the load
+  the decision read), `end`, and every `error`; one job's lines share its
+  `job_id`. `jobgate log` reads it, `jobgate stats` judges it: short jobs'
+  waits beside the 2 min target, long jobs', errors by kind. `runs.jsonl`
+  keeps one line per run, the expected times' source.
 - Pinning a measurement to its own cores was tried and dropped: on this
   machine (one L3, one power budget) a build on the other cores slowed a
   single-core benchmark by 8%, pinned or not. ionice does nothing with the

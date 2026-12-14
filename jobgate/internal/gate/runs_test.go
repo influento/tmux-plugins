@@ -33,11 +33,11 @@ func TestStats(t *testing.T) {
 func TestExpect(t *testing.T) {
 	t.Parallel()
 	runs := []Run{{Key: "gate", RunMS: 30000}, {Key: "gate", RunMS: 90000}, {Key: "gate", RunMS: 60000}, {Key: "tests", RunMS: 1}}
-	if got := Expect(runs, "gate"); got != 60*time.Second {
-		t.Errorf("Expect(gate) = %v, want 1m0s", got)
+	if _, got := Classify(runs, "gate"); got != 60*time.Second {
+		t.Errorf("Classify(gate) = %v, want 1m0s", got)
 	}
-	if got := Expect(runs, "new"); got != UnknownExpect {
-		t.Errorf("Expect(new) = %v, want %v", got, UnknownExpect)
+	if _, got := Classify(runs, "new"); got != UnknownExpect {
+		t.Errorf("Classify(new) = %v, want %v", got, UnknownExpect)
 	}
 }
 

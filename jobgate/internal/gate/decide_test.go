@@ -57,7 +57,8 @@ func TestDecideHeavy(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			start, why := Decide(tt.me, append(tt.jobs, tt.me), tt.load, DefaultLimits, t0)
+			v := Decide(tt.me, append(tt.jobs, tt.me), tt.load, DefaultLimits, t0)
+			start, why := v.Start, v.Why
 			if start != tt.start || why != tt.why {
 				t.Errorf("Decide = %v %q, want %v %q", start, why, tt.start, tt.why)
 			}
@@ -72,14 +73,14 @@ func TestDecideFullThenShortestFirst(t *testing.T) {
 	jobs := []Job{short, long}
 	full := &Load{CPUStall: 90, MemAvailable: 30 << 30, MemTotal: 60 << 30}
 	for _, j := range jobs {
-		if start, _ := Decide(j, jobs, full, DefaultLimits, t0); start {
+		if Decide(j, jobs, full, DefaultLimits, t0).Start {
 			t.Fatalf("%s started on a full machine", j.ID)
 		}
 	}
-	if start, _ := Decide(long, jobs, quiet, DefaultLimits, t0); start {
+	if Decide(long, jobs, quiet, DefaultLimits, t0).Start {
 		t.Error("the 20 min job started before the 1 min one")
 	}
-	if start, _ := Decide(short, jobs, quiet, DefaultLimits, t0); !start {
+	if !Decide(short, jobs, quiet, DefaultLimits, t0).Start {
 		t.Error("the 1 min job did not start once the machine had room")
 	}
 }
@@ -104,7 +105,8 @@ func TestDecideExclusive(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			start, why := Decide(me, append(tt.jobs, me), &Load{CPUStall: 99}, DefaultLimits, t0)
+			v := Decide(me, append(tt.jobs, me), &Load{CPUStall: 99}, DefaultLimits, t0)
+			start, why := v.Start, v.Why
 			if start != tt.start || why != tt.why {
 				t.Errorf("Decide = %v %q, want %v %q", start, why, tt.start, tt.why)
 			}
@@ -152,7 +154,8 @@ func TestDecideWaitMax(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			start, why := Decide(tt.me, append(tt.jobs, tt.me), quiet, DefaultLimits, t0)
+			v := Decide(tt.me, append(tt.jobs, tt.me), quiet, DefaultLimits, t0)
+			start, why := v.Start, v.Why
 			if start != tt.start || why != tt.why {
 				t.Errorf("Decide = %v %q, want %v %q", start, why, tt.start, tt.why)
 			}

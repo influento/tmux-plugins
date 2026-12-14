@@ -344,10 +344,11 @@ func TestStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var st []gate.KeyStats
-	if err := json.Unmarshal(out, &st); err != nil {
+	var sum gate.Summary
+	if err := json.Unmarshal(out, &sum); err != nil {
 		t.Fatal(err)
 	}
+	st := sum.Keys
 	want := gate.KeyStats{
 		Key: "repo make gate", Runs: 4,
 		Wait: gate.Spread{P50: 2000, P90: 4000, Max: 4000}, Run: gate.Spread{P50: 120000, P90: 240000, Max: 240000},

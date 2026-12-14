@@ -69,71 +69,105 @@ func (a *App) run(args []string) int {
 	defer signal.Stop(sigs)
 
 	if a.inJob() {
-		code, _ := a.exec(gate.Job{Cmd: cmd}, nil, false, 0, sigs)
-		return code
+		return a.exec(gate.Job{Cmd: cmd}, nil, false, 0, sigs).code
 	}
 	runs, err := gate.ReadRuns(a.runsPath())
 	if err != nil {
-		a.logf("read runs: %v", err)
+		a.fail("", "read runs", err)
 	}
+	class, expect := gate.Classify(runs, *key)
 	now := time.Now()
 	job := gate.Job{
 		ID: fmt.Sprintf("%d-%d", os.Getpid(), now.UnixNano()), PID: os.Getpid(),
 		Kind: kind, State: gate.Waiting, Key: *key, Cmd: cmd,
 		Name: a.name(cmd), Pane: a.Getenv("TMUX_PANE"), Asked: now,
-		Expect: gate.Expect(runs, *key), WaitMax: *waitMax,
+		Expect: expect, WaitMax: *waitMax,
 	}
-	rec := gate.Run{Key: job.Key, Kind: kind, Asked: now}
+	a.emit(gate.Event{
+		Event: gate.EventAsk, JobID: job.ID, Key: job.Key, Kind: kind, Class: class,
+		ExpectMS: expect.Milliseconds(), Window: job.Name, Pane: job.Pane,
+	})
+	rec := gate.Run{Key: job.Key, Kind: kind, Asked: now, Class: class, ExpectMS: expect.Milliseconds()}
 	lease, err := a.dir().Join(job)
 	if err != nil && kind == gate.Exclusive {
-		return a.noExclusive(err)
+		return a.noExclusive(job.ID, err)
 	}
 	if err != nil {
-		a.failOpen(err)
-		code, _ := a.exec(job, nil, true, 0, sigs)
-		return code
+		a.failOpen(job.ID, err)
+		a.emit(gate.Event{Event: gate.EventStart, JobID: job.ID})
+		return a.ended(job, rec, now, a.exec(job, nil, true, 0, sigs))
 	}
 	defer lease.Leave()
 
-	sig, why, forced, err := a.wait(&job, lease, sigs)
-	if err != nil {
-		return a.noExclusive(err)
+	w := a.wait(&job, lease, sigs)
+	if w.err != nil {
+		return a.noExclusive(job.ID, w.err)
 	}
-	rec.Why, rec.Forced = why, forced
-	if sig != 0 {
-		return 128 + int(sig)
+	rec.Why, rec.Forced = w.verdict.Why, w.verdict.Forced
+	if w.sig != 0 {
+		a.emit(gate.Event{Event: gate.EventEnd, JobID: job.ID, Exit: new(128 + int(w.sig)), WaitedMS: time.Since(now).Milliseconds()})
+		return 128 + int(w.sig)
 	}
 	start := time.Now()
 	rec.WaitMS = start.Sub(now).Milliseconds()
-	code, released := a.exec(job, lease, kind == gate.Heavy, *maxRun, sigs)
+	ev := gate.Event{
+		Event: gate.EventStart, JobID: job.ID, WaitedMS: rec.WaitMS,
+		Load: gate.Seen(w.load), Running: new(w.running), Forced: w.verdict.Forced,
+	}
+	if w.verdict.Forced {
+		ev.Reason, ev.Why = w.verdict.Reason, w.verdict.Why
+	}
+	a.emit(ev)
+	return a.ended(job, rec, start, a.exec(job, lease, kind == gate.Heavy, *maxRun, sigs))
+}
+
+// ended writes the run's record and its end event, and returns its exit
+// code.
+func (a *App) ended(job gate.Job, rec gate.Run, start time.Time, x execResult) int {
 	rec.RunMS = time.Since(start).Milliseconds()
-	rec.Exit, rec.Released = code, released
+	rec.Exit, rec.Released = x.code, x.released
 	if b, err := json.Marshal(rec); err == nil {
 		applog.Append(a.runsPath(), runsLimit, string(b))
 	}
-	return code
+	a.emit(gate.Event{
+		Event: gate.EventEnd, JobID: job.ID, RunMS: rec.RunMS, Exit: new(x.code),
+		CPUMS: x.cpu.Milliseconds(), Released: x.released, Forced: rec.Forced,
+	})
+	return x.code
 }
 
 // exitNoExclusive is an exclusive run's exit when it cannot see the other
 // jobs: run beside them, a measurement would give wrong times and exit 0.
 const exitNoExclusive = 1
 
-func (a *App) noExclusive(err error) int {
+func (a *App) noExclusive(id string, err error) int {
 	fmt.Fprintf(a.Stderr, "jobgate: %v; an exclusive run needs the other jobs, so it does not run\n", err)
-	a.logf("exclusive without the other jobs: %v", err)
+	a.fail(id, "exclusive without the other jobs", err)
+	a.emit(gate.Event{Event: gate.EventEnd, JobID: id, Exit: new(exitNoExclusive)})
 	return exitNoExclusive
 }
 
 // failOpen tells why the job runs without a place among the others.
-func (a *App) failOpen(err error) {
+func (a *App) failOpen(id string, err error) {
 	fmt.Fprintf(a.Stderr, "jobgate: %v; running now\n", err)
-	a.logf("run without a place: %v", err)
+	a.fail(id, "run without a place", err)
+}
+
+// waited is how a wait ended: a signal, an error (an exclusive job's), or
+// the job running, with the decision that let it and what it saw.
+type waited struct {
+	sig syscall.Signal
+	err error
+	// verdict is the last reason it waited for; Forced when it ran anyway.
+	verdict gate.Verdict
+	load    *gate.Load
+	running int
 }
 
 // wait waits until the job may start, its longest wait is over, or a
-// signal comes, which it returns. The job is running in its file when wait
-// returns without a signal. why is the last reason it waited for.
-func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) (sig syscall.Signal, why string, forced bool, err error) {
+// signal comes. The job is running in its file when wait returns without a
+// signal or an error. Each change of the reason it waits for is an event.
+func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) waited {
 	shown := false
 	defer func() {
 		if shown {
@@ -142,42 +176,55 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) (sig
 	}()
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
+	var last gate.Verdict
 	for {
-		last := job.Why
-		start, why, err := a.decide(job, lease)
+		v, seen, err := a.decide(job, lease)
 		if err != nil {
-			return 0, "", false, err
+			return waited{err: err}
 		}
-		if start {
-			if why != "" {
-				a.logf("%s %s", job.Name, why)
-				return 0, why, true, nil
+		if v.Start {
+			if v.Forced {
+				a.logf("%s %s", job.Name, v.Why)
+			} else {
+				v.Reason, v.Why = last.Reason, last.Why
 			}
-			return 0, last, false, nil
-		} else if why != job.Why {
-			job.Why = why
+			return waited{verdict: v, load: seen.load, running: seen.running}
+		}
+		if v.Why != job.Why {
+			job.Why = v.Why
 			if err := lease.Update(*job); err != nil {
-				a.logf("job %s: %v", job.ID, err)
+				a.fail(job.ID, "update the job", err)
 			}
-			shown = a.report(job.Pane, "--text", fit("waiting for resources: "+why, labelMax),
+			shown = a.report(job.Pane, "--text", fit("waiting for resources: "+v.Why, labelMax),
 				"--ttl", (job.WaitMax+time.Minute).String()) || shown
 		}
+		if v.Reason != last.Reason {
+			a.emit(gate.Event{Event: gate.EventWait, JobID: job.ID, Reason: v.Reason, Why: v.Why})
+		}
+		last = v
 		select {
 		case s := <-sigs:
-			if sig, ok := s.(syscall.Signal); ok {
-				return sig, job.Why, false, nil
+			sig, ok := s.(syscall.Signal)
+			if !ok {
+				sig = syscall.SIGTERM
 			}
-			return syscall.SIGTERM, job.Why, false, nil
+			return waited{sig: sig, verdict: last}
 		case <-tick.C:
 		}
 	}
+}
+
+// seen is what a decision read: the machine, and how many jobs ran.
+type seen struct {
+	load    *gate.Load
+	running int
 }
 
 // decide says whether the job may start now, and if so marks it running
 // before the lock goes, so the next decision counts it. What it cannot
 // read lets a heavy job start: no failure holds one back. An exclusive job
 // gets the error.
-func (a *App) decide(job *gate.Job, lease *gate.Lease) (bool, string, error) {
+func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, error) {
 	d := a.dir()
 	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
 	defer cancel()
@@ -191,23 +238,28 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (bool, string, error) {
 	}
 	if err != nil {
 		if job.Kind == gate.Exclusive {
-			return false, "", err
+			return gate.Verdict{}, seen{}, err
 		}
-		a.logf("decide: %v", err)
+		a.fail(job.ID, "decide", err)
 		a.started(job, lease)
-		return true, "", nil
+		return gate.Verdict{Start: true}, seen{}, nil
 	}
-	var load *gate.Load
+	var s seen
 	if l, err := (gate.Machine{Proc: a.Proc}).Read(); err != nil {
-		a.logf("read the machine: %v", err)
+		a.fail(job.ID, "read the machine", err)
 	} else {
-		load = &l
+		s.load = &l
 	}
-	start, why := gate.Decide(*job, jobs, load, a.Limits, time.Now())
-	if start {
+	for _, j := range jobs {
+		if j.ID != job.ID && j.State != gate.Waiting {
+			s.running++
+		}
+	}
+	v := gate.Decide(*job, jobs, s.load, a.Limits, time.Now())
+	if v.Start {
 		a.started(job, lease)
 	}
-	return start, why, nil
+	return v, s, nil
 }
 
 // inJob says whether this run is inside a live job's command: then it is
@@ -229,15 +281,22 @@ func (a *App) inJob() bool {
 func (a *App) started(job *gate.Job, lease *gate.Lease) {
 	job.State, job.Started, job.Why = gate.Running, time.Now(), ""
 	if err := lease.Update(*job); err != nil {
-		a.logf("job %s: %v", job.ID, err)
+		a.fail(job.ID, "update the job", err)
 	}
+}
+
+// execResult is how a command ended: its exit code, whether an exclusive
+// run was released, and the CPU time it and its children took.
+type execResult struct {
+	code     int
+	released bool
+	cpu      time.Duration
 }
 
 // exec runs the command, at low priority when nice. lease is nil when the
 // job has no place among the others; else the command's jobgate runs are
 // part of the job. An exclusive job's lease turns released after maxRun.
-// It returns the exit code, and whether the exclusive run was released.
-func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Duration, sigs <-chan os.Signal) (int, bool) {
+func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Duration, sigs <-chan os.Signal) execResult {
 	argv := job.Cmd
 	if nice {
 		argv = append([]string{"nice", "-n", heavyNice}, argv...)
@@ -251,9 +310,9 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 	if err := c.Start(); err != nil {
 		fmt.Fprintf(a.Stderr, "jobgate: %v\n", err)
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
-			return exitNotFound, false
+			return execResult{code: exitNotFound}
 		}
-		return 1, false
+		return execResult{code: 1}
 	}
 	done := make(chan struct{})
 	var release <-chan time.Time
@@ -273,7 +332,7 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 			case <-release:
 				job.State = gate.Released
 				if err := lease.Update(job); err != nil {
-					a.logf("job %s: %v", job.ID, err)
+					a.fail(job.ID, "update the job", err)
 				}
 				a.logf("%s ran exclusive for %s: the others go on", job.Name, maxRun)
 				rel, release = true, nil
@@ -284,18 +343,23 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 	}()
 	err := c.Wait()
 	close(done)
-	rel := <-released
-	if err == nil {
-		return 0, rel
+	r := execResult{released: <-released}
+	if ps := c.ProcessState; ps != nil {
+		r.cpu = ps.UserTime() + ps.SystemTime()
 	}
+	if err == nil {
+		return r
+	}
+	r.code = 1
 	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+		r.code = ee.ExitCode()
 		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			return 128 + int(ws.Signal()), rel
+			r.code = 128 + int(ws.Signal())
 		}
-		return ee.ExitCode(), rel
+		return r
 	}
 	fmt.Fprintf(a.Stderr, "jobgate: %v\n", err)
-	return 1, rel
+	return r
 }
 
 // report sets or clears the wait's label on the agent's pane through
@@ -312,7 +376,7 @@ func (a *App) report(pane string, args ...string) bool {
 	defer cancel()
 	argv := append([]string{"report", "--source", labelSource, "--pane", pane}, args...)
 	if out, err := exec.CommandContext(ctx, path, argv...).CombinedOutput(); err != nil {
-		a.logf("tmux-agent report: %v: %s", err, strings.TrimSpace(string(out)))
+		a.fail("", "tmux-agent report", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out))))
 		return false
 	}
 	return true

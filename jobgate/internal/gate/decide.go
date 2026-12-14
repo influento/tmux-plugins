@@ -26,54 +26,81 @@ type Limits struct {
 // DefaultLimits are the limits until the log of runs says better.
 var DefaultLimits = Limits{CPUStall: 50, MemFloor: 0.10}
 
-// full says why the machine has no room, or "".
-func (l Load) full(lim Limits) string {
+// Reason is why a job waits, in a word the log's readers count by.
+type Reason string
+
+const (
+	// ReasonExclusive: an exclusive job runs, or waits to.
+	ReasonExclusive Reason = "exclusive"
+	// ReasonRunning: an exclusive job waits for running heavy jobs.
+	ReasonRunning Reason = "running"
+	// ReasonCPUFull: the CPU stall is over the limit.
+	ReasonCPUFull Reason = "cpu_full"
+	// ReasonMemLow: available memory is under the floor.
+	ReasonMemLow Reason = "mem_low"
+	// ReasonQueue: shorter jobs wait to go first.
+	ReasonQueue Reason = "queue"
+)
+
+// Verdict is a decision on one job: start it now, or why it waits. A job
+// that starts Forced waited its WaitMax and runs anyway; Reason and Why
+// then say what it waited for.
+type Verdict struct {
+	Start  bool
+	Forced bool
+	Reason Reason
+	Why    string
+}
+
+// full says why the machine has no room; ok is false when it has.
+func (l Load) full(lim Limits) (v Verdict, ok bool) {
 	if l.CPUStall >= lim.CPUStall {
-		return fmt.Sprintf("machine busy: CPU stall %.0f%%", l.CPUStall)
+		return Verdict{Reason: ReasonCPUFull, Why: fmt.Sprintf("machine busy: CPU stall %.0f%%", l.CPUStall)}, true
 	}
 	if l.MemTotal > 0 && float64(l.MemAvailable) < lim.MemFloor*float64(l.MemTotal) {
-		return fmt.Sprintf("memory low: %.1f GiB free", float64(l.MemAvailable)/(1<<30))
+		return Verdict{Reason: ReasonMemLow, Why: fmt.Sprintf("memory low: %.1f GiB free", float64(l.MemAvailable)/(1<<30))}, true
 	}
-	return ""
+	return Verdict{}, false
 }
 
-// Decide says whether me may start now, and why it waits; a job that
-// starts with a why waited its WaitMax and runs anyway. jobs are the live
-// jobs, me among them or not; load is nil when the machine could not be
-// read: then only the jobs decide.
-func Decide(me Job, jobs []Job, load *Load, lim Limits, now time.Time) (start bool, why string) {
+// Decide says whether me may start now, and why it waits. jobs are the
+// live jobs, me among them or not; load is nil when the machine could not
+// be read: then only the jobs decide.
+func Decide(me Job, jobs []Job, load *Load, lim Limits, now time.Time) Verdict {
 	others := slices.DeleteFunc(slices.Clone(jobs), func(j Job) bool { return j.ID == me.ID })
 	var hard bool
+	var v Verdict
 	if me.Kind == Exclusive {
-		hard, why = decideExclusive(me, others)
+		hard, v = decideExclusive(me, others)
 	} else {
-		why = decideHeavy(me, others, load, lim, now)
+		v = decideHeavy(me, others, load, lim, now)
 	}
 	switch {
-	case why == "":
-		return true, ""
+	case v.Why == "":
+		return Verdict{Start: true}
 	case !hard && me.WaitMax > 0 && now.Sub(me.Asked) >= me.WaitMax:
-		return true, fmt.Sprintf("waited %s: runs anyway (%s)", me.WaitMax, why)
+		v.Start, v.Forced = true, true
+		v.Why = fmt.Sprintf("waited %s: runs anyway (%s)", me.WaitMax, v.Why)
 	}
-	return false, why
+	return v
 }
 
-// decideHeavy says why a heavy job waits, or "".
-func decideHeavy(me Job, others []Job, load *Load, lim Limits, now time.Time) string {
+// decideHeavy says why a heavy job waits; an empty Why lets it start.
+func decideHeavy(me Job, others []Job, load *Load, lim Limits, now time.Time) Verdict {
 	for _, j := range others {
 		if j.Kind != Exclusive {
 			continue
 		}
 		switch j.State {
 		case Running:
-			return j.Name + " runs exclusive"
+			return Verdict{Reason: ReasonExclusive, Why: j.Name + " runs exclusive"}
 		case Waiting:
-			return j.Name + " waits to run exclusive"
+			return Verdict{Reason: ReasonExclusive, Why: j.Name + " waits to run exclusive"}
 		}
 	}
 	if load != nil {
-		if why := load.full(lim); why != "" {
-			return why
+		if v, ok := load.full(lim); ok {
+			return v
 		}
 	}
 	ahead := 0
@@ -83,32 +110,32 @@ func decideHeavy(me Job, others []Job, load *Load, lim Limits, now time.Time) st
 		}
 	}
 	if ahead > 0 {
-		return fmt.Sprintf("%d shorter %s first", ahead, plural(ahead, "job", "jobs"))
+		return Verdict{Reason: ReasonQueue, Why: fmt.Sprintf("%d shorter %s first", ahead, plural(ahead, "job", "jobs"))}
 	}
-	return ""
+	return Verdict{}
 }
 
-// decideExclusive says why an exclusive job waits, or "". hard is a wait
-// that WaitMax does not end: another exclusive job's, whose command runs
-// (released or not) or was asked first. Two exclusive commands never run
-// at once.
-func decideExclusive(me Job, others []Job) (hard bool, why string) {
+// decideExclusive says why an exclusive job waits; an empty Why lets it
+// start. hard is a wait that WaitMax does not end: another exclusive job's,
+// whose command runs (released or not) or was asked first. Two exclusive
+// commands never run at once.
+func decideExclusive(me Job, others []Job) (hard bool, v Verdict) {
 	var running []string
 	for _, j := range others {
 		switch {
 		case j.Kind == Exclusive && (j.State == Running || j.State == Released):
-			return true, j.Name + " runs exclusive"
+			return true, Verdict{Reason: ReasonExclusive, Why: j.Name + " runs exclusive"}
 		case j.Kind == Exclusive && j.State == Waiting && first(j, me):
-			return true, j.Name + " is first to run exclusive"
+			return true, Verdict{Reason: ReasonExclusive, Why: j.Name + " is first to run exclusive"}
 		case j.Kind == Heavy && j.State == Running:
 			running = append(running, j.Name)
 		}
 	}
 	if len(running) > 0 {
-		return false, fmt.Sprintf("%d running %s end first: %s",
-			len(running), plural(len(running), "job", "jobs"), strings.Join(running, ", "))
+		return false, Verdict{Reason: ReasonRunning, Why: fmt.Sprintf("%d running %s end first: %s",
+			len(running), plural(len(running), "job", "jobs"), strings.Join(running, ", "))}
 	}
-	return false, ""
+	return false, Verdict{}
 }
 
 // before says whether a starts before b: shortest expected run first, less
