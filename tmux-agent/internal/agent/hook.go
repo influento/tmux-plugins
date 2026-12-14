@@ -62,6 +62,9 @@ type Env struct {
 	// the subagents of the session that ended (ScanSubagents); none when
 	// nil. The files can be large, so the hook never reads them itself.
 	Fill func(a Agent, sf SessionFiles, ids []string)
+	// Limits starts, in the background, the ask of agent a's limits
+	// (KeepLimits); none when nil.
+	Limits func(a Agent)
 	// Watcher starts, in the background, a watcher (Watch) for the agent
 	// in pane, process pid, which runs without one; none when nil.
 	Watcher func(a Agent, pane string, pid int)
@@ -585,6 +588,9 @@ func (e *Env) apply(ctx context.Context, a Agent, ev Event, l live, err error, o
 		}
 	}
 	if ev.Kind == TurnEnd {
+		if ev.By == "" {
+			e.limits(a)
+		}
 		if err := e.moveAnswer(ctx, a, ev, &l, session); err != nil {
 			return err
 		}

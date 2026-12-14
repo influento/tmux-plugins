@@ -45,13 +45,15 @@ func longContext(model string, context int64) bool {
 }
 
 // Price is the list price of a Gemini model, stripping any trailing effort
-// level or "-preview" suffix when needed.
+// level, "-preview" or "-tiered" suffix when needed. No price list names
+// "-tiered" (agy's gemini-4-hydrogen-tiered, 2026-12): Google opens
+// Hydrogen to Antigravity by plan tier, so it is taken as the same model.
 func (Agy) Price(model string) (tally.Price, bool) {
 	if p, ok := prices[model]; ok {
 		return p, true
 	}
 	base, _ := splitModelEffort(model)
-	base = strings.TrimSuffix(base, "-preview")
+	base = strings.TrimSuffix(strings.TrimSuffix(base, "-preview"), "-tiered")
 	p, ok := prices[base]
 	return p, ok
 }

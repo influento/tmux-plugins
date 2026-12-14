@@ -128,6 +128,13 @@ section the entry to take first is first.
 
 ## tmux-agent: agy
 
+- agy's cold returns (feature): the dashboard's block 6–7 counts Claude
+  Code's only. agy writes no cache, so `idleReturn` finds none there; a
+  return to an agy session after an hour needs another sign (the gap
+  between two calls, and the context read again at full price).
+- Prices for agy's Claude and GPT models (feature): their tokens have no
+  price today, so the dashboard leaves their spend out and warns.
+
 Follow-up work to bring the Antigravity CLI (`agy`) adapter closer to Claude
 Code's feature set.
 

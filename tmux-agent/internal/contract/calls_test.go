@@ -19,6 +19,8 @@ import (
 const hookStandIn = `#!/usr/bin/env bash
 set -uo pipefail
 d=%[1]s sid=%[2]s ag=$(basename "$0")
+# agy usage, which a turn's end starts: slow, and no hook
+[[ $ag == agy && ${1-} == usage ]] && { sleep 3; exit 1; }
 tr=$d/$ag.transcript
 : > "$tr"
 stty -echo
@@ -49,6 +51,7 @@ case $(tr '\0' ' ' < /proc/$PPID/cmdline 2> /dev/null) in
   *" hook "*)
     no=$(tr '\0' '\n' < /proc/$PPID/environ 2> /dev/null | sed -n 's/^STUB_HOOK_NO=//p')
     [ -n "$no" ] && printf '%%s\n' "$*" > "%[1]s/$no.$PPID.$$"
+    [ -e "%[1]s/slow" ] && sleep 0.2
     ;;
 esac
 exec %[2]s "$@"
@@ -173,4 +176,21 @@ func TestHookTmuxCallsAgy(t *testing.T) {
 	}
 	atMost(t, "PreToolUse while working", h.send(t, `PreToolUse ,"toolCall":{"name":"view_file","args":{}}`), 1)
 	atMost(t, "Stop of a working turn", h.send(t, `Stop ,"terminationReason":"STOP","fullyIdle":true`), 7)
+}
+
+// The agy usage that an agy turn's end starts runs outside the agent: it
+// is no run of the turn's, which would hold the turn working. Its hook's
+// tmux calls are slow here, so agy usage has started before the hook
+// looks for runs.
+func TestAgyLimitsHoldNoTurn(t *testing.T) {
+	t.Parallel()
+	h := newHookCalls(t, "agy")
+	h.send(t, `PreInvocation ,"invocationNum":0,"lastUserInput":"go"`)
+	if err := os.WriteFile(filepath.Join(h.calls, "slow"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.send(t, `Stop ,"terminationReason":"STOP","fullyIdle":true`)
+	if got, runs := h.paneOpt(t, h.pane, "@attention"), h.paneOpt(t, h.pane, "@agent_nested"); got != "done" || runs != "" {
+		t.Errorf("after Stop the flag is %q and the runs %q; want done and none", got, runs)
+	}
 }

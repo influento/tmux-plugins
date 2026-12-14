@@ -1,0 +1,675 @@
+// Package dashboard draws the spend dashboard (tally.Dashboard) as text
+// for a terminal: KPI tiles, then the blocks, each ending with its acts.
+package dashboard
+
+import (
+	"cmp"
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/tally"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/theme"
+)
+
+// View is how the dashboard is drawn.
+type View struct {
+	Width, Height int
+	Palette       theme.Palette
+	// Marks are each agent's mark and its colour.
+	Marks map[string][2]string
+	// Periods and Agents are the choices the keys cycle, in order, and
+	// Period and Agent the ones shown ("" is all agents).
+	Periods []string
+	Agents  []string
+	Loc     *time.Location
+}
+
+// shownSkips is how many of the skips' reasons block 6–7 names.
+const shownSkips = 5
+
+// threeColumns is the least width that has three columns of blocks.
+const threeColumns = 250
+
+// gap is the cells between two blocks side by side.
+const gap = 2
+
+// The rows of the charts.
+const (
+	runwayRows = 10
+	dayRows    = 6
+)
+
+// Hit is a span of a line that a click picks something on: Pick is
+// "period NAME" or "agent NAME" ("agent " for all), From and To the
+// columns, To past the last.
+type Hit struct {
+	Line, From, To int
+	Pick           string
+}
+
+// Render is the dashboard's lines, each as the terminal's escapes, and
+// what a click picks where; the lines can be more than v.Height (the
+// caller scrolls).
+func Render(d tally.Dashboard, v View) ([]string, []Hit) {
+	ls := v.lines(d)
+	out := make([]string, len(ls))
+	var hits []Hit
+	for i, l := range ls {
+		l = l.fit(v.Width)
+		col := 0
+		for _, x := range l {
+			n := runes(x.text)
+			if x.click != "" {
+				hits = append(hits, Hit{Line: i, From: col, To: col + n, Pick: x.click})
+			}
+			col += n
+		}
+		out[i] = l.ansi(v.Palette.Base)
+	}
+	return out, hits
+}
+
+func (v View) lines(d tally.Dashboard) []line {
+	W := max(v.Width, 80)
+	p := v.Palette
+	out := []line{v.header(d, W)}
+	if d.Unpriced > 0 {
+		out = append(out, line{bold("⚠ ", p.Yellow), s(fmt.Sprintf("%s tokens have no price: their spend is left out", tally.Count(d.Unpriced)), p.Yellow)})
+	}
+	out = append(out, nil)
+	out = append(out, v.tiles(d, W)...)
+	cols := 2
+	if W >= threeColumns {
+		cols = 3
+	}
+	cw := (W - gap*(cols-1)) / cols
+	blocks := []block{v.runway(d, cw), v.spend(d, cw), v.models(d), v.cache(d), v.context(d, cw), v.workflow(d, cw)}
+	for i := 0; i < len(blocks); i += cols {
+		row := blocks[i:min(i+cols, len(blocks))]
+		h := 0
+		for _, b := range row {
+			h = max(h, len(b.body))
+		}
+		var cards [][]line
+		for _, b := range row {
+			cards = append(cards, v.card(b, cw, h, d))
+		}
+		out = append(out, beside(gap, cards...)...)
+	}
+	// Block 8's frame, question, header and note take 5 lines.
+	rest := v.Height - len(out) - 5 - v.actLines(d, "8", W)
+	out = append(out, v.card(v.sessions(d, W, max(3, rest)), W, 0, d)...)
+	return out
+}
+
+func (v View) header(d tally.Dashboard, W int) line {
+	p := v.Palette
+	head := line{bold(" Agent spend ", p.Text), s(fmt.Sprintf(" %s · last %s · list prices, not what the plans charge", d.At.In(v.Loc).Format("Mon 2 Jan 15:04"), d.Period), p.Overlay1)}
+	var chips line
+	chip := func(text, colour string, on bool, pick string) {
+		segs := line{s("["+text+"]", p.Overlay0)}
+		if on {
+			segs = line{s("[", p.Overlay0), bold(text, colour), s("]", p.Overlay0)}
+		}
+		for _, x := range segs {
+			x.click = pick
+			chips = append(chips, x)
+		}
+		chips = append(chips, spaces(1))
+	}
+	for _, x := range v.Periods {
+		chip(x, p.Text, x == d.Period, "period "+x)
+	}
+	chips = append(chips, spaces(2))
+	for _, a := range v.Agents {
+		if a == "" {
+			chip("all", p.Text, d.Agent == "", "agent ")
+			continue
+		}
+		chip(v.mark(a), v.colour(a), d.Agent == a, "agent "+a)
+	}
+	return append(head, chips.right(W-head.width())...)
+}
+
+func (v View) mark(agent string) string   { return or(v.Marks[agent][0], "•") }
+func (v View) colour(agent string) string { return or(v.Marks[agent][1], v.Palette.Text) }
+
+// planColour is a plan's colour: its agent's, Mauve for an agent's second.
+func (v View) planColour(d tally.Dashboard, i int) string {
+	for _, o := range d.Plans[:i] {
+		if o.Agent == d.Plans[i].Agent {
+			return v.Palette.Mauve
+		}
+	}
+	return v.colour(d.Plans[i].Agent)
+}
+
+// tiles are the KPI tiles: the spend, each plan's week, the spend at huge
+// contexts and the cache.
+func (v View) tiles(d tally.Dashboard, W int) []line {
+	p := v.Palette
+	type tile struct {
+		head, value, note, foot line
+		alarm                   bool
+	}
+	spend := tile{head: line{s("SPEND, LAST "+strings.ToUpper(d.Period), p.Overlay1)}, value: line{bold(tally.Money(d.USD), p.Text)}}
+	for i, a := range d.Spend {
+		if i > 0 {
+			spend.note = append(spend.note, s(" · ", p.Subtext0))
+		}
+		spend.note = append(spend.note, s(v.mark(a.Agent), v.colour(a.Agent)), s(" "+tally.Money(a.USD), p.Subtext0))
+	}
+	tiles := []tile{spend}
+	for i, pl := range d.Plans {
+		t := tile{head: line{s(v.mark(pl.Agent), v.planColour(d, i)), s(" "+strings.ToUpper(pl.Name)+" WEEK", p.Overlay1)}}
+		w := pl.Week
+		switch {
+		case w == nil:
+			t.value = line{bold("–", p.Overlay1)}
+			t.note = line{s("no reading since its reset", p.Overlay1)}
+		case w.RunsOut != nil:
+			t.alarm = true
+			t.value = line{bold(pctText(w.Used), p.Red)}
+			t.note = line{bold("▲ runs out ~"+w.RunsOut.In(v.Loc).Format("Mon 15:04"), p.Red)}
+		case w.Projected != nil && *w.Projected >= 90:
+			t.value = line{bold(pctText(w.Used), p.Yellow)}
+			t.note = line{bold(fmt.Sprintf("▲ on pace for %d%%", int(*w.Projected)), p.Yellow)}
+		case w.Projected != nil:
+			t.value = line{bold(pctText(w.Used), p.Text)}
+			t.note = line{bold(fmt.Sprintf("✓ on pace for %d%%", int(*w.Projected)), p.Green)}
+		default:
+			t.value = line{bold(pctText(w.Used), p.Text)}
+			t.note = line{s("too early to project", p.Overlay1)}
+		}
+		if w != nil {
+			t.foot = line{s("resets "+w.Resets.In(v.Loc).Format("Mon 15:04"), p.Overlay1)}
+		}
+		if f := pl.FiveHour; f != nil {
+			colour := p.Overlay1
+			if f.Used > 80 {
+				colour = p.Red
+			}
+			t.foot = append(t.foot, s(" · ", p.Overlay1), s("5h "+pctText(f.Used), colour))
+		}
+		tiles = append(tiles, t)
+	}
+	huge := d.Context[3]
+	tiles = append(tiles, tile{
+		head: line{s("SPEND AT CONTEXT >300K", p.Overlay1)}, value: line{bold(fmt.Sprintf("%d%%", tally.Pct(huge.Share)), p.Text)},
+		note: line{bold(tally.Money(huge.USD), cond(huge.Share >= 0.5, p.Yellow, p.Text)), s(" of "+tally.Money(d.USD)+" priced", p.Subtext0)},
+	})
+	hit := "–"
+	if d.Cache.Hit != nil {
+		hit = tenths(*d.Cache.Hit)
+	}
+	tiles = append(tiles, tile{
+		head: line{s("CACHE HIT", p.Overlay1)}, value: line{bold(hit, p.Text)},
+		note: line{s("misses cost ", p.Subtext0), bold(tally.Money(d.Cache.Misses), p.Text), s(fmt.Sprintf(" · %d%%", tally.Pct(d.Cache.Share)), p.Subtext0)},
+		foot: line{s("input + cache writes", p.Overlay1)},
+	})
+	n := len(tiles)
+	w := (W - (n - 1)) / n
+	var blocks [][]line
+	for _, t := range tiles {
+		border := cond(t.alarm, p.Red, p.Surface1)
+		b := []line{{s("╭"+strings.Repeat("─", w-2)+"╮", border)}}
+		for _, body := range []line{t.head, t.value, t.note, t.foot} {
+			b = append(b, append(append(line{s("│ ", border)}, body.fit(w-4)...), s(" │", border)))
+		}
+		blocks = append(blocks, append(b, line{s("╰"+strings.Repeat("─", w-2)+"╯", border)}))
+	}
+	return beside(1, blocks...)
+}
+
+func cond[T any](c bool, a, b T) T {
+	if c {
+		return a
+	}
+	return b
+}
+
+// tenths is a share in percent to a tenth, rounded down as tally.Pct.
+func tenths(share float64) string {
+	return fmt.Sprintf("%.1f%%", math.Floor(share*1000+1e-6)/10)
+}
+
+func pctText(x float64) string {
+	if x == math.Trunc(x) {
+		return fmt.Sprintf("%.0f%%", x)
+	}
+	return fmt.Sprintf("%.1f%%", x)
+}
+
+// block is a card's number, title, question and body.
+type block struct {
+	num, title, question string
+	body                 []line
+	note                 line // a line under the body, at the card's foot
+}
+
+// card draws a block in w cells, its body h lines at least, and the
+// block's acts under it.
+func (v View) card(b block, w, h int, d tally.Dashboard) []line {
+	p := v.Palette
+	border := p.Surface1
+	inner := w - 4
+	head := line{s("╭─ ", border), s(b.num+" ", p.Overlay0), bold(b.title, p.Text), s(" ", border)}
+	out := []line{append(head, s(strings.Repeat("─", max(0, w-head.width()-1))+"╮", border))}
+	body := append([]line{{s(b.question, p.Overlay1)}}, b.body...)
+	for len(body) < h+1 {
+		body = append(body, nil)
+	}
+	if b.note != nil {
+		body = append(body, b.note)
+	}
+	for _, l := range body {
+		out = append(out, append(append(line{s("│ ", border)}, l.fit(inner)...), s(" │", border)))
+	}
+	if acts := v.acts(d, b.num, inner); len(acts) > 0 {
+		out = append(out, line{s("├"+strings.Repeat("─", w-2)+"┤", border)})
+		for _, l := range acts {
+			out = append(out, append(append(line{s("│ ", border)}, l.fit(inner)...), s(" │", border)))
+		}
+	}
+	return append(out, line{s("╰"+strings.Repeat("─", w-2)+"╯", border)})
+}
+
+// actLines is how many lines block num's acts take in w cells.
+func (v View) actLines(d tally.Dashboard, num string, w int) int {
+	if n := len(v.acts(d, num, w-4)); n > 0 {
+		return n + 1
+	}
+	return 0
+}
+
+// acts are block num's acts, each from → Act:, wrapped to w cells.
+func (v View) acts(d tally.Dashboard, num string, w int) []line {
+	p := v.Palette
+	const lead = "→ Act: "
+	var out []line
+	for _, a := range d.Acts {
+		if a.Block != num {
+			continue
+		}
+		for i, text := range wrap(a.Text, w-runes(lead)) {
+			pre := cond(i == 0, bold(lead, p.Peach), spaces(runes(lead)))
+			out = append(out, line{pre, s(text, p.Text)})
+		}
+	}
+	return out
+}
+
+// wrap breaks text at spaces into lines of at most w runes.
+func wrap(text string, w int) []string {
+	var out []string
+	cur := ""
+	for word := range strings.FieldsSeq(text) {
+		switch {
+		case cur == "":
+			cur = word
+		case runes(cur)+1+runes(word) > w:
+			out = append(out, cur)
+			cur = word
+		default:
+			cur += " " + word
+		}
+	}
+	return append(out, cur)
+}
+
+// runway is block 1: each plan's weekly use against the days of its
+// window, and where its pace takes it.
+func (v View) runway(d tally.Dashboard, w int) block {
+	p := v.Palette
+	b := block{num: "1", title: "Runway", question: "Will each plan last until its reset?"}
+	const yLabels, right = 6, 18
+	cw, ch := w-4-yLabels-right, runwayRows
+	if cw < 10 {
+		return b
+	}
+	g := newBraille(cw, ch)
+	week := 7 * 24.0
+	X := func(h float64) float64 { return h / week * float64(cw*2-1) }
+	Y := func(u float64) float64 { return (100 - u) / 100 * float64(ch*4-1) }
+	for _, u := range []float64{25, 50, 75} {
+		g.line(0, Y(u), float64(cw*2-1), Y(u), p.Surface0, 0, 1)
+	}
+	g.line(0, Y(100), float64(cw*2-1), Y(100), p.Red, 1, 2)
+	g.line(X(0), Y(0), X(week), Y(100), p.Overlay0, 2, 2)
+	labels := map[int]line{}
+	// place puts a plan's label on its row, or the next free one below.
+	place := func(row int, l line) {
+		for row < ch-1 && labels[row] != nil {
+			row++
+		}
+		labels[row] = l
+	}
+	legend := line{}
+	defer func() { b.body[0] = append(legend, s("━ ", p.Overlay0), s("past weeks", p.Subtext0)) }()
+	for i, pl := range d.Plans {
+		colour := v.planColour(d, i)
+		legend = append(legend, s("━ ", colour), s(v.mark(pl.Agent)+" "+pl.Name+"   ", p.Subtext0))
+		for _, past := range pl.Past {
+			for j := 1; j < len(past.Points); j++ {
+				a, c := past.Points[j-1], past.Points[j]
+				g.line(X(a[0]), Y(a[1]), X(c[0]), Y(c[1]), p.Overlay0, 3, 0)
+			}
+		}
+		if n := len(pl.Past); n > 0 && pl.Past[n-1].Full != nil {
+			last := pl.Past[n-1]
+			at := last.Full.Sub(last.Start).Hours()
+			g.line(X(at), Y(100)+1, X(week), Y(100)+1, p.Red, 4, 0)
+			g.label(int(X(at))/2-24, 1, line{s(v.mark(pl.Agent)+" last week: locked out "+span(last.Resets.Sub(*last.Full)), p.Red)})
+		}
+		wk := pl.Week
+		if wk == nil || len(wk.Points) == 0 {
+			continue
+		}
+		for j := 1; j < len(wk.Points); j++ {
+			a, c := wk.Points[j-1], wk.Points[j]
+			g.line(X(a[0]), Y(a[1]), X(c[0]), Y(c[1]), colour, 6+i, 0)
+		}
+		last := wk.Points[len(wk.Points)-1]
+		for dx := -1.0; dx <= 1; dx++ {
+			for dy := -1.0; dy <= 1; dy++ {
+				g.dot(X(last[0])+dx, Y(last[1])+dy, colour, 9+i)
+			}
+		}
+		switch {
+		case wk.RunsOut != nil:
+			at := wk.RunsOut.Sub(wk.Start).Hours()
+			g.line(X(last[0]), Y(last[1]), X(at), Y(100), colour, 5+i, 2)
+			place(0, line{bold(v.mark(pl.Agent)+" out ~"+wk.RunsOut.In(v.Loc).Format("Mon 15:04"), colour)})
+		case wk.Projected != nil:
+			g.line(X(last[0]), Y(last[1]), X(week), Y(*wk.Projected), colour, 5+i, 2)
+			place(int(Y(*wk.Projected))/4, line{bold(fmt.Sprintf("%s %d%% at reset", v.mark(pl.Agent), int(*wk.Projected)), colour)})
+		}
+	}
+	yl := map[int]string{0: "100%", int(Y(75)) / 4: " 75%", int(Y(50)) / 4: " 50%", int(Y(25)) / 4: " 25%", ch - 1: "  0%"}
+	b.body = append(b.body, legend, nil)
+	for i, l := range g.lines() {
+		row := line{s(fmt.Sprintf("%5s ", yl[i]), p.Overlay1)}
+		row = append(row, l...)
+		b.body = append(b.body, append(append(row, spaces(1)), labels[i].fit(right-1)...))
+	}
+	ticks := []rune(strings.Repeat(" ", cw))
+	for day := range 8 {
+		at := min(cw-2, int(X(float64(day*24)))/2)
+		copy(ticks[at:], []rune(fmt.Sprintf("d%d", day)))
+	}
+	b.body = append(b.body, line{s(strings.Repeat(" ", yLabels)+string(ticks), p.Overlay1)}, line{s(strings.Repeat(" ", yLabels)+"days into the weekly window · ┄ even pace, projection", p.Overlay0)})
+	return b
+}
+
+// span shows a time span in days and hours, or hours.
+func span(d time.Duration) string {
+	h := int(d.Round(time.Hour) / time.Hour)
+	if h >= 24 {
+		return fmt.Sprintf("%dd%dh", h/24, h%24)
+	}
+	return fmt.Sprintf("%dh", h)
+}
+
+// agentsOf are the agents with spend, in the dashboard's order.
+func agentsOf(d tally.Dashboard) []string {
+	var out []string
+	for _, a := range d.Spend {
+		out = append(out, a.Agent)
+	}
+	return out
+}
+
+// spend is block 2: the spend by day (hour) and by repository, by agent.
+func (v View) spend(d tally.Dashboard, w int) block {
+	p := v.Palette
+	b := block{num: "2", title: "Spend by day and repository", question: "Where does the money go, and is it growing?"}
+	agents := agentsOf(d)
+	var legend line
+	for _, a := range agents {
+		legend = append(legend, s("━ ", v.colour(a)), s(v.mark(a)+" "+a+"   ", p.Subtext0))
+	}
+	b.body = append(b.body, legend, nil)
+	inner := w - 4
+	most := 0.0
+	for _, sl := range d.Days {
+		t := 0.0
+		for _, x := range sl.USD {
+			t += x
+		}
+		most = max(most, t)
+	}
+	const yw = 7
+	colw := max(1, min(3, (inner-yw)/max(1, len(d.Days))-1))
+	if most > 0 {
+		for r := dayRows - 1; r >= 0; r-- {
+			label := ""
+			if r == dayRows-1 {
+				label = tally.Money(most)
+			}
+			row := line{s(fmt.Sprintf("%*s ", yw-1, label), p.Overlay1)}
+			for _, sl := range d.Days {
+				row = append(row, v.column(sl, agents, most, r, colw)...)
+				row = append(row, spaces(1))
+			}
+			b.body = append(b.body, row)
+		}
+		var axis strings.Builder
+		axis.WriteString(strings.Repeat(" ", yw))
+		step := max(1, (len(d.Days)+15)/16)
+		for i, sl := range d.Days {
+			tick := ""
+			if i%step == 0 {
+				tick = sl.Start.In(v.Loc).Format(cond(d.Period == "24h" || d.Period == "1d", "15", "2"))
+			}
+			fmt.Fprintf(&axis, "%-*s", colw+1, tick)
+		}
+		b.body = append(b.body, line{s(axis.String(), p.Overlay1)}, nil)
+	}
+	repos := d.Repos[:min(6, len(d.Repos))]
+	top := 0.0
+	for _, r := range repos {
+		top = max(top, r.USD)
+	}
+	const name = 15
+	bw := inner - name - 1 - 9
+	for _, r := range repos {
+		var parts []part
+		for _, a := range agents {
+			parts = append(parts, part{r.ByAgent[a], v.colour(a)})
+		}
+		bar := hbar(parts, float64(bw)/max(top, 1e-9), bw)
+		row := line{s(fmt.Sprintf("%*s ", name, cut(r.Repo, name)), p.Subtext0)}
+		row = append(row, bar...)
+		b.body = append(b.body, append(append(row, spaces(bw-bar.width()+1)), s(tally.Money(r.USD), p.Text)))
+	}
+	return b
+}
+
+// column is row r (0 at the bottom) of a day's stacked bar.
+func (v View) column(sl tally.Slot, agents []string, most float64, r, colw int) line {
+	pos := 0.0
+	var cover []part
+	lo := float64(r * 8)
+	for _, a := range agents {
+		e := sl.USD[a] / most * dayRows * 8
+		if x := min(lo+8, pos+e) - max(lo, pos); x > 0 {
+			cover = append(cover, part{x, v.colour(a)})
+		}
+		pos += e
+	}
+	switch {
+	case len(cover) == 0:
+		return line{spaces(colw)}
+	case len(cover) == 1:
+		return line{s(strings.Repeat(string(eighthsV[max(1, min(8, int(cover[0].v+0.5)))]), colw), cover[0].colour)}
+	}
+	return line{{text: strings.Repeat(string(eighthsV[max(1, min(7, int(cover[0].v+0.5)))]), colw), fg: cover[0].colour, bg: cover[1].colour}}
+}
+
+func cut(text string, n int) string {
+	if r := []rune(text); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return text
+}
+
+// models is block 3: the spend by model and effort, and the main agent's
+// hit rate.
+func (v View) models(d tally.Dashboard) block {
+	p := v.Palette
+	b := block{num: "3", title: "Models and effort", question: "Is an expensive model doing cheap work?"}
+	b.body = append(b.body, line{s(fmt.Sprintf("  %-22s%8s  %-12s%8s%11s", "model · effort", "cost", "share", "main hit", "subagents"), p.Overlay1)})
+	var rest float64
+	n := 0
+	for _, m := range d.Models {
+		if m.USD < 1 || n == 8 {
+			rest += m.USD
+			continue
+		}
+		n++
+		label := strings.TrimPrefix(m.Model, m.Agent+"-") + " · " + cmp.Or(m.Effort, "?")
+		bar := hbar([]part{{m.Share * 100, v.colour(m.Agent)}}, 0.1, 10)
+		row := line{s(v.mark(m.Agent), v.colour(m.Agent)), s(" "+fmt.Sprintf("%-22s", cut(label, 22)), p.Text), s(fmt.Sprintf("%8s  ", tally.Money(m.USD)), p.Text)}
+		row = append(row, bar...)
+		row = append(row, spaces(10-bar.width()), s(fmt.Sprintf("%4d%%", tally.Pct(m.Share)), p.Subtext0))
+		hit, low := "–", false
+		if m.MainHit != nil && m.MainUSD > 0 {
+			hit, low = tenths(*m.MainHit), *m.MainHit < 0.9
+		}
+		row = append(row, seg{text: fmt.Sprintf("%8s", hit), fg: cond(low, p.Red, p.Text), bold: low}, s(fmt.Sprintf("%11d", m.Subagents), p.Subtext0))
+		b.body = append(b.body, row)
+	}
+	if rest > 0 {
+		b.body = append(b.body, line{s(fmt.Sprintf("  %-22s%8s", fmt.Sprintf("%d more", len(d.Models)-n), tally.Money(rest)), p.Overlay1)})
+	}
+	return b
+}
+
+// cache is block 4: each repository's hit rate and what its misses cost.
+func (v View) cache(d tally.Dashboard) block {
+	p := v.Palette
+	b := block{num: "4", title: "Cache, by repository", question: "Which work keeps paying to fill its cache again?"}
+	b.body = append(b.body, line{s(fmt.Sprintf("%-18s%7s%9s   of its spend", "repository", "hit", "misses"), p.Overlay1)})
+	for _, r := range d.Repos[:min(6, len(d.Repos))] {
+		share := 0.0
+		if r.USD > 0 {
+			share = r.Misses / r.USD
+		}
+		hit, low := "–", false
+		if r.Hit != nil {
+			hit, low = tenths(*r.Hit), *r.Hit < 0.95
+		}
+		high := share >= 0.5
+		bar := hbar([]part{{share * 100, cond(high, p.Red, p.Overlay0)}}, 0.12, 12)
+		row := line{
+			s(fmt.Sprintf("%-18s", cut(r.Repo, 17)), p.Text),
+			seg{text: fmt.Sprintf("%7s", hit), fg: cond(low, p.Red, p.Text), bold: low},
+			s(fmt.Sprintf("%9s   ", tally.Money(r.Misses)), p.Text),
+		}
+		row = append(row, bar...)
+		row = append(row, spaces(13-bar.width()), seg{text: fmt.Sprintf("%3d%%", tally.Pct(share)), fg: cond(high, p.Red, p.Subtext0), bold: high})
+		b.body = append(b.body, row)
+	}
+	return b
+}
+
+// context is block 5: the spend of sessions by their p90 context.
+func (v View) context(d tally.Dashboard, w int) block {
+	p := v.Palette
+	b := block{num: "5", title: "Context size", question: "How much do huge contexts cost?"}
+	inner := w - 4
+	bw := inner - 10 - 15
+	top := 0.0
+	for _, c := range d.Context {
+		top = max(top, c.USD)
+	}
+	for i, c := range d.Context {
+		if c.Above < 0 && c.USD == 0 {
+			continue
+		}
+		huge := i == 3
+		bar := hbar([]part{{c.USD, cond(huge, p.Red, p.Overlay0)}}, float64(bw)/max(top, 1e-9), bw)
+		row := line{s(fmt.Sprintf("%9s ", c.Name), p.Subtext0)}
+		row = append(row, bar...)
+		row = append(row, spaces(bw-bar.width()), seg{text: fmt.Sprintf(" %s · %d%%", tally.Money(c.USD), tally.Pct(c.Share)), fg: cond(huge, p.Red, p.Text), bold: huge})
+		b.body = append(b.body, row)
+	}
+	b.note = line{s("sessions by their p90 context; ? where it is unknown", p.Overlay0)}.right(inner)
+	return b
+}
+
+// workflow is blocks 6–7: what subagents, cold returns and moves came to.
+func (v View) workflow(d tally.Dashboard, w int) block {
+	p := v.Palette
+	b := block{num: "6–7", title: "Workflow and keep-warm", question: "Do subagents, warm pings and moves pay off?"}
+	f := d.Workflow
+	share := func(x float64) string {
+		if x == 0 {
+			return "–"
+		}
+		return fmt.Sprintf("%d%%", tally.Pct(x))
+	}
+	models := ""
+	if len(f.Subagents.Types) > 0 {
+		names := slices.SortedFunc(func(yield func(string) bool) {
+			for k := range f.Subagents.Types {
+				if !yield(k) {
+					return
+				}
+			}
+		}, func(a, c string) int { return cmp.Compare(f.Subagents.Types[c], f.Subagents.Types[a]) })
+		models = fmt.Sprintf(" · %d on %s", f.Subagents.Types[names[0]], names[0])
+	}
+	rows := [][4]string{
+		{"subagents", tally.Money(f.Subagents.USD), share(f.Subagents.Share), fmt.Sprintf("%d runs%s", f.Subagents.Runs, models)},
+		{"cold returns", tally.Money(f.Idle.USD), share(f.Idle.Share), fmt.Sprintf("%d returns · p90 $%.2f · Claude only", f.Idle.Returns, f.Idle.P90)},
+		{"auto-handoff", "", "", fmt.Sprintf("%d moved · %d skipped", f.Moves.Moved, f.Moves.Skipped)},
+	}
+	b.body = append(b.body, line{s(fmt.Sprintf("%-14s%7s%7s   note", "what", "cost", "share"), p.Overlay1)})
+	for _, r := range rows {
+		b.body = append(b.body, line{s(fmt.Sprintf("%-14s%7s%7s   ", r[0], r[1], r[2]), p.Text), s(r[3], p.Subtext0)})
+	}
+	if len(f.Moves.Why) > 0 {
+		whys := slices.SortedFunc(maps.Keys(f.Moves.Why), func(a, b string) int {
+			return cmp.Or(f.Moves.Why[b]-f.Moves.Why[a], strings.Compare(a, b)) // the most first
+		})
+		var parts []string
+		for _, why := range whys[:min(len(whys), shownSkips)] {
+			parts = append(parts, fmt.Sprintf("%s %d", why, f.Moves.Why[why]))
+		}
+		if more := len(whys) - shownSkips; more > 0 {
+			parts = append(parts, fmt.Sprintf("%d more", more))
+		}
+		b.body = append(b.body, nil)
+		for i, l := range wrap("skips: "+strings.Join(parts, " · "), w-4-7) {
+			b.body = append(b.body, line{s(cond(i == 0, "", "       ")+l, p.Overlay1)})
+		}
+	}
+	return b
+}
+
+// sessions is block 8: the sessions that cost most, as many as n.
+func (v View) sessions(d tally.Dashboard, w, n int) block {
+	p := v.Palette
+	b := block{num: "8", title: "Sessions that cost most", question: "Is one session burning far more than the rest?"}
+	key := min(60, max(20, w-4-3-8-8-3-22-12))
+	b.body = append(b.body, line{s(fmt.Sprintf("   %-*s%8s%8s   %-22s%12s", key, "session", "cost", "share", "most of it", "p90 context"), p.Overlay1)})
+	for _, r := range d.Sessions[:min(n, len(d.Sessions))] {
+		ctx, big := "?", false
+		if r.P90 != nil {
+			ctx, big = fmt.Sprintf("%dk", *r.P90/1000), *r.P90 > 300_000
+		}
+		b.body = append(b.body, line{
+			s(" "+v.mark(r.Agent)+" ", v.colour(r.Agent)), s(fmt.Sprintf("%-*s", key, cut(r.Key, key-1)), p.Text),
+			bold(fmt.Sprintf("%8s", tally.Money(r.USD)), p.Text), s(fmt.Sprintf("%7.1f%%", r.Share*100), p.Subtext0),
+			s(fmt.Sprintf("   %-22s", fmt.Sprintf("%s %d%%", r.Most, tally.Pct(r.MostShare))), p.Subtext0),
+			seg{text: fmt.Sprintf("%12s", ctx), fg: cond(big, p.Red, p.Text), bold: big},
+		})
+	}
+	b.note = line{s("shares are of each agent's own spend", p.Overlay0)}
+	return b
+}

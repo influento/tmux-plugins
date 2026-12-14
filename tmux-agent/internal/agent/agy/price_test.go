@@ -27,6 +27,7 @@ func TestPrice(t *testing.T) {
 		{"gemini-4-neon", true, 3, 15, 0.15, false},
 		{"gemini-4-neon-medium", true, 3, 15, 0.15, false},
 		{"gemini-4-hydrogen-high", true, 1.50, 7.50, 0.075, false},
+		{"gemini-4-hydrogen-tiered-xhigh", true, 1.50, 7.50, 0.075, false},
 		{"gemini-3.8-flash", true, 0.75, 3.75, 0.075, false},
 		{"gemini-3.5-flash-lite", true, 0.30, 2.50, 0.03, false},
 		{"gemini-3.1-pro-preview", true, 2, 12, 0.20, true},

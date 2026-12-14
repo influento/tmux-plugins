@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -22,11 +23,14 @@ const (
 // Reading is what an agent told of how much of its account's limits is
 // used.
 type Reading struct {
-	At       time.Time `json:"at"`
-	Agent    string    `json:"agent"`
-	Session  string    `json:"session"`
-	FiveHour *Limit    `json:"five_hour,omitempty"`
-	SevenDay *Limit    `json:"seven_day,omitempty"`
+	At    time.Time `json:"at"`
+	Agent string    `json:"agent"`
+	// Group names the limits of an agent with more than one set (agy's
+	// Gemini models, and its Claude and GPT models); "" for one set.
+	Group    string `json:"group,omitempty"`
+	Session  string `json:"session"`
+	FiveHour *Limit `json:"five_hour,omitempty"`
+	SevenDay *Limit `json:"seven_day,omitempty"`
 }
 
 // Limit is how much of a limit is used, and when it resets.
@@ -45,11 +49,11 @@ func (l *Limit) equal(o *Limit) bool {
 	return l.Used == o.Used && l.Resets.Equal(*o.Resets)
 }
 
-// AddReading appends r to the usage log, unless the log's last line tells
-// all it tells. The caller holds the lock.
+// AddReading appends r to the usage log, unless the last line of its agent
+// and group tells all it tells. The caller holds the lock.
 func (s *Store) AddReading(r Reading) error {
 	p := filepath.Join(s.Dir, usageLog)
-	last, ok, err := lastRow[Reading](p)
+	last, ok, err := lastRowOf(p, func(o Reading) bool { return o.Agent == r.Agent && o.Group == r.Group })
 	if err != nil {
 		return err
 	}
@@ -57,6 +61,11 @@ func (s *Store) AddReading(r Reading) error {
 		return nil
 	}
 	return AppendRows(p, r)
+}
+
+// Readings reads the usage log, the oldest line first.
+func (s *Store) Readings() ([]Reading, error) {
+	return ReadRows[Reading](filepath.Join(s.Dir, usageLog))
 }
 
 // Handoff is a line about auto-handoff: what came of a move or a skip, or
@@ -204,11 +213,13 @@ func decodeRows[T any](data []byte) []T {
 	return rows
 }
 
-// rowsTail is how much of a file's end lastRow reads: many rows.
+// rowsTail is how much of a file's end lastRowOf reads first: many rows.
 const rowsTail = 16 << 10
 
-// lastRow is the last row of the file at path; ok is false without one.
-func lastRow[T any](path string) (row T, ok bool, err error) {
+// lastRowOf is the last row of the file at path that match keeps; ok is
+// false without one. It reads the file's end, then twice as much each time
+// until it finds one or has read all.
+func lastRowOf[T any](path string, match func(T) bool) (row T, ok bool, err error) {
 	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return row, false, nil
@@ -221,13 +232,19 @@ func lastRow[T any](path string) (row T, ok bool, err error) {
 	if err != nil {
 		return row, false, err
 	}
-	data, err := io.ReadAll(io.NewSectionReader(f, max(0, fi.Size()-rowsTail), rowsTail))
-	if err != nil {
-		return row, false, err
+	for tail := int64(rowsTail); ; tail *= 2 {
+		data, err := io.ReadAll(io.NewSectionReader(f, max(0, fi.Size()-tail), tail))
+		if err != nil {
+			return row, false, err
+		}
+		rows := decodeRows[T](data)
+		for _, r := range slices.Backward(rows) {
+			if match(r) {
+				return r, true, nil
+			}
+		}
+		if tail >= fi.Size() {
+			return row, false, nil
+		}
 	}
-	rows := decodeRows[T](data)
-	if len(rows) == 0 {
-		return row, false, nil
-	}
-	return rows[len(rows)-1], true, nil
 }

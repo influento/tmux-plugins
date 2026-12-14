@@ -210,12 +210,26 @@ const usage = `usage:
                                        [HH:MM] or RFC 3339), you do TEXT; without TEXT,
                                        list the marks
   tmux-agent tokens scan               only that read; tmux-init runs it
+  tmux-agent dashboard [--period 24h|7d|30d] [--agent all|NAME] [--json]
+                                       where the agents' spend goes at list price, and
+                                       when each plan runs out: runway, spend by day and
+                                       repository, models, cache, context size, subagents
+                                       and keep-warm, the sessions that cost most; each
+                                       block ends with what its numbers call for. Keys:
+                                       1 7 3 the period, a the agent, j k scroll, q quit;
+                                       or click a period or an agent in the header. It
+                                       shows the tallies at once, and reads what the
+                                       transcripts gained then and each minute
   tmux-agent watch AGENT PANE PID     keep the pane's flags, title, labels and context
                                        share live while process PID runs; the hooks
                                        and tmux-init start it for agents without one
   tmux-agent subagents fill AGENT SESSION TRANSCRIPT ID...
                                        the same for a few subagents of one session,
                                        waiting for their files; the hooks run it
+  tmux-agent limits AGENT [PID]        log how much of AGENT's limits is used, for an
+                                       agent that tells it only when asked (agy); at
+                                       most once in 5 min, once process PID exited.
+                                       The hooks run it
   tmux-agent --version
 `
 
@@ -322,6 +336,10 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return a.env.Revive(a.reg.Get(rest[0]), rest[1], self, stderr)
 	case "subagents":
 		return a.subagents(rest)
+	case "limits":
+		return a.limits(rest)
+	case "dashboard":
+		return a.dashboard(rest, os.Stdin)
 	case "tokens":
 		return a.tokenReport(rest, time.Now())
 	case "log":
@@ -377,6 +395,7 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 		Run:       agent.RunFromEnv(getenv),
 		LockPath:  filepath.Join(store.RuntimeDir(getenv), "lock"),
 		Fill:      a.spawnFill,
+		Limits:    a.spawnLimits,
 		Watcher:   a.spawnWatch,
 		Getenv:    getenv,
 		NotesDir:  filepath.Join(store.RuntimeDir(getenv), "agents"),
@@ -499,6 +518,45 @@ func (a *app) spawnClosing(pane string) {
 func (a *app) spawnFill(ag agent.Agent, sf agent.SessionFiles, ids []string) {
 	a.spawn(append([]string{"subagents", "fill", ag.Name(), sf.Session, sf.Transcript}, ids...)...)
 }
+
+// spawnLimits starts `limits`: the ask of an agent's limits is slow. It
+// waits for the hook to exit: until then it runs below the agent, and the
+// agent it asks (agy usage) would count as a run of the turn's, holding
+// the turn working.
+func (a *app) spawnLimits(ag agent.Agent) { a.spawn("limits", ag.Name(), strconv.Itoa(os.Getpid())) }
+
+// limits logs how much of an agent's limits is used (Env.KeepLimits),
+// once process pid, if any, exited.
+func (a *app) limits(args []string) int {
+	var pid int
+	if len(args) == 2 {
+		var err error
+		if pid, err = strconv.Atoi(args[1]); err != nil {
+			pid = -1
+		}
+		args = args[:1]
+	}
+	ag, ok := a.reg.Lookup(strings.Join(args, " "))
+	if len(args) != 1 || !ok || pid < 0 {
+		fmt.Fprint(a.stderr, usage)
+		return 2
+	}
+	a.env.Log, a.env.Debug = a.logf, a.debugf
+	if pid > 0 {
+		wait, cancel := context.WithTimeout(context.Background(), limitsHookWait)
+		agent.WaitExit(wait, pid)
+		cancel()
+	}
+	if err := a.env.KeepLimits(context.Background(), ag); err != nil {
+		fmt.Fprintf(a.stderr, "tmux-agent limits: %v\n", err)
+		a.logf("limits %s: %v", ag.Name(), err)
+		return 1
+	}
+	return 0
+}
+
+// limitsHookWait is how long limits waits for the hook that started it.
+const limitsHookWait = 30 * time.Second
 
 // spawnScan starts `subagents scan`.
 func (a *app) spawnScan() { a.spawn("subagents", "scan") }

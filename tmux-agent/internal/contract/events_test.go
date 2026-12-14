@@ -44,7 +44,12 @@ func TestEventsTurn(t *testing.T) {
 	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "agent-a", text); code != 0 {
 		t.Fatalf("send: exit %d, %s", code, stderr)
 	}
-	lines := e.events(t)
+	// The flag that ends the wait is set before its line is written.
+	var lines []eventLine
+	tmuxtest.WaitFor(t, 10*time.Second, "the turn's done line", func() bool {
+		lines = e.events(t)
+		return indexAfter(lines, 0, func(l eventLine) bool { return l.Event == "flag" && l.Pane == pane && l.To == "done" }) >= 0
+	})
 	ours := func(l eventLine) bool {
 		return l.Pane == pane && l.Window == "agent-a" && l.Agent == "claude" && l.Session == sessionA
 	}
@@ -86,12 +91,17 @@ func TestEventsHeld(t *testing.T) {
 	}
 	h.typeLine(t, " world") // the draft, sent
 	tmuxtest.WaitFor(t, 10*time.Second, "the held prompt", func() bool { return h.got("peer says hi") })
-	lines := e.events(t)
 	sent := func(what string) func(eventLine) bool {
 		return func(l eventLine) bool {
 			return l.Event == what && l.Pane == h.pane && l.From == callerWindow && l.To == "agent-a"
 		}
 	}
+	// The watcher writes the typed line once the agent took the prompt.
+	var lines []eventLine
+	tmuxtest.WaitFor(t, 10*time.Second, "the typed line", func() bool {
+		lines = e.events(t)
+		return indexAfter(lines, 0, sent("send.typed")) >= 0
+	})
 	held := indexAfter(lines, 0, sent("send.held"))
 	typed := indexAfter(lines, max(held, 0), sent("send.typed"))
 	if held < 0 || typed < 0 {

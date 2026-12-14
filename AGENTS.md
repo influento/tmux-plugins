@@ -206,7 +206,8 @@ Packages in `tmux-agent/internal/`:
   `transcript.jsonl` readers (usage, context, model/effort, answers, last
   `run_command`, running tasks, stand-in title from the prompt inside
   `<USER_REQUEST>`; tool args as strings of JSON there, as JSON values in
-  the `transcript_full.jsonl` the hooks name), and the empty chat `/new` and `/clear`
+  the `transcript_full.jsonl` the hooks name), its limits (`LimitReader`:
+  `agy usage --json`), and the empty chat `/new` and `/clear`
   leave on screen (`EmptyChat`; agy writes its `history.jsonl` then).
 - `git`: the one place that runs git: a folder's branch and whether it is
   a linked worktree, in one `rev-parse` (a second for a detached HEAD).
@@ -217,6 +218,8 @@ Packages in `tmux-agent/internal/`:
 - `tally`: adds the tallies and subagent records up into `tokens`' rows.
 - `events`: the event log, `events.jsonl` (see below).
 - `theme`: the colours, from the palette in tmux.conf.
+- `dashboard`: draws `tmux-agent dashboard` as text (its numbers and acts
+  are `tally/dash.go`'s).
 - `sidebar`: the panel as a pane that follows its client (see below).
 - `ui`: fzf, notify-send, swaymsg. `cli`: the subcommands, wiring the rest.
 - `selftest`: lets a test binary stand in for tmux-agent.
@@ -845,10 +848,28 @@ Rules:
   wrote again, need the call before. A tally from before `store.UsageCalls`
   whose transcript is gone has no contexts (`?`) and counts its writes as an
   hour's.
+- The dashboard (`tmux-agent dashboard`, for a popup): the numbers in
+  `tally/dash.go` (`--json` gives them all), the drawing in `dashboard`.
+  It prices as `tokens spenders` does, per agent, and reads the usage log
+  for each plan: an agent's set of limits, agy's per group (`LimitReader`
+  names a model's group). It draws the tallies as they are at once, then
+  reads what the transcripts gained (seconds: every subagent's files) in
+  the background, and again each minute; the keys and clicks (the
+  header's chips, through the terminal's SGR mouse) never wait for it. A plan's week projects from the pace since the
+  window's start, once a reading is 12 h in. Each block ends with an Act
+  line for each of its rules that fires; the thresholds are the constants
+  there. Block 5 counts each session's own spend (its runs are sessions of
+  their own) by its main agent's p90 context in the period; block 8 counts
+  a session with its runs, its share of its agent's spend. Cold returns
+  are Claude Code's only: agy writes no cache.
 - The logs for analytics (`store/log.go`), JSON lines that are never trimmed,
   hold what no transcript does: `usage.jsonl` (readings of the account's
   limits, from the status line; a reading the pane told before, in
-  `@agent_usage`, is no news), `handoffs.jsonl` (each move and skip, and the
+  `@agent_usage`, is no news; agy's from `agy usage --json`, which a turn's
+  end starts in the background as `limits agy`, at most once in 5 min on
+  the machine, once the hook exited (below the agent, `agy usage` would
+  count as a run of the turn's and hold it), one line per group of models, `group` `gemini` or `3p`; a
+  line is written when its agent and group's last line differs), `handoffs.jsonl` (each move and skip, and the
   new session's first prompt and turn) and `marks.jsonl` (`tokens mark`).
   Nothing that a transcript holds is copied there. A new way for a move to
   end must log its line too. `tokens moves` (`tally/moves.go`) prices each

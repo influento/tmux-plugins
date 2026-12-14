@@ -1,0 +1,291 @@
+package tally
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
+)
+
+// dashNow is the fixtures' time; their tokens are an hour before.
+var dashNow = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+
+// dashPrices: a million tokens cost $10 in, written or out, $1 read.
+func dashPrices(agent, model string) (Price, bool) {
+	if model == "unpriced" {
+		return Price{}, false
+	}
+	return Price{Rates: Rates{Input: 10, Write5m: 10, Write1h: 10, Read: 1, Output: 10}}, true
+}
+
+// spent is an entry of a session in /work/<repo>, ago before dashNow.
+func spent(agent, session, repo string, ago time.Duration, t store.Tokens) Entry {
+	path := "/work/" + repo
+	return Entry{
+		Agent: agent, Session: session, Parent: session, Path: path, PPath: path,
+		Model: agent + "-model", Effort: "high", Type: Main, At: dashNow.Add(-ago).Truncate(time.Hour), Tokens: t,
+	}
+}
+
+func in(n float64) store.Tokens  { return store.Tokens{Input: int64(n * 1e6)} }
+func out(n float64) store.Tokens { return store.Tokens{Output: int64(n * 1e6)} }
+
+func dashOf(entries []Entry, calls ...Calls) Dashboard {
+	return BuildDashboard(DashInput{
+		Data: Data{Entries: entries, Calls: calls}, Prices: dashPrices, Now: dashNow, Period: 7 * 24 * time.Hour,
+		Loc: time.UTC, Group: func(agent, model string) string { return "" },
+		PlanName: func(agent, group string) string { return strings.ToUpper(agent[:1]) + agent[1:] + group },
+		Advice:   map[string]string{"claude": "compact earlier"},
+	})
+}
+
+// actsOf are the texts of a block's acts.
+func actsOf(d Dashboard, block string) []string {
+	var out []string
+	for _, a := range d.Acts {
+		if a.Block == block {
+			out = append(out, a.Text)
+		}
+	}
+	return out
+}
+
+func wantActs(t *testing.T, d Dashboard, block string, want ...string) {
+	t.Helper()
+	if got := actsOf(d, block); !slices.Equal(got, want) {
+		t.Errorf("block %s acts = %q; want %q", block, got, want)
+	}
+}
+
+// reading is a weekly reading of agent's group, at days into a window
+// that resets at resets.
+func reading(agent, group string, resets time.Time, days, used float64) store.Reading {
+	at := resets.Add(-weekLength).Add(time.Duration(days * 24 * float64(time.Hour)))
+	return store.Reading{At: at, Agent: agent, Group: group, SevenDay: &store.Limit{Used: used, Resets: &resets}}
+}
+
+// The runway projects each plan's use at its reset from its pace so far,
+// once a reading is 12 h into its window, and names where to move work.
+func TestDashboardRunway(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 14, 22, 0, 0, 0, time.UTC)
+	claudeResets := now.Add(-4*24*time.Hour - 12*time.Hour).Add(weekLength)                 // day 4.5 now
+	geminiResets := now.Add(-6*24*time.Hour - 7*time.Hour - 12*time.Minute).Add(weekLength) // day 6.3 now
+	input := DashInput{
+		Readings: []store.Reading{
+			reading("claude", "", claudeResets, 4.5, 57),
+			reading("agy", "gemini", geminiResets, 6.3, 93),
+		},
+		Prices: dashPrices, Now: now, Period: 7 * 24 * time.Hour, Loc: time.UTC,
+		Live: []Live{
+			{Window: "map", Agent: "agy", Model: "neon 4 medium"},
+			{Window: "mirror", Agent: "agy", Model: "neon 4 medium"},
+			{Window: "proj-a", Agent: "claude", Model: "opus 5.5 high"},
+			{Window: "proj-b", Agent: "agy", Model: "opus 5.5 high"},
+		},
+		Group: func(agent, model string) string {
+			switch {
+			case agent != "agy":
+				return ""
+			case strings.Contains(model, "opus"):
+				return "3p"
+			}
+			return "gemini"
+		},
+		PlanName: func(agent, group string) string {
+			return map[string]string{"claude": "Claude", "agy/gemini": "Gemini"}[agent+cond(group != "", "/"+group, "")]
+		},
+	}
+	d := BuildDashboard(input)
+	if len(d.Plans) != 2 {
+		t.Fatalf("plans = %+v; want Claude and Gemini", d.Plans)
+	}
+	claude, gemini := d.Plans[0].Week, d.Plans[1].Week
+	if claude.Projected == nil || Pct(*claude.Projected/100) != 88 || claude.RunsOut != nil {
+		t.Errorf("Claude's week = %+v; want projected 88%%, not out", claude)
+	}
+	days := 6.3 * 100 / 93
+	wantOut := geminiResets.Add(-weekLength).Add(time.Duration(days * 24 * float64(time.Hour)))
+	if gemini.RunsOut == nil || gemini.RunsOut.Sub(wantOut).Abs() > time.Second {
+		t.Errorf("Gemini runs out at %v; want %v (day 6.77)", gemini.RunsOut, wantOut)
+	}
+	if got := gemini.RunsOut.Sub(gemini.Start).Hours() / 24; fmt.Sprintf("%.2f", got) != "6.77" {
+		t.Errorf("Gemini runs out at day %.2f; want 6.77", got)
+	}
+	if !slices.Equal(d.Plans[1].Live, []string{"map", "mirror"}) {
+		t.Errorf("Gemini's live agents = %q; want map, mirror", d.Plans[1].Live)
+	}
+	wantActs(t, d, "1", fmt.Sprintf("Gemini runs out ~%s, 5h early: move map, mirror to Claude", wantOut.Format("Mon 15:04")))
+
+	input.Readings = []store.Reading{reading("claude", "", now.Add(-11*time.Hour).Add(weekLength), 11.0/24, 30)}
+	d = BuildDashboard(input)
+	if w := d.Plans[0].Week; w.Projected != nil || w.RunsOut != nil {
+		t.Errorf("a reading 11 h in projects %v, out %v; want nothing", *w.Projected, w.RunsOut)
+	}
+	wantActs(t, d, "1")
+}
+
+func cond[T any](c bool, a, b T) T {
+	if c {
+		return a
+	}
+	return b
+}
+
+// Each rule of the runway fires at its threshold, and not below it.
+func TestDashboardRunwayRules(t *testing.T) {
+	t.Parallel()
+	resets := dashNow.Add(3 * 24 * time.Hour)
+	five := func(used float64) store.Reading {
+		r := dashNow.Add(time.Hour)
+		return store.Reading{At: dashNow.Add(-time.Minute), Agent: "claude", FiveHour: &store.Limit{Used: used, Resets: &r}, SevenDay: &store.Limit{Used: 1, Resets: &resets}}
+	}
+	other := reading("agy", "", resets, 3.5, 10)
+	for _, c := range []struct {
+		name     string
+		readings []store.Reading
+		want     []string
+	}{
+		{"past 100%", []store.Reading{reading("claude", "", resets, 3.5, 51), other}, []string{"Claude runs out ~Thu 08:42, 3h early: move its work to Agy"}},
+		{"at 100%: no room left", []store.Reading{reading("claude", "", resets, 3.5, 50.01), reading("agy", "", resets, 3.5, 50.01)}, []string{
+			"Claude runs out ~Thu 11:57, 2m early: no other plan has room", "Agy runs out ~Thu 11:57, 2m early: no other plan has room",
+		}},
+		{"the other on pace for 90%: no room", []store.Reading{reading("claude", "", resets, 3.5, 51), reading("agy", "", resets, 3.5, 45)}, []string{
+			"Claude runs out ~Thu 08:42, 3h early: no other plan has room", "Agy is on pace for 90%: slow down",
+		}},
+		{"an unused group has room", []store.Reading{reading("claude", "", resets, 3.5, 51), reading("agy", "3p", resets, 3.5, 0)}, []string{
+			"Claude runs out ~Thu 08:42, 3h early: move its work to Agy",
+		}},
+		{"on pace for 100%", []store.Reading{reading("claude", "", resets, 3.5, 50)}, []string{"Claude is on pace for 100%: slow down"}},
+		{"on pace for 90%", []store.Reading{reading("claude", "", resets, 3.5, 45)}, []string{"Claude is on pace for 90%: slow down"}},
+		{"under 90%", []store.Reading{reading("claude", "", resets, 3.5, 44.9)}, nil},
+		{"12 h in", []store.Reading{reading("claude", "", resets, 0.5, 6.5)}, []string{"Claude is on pace for 91%: slow down"}},
+		{"5h over 80%", []store.Reading{five(80.5)}, []string{"Claude 5h at 80.5%, resets at 13:00"}},
+		{"5h at 80%", []store.Reading{five(80)}, nil},
+	} {
+		d := BuildDashboard(DashInput{
+			Readings: c.readings, Prices: dashPrices, Now: dashNow, Period: 7 * 24 * time.Hour, Loc: time.UTC,
+			Group: func(string, string) string { return "" }, PlanName: func(a, g string) string { return strings.ToUpper(a[:1]) + a[1:] },
+		})
+		if got := actsOf(d, "1"); !slices.Equal(got, c.want) {
+			t.Errorf("%s: acts = %q; want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Each rule of blocks 2 to 8 fires at its threshold, and not below it.
+func TestDashboardRules(t *testing.T) {
+	t.Parallel()
+	week := 7 * 24 * time.Hour
+	sub := func(e Entry) Entry { e.Subagent, e.Type = true, "Explore"; return e }
+	ctx := func(session string, context int64) Calls {
+		return Calls{
+			Session: Entry{Agent: "claude", Session: session, Parent: session}, Known: true,
+			Contexts: map[time.Time][]int64{dashNow.Add(-time.Hour).Truncate(time.Hour): {context}},
+		}
+	}
+	idle := func(session string, tokens float64) Calls {
+		return Calls{
+			Session: Entry{Agent: "claude", Session: session, Parent: session}, Known: true,
+			Returns: []store.IdleReturn{{At: dashNow.Add(-time.Hour), Tokens: int64(tokens * 1e6), Model: "claude-model", Hour: true}},
+		}
+	}
+	repoCase := func(now, before float64) []Entry {
+		return []Entry{
+			spent("claude", "s1", "proj-a", time.Hour, out(now)), spent("claude", "s2", "proj-b", time.Hour, out(10-now)),
+			spent("claude", "s0", "proj-a", week+time.Hour, out(before)), spent("claude", "s3", "proj-b", week+time.Hour, out(10)),
+		}
+	}
+	modelCase := func(input, read float64) []Entry {
+		return []Entry{spent("claude", "s1", "proj-a", time.Hour, store.Tokens{Input: int64(input * 1e6), CacheRead: int64(read * 1e6)})}
+	}
+	missCase := func(input, output float64) []Entry {
+		return []Entry{spent("claude", "s1", "proj-a", time.Hour, store.Tokens{Input: int64(input * 1e6), Output: int64(output * 1e6)})}
+	}
+	for _, c := range []struct {
+		name, block string
+		d           Dashboard
+		want        []string
+	}{
+		{"repo 40%, up 25%", "2", dashOf(repoCase(4, 3.2)), []string{"proj-a is 40% of the period, up 25%"}},
+		{"repo up under 25%", "2", dashOf(repoCase(4, 3.21)), nil},
+		{"repo under 40%", "2", dashOf(repoCase(3.99, 1)), nil},
+		{"repo new", "2", dashOf(repoCase(5, 0)), []string{"proj-a is 50% of the period, none the period before"}},
+		{"model $10 hits 89.99%", "3", dashOf(modelCase(1, 8.99)), []string{"model hits 89%: its calls start cold"}},
+		{"model $10 hits 0%", "3", dashOf(modelCase(1, 0)), []string{"model hits 0%: its calls start cold"}},
+		{"model hits 90%", "3", dashOf(modelCase(1, 9)), nil},
+		{"model under $10", "3", dashOf(modelCase(0.999, 0)), nil},
+		{"model's subagents", "3", dashOf([]Entry{sub(spent("claude", "s1", "proj-a", time.Hour, in(2)))}), nil},
+		{"repo $20, all misses", "4", dashOf(missCase(2, 0)), []string{"proj-a pays 100% on misses"}},
+		{"repo under $20", "4", dashOf(missCase(1.999, 0)), nil},
+		{"repo misses 50%", "4", dashOf(missCase(1, 1)), []string{"proj-a pays 50% on misses"}},
+		{"repo misses under 50%", "4", dashOf(missCase(1, 1.001)), nil},
+		{"over 300k is 50%", "5", dashOf([]Entry{spent("claude", "s1", "proj-a", time.Hour, out(5)), spent("claude", "s2", "proj-b", time.Hour, out(5))},
+			ctx("s1", 300_001), ctx("s2", 100_000)), []string{"50% of spend is in sessions whose p90 context is over 300k; Claude: compact earlier"}},
+		{"over 300k under 50%", "5", dashOf([]Entry{spent("claude", "s1", "proj-a", time.Hour, out(5)), spent("claude", "s2", "proj-b", time.Hour, out(5.001))},
+			ctx("s1", 300_001), ctx("s2", 100_000)), nil},
+		{"at 300k", "5", dashOf([]Entry{spent("claude", "s1", "proj-a", time.Hour, out(5))}, ctx("s1", 300_000)), nil},
+		{"cold returns 10%", "6–7", dashOf([]Entry{spent("claude", "s1", "proj-a", time.Hour, out(10))}, idle("s1", 1)), []string{"cold returns are 10% of Claude's spend"}},
+		{"cold returns under 10%", "6–7", dashOf([]Entry{spent("claude", "s1", "proj-a", time.Hour, out(10))}, idle("s1", 0.999)), nil},
+		{
+			"subagents 30%", "6–7", dashOf([]Entry{spent("claude", "s1", "proj-a", time.Hour, out(7)), sub(spent("claude", "s1", "proj-a", time.Hour, out(3)))}),
+			[]string{"proj-a's subagents are 30% of its spend"},
+		},
+		{
+			"subagents at $20", "6–7", dashOf([]Entry{spent("claude", "s1", "proj-a", time.Hour, out(1.4)), sub(spent("claude", "s1", "proj-a", time.Hour, out(0.6)))}),
+			[]string{"proj-a's subagents are 30% of its spend"},
+		},
+		{"subagents under $20", "6–7", dashOf([]Entry{spent("claude", "s1", "proj-a", time.Hour, out(1.39)), sub(spent("claude", "s1", "proj-a", time.Hour, out(0.6)))}), nil},
+		{"subagents under 30%", "6–7", dashOf([]Entry{spent("claude", "s1", "proj-a", time.Hour, out(7.001)), sub(spent("claude", "s1", "proj-a", time.Hour, out(3)))}), nil},
+		{
+			"session $25, 10%", "8", dashOf([]Entry{spent("claude", "s1", "proj-s", time.Hour, out(2.5)), spent("claude", "s2", "proj-t", time.Hour, out(22.5))}),
+			[]string{"proj-t is 90% of Claude's spend, $225", "proj-s is 10% of Claude's spend, $25"},
+		},
+		{
+			"session under $25", "8", dashOf([]Entry{spent("claude", "s1", "proj-s", time.Hour, out(2.499)), spent("claude", "s2", "proj-t", time.Hour, out(22.5))}),
+			[]string{"proj-t is 90% of Claude's spend, $225"},
+		},
+		{
+			"session under 10%", "8", dashOf([]Entry{spent("claude", "s1", "proj-s", time.Hour, out(2.5)), spent("claude", "s2", "proj-t", time.Hour, out(22.8))}),
+			[]string{"proj-t is 90% of Claude's spend, $228"},
+		},
+		{
+			"of its own agent", "8", dashOf([]Entry{spent("claude", "s1", "proj-s", time.Hour, out(2.5)), spent("agy", "s2", "proj-t", time.Hour, out(100))}),
+			[]string{"proj-t is 100% of Agy's spend, $1,000", "proj-s is 100% of Claude's spend, $25"},
+		},
+	} {
+		if got := actsOf(c.d, c.block); !slices.Equal(got, c.want) {
+			t.Errorf("%s: block %s acts = %q; want %q", c.name, c.block, got, c.want)
+		}
+	}
+}
+
+// An unused group of limits shows no plan, and a skip's reasons count
+// once however their sizes and durations differ.
+func TestDashboardUnusedAndSkips(t *testing.T) {
+	t.Parallel()
+	resets := dashNow.Add(3 * 24 * time.Hour)
+	at := func(ago time.Duration, why string) store.Handoff {
+		return store.Handoff{At: dashNow.Add(-ago), What: store.HandoffSkipped, Agent: "claude", Why: why}
+	}
+	d := BuildDashboard(DashInput{
+		Readings: []store.Reading{reading("claude", "", resets, 3.5, 20), reading("agy", "3p", resets, 3.5, 0)},
+		Handoffs: []store.Handoff{
+			at(time.Hour, "context 102185 under 120000 tokens"), at(2*time.Hour, "context 63429 under 120000 tokens"),
+			at(3*time.Hour, "kept warm for 2h3m1s"), at(4*time.Hour, "not taken back in 5m0s"),
+		},
+		Prices: dashPrices, Now: dashNow, Period: 7 * 24 * time.Hour, Loc: time.UTC,
+		Group: func(string, string) string { return "" }, PlanName: func(a, g string) string { return strings.ToUpper(a[:1]) + a[1:] },
+	})
+	if len(d.Plans) != 1 || d.Plans[0].Agent != "claude" {
+		t.Errorf("plans %+v; want Claude's alone", d.Plans)
+	}
+	want := map[string]int{"context under 120000 tokens": 2, "kept warm": 1, "not taken back": 1}
+	if !maps.Equal(d.Workflow.Moves.Why, want) {
+		t.Errorf("skips' reasons %v; want %v", d.Workflow.Moves.Why, want)
+	}
+}

@@ -427,3 +427,6 @@ func or(v, def string) string {
 	}
 	return v
 }
+
+// ContextAdvice is what Claude Code's sessions with huge contexts should do.
+func (Claude) ContextAdvice() string { return "compact or move earlier" }
