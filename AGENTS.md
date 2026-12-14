@@ -378,7 +378,9 @@ Rules:
   before that hook sees it working. A needs-you that leaves the agent idle
   (a turn's asks, an orphan's notice) waits in `@attention_after_turn` and
   comes back at that turn's end, after the end's own flag; a wait that
-  sees it gets the answer, as at a done. An idle agent whose input box
+  sees it gets the answer, as at a done. A turn's asks come back only
+  after a turn cut short: a turn that ends with an answer shows its own
+  asks or none, as the agent no longer stands by the old ones. An idle agent whose input box
   holds a draft (`DraftReader`; the faint placeholder is none; a prompt
   the user queued during agy's turn counts, as agy sends text typed in
   after one with it), or whose pane had a client's key in the last 2 s,
@@ -993,7 +995,7 @@ Rules:
   you`. The reason is in `@agent_asks` while the flag shows, and while a
   held turn waits for its end, which sets it then. The user's next prompt
   clears it as any needs-you; seeing the pane does not, nor another
-  agent's prompt (see `send`), unless that turn asks on its own. The handoff turn's
+  agent's prompt (see `send`), unless that turn ends with an answer. The handoff turn's
   own section counts for nothing.
 - A non-zero exit is a done flag with reason `failed: <cause>` and the pane
   option `@attention_failed`; its window gets `@attention_win_failed`. It

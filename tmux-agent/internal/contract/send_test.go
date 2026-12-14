@@ -269,8 +269,9 @@ func TestPromptNoRunningAgent(t *testing.T) {
 }
 
 // A needs-you that leaves the agent idle, the asks its last turn ended
-// with or the notice that its owner ended, takes another agent's prompt;
-// the flag comes back after that turn, unless the turn asks on its own.
+// with or the notice that its owner ended, takes another agent's prompt.
+// A turn with asks of its own shows those, a turn with none drops the
+// earlier asks, and the notice comes back after the turn.
 func TestPromptIdleNeedsYou(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -289,17 +290,14 @@ func TestPromptIdleNeedsYou(t *testing.T) {
 		if _, stderr, code := prompt(t, "agent-a", "asks Approve the entry"); code != 3 || !strings.Contains(stderr, "waits on the user: 1 ask: Approve the entry") {
 			t.Fatalf("the turn that asks: exit %d, %q; want 3", code, stderr)
 		}
-		if out, stderr, code := prompt(t, "agent-a", "review done"); code != 0 || out != "answer 2" {
-			t.Fatalf("a prompt to the idle agent: exit %d, %q, %q; want 0 and \"answer 2\"", code, out, stderr)
-		}
-		waitFlag(t, pane, "1 ask: Approve the entry")
-		if _, stderr, code := prompt(t, "agent-a", "asks Pick a colour"); code != 3 {
-			t.Fatalf("a turn with asks of its own: exit %d, %q; want 3", code, stderr)
-		}
-		if out, stderr, code := prompt(t, "agent-a", "more"); code != 0 || out != "answer 4" {
-			t.Fatalf("a prompt after the new asks: exit %d, %q, %q", code, out, stderr)
+		if _, stderr, code := prompt(t, "agent-a", "asks Pick a colour"); code != 3 || !strings.Contains(stderr, "1 ask: Pick a colour") {
+			t.Fatalf("a turn with asks of its own: exit %d, %q; want 3 and its own ask", code, stderr)
 		}
 		waitFlag(t, pane, "1 ask: Pick a colour")
+		if out, stderr, code := prompt(t, "agent-a", "review done"); code != 0 || out != "answer 3" {
+			t.Fatalf("a prompt to the idle agent: exit %d, %q, %q; want 0 and \"answer 3\"", code, out, stderr)
+		}
+		e.wantAsksDropped(t, pane)
 	})
 	t.Run("orphan", func(t *testing.T) {
 		owner := e.startChat(t, "own-a", sessionC)
@@ -843,4 +841,17 @@ func TestTurnEndAwaitsMark(t *testing.T) {
 		t.Errorf("mark %q after the woken turn, want ✓", mark)
 	}
 	e.wantNotification(t, notification{"agent-a is done", "turn ended"})
+}
+
+// wantAsksDropped fails unless pane is done with no needs-you parked for
+// later: a turn that asks nothing drops the asks of an earlier one. The
+// sweep takes the lock after the turn end's hook let it go.
+func (e *env) wantAsksDropped(t *testing.T, pane string) {
+	t.Helper()
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "sweep"); code != 0 {
+		t.Fatalf("sweep: exit %d, %q", code, stderr)
+	}
+	if flag, parked := e.paneOpt(t, pane, "@attention"), e.paneOpt(t, pane, "@attention_after_turn"); flag != "done" || parked != "" {
+		t.Errorf("after a turn with no asks: flag %q, parked %q; want done and none", flag, parked)
+	}
 }

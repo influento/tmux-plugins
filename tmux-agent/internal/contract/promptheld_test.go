@@ -285,6 +285,7 @@ func TestPromptHeldOutlivesSession(t *testing.T) {
 // that agy 1.5.28 draws above it, or a dialog with no box, as the file
 // $tag.screen says (empty, queued, dialog). It takes each line typed in
 // as a prompt: it notes it in $tag.lines and sends the hooks of a turn.
+// "asks TEXT" is a turn whose answer ends with a Needs you section.
 // "tool COMMAND" is a turn whose tool call runs COMMAND below the agent,
 // then waits while turn.hold is there, as the Claude Code stub's. A fresh
 // one (started 0) sends SessionStart only at its first prompt, as agy
@@ -327,7 +328,9 @@ while :; do
       echo "$?" > "$d/$tag.tool.rc"
       while [[ -e $d/turn.hold ]]; do sleep 0.02; done
     fi
-    printf '{"type":"PLANNER_RESPONSE","created_at":"%%s","content":"reply: %%s"}\n' "$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)" "$line" >> "$tr"
+    content="reply: $line"
+    [[ $line == "asks "* ]] && content="Written.\\n\\n## 🔴 Needs you\\n\\n- **${line#asks }**"
+    printf '{"type":"PLANNER_RESPONSE","created_at":"%%s","content":"%%s"}\n' "$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)" "$content" >> "$tr"
     hook Stop ',"terminationReason":"STOP","fullyIdle":true'
     shown=-
   fi
@@ -460,4 +463,19 @@ func TestPromptHeldAgyFresh(t *testing.T) {
 	if got := a.lines(); got != "peer says hi\n" {
 		t.Errorf("the stand-in got %q, want the held prompt alone", got)
 	}
+}
+
+// A turn of agy's that asks nothing drops the asks of its turn before,
+// which a prompt from another agent parked: as for Claude Code.
+func TestPromptAgyAsksDropped(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a := startAgy(t, e, "agy-a")
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "agy-a", "asks Approve the entry"); code != 3 || !strings.Contains(stderr, "1 ask: Approve the entry") {
+		t.Fatalf("the turn that asks: exit %d, %q; want 3", code, stderr)
+	}
+	if out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "agy-a", "review done"); code != 0 || out != "reply: review done" {
+		t.Fatalf("a prompt to the idle agent: exit %d, %q, %q; want 0 and the reply", code, out, stderr)
+	}
+	e.wantAsksDropped(t, a.pane)
 }

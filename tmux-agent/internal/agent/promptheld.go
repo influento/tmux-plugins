@@ -223,7 +223,8 @@ func keepTyped(ps []heldPrompt, now time.Time) []heldPrompt {
 
 // flagHeld flags pane needs-you for a prompt from from that waits for
 // by. A needs-you notice it replaces (a turn's asks, an orphan's) comes
-// back after the held prompt's turn, or when the hold ends without one.
+// back after the held prompt's turn (asks only after one cut short), or
+// when the hold ends without one.
 func (e *Env) flagHeld(ctx context.Context, pane string, a Agent, from, by string) error {
 	st, reason, err := e.Core.FlagOf(ctx, pane)
 	if err != nil {
@@ -263,8 +264,8 @@ func (e *Env) unflagHeld(ctx context.Context, pane string) error {
 
 // claimPrompt takes the pane for a prompt of text from the agent in
 // window from, as the agent's prompt hook would: a done flag is seen, the
-// pane is working, and a needs-you notice comes back at the turn's end,
-// but a held prompt's own. With wait, the pane keeps that channel for the
+// pane is working, and a needs-you notice comes back at the turn's end
+// (asks only at one cut short), but a held prompt's own. With wait, the pane keeps that channel for the
 // turn's end to signal. The caller holds the lock.
 func (e *Env) claimPrompt(ctx context.Context, pane string, a Agent, session string, flag attention.State, reason, text, from, wait string) error {
 	if err := e.Core.Seen(ctx, pane); err != nil {
@@ -276,7 +277,7 @@ func (e *Env) claimPrompt(ctx context.Context, pane string, a Agent, session str
 	}
 	if flag == attention.NeedsYou && !isHeldReason(reason) {
 		// The agent idles, and the user still has to look: the flag
-		// comes back when the prompt's turn ends.
+		// comes back when the prompt's turn ends (markTurnEnd).
 		opts[attention.OptAfterTurn], opts[attention.OptAfterTurnOwner] = reason, CommandName(a)
 	}
 	if err := e.optsOf(ctx, pane, opts); err != nil {

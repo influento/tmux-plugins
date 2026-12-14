@@ -909,7 +909,8 @@ func (e *Env) otherHooks(a Agent) bool {
 }
 
 // dropKeptAsks drops a needs-you that waits for the turn's end, unless it
-// is an orphan's: the turn's own asks replace the asks of an earlier one.
+// is an orphan's: a turn that ended with an answer replaces the asks of an
+// earlier one, with its own or with none.
 func (e *Env) dropKeptAsks(ctx context.Context) error {
 	kept, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+attention.OptAfterTurn+"}")
 	if err != nil || kept == "" || strings.HasPrefix(kept, OrphanPrefix) {
@@ -950,12 +951,12 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 		e.remember(a, session, func(s *store.Session) { s.State, s.Reason = "", "" })
 		return nil
 	}
+	if err := e.dropKeptAsks(ctx); err != nil {
+		return err
+	}
 	state, reason := attention.Done, "turn ended"
 	if l.asks != "" {
 		state, reason = attention.NeedsYou, l.asks
-		if err := e.dropKeptAsks(ctx); err != nil {
-			return err
-		}
 	}
 	// Before the flag, which wakes a prompt that waits: it reads them.
 	opts := map[string]string{optState: string(state), optReason: reason, optWait: "", optWaitBy: "", optAsks: l.asks}
