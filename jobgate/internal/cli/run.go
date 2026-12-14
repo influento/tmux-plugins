@@ -305,6 +305,9 @@ func (a *App) capOthers(job gate.Job, now time.Time) {
 	if err != nil {
 		a.fail(job.ID, "cap the boxes", err)
 	}
+	if caps.Holder == "" {
+		return // no record, so no cap went on: nothing to log or guard
+	}
 	names := make([]string, 0, len(caps.Boxes))
 	for _, c := range caps.Boxes {
 		names = append(names, c.Box)
@@ -348,7 +351,7 @@ func (a *App) uncap(holder string, why gate.OffReason) {
 
 // uncapNow lifts caps and logs it. Run it under the decision lock.
 func (a *App) uncapNow(caps gate.Caps, why gate.OffReason) {
-	s, err := a.dir().Uncap(a.boxes, caps, time.Now())
+	s, err := a.dir().Uncap(caps, time.Now())
 	if err != nil {
 		a.fail(caps.Holder, "uncap", err)
 	}
@@ -489,11 +492,13 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 			case s := <-sigs:
 				_ = c.Process.Signal(s) // gone already is fine
 			case <-release:
+				// Caps first: a decision that saw it released with its
+				// caps on would take it for dead.
+				a.uncap(job.ID, gate.OffReleased)
 				job.State = gate.Released
 				if err := lease.Update(job); err != nil {
 					a.fail(job.ID, "update the job", err)
 				}
-				a.uncap(job.ID, gate.OffReleased)
 				a.logf("%s ran exclusive for %s: the others go on", job.Name, maxRun)
 				rel, release = true, nil
 			case <-done:

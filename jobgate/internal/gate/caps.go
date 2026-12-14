@@ -98,7 +98,10 @@ type Caps struct {
 	Holder string    `json:"holder"`
 	Name   string    `json:"name"`
 	Since  time.Time `json:"since"`
-	Boxes  []Capped  `json:"boxes"`
+	// Slice is where the boxes are: the jobgate that lifts the caps may
+	// see none of its own (it runs outside the user's systemd).
+	Slice string   `json:"slice"`
+	Boxes []Capped `json:"boxes"`
 	// Held: a job waited for the sample.
 	Held bool `json:"held,omitempty"`
 }
@@ -128,7 +131,7 @@ const (
 // names would stay on for good. A box it cannot cap is in err, and the
 // others are capped.
 func (d Dir) Cap(b Boxes, holder Job, own string, now time.Time) (Caps, error) {
-	c := Caps{Holder: holder.ID, Name: holder.Name, Since: now}
+	c := Caps{Holder: holder.ID, Name: holder.Name, Since: now, Slice: b.Slice}
 	names, err := b.List()
 	if err != nil {
 		return c, err
@@ -179,9 +182,14 @@ func (d Dir) MarkHeld(holder string) error {
 // Uncap lifts the sample's caps, gives each box its cpu.max back, and
 // records the sample's end for the gap. Run it under the decision lock.
 // A box gone meanwhile (its agent ended) costs nothing.
-func (d Dir) Uncap(b Boxes, c Caps, now time.Time) (Sample, error) {
+func (d Dir) Uncap(c Caps, now time.Time) (Sample, error) {
 	s := Sample{Name: c.Name, Ended: now, Length: now.Sub(c.Since), Held: c.Held}
+	b := Boxes{Slice: c.Slice}
 	var errs []error
+	if b.Slice == "" && len(c.Boxes) > 0 {
+		errs = append(errs, errors.New("uncap: the caps name no slice"))
+		c.Boxes = nil // a relative path would write nothing of theirs
+	}
 	for _, cb := range c.Boxes {
 		if thr, err := b.throttled(cb.Box); err == nil && thr > cb.Throttled {
 			s.Throttled += thr - cb.Throttled

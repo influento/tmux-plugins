@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/jobgate/internal/gate"
 )
@@ -259,6 +261,43 @@ func TestMissingCommandUncaps(t *testing.T) {
 	for _, e := range logged(t, sb) {
 		if e.Event == gate.EventCapOff && e.OffReason != gate.OffEnd {
 			t.Errorf("cap_off says %q, want %q", e.OffReason, gate.OffEnd)
+		}
+	}
+}
+
+// A sample past its --max lifts its caps before it says it is released: a
+// decision in between would take the released holder for a dead one, and
+// log the caps' end as recovered.
+func TestReleaseUncapsFirst(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	b := newBoxTree(t, sb, "agent-1.scope", "agent-2.scope")
+	jobs := filepath.Join(sb.RuntimeDir, "jobgate")
+	began := filepath.Join(sb.Dir, "began")
+	x := b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--max", "300ms", "--", "sh", "-c", "touch "+began+"; sleep 2")
+	tmuxtest.WaitFor(t, 3*time.Second, "the sample", exists(began))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	unlock, err := lockfile.Lock(ctx, filepath.Join(jobs, "gate.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(700 * time.Millisecond) // past the --max, with the lock held: the release waits for it
+	_, capped := os.Stat(filepath.Join(jobs, "gate.caps"))
+	var state gate.State
+	for _, j := range status(t, sb) {
+		if j.Kind == gate.Exclusive {
+			state = j.State
+		}
+	}
+	unlock()
+	if capped == nil && state != gate.Running {
+		t.Errorf("the holder is %s while its caps are on: want running until they are off", state)
+	}
+	x.wait(t, 5*time.Second)
+	for _, e := range logged(t, sb) {
+		if e.Event == gate.EventCapOff && e.OffReason != gate.OffReleased {
+			t.Errorf("cap_off says %q, want %q", e.OffReason, gate.OffReleased)
 		}
 	}
 }

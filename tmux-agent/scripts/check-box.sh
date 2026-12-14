@@ -80,6 +80,22 @@ for _ in $(seq 100); do
 done
 shell=$(tmux -S "$sock" display-message -p -t after '#{pane_pid}')
 check "the box of the shell after the run" "$(box_of "$shell")" ""
+
+# A launcher whose cgroup lives on (here its parent shell keeps tmux's
+# scope) goes back to it, not to a scope of its own.
+tmux -S "$sock" new-window -d -n back \
+  "env PATH='$bin:$d/bin:$PATH' XDG_STATE_HOME='$d/state' XDG_RUNTIME_DIR='$d/runtime' \
+    DBUS_SESSION_BUS_ADDRESS='unix:path=$real_runtime/bus' \
+    bash -c 'tmux-agent run --then-shell /bin/sh quickagent; sleep 30'"
+parent=$(tmux -S "$sock" display-message -p -t back '#{pane_pid}')
+child=""
+for _ in $(seq 100); do
+  child=$(pgrep -P "$parent" -x sh || true)
+  [[ -n $child ]] && break
+  sleep 0.05
+done
+cg_of() { sed -n 's/^0:://p' "/proc/$1/cgroup"; }
+check "the cgroup of the shell after a run with a live origin" "$(cg_of "$child")" "$(cg_of "$parent")"
 if ((fail)); then
   echo "--- the launcher's log:"
   cat "$d/state/tmux-agent/log" 2>/dev/null || echo "(none)"

@@ -269,4 +269,32 @@ Step 4 (dc00f9c), by the jobgate agent:
   an older jobgate (v0.6.1) waits behind an exclusive that waits for a
   gap, until it is upgraded.
 
+The whole item (535378a..3959b4c), by the jobgate-review agent, at the
+user's word; fixed with the jobgate agent, by the bugfix skill:
+- real, fixed (class A): a jobgate outside the user's systemd that
+  recovered a dead holder's caps wrote to relative paths, dropped
+  `gate.caps`, and left the boxes capped for good. Cause: `Uncap` wrote
+  through the caller's boxes, not the slice the caps were made in. The
+  caps now record their slice. Repro: the reviewer's script (a sample in
+  a boxed proc, `kill -9`, then a run from `/system.slice/cron.service`)
+  printed `after unboxed recover agent-2 cpu.max: 5000 100000`, now `max
+  100000`. Guard: `TestUncapFromOutsideTheBoxes`, failed before with
+  `agent-2's cpu.max after an uncap from outside the boxes: "5000 100000"`.
+- real, fixed (class A): at `--max` the holder said released before it
+  lifted its caps, so a decision in between logged them `recovered`.
+  Cause: the order. Now the caps go first. Repro: the reviewer's script
+  (the lock held across the `--max` mark) printed `off_reason:
+  "recovered"`, now `"released"`. Guard: `TestReleaseUncapsFirst`, failed
+  before with `the holder is released while its caps are on`.
+- edge, fixed: a `Cap` that wrote no record still logged `cap_on` and
+  started a guard; now neither.
+- edge, fixed: the shell after a run went to a new scope even when its
+  origin lived on (a parent shell's scope, tmux's own service); it now
+  goes back there first. Guard: `check-box.sh`, "a run with a live
+  origin", failed before with `.../app.slice/tmux-shell-3304612.scope,
+  want .../app.slice/tmux-spawn-....scope`.
+- edge, left (the jobgate agent agrees): `Uncap` drops `gate.caps` when a
+  `cpu.max` write fails for a reason other than a gone box; the error is
+  logged. A retry would log a `cap_off` at each decision.
+
 ## Notes

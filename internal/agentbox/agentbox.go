@@ -31,6 +31,9 @@ const cpuWeight = "100"
 // movePoll is how often Create looks whether systemd moved the process.
 const movePoll = 10 * time.Millisecond
 
+// cgroupRoot is where the cgroup v2 tree is mounted.
+const cgroupRoot = "/sys/fs/cgroup"
+
 // Name is the box of the process pid.
 func Name(pid int) string { return prefix + strconv.Itoa(pid) + ".scope" }
 
@@ -51,12 +54,16 @@ func Create(ctx context.Context, proc string, pid int) (name, from string, err e
 	return name, from, nil
 }
 
-// Leave moves the process pid out of its box, to the slice of the cgroup
-// from that Create gave, in a scope of its own: what the process becomes
-// next (the login shell after a run) is not the agent's. The cgroup from
-// itself is gone when the process was its last one, as the launcher is in
-// the scope tmux makes for a pane. The box ends with its last process.
+// Leave moves the process pid out of its box, back to the cgroup from that
+// Create gave while it lives (a shell's scope, tmux's service), else to
+// that cgroup's slice in a scope of its own: what the process becomes next
+// (the login shell after a run) is not the agent's. The cgroup from is
+// gone when the process was its last one, as the launcher is in the scope
+// tmux makes for a pane. The box ends with its last process.
 func Leave(ctx context.Context, proc, from string, pid int) error {
+	if os.WriteFile(filepath.Join(cgroupRoot, from, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0) == nil {
+		return nil
+	}
 	slice := filepath.Base(filepath.Dir(from))
 	if !strings.HasSuffix(slice, ".slice") {
 		return fmt.Errorf("leave: %s is in no slice", from)

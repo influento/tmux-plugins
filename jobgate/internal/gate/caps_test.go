@@ -39,3 +39,45 @@ func TestCapRecordsFirst(t *testing.T) {
 		t.Errorf("agent-2's cpu.max: %q, want max 100000: capped with no record", v)
 	}
 }
+
+// fakeBox makes the box name in slice, uncapped.
+func fakeBox(t *testing.T, slice, name string) string {
+	t.Helper()
+	box := filepath.Join(slice, name)
+	if err := os.MkdirAll(box, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for f, body := range map[string]string{"cpu.max": "max 100000\n", "cpu.stat": "throttled_usec 0\n"} {
+		if err := os.WriteFile(filepath.Join(box, f), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return box
+}
+
+// A jobgate that finds no boxes of its own (outside the user's systemd)
+// still lifts a sample's caps where they were made.
+func TestUncapFromOutsideTheBoxes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	slice := filepath.Join(dir, "agents.slice")
+	box := fakeBox(t, slice, "agent-2.scope")
+	d := Dir{Path: filepath.Join(dir, "jobs")}
+	if err := os.MkdirAll(d.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	caps, err := d.Cap(Boxes{Slice: slice}, Job{ID: "x", Name: "x"}, "agent-1.scope", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Uncap(caps, time.Now()); err != nil {
+		t.Logf("Uncap: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(box, "cpu.max"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := strings.TrimSpace(string(got)); v != "max 100000" {
+		t.Errorf("agent-2's cpu.max after an uncap from outside the boxes: %q, want max 100000", v)
+	}
+}
