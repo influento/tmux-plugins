@@ -30,8 +30,21 @@ Questions:
   without root here?
 If no cap protects the timings: stop, and ask the user.
 
-Findings:
-
+Findings (2026-12-14, this machine, load ~7 from other agents):
+- A single-core Python benchmark (pinned to CPU 0, 15 runs each,
+  interleaved in 3 rounds) beside an unpinned `go build -a std` loop in a
+  user unit under `agents.slice`: alone (the unit frozen) median 0.612 s;
+  beside the build +33%; the build capped at 5% of a core -8%, at 1% -8%
+  (both within the alone runs' spread, 0.53-0.86 s: the other agents'
+  load is the noise left). A 5% cap removes the build's effect; 1% is no
+  better. The cap is 5%.
+- The CPU controller is off under `agents.slice` until a unit there has a
+  CPU setting: `systemctl --user set-property --runtime UNIT CPUQuota=N%`
+  turns it on and writes `cpu.max`. After that the user writes `cpu.max`
+  and `cgroup.freeze` directly, without root.
+- The machine's guard hook refuses `systemd-run` from an agent's shell; the
+  user started the test unit by hand. The launcher's own call is not an
+  agent's shell command.
 ### feature: an events log, and stats that judge the rules
 
 What changes: `$XDG_STATE_HOME/jobgate/events.jsonl`, one JSON line per
