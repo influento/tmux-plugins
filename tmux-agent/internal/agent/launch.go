@@ -16,6 +16,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -76,6 +77,7 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 	if o, ok := a.(OneShotter); ok {
 		oneShot = o.OneShot(args)
 	}
+	e.runBox = e.box()
 	if name := e.register(a, args, oneShot); name != "" {
 		args = a.(Namer).WithName(args, name)
 	}
@@ -318,7 +320,7 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	}
 	cwd, _ := os.Getwd()
 	opts := map[string]string{
-		optAgent: a.Name(), optRun: strconv.Itoa(os.Getpid()), optOneShot: shot, optResume: resume,
+		optAgent: a.Name(), optRun: strconv.Itoa(os.Getpid()), optOneShot: shot, optResume: resume, attention.OptBox: e.runBox,
 		optStarted: strconv.FormatInt(e.now().Unix(), 10),
 		optSession: "", optTranscript: "", optCwd: cwd, optState: "", optReason: "", optWait: "", optWaitBy: "", optAsks: "", OptRevive: "",
 		attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: "",
@@ -472,7 +474,7 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	if err := e.releaseTitle(ctx, e.Pane, l); err != nil {
 		e.logf("title end: %v", err)
 	}
-	opts := map[string]string{optRun: "", optOneShot: "", optResume: "", optStarted: "", optNamed: "", attention.OptOwner: "", attention.OptOwnerName: "", OptName: "", OptNameGiven: "", optHolds: "", attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: ""}
+	opts := map[string]string{optRun: "", attention.OptBox: "", optOneShot: "", optResume: "", optStarted: "", optNamed: "", attention.OptOwner: "", attention.OptOwnerName: "", OptName: "", OptNameGiven: "", optHolds: "", attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: ""}
 	end := runEnd(killed)
 	if !killed {
 		for _, o := range sessionOpts {
@@ -495,4 +497,24 @@ func runEnd(killed bool) End {
 		return EndKilled
 	}
 	return EndExited
+}
+
+// boxTimeout bounds the move into the agent's box: past it the agent runs
+// outside one.
+const boxTimeout = 2 * time.Second
+
+// box moves the launcher into a box of its own (agentbox), so the agent
+// and every process it starts are in it, whatever repository they run in:
+// jobgate caps the box while a measurement runs elsewhere. It returns the
+// box's name, "" when the machine has none to give (no user systemd): the
+// agent then runs as before.
+func (e *Env) box() string {
+	ctx, cancel := context.WithTimeout(context.Background(), boxTimeout)
+	defer cancel()
+	name, err := agentbox.Create(ctx, procRoot, os.Getpid())
+	if err != nil {
+		e.logf("box: %v", err)
+		return ""
+	}
+	return name
 }

@@ -275,7 +275,11 @@ func detail(e gate.Event) string {
 	d := func(ms int64) string { return (time.Duration(ms) * time.Millisecond).Round(time.Second).String() }
 	switch e.Event {
 	case gate.EventAsk:
-		return fmt.Sprintf("%s %s, expected %s, %s: %s", e.Kind, e.Class, d(e.ExpectMS), e.Window, e.Key)
+		box := "no box"
+		if e.Box != "" {
+			box = e.Box
+		}
+		return fmt.Sprintf("%s %s, expected %s, %s (%s): %s", e.Kind, e.Class, d(e.ExpectMS), e.Window, box, e.Key)
 	case gate.EventWait:
 		return fmt.Sprintf("%s: %s", e.Reason, e.Why)
 	case gate.EventStart:

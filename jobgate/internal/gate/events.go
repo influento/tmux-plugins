@@ -17,6 +17,9 @@ type Event struct {
 	ExpectMS int64  `json:"expect_ms,omitempty"`
 	Window   string `json:"window,omitempty"`
 	Pane     string `json:"pane,omitempty"`
+	// Box is the agent's box the job runs in; Boxed false for none.
+	Box   string `json:"box,omitempty"`
+	Boxed *bool  `json:"boxed,omitempty"`
 
 	// wait, and start when it waited its longest
 	Reason Reason `json:"reason_code,omitempty"`

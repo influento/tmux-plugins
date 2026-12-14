@@ -185,3 +185,21 @@ func TestSignalledEndShowsWait(t *testing.T) {
 		t.Errorf("log of a job ended while it waited:\n%s\nwant its end to say how long it waited", out)
 	}
 }
+
+// A job outside an agent's box says so in its ask.
+func TestAskWithoutBox(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	if out, err := sb.Cmd(t, "jobgate", "run", "--", "true").CombinedOutput(); err != nil {
+		t.Fatalf("jobgate run: %v: %s", err, out)
+	}
+	for _, e := range logged(t, sb) {
+		if e.Event == gate.EventAsk {
+			if e.Boxed == nil || *e.Boxed {
+				t.Errorf("ask outside a box has boxed %v, want false", e.Boxed)
+			}
+			return
+		}
+	}
+	t.Error("no ask event")
+}

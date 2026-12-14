@@ -94,6 +94,11 @@ const OptMove = "@agent_move"
 // keeps it; the panel shows how many, with each agent's mark.
 const OptNested = "@agent_nested"
 
+// OptBox is the pane option that names the box the pane's agent runs in
+// (agentbox): the launcher's systemd scope, which holds every process the
+// agent starts. Empty for an agent outside one.
+const OptBox = "@agent_box"
+
 // OptRole is the pane option that holds the role the pane's agent runs
 // as: the agent type a tool started it with. The agent layer keeps it; the
 // panel shows it in its role column.

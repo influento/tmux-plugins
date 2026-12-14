@@ -98,6 +98,15 @@ Checks:
   line has `boxed: false`.
 - `tmux-agent list --json` shows each agent's box.
 
+Decision: the launcher makes its box through systemd's D-Bus call
+`StartTransientUnit` (busctl), not the scope command: that one starts a
+process of its own and cannot move the running launcher. "Without" the
+scope command in the check means a machine without the user's systemd (no
+busctl, or no answer within 2 s): the agent starts as before, with no box.
+Tests: `TestRunAsksForABox` (the launcher asks for its box; with no answer
+the agent runs as before), `TestListBox`, `TestAskWithoutBox` (jobgate),
+`TestInCgroup`; the real machine: `tmux-agent/scripts/check-box.sh`.
+
 ### feature: a short job never waits for a full CPU or a long job
 
 What changes: a job whose expected time (median of its key's last runs)

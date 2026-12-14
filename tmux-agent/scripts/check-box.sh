@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# check-box.sh: on the real machine, with the user's systemd, the launcher
+# puts its agent in a box of its own (agents.slice/agent-PID.scope), a
+# process the agent starts is in the same box, and `tmux-agent list --json`
+# names it. Run after `make build`. It runs a stub agent on a private tmux
+# server, with its own state and runtime folders, for a few seconds.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+bin=$root/bin
+d=$(mktemp -d)
+sock=$d/tmux.sock
+real_runtime=${XDG_RUNTIME_DIR:?needs the user session}
+
+trap 'tmux -S "$sock" kill-server 2>/dev/null || true; rm -rf "$d"' EXIT
+
+mkdir -p "$d/bin" "$d/state" "$d/runtime"
+chmod 700 "$d/runtime"
+cat >"$d/bin/fakeagent" <<EOF
+#!/usr/bin/env bash
+echo \$\$ >"$d/agent.pid"
+sleep 300 &
+echo \$! >"$d/child.pid"
+wait
+EOF
+chmod +x "$d/bin/fakeagent"
+
+# busctl --user finds the user's bus through this address; the launcher's
+# own folders are the temporary ones.
+tmux -S "$sock" -f /dev/null new-session -d -x 80 -y 24 \
+  "env PATH='$bin:$d/bin:$PATH' XDG_STATE_HOME='$d/state' XDG_RUNTIME_DIR='$d/runtime' \
+    DBUS_SESSION_BUS_ADDRESS='unix:path=$real_runtime/bus' tmux-agent run fakeagent"
+
+for _ in $(seq 100); do
+  [[ -s $d/child.pid ]] && break
+  sleep 0.05
+done
+[[ -s $d/child.pid ]] || { echo "FAIL: the stub agent did not start"; exit 1; }
+
+run=$(tmux -S "$sock" display-message -p '#{@agent_run}')
+box=$(tmux -S "$sock" display-message -p '#{@agent_box}')
+want="agent-$run.scope"
+fail=0
+check() { # name, got, want
+  if [[ $2 == "$3" ]]; then
+    echo "ok: $1: $2"
+  else
+    echo "FAIL: $1: $2, want $3"
+    fail=1
+  fi
+}
+box_of() { sed -n 's#^0::.*/agents\.slice/\(agent-[0-9]*\.scope\)$#\1#p' "/proc/$1/cgroup"; }
+
+check "the pane's box" "$box" "$want"
+check "the agent's box" "$(box_of "$(cat "$d/agent.pid")")" "$want"
+check "the box of a process the agent started" "$(box_of "$(cat "$d/child.pid")")" "$want"
+listed=$(TMUX="$sock,0,0" XDG_STATE_HOME="$d/state" XDG_RUNTIME_DIR="$d/runtime" \
+  "$bin/tmux-agent" list --json | python3 -c 'import json,sys; print(" ".join(r.get("box","") for r in json.load(sys.stdin)))')
+check "list --json" "$listed" "$want"
+if ((fail)); then
+  echo "--- the launcher's log:"
+  cat "$d/state/tmux-agent/log" 2>/dev/null || echo "(none)"
+fi
+exit "$fail"

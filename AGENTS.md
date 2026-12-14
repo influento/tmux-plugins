@@ -15,6 +15,7 @@ tmux-plugins/
   internal/lockfile/   # flock locks: Lock waits until ctx ends, TryLock does not
   internal/layout/     # tmux 3.8 JSON layouts: remove panes, scale, number
   internal/applog/     # a log file that moves to .old past a size
+  internal/agentbox/   # an agent's box: a systemd scope tmux-agent makes, jobgate caps
   internal/hookjob/    # a tmux hook's job prints nothing and exits 0 (tmux 3.8 crash)
   tmux-warp/           # search-and-jump; tmux-warp.sh stays at this path
   tmux-agent/          # agent flags, pickers, hooks, launcher (P0 step 2)
@@ -580,6 +581,15 @@ Rules:
   `@agent_nested_roles` lists the nested runs that have one, as
   role@start (unix). The git label carries the token `repo`: the main
   checkout's name, for a worktree too.
+- Boxes: the launcher moves itself into a systemd scope of its own,
+  `agents.slice/agent-<its pid>.scope` (`internal/agentbox`, through
+  systemd's D-Bus `StartTransientUnit`, which can move a running process),
+  before the agent starts, so the agent and every process it starts are in
+  it, in any repository; `@agent_box` names it, and `list --json` gives it
+  as `box`. No user systemd, or no answer within 2 s: the agent runs as
+  before, with no box. The login shell after the run stays in it. jobgate
+  caps the boxes for a measurement. `tmux-agent/scripts/check-box.sh`
+  (after `make build`) checks it on the real machine.
 - A one-shot run (`claude -p`) is flagged working at launch and done or
   failed at exit by the launcher; its own hooks only name the session.
 - `popup` waits until the user closes the popup, with no timeout; `pick`

@@ -81,6 +81,8 @@ type Row struct {
 	ContextTokens int64 `json:"context_tokens,omitempty"`
 	// Role is the role the pane's agent runs as (OptRole).
 	Role string `json:"role,omitempty"`
+	// Box is the box the pane's agent runs in (OptBox); "" for none.
+	Box string `json:"box,omitempty"`
 	// Model is the pane's agent's model and effort (OptModel).
 	Model string `json:"model,omitempty"`
 	// ModelName is the model's short name and Effort its effort's level
@@ -274,13 +276,14 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		"#{window_id}", "#{session_id}", "#{window_linked}", "#{" + OptModel + "}",
 		"#{" + OptOwner + "}", "#{" + OptOwnerName + "}", "#{" + OptHandoffAt + "}",
 		"#{" + OptMove + "}", "#{" + OptContextTokens + "}", "#{" + OptWarm + "}", "#{" + OptAwaits + "}",
+		"#{" + OptBox + "}",
 	}, sep)
 	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, 0, err
 	}
 	now := c.now().Unix()
-	const fields = 33
+	const fields = 34
 	windowOf := map[string]string{}
 	panelAt := map[string]int{} // by window id: the panel's pane index
 	paneIndex := func(f []string) int {
@@ -310,7 +313,7 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 			Nested: strings.Fields(f[16]),
 			Role:   f[18], Runs: parseRuns(f[19], now), Task: f[20], TaskTitle: f[21],
 			WindowID: f[22], SessionID: f[23], Linked: f[24] == "1",
-			Model: f[25],
+			Model: f[25], Box: f[33],
 		}
 		if at, ok := panelAt[f[22]]; ok && at < paneIndex(f) {
 			r.PanelBefore = true

@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/internal/applog"
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux"
@@ -83,9 +84,13 @@ func (a *App) run(args []string) int {
 		Name: a.name(cmd), Pane: a.Getenv("TMUX_PANE"), Asked: now,
 		Expect: expect, WaitMax: *waitMax,
 	}
+	box, err := agentbox.Of(a.Proc, os.Getpid())
+	if err != nil {
+		a.logf("read the box: %v", err)
+	}
 	a.emit(gate.Event{
 		Event: gate.EventAsk, JobID: job.ID, Key: job.Key, Kind: kind, Class: class,
-		ExpectMS: expect.Milliseconds(), Window: job.Name, Pane: job.Pane,
+		ExpectMS: expect.Milliseconds(), Window: job.Name, Pane: job.Pane, Box: box, Boxed: new(box != ""),
 	})
 	rec := gate.Run{Key: job.Key, Kind: kind, Asked: now, Class: class, ExpectMS: expect.Milliseconds()}
 	lease, err := a.dir().Join(job)
