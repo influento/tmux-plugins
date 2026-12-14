@@ -404,6 +404,8 @@ func (e *Env) hindrance(w *watchState, h Handoffer, l live) (why string, passes 
 		return "the agent is " + string(l.flag), true
 	case len(l.subagents) > 0:
 		return "subagents run", true
+	case l.tasksHeld():
+		return "background jobs run", true
 	case len(l.nested) > 0 || l.held:
 		return "nested runs run", true
 	case h != nil && h.BackgroundWork(w.process, l.session, e.getenv):
@@ -951,12 +953,13 @@ func (e *Env) LeftPane(pane string) { e.wake(pane, wakeLook) }
 // on once answered.
 func (e *Env) LeftAsking(ctx context.Context, pane string) error {
 	out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane,
-		"#{"+attention.OptClosing+"}\x1f#{@attention}\x1f#{"+optAsks+"}")
+		"#{"+attention.OptClosing+"}\x1f#{@attention}\x1f#{"+optAsks+"}\x1f#{"+optHeld+"}")
 	if err != nil {
 		return err
 	}
-	f := strings.SplitN(out, "\x1f", 3)
-	if len(f) < 3 || f[0] == "" || attention.State(f[1]) != attention.NeedsYou || f[2] == "" {
+	// A turn background tasks hold is not over: their end wakes the agent.
+	f := strings.SplitN(out, "\x1f", 4)
+	if len(f) < 4 || f[0] == "" || attention.State(f[1]) != attention.NeedsYou || f[2] == "" || f[3] == heldTasks {
 		return nil
 	}
 	return e.Core.CloseMarked(ctx, pane)

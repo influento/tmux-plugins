@@ -627,6 +627,26 @@ func TestLabelColours(t *testing.T) {
 	}
 }
 
+// A row's jobs label leads its second line, before the branch, in its
+// colour: a long branch cut to the row's width leaves it in sight.
+func TestJobsLabelFirst(t *testing.T) {
+	const jobs, branch, off = "\x1b[38;2;1;1;1m", "\x1b[38;2;2;2;2m", "\x1b[0m"
+	col := Colours{Jobs: "#010101", Branch: "#020202", Dim: "#030303"}
+	row := Row{Target: "proj-a:1.1", Session: "proj-a", Window: "alpha", Rank: 1, Age: "1m", Command: "agent-a", IsAgent: true, State: "done",
+		Labels: []Label{
+			{Source: "git", Text: "⎇ a-very-long-branch-name-for-a-test wt", Tokens: map[string]string{"branch": "a-very-long-branch-name-for-a-test"}},
+			{Source: "jobs", Text: "⧗ 1 job", Tokens: map[string]string{JobsToken: "1"}},
+		}}
+	rows := RenderPickRows([]Row{row}, []string{"proj-a"}, Panel{View: TreeView, Width: 39, Marks: testMarks, Col: col})
+	_, line, _ := strings.Cut(rows[1].Display(), "\n")
+	if want := "      " + jobs + "⧗ 1 job" + off; !strings.HasPrefix(line, want) {
+		t.Errorf("labels = %q, want them to start with %q", line, want)
+	}
+	if !strings.Contains(line, branch+"⎇ a-very") {
+		t.Errorf("labels = %q, want the branch after the jobs", line)
+	}
+}
+
 // modelRow is an agent's row with a model and the main branch.
 func modelRow(window, model, name string, effort int) Row {
 	return Row{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: window, State: "working", Rank: 2,
@@ -765,30 +785,6 @@ func TestRowWarm(t *testing.T) {
 		r.WarmSince, r.WarmAge, r.Cold, r.ColdWhy = 1, tc.age, tc.cold, tc.why
 		if got := line(r); !strings.Contains(got, tc.want) {
 			t.Errorf("warm for %ds: %q, want %q in it", tc.age, got, tc.want)
-		}
-	}
-}
-
-// By state, a working pane that awaits a task is under its own group,
-// after the working ones, with ⧗ for its flag.
-func TestRenderAwaitsByState(t *testing.T) {
-	rows := []Row{
-		{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "busy",
-			State: "working", Rank: 2, Age: "3m", Command: "agent-a", IsAgent: true},
-		{Target: "proj-a:2.0", Pane: "%2", WindowID: "@2", Session: "proj-a", Window: "serving",
-			State: "working", Awaits: true, Rank: 2, Age: "5m", Command: "agent-a", IsAgent: true},
-	}
-	var got []string
-	for _, r := range RenderPickRows(rows, []string{"proj-a"}, Panel{View: StateView, Width: 39, Marks: testMarks}) {
-		got = append(got, escape.ReplaceAllString(r.Display(), ""))
-	}
-	want := []string{" WORKING · 1", " ● ✳  busy", " WAITING ON A TASK · 1", " ⧗ ✳  serving"}
-	if len(got) != len(want) {
-		t.Fatalf("rows %q, want %d rows: %q", got, len(want), want)
-	}
-	for i := range want {
-		if !strings.HasPrefix(got[i], want[i]) {
-			t.Errorf("row %d = %q, want it to start with %q", i, got[i], want[i])
 		}
 	}
 }

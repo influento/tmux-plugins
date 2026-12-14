@@ -63,7 +63,6 @@ type Row struct {
 	Gone    string  `json:"gone,omitempty"`   // what a sweep dropped
 	Reason  string  `json:"reason,omitempty"` // the flag's reason
 	Failed  bool    `json:"failed,omitempty"` // a done flag for a run that failed
-	Awaits  bool    `json:"awaits,omitempty"` // a working flag whose agent awaits background work
 	IsAgent bool    `json:"-"`                // the pane runs an agent
 	IdleAge string  `json:"-"`                // an idle agent's time since its last flag was set; "" for none
 	IdleAt  int64   `json:"-"`                // when that flag was set, unix seconds
@@ -275,7 +274,7 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		"#{" + OptRole + "}", "#{" + OptNestedRoles + "}", "#{" + OptTask + "}", "#{" + OptTaskTitle + "}",
 		"#{window_id}", "#{session_id}", "#{window_linked}", "#{" + OptModel + "}",
 		"#{" + OptOwner + "}", "#{" + OptOwnerName + "}", "#{" + OptHandoffAt + "}",
-		"#{" + OptMove + "}", "#{" + OptContextTokens + "}", "#{" + OptWarm + "}", "#{" + OptAwaits + "}",
+		"#{" + OptMove + "}", "#{" + OptContextTokens + "}", "#{" + OptWarm + "}",
 		"#{" + OptBox + "}",
 	}, sep)
 	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
@@ -308,12 +307,11 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 			Session: f[0], Target: f[0] + ":" + f[1], Pane: f[2], Window: f[3],
 			State: f[4], Reason: f[5], Command: f[7], Gone: f[8], Agent: f[9], Title: f[10],
 			Failed: f[4] == string(Done) && f[11] == "1",
-			Awaits: f[4] == string(Working) && f[32] == "1",
 			Labels: ParseLabels(f[13], now), Subagents: len(strings.Fields(f[15])),
 			Nested: strings.Fields(f[16]),
 			Role:   f[18], Runs: parseRuns(f[19], now), Task: f[20], TaskTitle: f[21],
 			WindowID: f[22], SessionID: f[23], Linked: f[24] == "1",
-			Model: f[25], Box: f[33],
+			Model: f[25], Box: f[32],
 		}
 		if at, ok := panelAt[f[22]]; ok && at < paneIndex(f) {
 			r.PanelBefore = true
@@ -356,9 +354,6 @@ func describe(r *Row, now int64, agent bool) {
 	r.Glyph = st.Glyph()
 	if r.Failed {
 		r.Glyph = FailedGlyph
-	}
-	if r.Awaits {
-		r.Glyph = AwaitsGlyph
 	}
 	r.Age = "-"
 	switch {
@@ -407,7 +402,6 @@ type Window struct {
 	Name    string
 	State   State
 	Failed  bool // its done flag is for a run that failed
-	Awaits  bool // its working panes all await background work
 }
 
 // ansiFg is a true-colour foreground escape for a #rrggbb colour, nothing
@@ -460,9 +454,6 @@ func RenderSessionRows(sessions []string, windows []Window, col Colours) []Sessi
 		}
 		if w.State == Done && w.Failed {
 			mark = ansiFg(col.Failed) + FailedGlyph + " \x1b[0m"
-		}
-		if w.State == Working && w.Awaits {
-			mark = ansiFg(col.Awaits) + AwaitsGlyph + " \x1b[0m"
 		}
 		rank[w.Session] = min(rank[w.Session], w.State.Rank())
 		i := len(cells[w.Session])
@@ -517,14 +508,14 @@ func (c *Core) SessionRows(ctx context.Context) ([]SessionRow, error) {
 		}
 	}
 	out, err = c.Tmux.Output(ctx, "list-windows", "-a", "-F",
-		"#{session_name}"+sep+"#{window_name}"+sep+"#{@attention_win}"+sep+"#{@attention_win_failed}"+sep+"#{"+OptWinAwaits+"}")
+		"#{session_name}"+sep+"#{window_name}"+sep+"#{@attention_win}"+sep+"#{@attention_win_failed}")
 	if err != nil {
 		return nil, err
 	}
 	var windows []Window
 	for _, l := range lines(out) {
-		f := split(l, 5)
-		windows = append(windows, Window{Session: f[0], Name: f[1], State: State(f[2]), Failed: f[3] == "1", Awaits: f[4] == "1"})
+		f := split(l, 4)
+		windows = append(windows, Window{Session: f[0], Name: f[1], State: State(f[2]), Failed: f[3] == "1"})
 	}
 	return RenderSessionRows(sessions, windows, c.colours(ctx)), nil
 }

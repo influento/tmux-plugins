@@ -61,7 +61,7 @@ func TestReadHook(t *testing.T) {
 			map[string]any{"id": "b2", "type": "shell", "status": "running"},
 			map[string]any{"id": "a3", "type": "subagent", "status": "completed"},
 			map[string]any{"id": "a4", "type": "subagent", "status": "running"},
-		}}, true, agent.Event{Kind: agent.TurnEnd, Subagents: []string{"a1", "a4"}, Awaits: true}},
+		}}, true, agent.Event{Kind: agent.TurnEnd, Subagents: []string{"a1", "a4"}, Awaits: 1}},
 		{"stop with odd tasks", map[string]any{"hook_event_name": "Stop", "background_tasks": "none"},
 			true, agent.Event{Kind: agent.TurnEnd}},
 		{"subagent tool", map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a1", "tool_name": "Bash"},
@@ -393,21 +393,25 @@ func TestPastedPrompt(t *testing.T) {
 	}
 }
 
-// A Stop whose background_tasks lists a running shell awaits it: Claude
-// Code wakes the agent when it ends. A shell that ended, a subagent alone
+// A Stop whose background_tasks lists running shells awaits them, by
+// count: Claude Code wakes the agent when each ends. A shell that ended, a subagent alone
 // and a task of another type (a Monitor's) do not.
 func TestStopAwaitsShells(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		tasks []any
-		want  bool
+		want  int
 	}{
-		{"a running shell", []any{map[string]any{"id": "b1", "type": "shell", "status": "running", "command": "make gate"}}, true},
-		{"a shell that ended", []any{map[string]any{"id": "b1", "type": "shell", "status": "completed"}}, false},
-		{"a subagent alone", []any{map[string]any{"id": "a1", "type": "subagent", "status": "running"}}, false},
+		{"a running shell", []any{map[string]any{"id": "b1", "type": "shell", "status": "running", "command": "make gate"}}, 1},
+		{"two running shells", []any{
+			map[string]any{"id": "b1", "type": "shell", "status": "running", "command": "make gate"},
+			map[string]any{"id": "b2", "type": "shell", "status": "running", "command": "npm run dev"},
+		}, 2},
+		{"a shell that ended", []any{map[string]any{"id": "b1", "type": "shell", "status": "completed"}}, 0},
+		{"a subagent alone", []any{map[string]any{"id": "a1", "type": "subagent", "status": "running"}}, 0},
 		// As Claude Code 2.1.341 lists a Monitor.
-		{"a monitor", []any{map[string]any{"id": "m1", "type": "monitor", "status": "running", "description": "watch the gate", "command": "sleep 40"}}, false},
-		{"none", []any{}, false},
+		{"a monitor", []any{map[string]any{"id": "m1", "type": "monitor", "status": "running", "description": "watch the gate", "command": "sleep 40"}}, 0},
+		{"none", []any{}, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			payload, err := json.Marshal(map[string]any{"hook_event_name": "Stop", "background_tasks": c.tasks})

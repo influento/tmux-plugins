@@ -124,7 +124,7 @@ func (e *Env) endHeld(ctx context.Context, pane string) error {
 	if err != nil || !l.held || l.agent == "" {
 		return err
 	}
-	return pe.markTurnEnd(ctx, e.Registry.Get(l.agent), Event{Kind: TurnEnd}, l, l.session)
+	return pe.markTurnEnd(ctx, e.Registry.Get(l.agent), l.heldEnd(), l, l.session)
 }
 
 // endHooksHeldIdle ends the turn of pane held by its agent's turn-end

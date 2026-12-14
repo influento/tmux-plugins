@@ -14,12 +14,16 @@ import (
 // asksReasonMax is how many characters the reason of a turn's asks keeps.
 const asksReasonMax = 64
 
-// transcriptAsks is what the turn's last answer in the agent's transcript
-// asks, for an agent whose turn end carries no message (agy's Stop): an
-// answer from before the turn's working flag is an earlier turn's.
-func (e *Env) transcriptAsks(ctx context.Context, a Agent, ev Event, l live) string {
+// turnMessage is the turn's last message: the turn end's, else, for an
+// agent whose turn end carries none (agy's Stop), the last answer in its
+// transcript. An answer from before the turn's working flag is an earlier
+// turn's, and none.
+func (e *Env) turnMessage(ctx context.Context, a Agent, ev Event, l live) string {
+	if ev.Answer != "" {
+		return ev.Answer
+	}
 	an, ok := a.(Answerer)
-	if !ok || ev.Answer != "" {
+	if !ok {
 		return ""
 	}
 	as := an.Answers(or(ev.Transcript, l.transcript), 1)
@@ -36,7 +40,7 @@ func (e *Env) transcriptAsks(ctx context.Context, a Agent, ev Event, l live) str
 	if !ok || as[0].At.Before(start.Truncate(time.Second)) {
 		return ""
 	}
-	return AsksReason(as[0].Text)
+	return as[0].Text
 }
 
 // summaryReason is the reason of a turn whose last command showed the user
@@ -50,6 +54,8 @@ var (
 	needsYou = regexp.MustCompile(`(?i)\bneeds you\b`)
 	link     = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 	summary  = regexp.MustCompile(`(?:^|[\s;&|(])workbench\s+summary(?:\s|$)`)
+	// sentenceEnd is where a sentence ends and the next one starts.
+	sentenceEnd = regexp.MustCompile(`[.!?:]\s+`)
 )
 
 // AsksReason is the reason a turn's last message hands the user: its last
@@ -118,6 +124,51 @@ func AsksReason(message string) string {
 	return ""
 }
 
+// QuestionReason is the reason a turn's last message hands the user when
+// it asks in prose: the last sentence of its last paragraph, when that
+// ends with "?". A code fence is a paragraph that asks nothing, and a
+// list's last point is a paragraph of its own. "" for none.
+func QuestionReason(message string) string {
+	var (
+		inFence string
+		last    []string // the last paragraph's lines; none after a fence
+		fresh   = true   // the next line starts a paragraph
+	)
+	for line := range strings.SplitSeq(message, "\n") {
+		if m := fence.FindStringSubmatch(line); m != nil {
+			switch inFence {
+			case "":
+				inFence = m[1]
+			case m[1]:
+				inFence = ""
+			}
+			last, fresh = nil, true
+			continue
+		}
+		switch {
+		case inFence != "":
+		case strings.TrimSpace(line) == "":
+			fresh = true
+		default:
+			if m := point.FindStringSubmatch(line); m != nil {
+				last, line = nil, m[1]
+			} else if fresh {
+				last = nil
+			}
+			fresh = false
+			last = append(last, line)
+		}
+	}
+	text := plain(strings.Join(last, " "))
+	if !strings.HasSuffix(text, "?") {
+		return ""
+	}
+	if ends := sentenceEnd.FindAllStringIndex(text, -1); len(ends) > 0 {
+		text = text[ends[len(ends)-1][1]:]
+	}
+	return cut(text)
+}
+
 // plain is a line of markdown without its marks.
 func plain(s string) string {
 	s = link.ReplaceAllString(s, "$1")
@@ -134,13 +185,11 @@ func cut(s string) string {
 
 // asksOf is the reason a turn's end flags the pane needs-you with: the
 // Needs you section of its last message, a tool call blocked and waiting
-// on the user to allow it, else a last command that showed an item's
-// summary; "" for a plain done.
+// on the user to allow it, a last command that showed an item's summary,
+// else a question the message ends on; "" for a plain done.
 func (e *Env) asksOf(ctx context.Context, a Agent, ev Event, l live) string {
-	if r := AsksReason(ev.Answer); r != "" {
-		return r
-	}
-	if r := e.transcriptAsks(ctx, a, ev, l); r != "" {
+	message := e.turnMessage(ctx, a, ev, l)
+	if r := AsksReason(message); r != "" {
 		return r
 	}
 	transcript := or(ev.Transcript, l.transcript)
@@ -152,5 +201,5 @@ func (e *Env) asksOf(ctx context.Context, a Agent, ev Event, l live) string {
 	if c, ok := a.(LastCommander); ok && summary.MatchString(c.LastCommand(transcript)) {
 		return summaryReason
 	}
-	return ""
+	return QuestionReason(message)
 }

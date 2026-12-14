@@ -289,16 +289,21 @@ Rules:
   `background_tasks`, not a Monitor; agy's Stop `fullyIdle: false`, which
   its daemon tasks leave true, unless the transcript's running tasks are
   only recurring schedules, which never end; without it the transcript's
-  running tasks) stays
-  working, held (`@agent_held` `tasks`), with no asks, and looks
-  awaiting (see the ⧗ flag below), not working: the work's end
-  wakes the agent, and the next turn end that awaits none ends the turn.
+  running tasks) shows the user its own end: done, or needs-you with
+  its asks, notified as any turn's end. A background job is no state:
+  it runs beside any of them. The panel's row says `⧗ N job(s)` on its
+  second line (label source `jobs`, token `jobs`, Yellow), set at each
+  turn end from the count and gone at one with none or at the session's
+  end. Inside tmux-agent the turn stays held (`@agent_held` `tasks`):
+  its flag carries `@attention_goes_on` (`Flag.GoesOn`), so a `send
+  --wait` goes on waiting and a window marked to close stays open, until
+  a flag without it; the work's end wakes the agent, and the next turn
+  end that awaits none ends the hold.
   A cancel, a prompt and the session's end drop the hold; the watcher's
   idle look leaves it. A dev server started as a background shell holds
-  the turn until it exits. The agent idles meanwhile: `send` and held
-  prompts type in as at an idle agent while no `send --wait` waits on
-  the turn (its channel stays the first caller's; warm pings and moves
-  wait), and
+  it until it exits. `send` and held prompts type in as at an idle
+  agent while no `send --wait` waits on the turn (its channel stays the
+  first caller's; warm pings and moves wait), and
   the prompt that wakes the turn (Claude Code's `<task-notification>`,
   agy's last prompt again) is no receipt.
 - A watcher keeps a pane live from what no hook tells, while
@@ -535,7 +540,7 @@ Rules:
   (`closing PANE`, spawned): the caller can be in the window; a hook's
   waits for the hook to exit, and the launcher closes it last. A pane
   that works again with a mark short of the deadline started a turn
-  meanwhile (a turn's start, a wake from awaiting too, moves the mark):
+  meanwhile (a turn's start, a wake from a held turn too, moves the mark):
   closing leaves it to that turn's end. While
   marked, `send` refuses the pane (exit 4), the roster leaves it out,
   and the watcher types nothing in (`whyClosing`).
@@ -636,7 +641,7 @@ Rules:
   switches: the tree (opens first) lists each session's agent windows,
   then its other windows one dim row each, which the cursor and the
   client go to as to any row. By state lists only agents under Needs you, Working,
-  Waiting on a task (⧗), Done (✗ included) and Idle. Both are one table: flag, the agent's mark
+  Done (✗ included) and Idle. Both are one table: flag, the agent's mark
   (its adapter's `Mark`), name, role or model, context share, age; no reasons
   (notifications keep them), no index, no session column. A row with no
   role has its model's short name there, in the colour of its effort
@@ -656,7 +661,7 @@ Rules:
   from `@attention_idle_at`, the time its last flag was set. A split
   window lists its panes only when two or more run an agent or have a
   flag; with one, the window's row goes to that pane. A row's second line
-  is its pane's labels (see below), the branch first, then its agent's
+  is its pane's labels (see below), the jobs (`⧗ N job`) first, then the branch, then its agent's
   model and effort, cut to the width; closed, it leaves out a main branch
   (`main` or `master`, not in a worktree) and a model line one shows. Dim, but a branch, a
   move's labels and a session's line have colours of their own
@@ -992,7 +997,11 @@ Rules:
   mode and waits on the user to allow and retry it (`BlockedReader`) flags
   `blocked: <tool>`. A turn whose last tool call ran `workbench
   summary` (the adapter's `LastCommander`) flags `item summary waits for
-  you`. The reason is in `@agent_asks` while the flag shows, and while a
+  you`. Else a message whose last paragraph outside code fences (a
+  fence is a paragraph that asks nothing, a list's last point one of
+  its own) ends with `?` flags needs-you with its last sentence; the
+  agent's own state (`@agent_state`) stays done, so a `send --wait`
+  gets the answer, where the other asks end it with exit 3. The reason is in `@agent_asks` while the flag shows, and while a
   held turn waits for its end, which sets it then. The user's next prompt
   clears it as any needs-you; seeing the pane does not, nor another
   agent's prompt (see `send`), unless that turn ends with an answer. The handoff turn's
@@ -1002,14 +1011,6 @@ Rules:
   still behaves as done (seen clears it, it ranks as done) but shows a ✗ in
   its own colour, counts apart in the status, and notifies as
   "<window> failed". `tmux-agent flag done --failed` sets it by hand.
-- A working flag whose agent awaits background work (`Flag.Awaits`, a
-  turn held by tasks) is the pane option `@attention_awaits`; its window
-  gets `@attention_win_awaits` when none of its working panes works
-  plainly. It still behaves as working (a `send --wait` goes on waiting,
-  nothing notifies, it ranks as working) but shows ⧗ in Yellow with the
-  reason `waiting on a task`, counts apart in the status after working,
-  and has its own group in the panel's by-state view. Any other flag set
-  on the pane drops it: a prompt shows working again.
 - An agent with no adapter gets only what the launcher knows: no flag while
   it runs, nothing on exit 0, failed on any other exit.
 - A conformance case's expectation changes only after you show that the

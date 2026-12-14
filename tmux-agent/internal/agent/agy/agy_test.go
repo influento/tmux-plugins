@@ -386,7 +386,7 @@ func TestStopAwaitsTasks(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
 			}
-			if ev.Kind != agent.TurnEnd || ev.Awaits != c.want {
+			if ev.Kind != agent.TurnEnd || (ev.Awaits > 0) != c.want {
 				t.Errorf("Kind %v, Awaits %v; want a turn end, Awaits %v", ev.Kind, ev.Awaits, c.want)
 			}
 		})

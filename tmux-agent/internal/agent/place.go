@@ -125,9 +125,13 @@ func gitLabel(h git.Head) attention.Label {
 	return l
 }
 
-// dropGit clears the pane's git label: its agent's session is over.
-func (e *Env) dropGit(ctx context.Context, pane string) error {
-	return e.Core.Report(ctx, pane, attention.Label{Source: GitSource})
+// dropSessionLabels clears the pane's git and jobs labels: its agent's
+// session is over.
+func (e *Env) dropSessionLabels(ctx context.Context, pane string) error {
+	if err := e.Core.Report(ctx, pane, attention.Label{Source: GitSource}); err != nil {
+		return err
+	}
+	return e.Core.Report(ctx, pane, jobsLabel(0))
 }
 
 // Report sets a label of pane under the lock, for a tool's report.

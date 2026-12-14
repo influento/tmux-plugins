@@ -135,7 +135,7 @@ type Core struct {
 	// window.
 	Close func(pane string)
 	// OnFlag, when set, is called after a pane's flag changes its state or
-	// its look (failed, awaiting), not its reason alone. It must return at
+	// its look (failed, the turn goes on), not its reason alone. It must return at
 	// once.
 	OnFlag func(FlagChange)
 	// EventFormat is a tmux format read with a pane's flag, before a
@@ -164,14 +164,11 @@ func (c *Core) onFlag(pane string, r paneRead, to State, toLook look, reason str
 	}
 }
 
-// name is a flag's name with its look: failed for a failed done,
-// awaiting for a working flag that awaits, else the state's.
+// name is a flag's name with its look: failed for a failed done, else
+// the state's.
 func (lk look) name(s State) string {
-	switch {
-	case s == Done && lk.failed:
+	if s == Done && lk.failed {
 		return "failed"
-	case s == Working && lk.awaits:
-		return "awaiting"
 	}
 	return s.String()
 }
@@ -192,10 +189,11 @@ type Flag struct {
 	// Failed marks a done flag as a run that failed. It is still done: seen
 	// clears it and it ranks as done; it only looks different.
 	Failed bool
-	// Awaits marks a working flag whose agent idles while background work
-	// it will wake on runs. It is still working: a wait goes on, and it
-	// ranks after a plain working flag; it only looks different.
-	Awaits bool
+	// GoesOn marks the flag of a turn that background work the agent will
+	// wake on holds: it looks as its state does, but a waiter (OptWait)
+	// keeps waiting and a window marked to close (OptClosing) stays open,
+	// until a flag without it.
+	GoesOn bool
 	// At is when the flag was set; now when zero.
 	At time.Time
 }
@@ -203,8 +201,12 @@ type Flag struct {
 // FailedGlyph marks a failed done flag where done shows its own glyph.
 const FailedGlyph = "✗"
 
-// AwaitsGlyph marks a working flag that awaits background work.
-const AwaitsGlyph = "⧗"
+// JobsGlyph leads the label of the background jobs that run in a pane,
+// and JobsToken is its token, their count, which the panel colours by.
+const (
+	JobsGlyph = "⧗"
+	JobsToken = "jobs"
+)
 
 // FailedPrefix starts the reason of a run that failed: "failed: exit 3".
 const FailedPrefix = "failed: "
@@ -238,12 +240,8 @@ const OptAtMs = "@attention_at_ms"
 // agent's age counts from it.
 const OptIdleAt = "@attention_idle_at"
 
-// OptAwaits marks a pane's working flag as awaiting background work
-// (Flag.Awaits), and OptWinAwaits a window's whose working panes all await.
-const (
-	OptAwaits    = "@attention_awaits"
-	OptWinAwaits = "@attention_win_awaits"
-)
+// OptGoesOn marks a pane's flag as one whose turn goes on (Flag.GoesOn).
+const OptGoesOn = "@attention_goes_on"
 
 // OptWait holds, on a pane, the tmux wait-for channel of a program that
 // waits for the pane's turn to end (tmux-agent send --wait). The flag's
@@ -341,9 +339,9 @@ func (c *Core) FlagOf(ctx context.Context, pane string) (State, string, error) {
 	return r.st, r.reason, err
 }
 
-// look is how a flag looks besides its state: failed (done) or awaiting
-// (working).
-type look struct{ failed, awaits bool }
+// look is what a flag is besides its state: failed (done), and whether
+// its turn goes on.
+type look struct{ failed, goesOn bool }
 
 // paneRead is a pane's flag as read reads it, with what a change of it
 // needs besides.
@@ -364,14 +362,14 @@ type paneRead struct {
 // read returns the pane's flag, and the theme's colours.
 func (c *Core) read(ctx context.Context, pane string) (paneRead, error) {
 	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane,
-		"#{@attention}"+sep+"#{@attention_reason}"+sep+"#{@attention_failed}"+sep+"#{"+OptWait+"}"+sep+"#{"+OptAwaits+"}"+sep+"#{"+OptClosing+"}"+sep+
+		"#{@attention}"+sep+"#{@attention_reason}"+sep+"#{@attention_failed}"+sep+"#{"+OptWait+"}"+sep+"#{"+OptGoesOn+"}"+sep+"#{"+OptClosing+"}"+sep+
 			"#{"+OptAfterTurn+"}"+sep+"#{"+OptAfterTurnOwner+"}"+sep+c.ChangedGuard+sep+theme.Format+sep+c.EventFormat)
 	if err != nil {
 		return paneRead{}, err
 	}
 	f := split(out, 11) // the last, EventFormat's, can hold sep
 	return paneRead{
-		st: State(f[0]), reason: f[1], lk: look{failed: f[2] == "1", awaits: f[4] == "1"}, wait: f[3], closing: f[5] != "",
+		st: State(f[0]), reason: f[1], lk: look{failed: f[2] == "1", goesOn: f[4] == "1"}, wait: f[3], closing: f[5] != "",
 		afterTurn: f[6], afterTurnOwner: f[7], panels: c.ChangedGuard == "" || f[8] != "",
 		col: coloursOf(theme.Parse(f[9])), info: f[10],
 	}, nil
@@ -398,9 +396,10 @@ func (c *Core) CloseMarked(ctx context.Context, pane string) error {
 	return nil
 }
 
-// signalArgs wake the waiter of a pane whose flag changed to s.
-func signalArgs(pane, wait string, s State) []string {
-	if wait == "" || s == Working {
+// signalArgs wake the waiter of a pane whose flag changed to s, unless
+// the turn goes on.
+func signalArgs(pane, wait string, s State, goesOn bool) []string {
+	if wait == "" || s == Working || goesOn {
 		return nil
 	}
 	return []string{"set-option", "-pu", "-t", pane, OptWait, ";", "wait-for", "-S", wait, ";"}
@@ -410,7 +409,7 @@ func signalArgs(pane, wait string, s State) []string {
 // a space, or nothing for idle. Every pane keeps its own in @attention_mark
 // and every window its roll-up's in @attention_win_mark, so tmux.conf draws
 // the flags without knowing them.
-func Mark(s State, failed, awaits bool, col Colours) string {
+func Mark(s State, failed bool, col Colours) string {
 	glyph, colour := s.Glyph(), ""
 	switch {
 	case s == Done && failed:
@@ -419,8 +418,6 @@ func Mark(s State, failed, awaits bool, col Colours) string {
 		colour = col.Done
 	case s == NeedsYou:
 		colour = col.NeedsYou
-	case s == Working && awaits:
-		glyph, colour = AwaitsGlyph, col.Awaits
 	case s == Working:
 		colour = col.Working
 	default:
@@ -446,12 +443,12 @@ func one(b bool) string {
 	return ""
 }
 
-// markArgs sets a pane's failed and awaiting marks and its drawn mark for
+// markArgs sets a pane's failed and goes-on marks and its drawn mark for
 // a flag.
 func markArgs(pane string, s State, lk look, col Colours) []string {
 	return slices.Concat(optArgs("-p", pane, "@attention_failed", one(lk.failed)),
-		optArgs("-p", pane, OptAwaits, one(lk.awaits)),
-		optArgs("-p", pane, "@attention_mark", Mark(s, lk.failed, lk.awaits, col)))
+		optArgs("-p", pane, OptGoesOn, one(lk.goesOn)),
+		optArgs("-p", pane, "@attention_mark", Mark(s, lk.failed, col)))
 }
 
 // runAll runs commands built by the *Args helpers, as few tmux calls as
@@ -475,15 +472,12 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 	if f.Failed && f.State != Done {
 		return Idle, false, fmt.Errorf("set: only a done flag can be failed, not %s", f.State)
 	}
-	if f.Awaits && f.State != Working {
-		return Idle, false, fmt.Errorf("set: only a working flag can await, not %s", f.State)
-	}
 	r, err := c.read(ctx, pane)
 	if err != nil {
 		return Idle, false, err
 	}
 	cur, reason, lk, wait := r.st, r.reason, r.lk, r.wait
-	want := look{failed: f.Failed, awaits: f.Awaits}
+	want := look{failed: f.Failed, goesOn: f.GoesOn}
 	if cur == f.State {
 		if reason == f.Reason && lk == want {
 			return cur, false, nil
@@ -496,10 +490,9 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 			c.changedIf(ctx, r)
 			return cur, false, nil
 		}
-		if f.State == Working && lk.awaits && !want.awaits && r.closing {
-			// A turn that background work's end woke starts, as a prompt's
-			// does: before the sweep that Status runs below.
-			args = append(args, ";", "set-option", "-p", "-t", pane, OptClosing, strconv.FormatInt(c.now().UnixMilli(), 10))
+		ends := lk.goesOn && !want.goesOn // the turn the flag stood for ends here
+		if sig := signalArgs(pane, wait, f.State, !ends); sig != nil {
+			args = append(append(args, ";"), sig[:len(sig)-1]...)
 		}
 		// The look changed, and with it the window's and the counts.
 		if _, err := c.settle(ctx, pane, append(markArgs(pane, f.State, want, r.col), args...), r); err != nil {
@@ -507,6 +500,9 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 		}
 		c.onFlag(pane, r, f.State, want, f.Reason, false)
 		c.changedIf(ctx, r)
+		if ends && f.State == Done {
+			c.closeMarked(pane, r.closing)
+		}
 		return cur, false, nil
 	}
 	now := f.At
@@ -530,7 +526,7 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 	} else {
 		args = append(args, "set-option", "-pu", "-t", pane, "@attention_owner")
 	}
-	if sig := signalArgs(pane, wait, f.State); sig != nil {
+	if sig := signalArgs(pane, wait, f.State, f.GoesOn); sig != nil {
 		args = append(append(args, ";"), sig[:len(sig)-1]...)
 	}
 	if wrote, err := c.settle(ctx, pane, args, r); err != nil {
@@ -542,7 +538,7 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 		c.Notify(pane, f.State)
 	}
 	if f.State == Done {
-		c.closeMarked(pane, r.closing)
+		c.closeMarked(pane, r.closing && !f.GoesOn)
 		return cur, true, c.afterTurn(ctx, pane, r)
 	}
 	return cur, true, nil
@@ -552,7 +548,7 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 // stays in @attention_idle_at: for a done flag, when the turn ended.
 func unflagArgs(pane string) []string {
 	args := []string{"set-option", "-pF", "-t", pane, OptIdleAt, "#{@attention_at}", ";"}
-	for _, o := range []string{"@attention", "@attention_reason", "@attention_at", OptAtMs, "@attention_owner", "@attention_failed", OptAwaits, "@attention_mark"} {
+	for _, o := range []string{"@attention", "@attention_reason", "@attention_at", OptAtMs, "@attention_owner", "@attention_failed", OptGoesOn, "@attention_mark"} {
 		args = append(args, "set-option", "-pu", "-t", pane, o, ";")
 	}
 	return args
@@ -565,14 +561,14 @@ func (c *Core) Clear(ctx context.Context, pane string) error {
 	if err != nil || r.st == Idle {
 		return err
 	}
-	args := append(unflagArgs(pane), signalArgs(pane, r.wait, Idle)...)
+	args := append(unflagArgs(pane), signalArgs(pane, r.wait, Idle, r.lk.goesOn)...)
 	args = append(args, "set-option", "-pu", "-t", pane, "@attention_gone")
 	if _, err := c.settle(ctx, pane, args, r); err != nil {
 		return err
 	}
 	c.onFlag(pane, r, Idle, look{}, "", false)
 	c.changedIf(ctx, r)
-	if r.st != Done {
+	if r.st != Done && !r.lk.goesOn {
 		// After the flag went: the close reads it.
 		c.closeMarked(pane, r.closing)
 	}
@@ -609,7 +605,7 @@ func (c *Core) Seen(ctx context.Context, pane string) error {
 }
 
 // paneFlags is the format rollUpArgs reads, one line per pane.
-const paneFlags = "#{@attention}" + sep + "#{@attention_failed}" + sep + "#{" + OptAwaits + "}"
+const paneFlags = "#{@attention}" + sep + "#{@attention_failed}"
 
 // rollUp sets the flag of the window that holds pane from its panes' flags.
 func (c *Core) rollUp(ctx context.Context, pane string, col Colours) error {
@@ -622,26 +618,22 @@ func (c *Core) rollUp(ctx context.Context, pane string, col Colours) error {
 
 // rollUpArgs sets a window's flag to the highest-ranked flag of its panes
 // (paneFlags lines), marks it failed when that flag is done and one of its
-// done panes failed, awaiting when it is working and none of its working
-// panes works plainly, and sets its drawn mark.
+// done panes failed, and sets its drawn mark.
 func rollUpArgs(window string, panes []string, col Colours) []string {
-	best, failed, plain := Idle, false, false
+	best, failed := Idle, false
 	for _, l := range panes {
-		f := split(l, 3)
+		f := split(l, 2)
 		st := State(f[0])
 		if st != Idle && st.Rank() < best.Rank() {
 			best = st
 		}
 		failed = failed || (st == Done && f[1] == "1")
-		plain = plain || (st == Working && f[2] != "1")
 	}
 	failed = failed && best == Done
-	awaits := best == Working && !plain
 	return slices.Concat(
 		optArgs("-w", window, "@attention_win", string(best)),
 		optArgs("-w", window, "@attention_win_failed", one(failed)),
-		optArgs("-w", window, OptWinAwaits, one(awaits)),
-		optArgs("-w", window, "@attention_win_mark", Mark(best, failed, awaits, col)),
+		optArgs("-w", window, "@attention_win_mark", Mark(best, failed, col)),
 	)
 }
 
@@ -657,13 +649,13 @@ func (c *Core) Redraw(ctx context.Context) error {
 	var args, windows []string
 	panes := map[string][]string{}
 	for _, l := range lines(out) {
-		f := split(l, 5)
+		f := split(l, 4)
 		win, pane, st := f[0], f[1], State(f[2])
-		args = append(args, optArgs("-p", pane, "@attention_mark", Mark(st, st == Done && f[3] == "1", st == Working && f[4] == "1", col))...)
+		args = append(args, optArgs("-p", pane, "@attention_mark", Mark(st, st == Done && f[3] == "1", col))...)
 		if _, ok := panes[win]; !ok {
 			windows = append(windows, win)
 		}
-		panes[win] = append(panes[win], f[2]+sep+f[3]+sep+f[4])
+		panes[win] = append(panes[win], f[2]+sep+f[3])
 	}
 	for _, w := range windows {
 		args = append(args, rollUpArgs(w, panes[w], col)...)
@@ -687,10 +679,10 @@ func (c *Core) Sweep(ctx context.Context) (bool, error) {
 }
 
 // scanFormat is a pane's line of a scan: what the sweep needs, then its
-// window and its flag's look, for a roll-up and the counts.
+// window and its flag's look, for a roll-up, the counts and the event log.
 const scanFormat = "#{pane_id}" + sep + "#{@attention}" + sep + "#{@attention_owner}" + sep + "#{pane_current_command}" + sep +
 	"#{" + OptWait + "}" + sep + "#{pane_pid}" + sep + "#{" + OptClosing + "}" + sep + "#{window_id}" + sep +
-	"#{@attention_failed}" + sep + "#{" + OptAwaits + "}"
+	"#{@attention_failed}" + sep + "#{" + OptGoesOn + "}"
 
 // scanFields is scanFormat's fields; a scan's line has one more, what
 // Core.EventFormat gave, which can hold sep.
@@ -749,7 +741,7 @@ func (c *Core) sweep(ctx context.Context, rows [][]string) (bool, error) {
 		if pid, err := strconv.Atoi(f[5]); err == nil && c.OwnerRuns != nil && c.OwnerRuns(pid, owner) {
 			continue
 		}
-		args := append(unflagArgs(id), signalArgs(id, f[4], Idle)...)
+		args := append(unflagArgs(id), signalArgs(id, f[4], Idle, false)...)
 		args = append(args, "set-option", "-p", "-t", id, "@attention_gone", goneNote(st, owner))
 		if _, err := c.Tmux.Run(ctx, args...); err != nil {
 			if IsGone(err) {
@@ -757,7 +749,7 @@ func (c *Core) sweep(ctx context.Context, rows [][]string) (bool, error) {
 			}
 			return dropped, err
 		}
-		was := paneRead{st: State(st), lk: look{failed: f[8] == "1", awaits: f[9] == "1"}, info: f[scanFields]}
+		was := paneRead{st: State(st), lk: look{failed: f[8] == "1", goesOn: f[9] == "1"}, info: f[scanFields]}
 		c.onFlag(id, was, Idle, look{}, goneNote(st, owner), true)
 		c.closeMarked(id, closing) // after the flag went: the close reads it
 		if col == nil {
@@ -811,9 +803,10 @@ func IsGone(err error) bool {
 
 // Colours are the theme colours of the counts and glyphs.
 type Colours struct {
-	NeedsYou, Done, Failed, Working, Awaits, Dim string
-	Role, Repo                                   string // the panel's role column, its repository rules
-	Agent                                        string // the mark of an agent that has none of its own
+	NeedsYou, Done, Failed, Working, Dim string
+	Jobs                                 string // the label of a pane's background jobs
+	Role, Repo                           string // the panel's role column, its repository rules
+	Agent                                string // the mark of an agent that has none of its own
 	// The panel's line and labels of a move, a label's branch, and its
 	// sessions' names.
 	Move, Branch, Session string
@@ -842,7 +835,7 @@ func (c *Core) colours(ctx context.Context) Colours { return coloursOf(theme.Rea
 // coloursOf gives each thing its colour of palette p.
 func coloursOf(p theme.Palette) Colours {
 	return Colours{
-		NeedsYou: p.Red, Done: p.Green, Failed: p.Peach, Working: p.Blue, Awaits: p.Yellow, Dim: p.Overlay1,
+		NeedsYou: p.Red, Done: p.Green, Failed: p.Peach, Working: p.Blue, Jobs: p.Yellow, Dim: p.Overlay1,
 		Role: p.Mauve, Repo: p.Teal, Agent: p.Mauve,
 		Move: p.Pink, Branch: p.Teal, Session: p.Lavender, Warm: p.Peach, Cold: p.Red,
 		Effort: [EffortLevels]string{p.Overlay0, p.Overlay2, p.Yellow, p.Peach, p.Red},
@@ -850,14 +843,13 @@ func coloursOf(p theme.Palette) Colours {
 }
 
 // Counts are the number of panes in each state. Done leaves out the
-// failed ones, which Failed counts, and Working the awaiting ones, which
-// Awaits counts.
+// failed ones, which Failed counts.
 type Counts struct {
-	NeedsYou, Done, Failed, Working, Awaits int
+	NeedsYou, Done, Failed, Working int
 }
 
 // RenderStatus is the status-bar text for the counts: needs you, working,
-// awaiting, failed, done, then a separator; empty when nothing is flagged.
+// failed, done, then a separator; empty when nothing is flagged.
 func RenderStatus(n Counts, col Colours) string {
 	var b strings.Builder
 	part := func(count int, colour, glyph string) {
@@ -867,7 +859,6 @@ func RenderStatus(n Counts, col Colours) string {
 	}
 	part(n.NeedsYou, col.NeedsYou, NeedsYou.Glyph())
 	part(n.Working, col.Working, Working.Glyph())
-	part(n.Awaits, col.Awaits, AwaitsGlyph)
 	part(n.Failed, col.Failed, FailedGlyph)
 	part(n.Done, col.Done, Done.Glyph())
 	if b.Len() > 0 {
@@ -932,7 +923,7 @@ func (c *Core) settle(ctx context.Context, pane string, write []string, r paneRe
 	var panes []string
 	for _, f := range rows {
 		if f[7] == win {
-			panes = append(panes, f[1]+sep+f[8]+sep+f[9])
+			panes = append(panes, f[1]+sep+f[8])
 		}
 	}
 	return true, c.render(ctx, rows, clients, r.col, rollUpArgs(pane, panes, r.col))
@@ -953,11 +944,7 @@ func (c *Core) render(ctx context.Context, rows [][]string, clients []string, co
 				n.Done++
 			}
 		case Working:
-			if f[9] == "1" {
-				n.Awaits++
-			} else {
-				n.Working++
-			}
+			n.Working++
 		}
 	}
 	args := append(slices.Clone(first), "set-option", "-g", "@attention_status", RenderStatus(n, col), ";")

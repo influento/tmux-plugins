@@ -162,7 +162,7 @@ func TestCloseOwnWindowAtTurnEnd(t *testing.T) {
 		e.closeLater(t, h.pane, h.tag, "agent-a", "tmux-agent close --json agent-a")
 		e.remove(t, "turn.hold")
 		e.waitExists(t, "agent-a.stopped")
-		e.stays(t, h.pane, "agent-a", "working", "tasks")
+		e.stays(t, h.pane, "agent-a", "done", "tasks")
 		// The shell's end wakes the agent; that turn awaits none.
 		e.remove(t, "tasks")
 		e.remove(t, "agent-a.stopped")
@@ -239,7 +239,8 @@ func focusedEnv(t *testing.T) (*env, *heldPane, *tmuxtest.AttachedClient) {
 }
 
 // A marked turn that ends asking the user keeps its window open, flagged,
-// until the user looked at the pane and left it. A needs-you in the turn
+// until the user looked at the pane and left it; while a background job
+// holds the turn, leaving keeps it too. A needs-you in the turn
 // (a permission prompt) is no end: leaving it keeps the window, which
 // closes at the turn's end.
 func TestCloseAfterAsks(t *testing.T) {
@@ -258,6 +259,22 @@ func TestCloseAfterAsks(t *testing.T) {
 		e.stays(t, h.pane, "agent-a", "needs-you", "")
 		e.MustTmux(t, "select-window", "-t", e.pane)
 		e.waitGone(t, "agent-a", closeGone)
+	})
+	t.Run("asks while a job runs", func(t *testing.T) {
+		t.Parallel()
+		e, h, _ := focusedEnv(t)
+		if err := os.WriteFile(filepath.Join(e.dir, "agent-a.said"), []byte("Started the capture.\n\n## 🔴 Needs you\n\n1. **Approve** the entry"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e.write(t, "tasks")
+		e.closeLater(t, h.pane, h.tag, "agent-a", "tmux-agent close --json agent-a")
+		e.remove(t, "turn.hold")
+		e.waitExists(t, "agent-a.stopped")
+		e.stays(t, h.pane, "agent-a", "needs-you", "tasks")
+		e.MustTmux(t, "select-window", "-t", h.pane)
+		e.MustTmux(t, "select-window", "-t", e.pane)
+		// The job's turn is not over: leaving the pane keeps the window.
+		e.stays(t, h.pane, "agent-a", "needs-you", "tasks")
 	})
 	t.Run("permission prompt", func(t *testing.T) {
 		t.Parallel()
@@ -487,7 +504,7 @@ func TestCloseDeadlineFromTurn(t *testing.T) {
 	})
 }
 
-// The turn that a background task's end wakes (from awaiting) restarts
+// The turn that a background task's end wakes (from a held turn) restarts
 // the deadline as any turn's start does.
 func TestCloseDeadlineFromWake(t *testing.T) {
 	t.Parallel()
@@ -497,7 +514,7 @@ func TestCloseDeadlineFromWake(t *testing.T) {
 	e.closeLater(t, h.pane, h.tag, "agent-a", "tmux-agent close --json agent-a")
 	e.remove(t, "turn.hold")
 	e.waitExists(t, "agent-a.stopped")
-	e.stays(t, h.pane, "agent-a", "working", "tasks")
+	e.stays(t, h.pane, "agent-a", "done", "tasks")
 	e.mark(t, h.pane, 11*time.Minute) // the shell ends 11 min after the ask
 	e.remove(t, "tasks")
 	e.remove(t, "agent-a.stopped")

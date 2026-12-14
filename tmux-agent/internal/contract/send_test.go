@@ -724,8 +724,8 @@ func TestPromptGone(t *testing.T) {
 	}
 }
 
-// A turn that ends on a placeholder while a background shell runs stays
-// working, and send --wait prints the answer of the turn the shell's end
+// A turn that ends on a placeholder while a background shell runs is
+// done, and send --wait prints the answer of the turn the shell's end
 // wakes, not the placeholder.
 func TestSendWaitGetsAnswerAfterTasks(t *testing.T) {
 	t.Parallel()
@@ -733,8 +733,8 @@ func TestSendWaitGetsAnswerAfterTasks(t *testing.T) {
 	pane := e.startChat(t, "agent-a", sessionA)
 	first := e.promptBackground(t, "--wait", "--timeout", "20s", "agent-a", "background")
 	e.waitExists(t, "agent-a.placeholder1")
-	if flag := e.paneOpt(t, pane, "@attention"); flag != "working" {
-		t.Errorf("flag %q after the placeholder, want working", flag)
+	if flag := e.paneOpt(t, pane, "@attention"); flag != "done" {
+		t.Errorf("flag %q after the placeholder, want done", flag)
 	}
 	e.touch(t, "agent-a.wake1")
 	if r := <-first; r.code != 0 || r.out != "answer 1" {
@@ -743,7 +743,7 @@ func TestSendWaitGetsAnswerAfterTasks(t *testing.T) {
 }
 
 // An agent whose turn is held only by a background shell idles at its
-// input box: a send types its prompt in, not held; the pane stays working,
+// input box: a send types its prompt in, not held; the pane works on it,
 // and the prompt's turn is busy to the next send.
 func TestSendReachesTasksHeldAgent(t *testing.T) {
 	t.Parallel()
@@ -755,10 +755,9 @@ func TestSendReachesTasksHeldAgent(t *testing.T) {
 		t.Fatalf("the first prompt: exit %d, %q", r.code, r.stderr)
 	}
 	second := e.promptBackground(t, "agent-a", "status")
-	tmuxtest.WaitFor(t, 5*time.Second, "the prompt typed in", func() bool { return e.paneOpt(t, pane, "@agent_prompt_sent") != "" })
-	if flag := e.paneOpt(t, pane, "@attention"); flag != "working" {
-		t.Errorf("flag %q while the prompt goes in, want working", flag)
-	}
+	tmuxtest.WaitFor(t, 5*time.Second, "the prompt typed in, flagged working", func() bool {
+		return e.paneOpt(t, pane, "@agent_prompt_sent") != "" && e.paneOpt(t, pane, "@attention") == "working"
+	})
 	// The typed prompt starts a turn: a third send finds the agent busy.
 	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "and the docs"); code != 0 || !strings.Contains(stderr, "held") {
 		t.Errorf("a send during the typed prompt's turn: exit %d, %q; want 0 and held", code, stderr)
@@ -806,41 +805,126 @@ func TestSendWaitOwnsTasksHeldAgent(t *testing.T) {
 	}
 }
 
-// A turn that ends while a background shell runs shows the waiting mark,
-// ⧗ in Yellow, counted apart from working, with no notification; a send
-// --wait on it keeps its channel. The turn the shell's end wakes is done,
-// ✓, and notifies once.
-func TestTurnEndAwaitsMark(t *testing.T) {
+// A turn that ends while a background shell runs shows its own state:
+// done (✓), counted as done, and the panel's row says ⧗ 1 job on its second
+// line while the shell runs; a send --wait on it keeps its channel. The
+// shell's end wakes the agent, which works; that turn's end, with no job
+// left, takes the label away.
+func TestTurnEndWithJobShowsDone(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	pane := e.startChat(t, "agent-a", sessionA)
-	first := e.promptBackground(t, "--wait", "--timeout", "20s", "agent-a", "background")
+	first := e.promptBackground(t, "--wait", "--timeout", "20s", "agent-a", "background slow")
 	e.waitExists(t, "agent-a.placeholder1")
-	if mark := e.paneOpt(t, pane, "@attention_mark"); mark != "#[fg=#f9e2af]⧗ " {
-		t.Errorf("mark %q after the placeholder, want ⧗ in Yellow", mark)
+	if flag, mark := e.paneOpt(t, pane, "@attention"), e.paneOpt(t, pane, "@attention_mark"); flag != "done" || !strings.Contains(mark, "✓") {
+		t.Errorf("flag %q, mark %q after the placeholder; want done and ✓", flag, mark)
 	}
-	if awaits := e.paneOpt(t, pane, "@attention_awaits"); awaits != "1" {
-		t.Errorf("@attention_awaits %q, want 1", awaits)
+	status := e.MustTmux(t, "show-options", "-gv", "@attention_status")
+	if !strings.Contains(status, "✓ 1") || strings.Contains(status, "⧗") {
+		t.Errorf("status %q, want ✓ 1 and no ⧗", status)
+	}
+	if rows := e.panelText(t); !strings.Contains(rows, "agent-a") || !strings.Contains(rows, "\n      ⧗ 1 job") {
+		t.Errorf("the panel has no ⧗ 1 job under agent-a's row:\n%s", rows)
 	}
 	if wait := e.paneOpt(t, pane, "@attention_wait"); wait == "" {
 		t.Error("the send --wait's channel is gone from the pane")
 	}
-	status := e.MustTmux(t, "show-options", "-gv", "@attention_status")
-	if !strings.Contains(status, "⧗ 1") || strings.Contains(status, "● ") {
-		t.Errorf("status %q, want ⧗ 1 and no working", status)
-	}
-	time.Sleep(2500 * time.Millisecond) // past the notifier's settle second
-	if ns := e.notifications(); len(ns) != 0 {
-		t.Errorf("notifications %+v for the held turn, want none", ns)
-	}
 	e.touch(t, "agent-a.wake1")
+	e.waitExists(t, "agent-a.woke1")
+	if flag := e.paneOpt(t, pane, "@attention"); flag != "working" {
+		t.Errorf("flag %q in the woken turn, want working", flag)
+	}
+	e.touch(t, "agent-a.answer1")
 	if r := <-first; r.code != 0 || r.out != "answer 1" {
 		t.Errorf("send --wait: exit %d, %q, %q; want 0 and \"answer 1\"", r.code, r.out, r.stderr)
 	}
-	if mark := e.paneOpt(t, pane, "@attention_mark"); !strings.Contains(mark, "✓") {
-		t.Errorf("mark %q after the woken turn, want ✓", mark)
+	if flag := e.paneOpt(t, pane, "@attention"); flag != "done" {
+		t.Errorf("flag %q after the woken turn, want done", flag)
 	}
-	e.wantNotification(t, notification{"agent-a is done", "turn ended"})
+	if rows := e.panelText(t); strings.Contains(rows, "⧗") {
+		t.Errorf("the panel still shows ⧗ once no job runs:\n%s", rows)
+	}
+}
+
+// panelText is the panel's tree as pick-rows prints it, without colours.
+func (e *env) panelText(t *testing.T) string {
+	t.Helper()
+	out, stderr, code := e.tmuxAgent(t, "pick-rows")
+	if code != 0 {
+		t.Fatalf("pick-rows: exit %d, %s", code, stderr)
+	}
+	return ansi.ReplaceAllString(out, "")
+}
+
+// A turn that ends with a Needs you section while a background shell runs
+// asks the user: needs-you, with its asks as the reason, and notifies.
+func TestTurnEndWithJobAsks(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	pane := e.startChat(t, "agent-a", sessionA)
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "background asks"); code != 0 {
+		t.Fatalf("send: exit %d, %q", code, stderr)
+	}
+	e.waitExists(t, "agent-a.placeholder1")
+	if flag, reason := e.paneOpt(t, pane, "@attention"), e.paneOpt(t, pane, "@attention_reason"); flag != "needs-you" || reason != "1 ask: Approve the rules" {
+		t.Errorf("flag %q %q, want needs-you \"1 ask: Approve the rules\"", flag, reason)
+	}
+	e.wantNotification(t, notification{"agent-a needs you", "1 ask: Approve the rules"})
+	e.touch(t, "agent-a.wake1")
+}
+
+// A turn that ends on a question in prose asks the user: the pane is
+// needs-you with the question. The agent that sent the prompt and waits
+// gets the answer, as for a turn that asks nothing.
+func TestSendWaitGetsProseQuestion(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	pane := e.startChat(t, "agent-a", sessionA)
+	out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "agent-a", "question")
+	if code != 0 || strings.TrimSpace(out) != "I looked at it. Shall I go on?" {
+		t.Errorf("send --wait: exit %d, %q, %q; want 0 and the answer", code, out, stderr)
+	}
+	if flag, reason := e.paneOpt(t, pane, "@attention"), e.paneOpt(t, pane, "@attention_reason"); flag != "needs-you" || reason != "Shall I go on?" {
+		t.Errorf("flag %q %q, want needs-you \"Shall I go on?\"", flag, reason)
+	}
+}
+
+// A Needs you section of one line that ends with "?" is the turn's asks,
+// not a question in prose: a send --wait on it ends with exit 3.
+func TestSendWaitStopsAtOneLineAsks(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	h := startBoxed(t, e, "agent-a")
+	if err := os.WriteFile(filepath.Join(e.dir, "agent-a.said"), []byte("Ready.\n\n## 🔴 Needs you\n\nShall I merge the branch?"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "agent-a", "go on"); code != 3 {
+		t.Errorf("send --wait: exit %d, %q; want 3, waits on the user", code, stderr)
+	}
+	if flag, reason := e.paneOpt(t, h.pane, "@attention"), e.paneOpt(t, h.pane, "@attention_reason"); flag != "needs-you" || reason != "Shall I merge the branch?" {
+		t.Errorf("flag %q %q, want needs-you \"Shall I merge the branch?\"", flag, reason)
+	}
+}
+
+// A turn that ends while a background shell runs and the agent's other
+// Stop hooks still run stays working, held by the hooks, as a turn with
+// no job does; once they are over it is done, held by the job.
+func TestTurnWithJobHeldByOtherHooks(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	h := startBoxed(t, e, "agent-a")
+	e.write(t, "beside")
+	e.write(t, "tasks")
+	e.MustTmux(t, "send-keys", "-t", h.pane, "-l", "go on")
+	e.MustTmux(t, "send-keys", "-t", h.pane, "Enter")
+	e.waitExists(t, "agent-a.stopped")
+	if got := e.paneOpt(t, h.pane, "@attention") + " " + e.paneOpt(t, h.pane, "@agent_held"); got != "working hook" {
+		t.Errorf("flag and hold = %q while the other hook runs, want \"working hook\"", got)
+	}
+	e.remove(t, "beside")
+	tmuxtest.WaitFor(t, 5*time.Second, "done, held by the job", func() bool {
+		return e.paneOpt(t, h.pane, "@attention") == "done" && e.paneOpt(t, h.pane, "@agent_held") == "tasks"
+	})
 }
 
 // wantAsksDropped fails unless pane is done with no needs-you parked for

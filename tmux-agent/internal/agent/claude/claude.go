@@ -252,7 +252,7 @@ func (Claude) ReadHook(payload []byte) (agent.Event, bool, error) {
 			return dropped, false, nil
 		}
 	case "Stop":
-		ev.Kind, ev.Subagents, ev.Awaits = agent.TurnEnd, f.running("subagent"), len(f.running("shell")) > 0
+		ev.Kind, ev.Subagents, ev.Awaits = agent.TurnEnd, f.running("subagent"), len(f.running("shell"))
 		ev.PromptID, ev.Answer = f.str("prompt_id"), f.rawStr("last_assistant_message")
 		ev.Jobs, ev.JobsKnown = f.jobs()
 	case "SubagentStart", "SubagentStop":

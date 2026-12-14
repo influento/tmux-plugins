@@ -364,7 +364,10 @@ func (Agy) ReadHook(payload []byte) (agent.Event, bool, error) {
 		idle, has := f.boolean("fullyIdle")
 		if !has || !idle {
 			awaited, watchers := runningTasks(ev.Transcript)
-			ev.Awaits = awaited > 0 || (has && watchers == 0)
+			ev.Awaits = awaited
+			if awaited == 0 && has && watchers == 0 {
+				ev.Awaits = 1 // fullyIdle says one runs that the transcript does not tell
+			}
 		}
 	default:
 		return dropped, false, nil

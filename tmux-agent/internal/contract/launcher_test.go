@@ -59,7 +59,10 @@ var agents = []string{"claude", "fakeagent"}
 //	        and end the turn; for "ask" ask for a permission instead; for
 //	        "bye" end; for "mute" end the turn with no answer; for "late"
 //	        end the turn, then write the answer once $STUB_DIR/$tag.answerN
-//	        exists. A prompt that starts with "gate" waits for
+//	        exists; for "background" end the turn on a placeholder while a
+//	        background shell runs, then, once $tag.wakeN exists, take the
+//	        shell's notice ($tag.wokeN) and answer (see the case); for
+//	        "question" answer with a question in prose. A prompt that starts with "gate" waits for
 //	        $STUB_DIR/$tag.submitN before it is submitted, one that starts
 //	        with "hold" for $STUB_DIR/$tag.answerN before its answer;
 //	        $STUB_DIR/$tag.submittedN tells that its submit hook ran. Text
@@ -326,17 +329,31 @@ case ${STUB_MODE:-exit} in
           wait_file "$d/$tag.answer$n"
           answer "$n"
           ;;
-        background)
+        background|background\ *)
           # A placeholder while a background shell runs; the shell's end
-          # wakes the agent, whose next turn answers.
-          printf '{"type":"assistant","timestamp":"%s","message":{"id":"msg_p%s","stop_reason":"end_turn","content":[{"type":"text","text":"placeholder"}]}}\n' \
-            "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$n" >> "$t"
-          hook Stop ',"last_assistant_message":"placeholder","background_tasks":[{"id":"b1","type":"shell","status":"running","command":"make gate"}]'
+          # wakes the agent, whose next turn answers. "background asks"
+          # ends the placeholder with a Needs you section; "background
+          # slow" answers the woken turn once $tag.answerN exists.
+          said=placeholder
+          [[ $p == "background asks" ]] && said="placeholder"$'\n\n'"## 🔴 Needs you"$'\n\n'"- **Approve** the rules"
+          printf '{"type":"assistant","timestamp":"%s","message":{"id":"msg_p%s","stop_reason":"end_turn","content":[{"type":"text","text":%s}]}}\n' \
+            "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$n" "$(json_str "$said")" >> "$t"
+          hook Stop ",\"last_assistant_message\":$(json_str "$said"),\"background_tasks\":[{\"id\":\"b1\",\"type\":\"shell\",\"status\":\"running\",\"command\":\"make gate\"}]"
           : > "$d/$tag.placeholder$n"
           wait_file "$d/$tag.wake$n"
           hook UserPromptSubmit ',"prompt":"<task-notification>b1 completed</task-notification>"' > /dev/null
+          : > "$d/$tag.woke$n"
+          [[ $p == "background slow" ]] && wait_file "$d/$tag.answer$n"
           answer "$n"
           hook Stop
+          ;;
+        question)
+          # An answer that ends on a question in prose.
+          said="I looked at it. Shall I go on?"
+          printf '{"type":"assistant","timestamp":"%s","message":{"id":"msg_%s","stop_reason":"end_turn","content":[{"type":"text","text":%s}]}}\n' \
+            "$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" "$n" "$(json_str "$said")" >> "$t"
+          hook Stop ",\"last_assistant_message\":$(json_str "$said")"
+          : > "$d/$tag.ended$n"
           ;;
         serve)
           # A background shell that runs on: every later turn end lists it.

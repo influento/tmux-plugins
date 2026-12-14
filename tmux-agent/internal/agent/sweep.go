@@ -177,7 +177,7 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		if err := e.optsOf(ctx, p.id, opts); err != nil && !isGone(err) {
 			return err
 		}
-		if err := e.dropGit(ctx, p.id); err != nil && !isGone(err) {
+		if err := e.dropSessionLabels(ctx, p.id); err != nil && !isGone(err) {
 			return err
 		}
 		e.markEnded(e.Registry.Get(p.agent), l, p.session, EndUnknown, "")
@@ -350,5 +350,5 @@ func (e *Env) endHooksHeld(ctx context.Context, pane string, a Agent, l live, wh
 	}
 	pe := *e
 	pe.Pane = pane
-	return pe.markTurnEnd(ctx, a, Event{Kind: TurnEnd}, l, l.session)
+	return pe.markTurnEnd(ctx, a, l.heldEnd(), l, l.session)
 }

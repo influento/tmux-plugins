@@ -730,10 +730,10 @@ func TestWatchKeepsTasksHold(t *testing.T) {
 	}
 
 	apply(Event{Kind: Working, Submitted: true, Prompt: "run the gate"})
-	apply(Event{Kind: TurnEnd, Awaits: true})
+	apply(Event{Kind: TurnEnd, Awaits: 1})
 	look()
-	if got := flag(); got != "working" {
-		t.Errorf("flag %q after an idle look at a turn held by tasks, want working", got)
+	if got := flag(); got != "done" {
+		t.Errorf("flag %q after an idle look at a turn held by tasks, want done", got)
 	}
 	if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != heldTasks {
 		t.Errorf("held = %q, want %q", got, heldTasks)

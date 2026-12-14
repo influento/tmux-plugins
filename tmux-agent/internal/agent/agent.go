@@ -616,10 +616,10 @@ type Event struct {
 	// Subagents are, on a TurnEnd, the subagents still running, by the ids
 	// their events carry in By. Each one's report starts another turn.
 	Subagents []string
-	// Awaits is true on a TurnEnd when the agent awaits background work it
-	// started, other than subagents where it tells them apart (a shell, a
-	// task): their end wakes it with a new turn, so the turn is not done.
-	Awaits bool
+	// Awaits is, on a TurnEnd, how many pieces of background work the agent
+	// started and awaits, other than subagents where it tells them apart
+	// (a shell, a task): their end wakes it with a new turn.
+	Awaits int
 	// Canceled is true on a TurnEnd when the user cut the turn short: the
 	// flag clears instead of marking the pane done.
 	Canceled bool

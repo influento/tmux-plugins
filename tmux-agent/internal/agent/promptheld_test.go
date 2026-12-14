@@ -148,7 +148,7 @@ func TestHeldPromptTypedWhileTasksHeld(t *testing.T) {
 			if _, err := e.holdPrompt(ctx, pane, a, "hello from peer", "coordinator", "", ""); err != nil {
 				t.Fatalf("holdPrompt: %v", err)
 			}
-			if err := e.Apply(ctx, a, Event{Kind: TurnEnd, SessionID: "sess-1", Awaits: true}); err != nil {
+			if err := e.Apply(ctx, a, Event{Kind: TurnEnd, SessionID: "sess-1", Awaits: 1}); err != nil {
 				t.Fatalf("Apply: %v", err)
 			}
 			l, err := e.readLive(ctx)
@@ -166,8 +166,12 @@ func TestHeldPromptTypedWhileTasksHeld(t *testing.T) {
 			if typed != c.typed {
 				t.Errorf("heldStep typed = %v (heldNext=%v), want %v", typed, w.heldNext, c.typed)
 			}
-			if got := s.Display(t, pane, "#{@attention}"); got != "working" {
-				t.Errorf("flag %q, want working", got)
+			want := "done" // the turn's own end, while a send waits on the wake
+			if c.typed {
+				want = "working"
+			}
+			if got := s.Display(t, pane, "#{@attention}"); got != want {
+				t.Errorf("flag %q, want %s", got, want)
 			}
 		})
 	}

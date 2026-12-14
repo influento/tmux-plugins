@@ -199,7 +199,7 @@ func TestHookStopWithSubagentsKeepsWorking(t *testing.T) {
 	}{
 		{"subagent running", []map[string]any{subagentTask("running")}, "working", ""},
 		{"subagent and shell", []map[string]any{shellTask, subagentTask("running")}, "working", ""},
-		{"only a shell", []map[string]any{shellTask}, "working", "waiting on a task"},
+		{"only a shell", []map[string]any{shellTask}, "done", "turn ended"},
 		{"subagent finished", []map[string]any{subagentTask("completed")}, "done", "turn ended"},
 		{"nothing", nil, "done", "turn ended"},
 	}

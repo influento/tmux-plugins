@@ -209,10 +209,10 @@ type live struct {
 	keep, warm                                                          string // OptKeep, attention.OptWarm
 	closing                                                             bool   // attention.OptClosing
 	// The flag's reason and look, as attention.Core keeps them.
-	flagReason             string
-	flagFailed, flagAwaits bool
-	rest                   bool   // optRest
-	labels                 string // attention.OptLabels
+	flagReason string
+	flagFailed bool
+	rest       bool   // optRest
+	labels     string // attention.OptLabels
 }
 
 var liveFormat = strings.Join([]string{
@@ -229,14 +229,14 @@ var liveFormat = strings.Join([]string{
 	"#{" + OptArmed + "}", "#{" + optTurnEnded + "}", "#{" + optUsage + "}", "#{" + optPromptSent + "}",
 	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}", "#{pane_id}",
 	"#{window_id}", "#{" + OptKeep + "}", "#{" + attention.OptWarm + "}", "#{" + attention.OptClosing + "}",
-	"#{@attention_reason}", "#{@attention_failed}", "#{" + attention.OptAwaits + "}", "#{" + optRest + "}", "#{" + attention.OptLabels + "}",
+	"#{@attention_reason}", "#{@attention_failed}", "#{" + optRest + "}", "#{" + attention.OptLabels + "}",
 	"#{" + optPromptFrom + "}",
 	handoffFormat,
 }, "\x1f")
 
 // liveFields is the fields of liveFormat, the last handoffFields of them
 // handoffFormat's.
-const liveFields = 50 + handoffFields
+const liveFields = 49 + handoffFields
 
 // errPaneGone is a read of a pane that is gone: tmux 3.8 answers
 // display-message for a missing pane with empty fields and exit 0.
@@ -278,8 +278,8 @@ func parseLive(pane, out string) (live, error) {
 		armed: f[32] != "", turnEnded: turnEnded,
 		usage: f[34], promptSent: f[35], contextTokens: f[36], asks: f[37], promptsHeld: atoi(f[38]), windowID: f[40],
 		keep: f[41], warm: f[42], closing: f[43] != "",
-		flagReason: f[44], flagFailed: f[45] == "1", flagAwaits: f[46] == "1", rest: f[47] != "", labels: f[48],
-		promptFrom: f[49], pane: f[39],
+		flagReason: f[44], flagFailed: f[45] == "1", rest: f[46] != "", labels: f[47],
+		promptFrom: f[48], pane: f[39],
 		handoff: parseHandoffOpts(f[liveFields-handoffFields:]),
 	}, nil
 }
@@ -787,7 +787,7 @@ func (e *Env) working(ctx context.Context, a Agent, ev Event, l live, session st
 	if l.flag == attention.NeedsYou && !endsWait(ev, l) {
 		return nil
 	}
-	if l.flag == attention.Working && l.flagReason == "" && !l.flagAwaits && !l.flagFailed {
+	if l.flag == attention.Working && l.flagReason == "" && !l.flagFailed {
 		return nil // as markWorking would leave it
 	}
 	return e.markWorking(ctx, a, session)
@@ -810,22 +810,6 @@ func endsWait(ev Event, l live) bool {
 		return false
 	}
 	return !ev.ToolEnd || l.wait == "" || ev.Tool == l.wait
-}
-
-// awaitsReason is the reason of a turn held by background tasks.
-const awaitsReason = "waiting on a task"
-
-// markAwaiting flags the pane working, awaiting: its agent idles while
-// background tasks it will wake on run. No wait ends, nothing notifies.
-func (e *Env) markAwaiting(ctx context.Context, a Agent, session string) error {
-	if _, _, err := e.Core.Set(ctx, e.Pane, attention.Flag{State: attention.Working, Reason: awaitsReason, Owner: CommandName(a), Awaits: true}); err != nil {
-		return err
-	}
-	if err := e.paneOpts(ctx, map[string]string{optState: string(attention.Working), optReason: "", optWait: "", optWaitBy: ""}); err != nil {
-		return err
-	}
-	e.remember(a, session, func(s *store.Session) { s.State, s.Reason = string(attention.Working), "" })
-	return nil
 }
 
 // markWorking flags the pane working.
@@ -862,18 +846,15 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 	if err := e.syncSubagents(ctx, a, ev, l, session); err != nil {
 		return err
 	}
+	if label := jobsLabel(ev.Awaits); !attention.HasLabel(l.labels, label, e.now().Unix()) {
+		if err := e.Core.Report(ctx, e.Pane, label); err != nil {
+			return err
+		}
+	}
 	l.asks = ""
 	if !ev.Canceled && !e.moving(l) {
 		// The handoff turn's end is no news for the user.
 		l.asks = e.asksOf(ctx, a, ev, l)
-	}
-	if !ev.Canceled && len(ev.Subagents) == 0 && ev.Awaits {
-		// The agent's background tasks wake it when they end: its answer
-		// comes in that turn, and so do its asks.
-		if err := e.paneOpts(ctx, map[string]string{optHeld: heldTasks, optAsks: ""}); err != nil {
-			return err
-		}
-		return e.markAwaiting(ctx, a, session)
 	}
 	if !ev.Canceled && len(ev.Subagents) == 0 && e.otherHooks(a) {
 		// The agent's other turn-end hooks still run (a review that
@@ -893,6 +874,36 @@ const (
 	heldHooks = "hook"  // the agent's other turn-end hooks run on
 	heldTasks = "tasks" // background tasks run on, whose end wakes the agent
 )
+
+// JobsSource is the label source of the background jobs that run in a
+// pane, as its agent's last turn end counted them.
+const JobsSource = "jobs"
+
+// heldEnd is the end of a turn that something held after the agent's turn
+// end: the jobs that end left (its label) still hold it.
+func (l live) heldEnd() Event {
+	for _, lb := range attention.ParseLabels(l.labels, 0) {
+		if lb.Source == JobsSource {
+			n, _ := strconv.Atoi(lb.Tokens[attention.JobsToken])
+			return Event{Kind: TurnEnd, Awaits: n}
+		}
+	}
+	return Event{Kind: TurnEnd}
+}
+
+// jobsLabel is the label of n background jobs; an empty one for none.
+func jobsLabel(n int) attention.Label {
+	l := attention.Label{Source: JobsSource}
+	if n > 0 {
+		word := "jobs"
+		if n == 1 {
+			word = "job"
+		}
+		l.Text = attention.JobsGlyph + " " + strconv.Itoa(n) + " " + word
+		l.Tokens = map[string]string{attention.JobsToken: strconv.Itoa(n)}
+	}
+	return l
+}
 
 // otherHooks reports whether hooks of agent a for the calling hook's event
 // still run beside it. Only an agent that tells when it went idle can
@@ -936,8 +947,15 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 		}
 		return e.holdFor(ctx, e.Pane, l, runs)
 	}
-	if l.held || len(l.nested) > 0 {
-		if err := e.paneOpts(ctx, map[string]string{optHeld: "", attention.OptNested: "", attention.OptNestedRoles: ""}); err != nil {
+	// A turn that background tasks hold ends for the user here, as any
+	// turn does; the tasks wake the agent with a turn of its own when they
+	// end, and a send --wait waits for that one (attention.Flag.GoesOn).
+	held := ""
+	if !ev.Canceled && ev.Awaits > 0 {
+		held = heldTasks
+	}
+	if l.held || len(l.nested) > 0 || held != "" {
+		if err := e.paneOpts(ctx, map[string]string{optHeld: held, attention.OptNested: "", attention.OptNestedRoles: ""}); err != nil {
 			return err
 		}
 	}
@@ -958,8 +976,14 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 	if l.asks != "" {
 		state, reason = attention.NeedsYou, l.asks
 	}
+	// The agent's own state: a question in prose leaves the agent done, so
+	// a send --wait gets its answer, though the flag asks the user.
+	own, ownReason := state, reason
+	if message := e.turnMessage(ctx, a, ev, l); l.asks != "" && AsksReason(message) == "" && l.asks == QuestionReason(message) {
+		own, ownReason = attention.Done, "turn ended"
+	}
 	// Before the flag, which wakes a prompt that waits: it reads them.
-	opts := map[string]string{optState: string(state), optReason: reason, optWait: "", optWaitBy: "", optAsks: l.asks}
+	opts := map[string]string{optState: string(own), optReason: ownReason, optWait: "", optWaitBy: "", optAsks: l.asks}
 	if e.arms(a, l) {
 		opts[OptArmed] = "1"
 	}
@@ -967,7 +991,7 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 		return err
 	}
 	// The end of a move's handoff turn is no news for the user.
-	_, changed, err := e.Core.Set(ctx, e.Pane, attention.Flag{State: state, Reason: reason, Owner: CommandName(a), Quiet: e.moving(l)})
+	_, changed, err := e.Core.Set(ctx, e.Pane, attention.Flag{State: state, Reason: reason, Owner: CommandName(a), Quiet: e.moving(l), GoesOn: held != ""})
 	if err != nil || !changed && state == attention.Done {
 		return err
 	}
@@ -1024,7 +1048,7 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
 	}
-	if err := e.dropGit(ctx, e.Pane); err != nil {
+	if err := e.dropSessionLabels(ctx, e.Pane); err != nil {
 		return err
 	}
 	e.markEnded(a, l, or(ev.SessionID, l.session), ev.End, "")

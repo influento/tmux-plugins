@@ -257,9 +257,10 @@ func wrap(s string, first, rest int) []string {
 	return append(out, string(r))
 }
 
-// shownLabels are a row's labels as line two shows them: the branch (a
-// label with the token "branch") first, then the others, then the agent's
-// model and effort. A closed row leaves out a main branch, and the model
+// shownLabels are a row's labels as line two shows them: the background
+// jobs (the token JobsToken), the branch (the token "branch"), then the
+// others, then the agent's model and effort: a long branch cut to the
+// width leaves the jobs in sight. A closed row leaves out a main branch, and the model
 // its model column shows.
 func shownLabels(r Row, p Panel) []LabelText {
 	col := p.Col
@@ -271,9 +272,16 @@ func shownLabels(r Row, p Panel) []LabelText {
 		out = append(out, warmLabel(r, col))
 	}
 	labels := slices.Clone(r.Labels)
-	slices.SortStableFunc(labels, func(a, b Label) int {
-		return cmp.Compare(boolInt(a.Tokens["branch"] == ""), boolInt(b.Tokens["branch"] == ""))
-	})
+	order := func(l Label) int {
+		switch {
+		case l.Tokens[JobsToken] != "":
+			return 0
+		case l.Tokens["branch"] != "":
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(labels, func(a, b Label) int { return cmp.Compare(order(a), order(b)) })
 	for _, l := range labels {
 		s, colour := l.Shown(), ""
 		switch {
@@ -283,6 +291,8 @@ func shownLabels(r Row, p Panel) []LabelText {
 			colour = ansiFg(col.Move)
 		case l.Tokens["branch"] != "":
 			colour = ansiFg(col.Branch)
+		case l.Tokens[JobsToken] != "":
+			colour = ansiFg(col.Jobs)
 		}
 		out = append(out, LabelText{Text: s, Colour: colour, OpenOnly: l.onMain()})
 	}
@@ -683,12 +693,10 @@ func windowRowsOf(ws []*window) []Row {
 }
 
 // itemPane is the pane an item's row stands for: the one that waits for
-// the user, else the one that works, else one that awaits a task, else
-// the best.
+// the user, else the one that works, else the best.
 func itemPane(rows []Row) Row {
 	for _, is := range []func(Row) bool{
 		func(r Row) bool { return State(r.State) == NeedsYou },
-		func(r Row) bool { return State(r.State) == Working && !r.Awaits },
 		func(r Row) bool { return State(r.State) == Working },
 	} {
 		for _, r := range rows {
@@ -863,8 +871,7 @@ var stateGroups = []struct {
 	holds  func(Row) bool
 }{
 	{"NEEDS YOU", func(c Colours) string { return c.NeedsYou }, func(r Row) bool { return State(r.State) == NeedsYou }},
-	{"WORKING", func(c Colours) string { return c.Working }, func(r Row) bool { return State(r.State) == Working && !r.Awaits }},
-	{"WAITING ON A TASK", func(c Colours) string { return c.Awaits }, func(r Row) bool { return State(r.State) == Working && r.Awaits }},
+	{"WORKING", func(c Colours) string { return c.Working }, func(r Row) bool { return State(r.State) == Working }},
 	{"DONE", func(c Colours) string { return c.Done }, func(r Row) bool { return State(r.State) == Done }},
 	{"IDLE", func(c Colours) string { return c.Dim }, func(r Row) bool { return r.Rank == 3 }},
 }
@@ -971,8 +978,6 @@ func glyphOf(r Row, col Colours) string {
 	switch {
 	case r.Failed:
 		return ansiFg(col.Failed) + FailedGlyph + "\x1b[0m"
-	case r.Awaits:
-		return ansiFg(col.Awaits) + AwaitsGlyph + "\x1b[0m"
 	case State(r.State) == NeedsYou:
 		return ansiFg(col.NeedsYou) + "?\x1b[0m"
 	case State(r.State) == Done:

@@ -156,7 +156,7 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane, text, from, wait string)
 	if err != nil {
 		return promptNone, "", err
 	}
-	if (p.Flag == attention.Working && !takes) || l.waits() || p.Moving || l.promptsHeld > 0 {
+	if ((p.Flag == attention.Working || l.tasksHeld()) && !takes) || l.waits() || p.Moving || l.promptsHeld > 0 {
 		id, err = e.holdPrompt(ctx, pane, a, text, from, wait, "")
 		return PromptHeld, id, err
 	}
@@ -194,22 +194,9 @@ func (e *Env) ReleasePrompt(ctx context.Context, pane string, claimed time.Time,
 	if err := e.optsOf(ctx, pane, map[string]string{optPromptSent: "", optPromptFrom: ""}); err != nil {
 		return true, err
 	}
-	l, err := e.liveOf(ctx, pane)
-	if err != nil {
+	now := e.now()
+	if err := e.endTurnAt(ctx, pane, e.Registry.Get(p.Agent), p.Session, func() (time.Time, bool) { return now, true }, attention.Working); err != nil {
 		return true, err
-	}
-	if l.tasksHeld() {
-		// The claim's working flag goes; the turn held by tasks awaits again.
-		pe := *e
-		pe.Pane = pane
-		if err := pe.markAwaiting(ctx, e.Registry.Get(p.Agent), p.Session); err != nil {
-			return true, err
-		}
-	} else {
-		now := e.now()
-		if err := e.endTurnAt(ctx, pane, e.Registry.Get(p.Agent), p.Session, func() (time.Time, bool) { return now, true }, attention.Working); err != nil {
-			return true, err
-		}
 	}
 	if err := e.Core.Report(ctx, pane, label); err != nil {
 		e.logf("prompt %s: label: %v", pane, err)

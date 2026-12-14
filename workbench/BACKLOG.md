@@ -16,6 +16,13 @@ section the entry to take first is first.
   Code 2.1.336). Seen 2026-12-04: the coordinator's goal was met at 03:00, before
   its move at 03:50, so nothing was lost that time.
 
+- `start --timeout` leaves `@agent_starting` behind under load (bug):
+  `TestStartTimeout` failed once, 2026-12-15, load average 42
+  (`start_test.go:174: @agent_starting = "tmux-agent-start-…": a late
+  start would signal no one`). Likely a race: start unsets the option at
+  its timeout (`cli/start.go`), and a launcher that starts after it sets
+  it (`agent/launch.go`), so a late session start signals no one.
+
 ## tmux-agent: contract
 
 - Each agent says its own state, and compaction mid-work (spike): the

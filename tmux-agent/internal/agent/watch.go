@@ -415,7 +415,7 @@ func (e *Env) wentIdle(ctx context.Context, w *watchState, l live) error {
 			}
 			return nil
 		}
-		return e.markTurnEnd(ctx, w.a, Event{Kind: TurnEnd}, l, l.session)
+		return e.markTurnEnd(ctx, w.a, l.heldEnd(), l, l.session)
 	}
 	return nil
 }

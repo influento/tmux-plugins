@@ -187,6 +187,34 @@ func TestTurnEndNeedsYou(t *testing.T) {
 		_, st, reason := turn(t, "The item is written.", bashTurn(`workbench new "t"`)...)
 		want(t, st, reason, attention.Done, "")
 	})
+	t.Run("prose_question", func(t *testing.T) {
+		_, st, reason := turn(t, "I wrote the rules and their checks.\n\nDo you approve these rules and checks?")
+		want(t, st, reason, attention.NeedsYou, "Do you approve these rules and checks?")
+	})
+	t.Run("prose_question_in_a_list", func(t *testing.T) {
+		_, st, reason := turn(t, "Two things are left:\n\n1. The docs are written.\n2. **Merge?**\n")
+		want(t, st, reason, attention.NeedsYou, "Merge?")
+	})
+	t.Run("question_earlier", func(t *testing.T) {
+		_, st, reason := turn(t, "Do you want the long form?\n\nI wrote the short one.")
+		want(t, st, reason, attention.Done, "")
+	})
+	t.Run("question_in_fence", func(t *testing.T) {
+		_, st, reason := turn(t, "The prompt now reads:\n\n```\nOverwrite the file?\n```\n")
+		want(t, st, reason, attention.Done, "")
+	})
+	t.Run("section_before_question", func(t *testing.T) {
+		_, st, reason := turn(t, answer+"## 🔴 Needs you\n\n1. **Approve** the entry\n2. Merge?\n")
+		want(t, st, reason, attention.NeedsYou, "2 asks: Approve the entry")
+	})
+	t.Run("blocked_before_question", func(t *testing.T) {
+		_, st, reason := turn(t, "Shall I stop the process?", blockedBashTurn(`kill -TERM 1234`)...)
+		want(t, st, reason, attention.NeedsYou, "blocked: Bash(kill -TERM 1234)")
+	})
+	t.Run("summary_before_question", func(t *testing.T) {
+		_, st, reason := turn(t, "The item is done. Merge?", bashTurn(`workbench summary w-x "s"`)...)
+		want(t, st, reason, attention.NeedsYou, "item summary waits for you")
+	})
 	t.Run("automode_blocked", func(t *testing.T) {
 		lines := blockedBashTurn(`kill -TERM 1234`)
 		_, st, reason := turn(t, "What's left is to stop the process.", lines...)
