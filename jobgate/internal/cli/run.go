@@ -171,16 +171,21 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) wait
 	shown := false
 	defer func() {
 		if shown {
-			a.report(job.Pane, "--clear")
+			a.report(job.ID, job.Pane, "--clear")
 		}
 	}()
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
 	var last gate.Verdict
+	var lastMachineErr string
 	for {
 		v, seen, err := a.decide(job, lease)
 		if err != nil {
 			return waited{err: err}
+		}
+		if seen.machineErr != nil && seen.machineErr.Error() != lastMachineErr {
+			lastMachineErr = seen.machineErr.Error()
+			a.fail(job.ID, "read the machine", seen.machineErr)
 		}
 		if v.Start {
 			if v.Forced {
@@ -195,7 +200,7 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) wait
 			if err := lease.Update(*job); err != nil {
 				a.fail(job.ID, "update the job", err)
 			}
-			shown = a.report(job.Pane, "--text", fit("waiting for resources: "+v.Why, labelMax),
+			shown = a.report(job.ID, job.Pane, "--text", fit("waiting for resources: "+v.Why, labelMax),
 				"--ttl", (job.WaitMax+time.Minute).String()) || shown
 		}
 		if v.Reason != last.Reason {
@@ -214,10 +219,12 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) wait
 	}
 }
 
-// seen is what a decision read: the machine, and how many jobs ran.
+// seen is what a decision read: the machine, and how many jobs ran;
+// machineErr is why it could not read the machine.
 type seen struct {
-	load    *gate.Load
-	running int
+	load       *gate.Load
+	running    int
+	machineErr error
 }
 
 // decide says whether the job may start now, and if so marks it running
@@ -246,7 +253,7 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 	}
 	var s seen
 	if l, err := (gate.Machine{Proc: a.Proc}).Read(); err != nil {
-		a.fail(job.ID, "read the machine", err)
+		s.machineErr = err
 	} else {
 		s.load = &l
 	}
@@ -364,7 +371,7 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 
 // report sets or clears the wait's label on the agent's pane through
 // tmux-agent. Without a pane or tmux-agent it shows nothing.
-func (a *App) report(pane string, args ...string) bool {
+func (a *App) report(id, pane string, args ...string) bool {
 	if pane == "" {
 		return false
 	}
@@ -376,7 +383,7 @@ func (a *App) report(pane string, args ...string) bool {
 	defer cancel()
 	argv := append([]string{"report", "--source", labelSource, "--pane", pane}, args...)
 	if out, err := exec.CommandContext(ctx, path, argv...).CombinedOutput(); err != nil {
-		a.fail("", "tmux-agent report", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out))))
+		a.fail(id, "tmux-agent report", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out))))
 		return false
 	}
 	return true

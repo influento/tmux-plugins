@@ -143,6 +143,18 @@ Checks:
 
 ## Review
 
-<each finding and its fix, or 'Review skipped: <the user's words>, <date>'>
+Step reviews by the jobgate agent (the user's word: it reviews each step).
+
+Step 1 (39bd811):
+- real, fixed: exclusive runs counted in the short and long jobs' waits;
+  only heavy jobs count now (guard: TestStatsShortTarget with an
+  exclusive run in its input).
+- edge, fixed: a machine that cannot be read wrote an error event at each
+  200 ms look of a wait; now once per job and error (guard:
+  TestMachineErrorOncePerWait).
+- edge, fixed: a job ended by a signal while it waited showed `ran 0s` in
+  `jobgate log`; it shows how long it waited (guard:
+  TestSignalledEndShowsWait). `tmux-agent report` errors now carry the
+  job's id.
 
 ## Notes

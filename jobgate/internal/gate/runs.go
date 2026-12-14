@@ -163,11 +163,15 @@ type Summary struct {
 	Keys     []KeyStats     `json:"keys"`
 }
 
-// Summarize sums the runs and the error events up. A run from before
-// classes counts in its key only.
+// Summarize sums the runs and the error events up. Only heavy jobs count
+// in a class: an exclusive one waits by design. A run from before classes
+// counts in its key only.
 func Summarize(runs []Run, events []Event) Summary {
 	var short, long []int64
 	for _, r := range runs {
+		if r.Kind != Heavy {
+			continue
+		}
 		switch r.Class {
 		case Short, Unknown:
 			short = append(short, r.WaitMS)

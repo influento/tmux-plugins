@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -126,9 +127,10 @@ func TestStatsShortTarget(t *testing.T) {
 	}
 	var runs strings.Builder
 	for _, w := range []string{"0", "1000", "30000", "90000"} {
-		runs.WriteString(`{"key":"repo gate","class":"short","wait_ms":` + w + `,"run_ms":20000}` + "\n")
+		runs.WriteString(`{"key":"repo gate","kind":"heavy","class":"short","wait_ms":` + w + `,"run_ms":20000}` + "\n")
 	}
-	runs.WriteString(`{"key":"repo suite","class":"long","wait_ms":600000,"run_ms":1500000}` + "\n")
+	runs.WriteString(`{"key":"repo suite","kind":"heavy","class":"long","wait_ms":600000,"run_ms":1500000}` + "\n")
+	runs.WriteString(`{"key":"repo bench","kind":"exclusive","class":"short","wait_ms":900000,"run_ms":30000}` + "\n")
 	if err := os.WriteFile(filepath.Join(dir, "runs.jsonl"), []byte(runs.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -139,5 +141,47 @@ func TestStatsShortTarget(t *testing.T) {
 	want := "SHORT JOBS (expected 1m0s or less, or new): 4 runs, wait p50 1s, p90 1m30s, worst 1m30s, target 2m0s"
 	if !strings.Contains(string(out), want) {
 		t.Errorf("stats printed:\n%s\nwant the line %q", out, want)
+	}
+}
+
+func TestMachineErrorOncePerWait(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	sb.Setenv(procEnv, filepath.Join(sb.Dir, "no-proc"))
+	began := filepath.Join(sb.Dir, "began")
+	ex := start(t, sb, "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 1.5")
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
+	start(t, sb, "run", "--", "true").wait(t, 5*time.Second)
+	ex.wait(t, 5*time.Second)
+	n := 0
+	for _, e := range logged(t, sb) {
+		if e.Event == gate.EventError && e.Where == "read the machine" {
+			n++
+		}
+	}
+	if n > 2 {
+		t.Errorf("one machine that could not be read wrote %d error events over two jobs, want one per job at most", n)
+	}
+}
+
+func TestSignalledEndShowsWait(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	began := filepath.Join(sb.Dir, "began")
+	ex := start(t, sb, "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 2")
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
+	h := start(t, sb, "run", "--", "true")
+	waiting(t, sb, gate.Heavy)
+	if err := h.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	h.wait(t, 5*time.Second)
+	ex.wait(t, 5*time.Second)
+	out, err := sb.Cmd(t, "jobgate", "log").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "exit 143, waited") {
+		t.Errorf("log of a job ended while it waited:\n%s\nwant its end to say how long it waited", out)
 	}
 }

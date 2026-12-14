@@ -292,6 +292,9 @@ func detail(e gate.Event) string {
 		return s
 	case gate.EventEnd:
 		s := "ran " + d(e.RunMS)
+		if e.WaitedMS > 0 {
+			s = "waited " + d(e.WaitedMS)
+		}
 		if e.Exit != nil {
 			s = fmt.Sprintf("exit %d, %s", *e.Exit, s)
 		}
