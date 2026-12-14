@@ -198,7 +198,7 @@ Packages in `tmux-agent/internal/`:
   session's title for the token report (Claude Code's own `ai-title` from
   the transcript, cut at a word to 24 characters; the first prompt until
   then), the interrupt line of a turn cut short, the context used, the
-  turn's last shell command, `/compact` and the warm ping with its rewind.
+  turn's last shell command and auto-mode blocked tool call, `/compact` and the warm ping with its rewind.
 - `agent/agy`: the Antigravity CLI (`agy`) adapter: `hooks.json` mapping
   (including `EmptyReplyer` emitting `{}` on hook stdout, `Teller` via
   `injectSteps` and `ToolNoter`: `BypassSandbox`), one-shot/resume/role arguments, panel mark (`✦`), and
@@ -974,7 +974,9 @@ Rules:
   is from the turn): a last heading outside a code
   fence that names "Needs you", with content under it, flags the pane
   needs-you, not done, with `<n> asks: <first point>` or the section's
-  first line as the reason. A turn whose last tool call ran `workbench
+  first line as the reason. A turn whose last tool call was blocked by auto
+  mode and waits on the user to allow and retry it (`BlockedReader`) flags
+  `blocked: <tool>`. A turn whose last tool call ran `workbench
   summary` (the adapter's `LastCommander`) flags `item summary waits for
   you`. The reason is in `@agent_asks` while the flag shows, and while a
   held turn waits for its end, which sets it then. The user's next prompt

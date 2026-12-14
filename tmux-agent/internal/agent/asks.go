@@ -133,8 +133,9 @@ func cut(s string) string {
 }
 
 // asksOf is the reason a turn's end flags the pane needs-you with: the
-// Needs you section of its last message, else a last command that showed
-// an item's summary; "" for a plain done.
+// Needs you section of its last message, a tool call blocked and waiting
+// on the user to allow it, else a last command that showed an item's
+// summary; "" for a plain done.
 func (e *Env) asksOf(ctx context.Context, a Agent, ev Event, l live) string {
 	if r := AsksReason(ev.Answer); r != "" {
 		return r
@@ -142,7 +143,13 @@ func (e *Env) asksOf(ctx context.Context, a Agent, ev Event, l live) string {
 	if r := e.transcriptAsks(ctx, a, ev, l); r != "" {
 		return r
 	}
-	if c, ok := a.(LastCommander); ok && summary.MatchString(c.LastCommand(or(ev.Transcript, l.transcript))) {
+	transcript := or(ev.Transcript, l.transcript)
+	if b, ok := a.(BlockedReader); ok {
+		if r := b.Blocked(transcript); r != "" {
+			return cut(r)
+		}
+	}
+	if c, ok := a.(LastCommander); ok && summary.MatchString(c.LastCommand(transcript)) {
 		return summaryReason
 	}
 	return ""

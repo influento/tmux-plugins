@@ -187,6 +187,49 @@ func TestTurnEndNeedsYou(t *testing.T) {
 		_, st, reason := turn(t, "The item is written.", bashTurn(`workbench new "t"`)...)
 		want(t, st, reason, attention.Done, "")
 	})
+	t.Run("automode_blocked", func(t *testing.T) {
+		lines := blockedBashTurn(`kill -TERM 1234`)
+		_, st, reason := turn(t, "What's left is to stop the process.", lines...)
+		want(t, st, reason, attention.NeedsYou, "blocked: Bash(kill -TERM 1234)")
+	})
+}
+
+// blockedBashTurn is a transcript of one turn whose last Bash call was
+// blocked by Claude Code's auto mode and waits on the user to allow it.
+func blockedBashTurn(command string) []string {
+	line := func(v map[string]any) string {
+		b, err := json.Marshal(v)
+		if err != nil {
+			panic(err)
+		}
+		return string(b)
+	}
+	at := "2026-12-02T20:00:00.000Z"
+	return []string{
+		line(map[string]any{
+			"type": "user", "sessionId": asksSession, "timestamp": at,
+			"message": map[string]any{"role": "user", "content": "stop the process"},
+		}),
+		line(map[string]any{
+			"type": "assistant", "sessionId": asksSession, "timestamp": at,
+			"message": map[string]any{"id": "msg_1", "role": "assistant", "stop_reason": "tool_use", "content": []any{
+				map[string]any{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": map[string]any{"command": command}},
+			}},
+		}),
+		line(map[string]any{
+			"type": "user", "sessionId": asksSession, "timestamp": at,
+			"toolDenialKind": "automode-blocked", "toolDenialAskedLater": true,
+			"message": map[string]any{"role": "user", "content": []any{
+				map[string]any{"type": "tool_result", "tool_use_id": "toolu_1", "is_error": true, "content": "denied"},
+			}},
+		}),
+		line(map[string]any{
+			"type": "assistant", "sessionId": asksSession, "timestamp": at,
+			"message": map[string]any{"id": "msg_2", "role": "assistant", "stop_reason": "end_turn", "content": []any{
+				map[string]any{"type": "text", "text": "What's left is to stop the process."},
+			}},
+		}),
+	}
 }
 
 // bashTurn is a transcript of one turn: a prompt, a Bash call of command,

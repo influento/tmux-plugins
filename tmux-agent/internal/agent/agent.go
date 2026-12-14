@@ -217,6 +217,13 @@ type LastCommander interface {
 	LastCommand(transcript string) string
 }
 
+// BlockedReader reads from the agent's transcript why the last turn's last
+// tool call is waiting on the user to allow and retry it (Claude Code's
+// auto mode block); "" when the turn ended without one.
+type BlockedReader interface {
+	Blocked(transcript string) string
+}
+
 // Answer is the text an agent ended a turn with, and when it wrote it.
 type Answer struct {
 	Text string
