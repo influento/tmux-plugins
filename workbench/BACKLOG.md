@@ -25,6 +25,15 @@ section the entry to take first is first.
 
 ## tmux-agent: contract
 
+- Judge agy's warming (decision; after a few days of agy sessions restarted
+  on v0.8.2 or later): `tmux-agent dashboard --json`'s `cache_life` for agy
+  gives the pings that kept the cache (`pings`), the returns after warming
+  (`warmed`) and without it (`gaps`), by gap; each session's tally keeps
+  them for good. If pings miss often (each miss reads the whole context
+  again), turn agy's warming off (`@agent_warm_for_agy 0`) or change
+  `@agent_warm_every`; if warmed returns keep the cache where unwarmed ones
+  did not, keep it. Before v0.8.2, 30-60 min unwarmed returns kept the
+  cache 82% of the time, 1-2 h 45%, past 2 h 2%.
 - Each agent says its own state, and compaction mid-work (spike): the
   user (2026-12-05) asks whether tmux-agent should track the work per
   agent, with the agent itself saying whether it works or is done/idle,
