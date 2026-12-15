@@ -122,20 +122,15 @@ section the entry to take first is first.
 
 ## tmux-agent: agy
 
-- agy's cold returns (feature): the dashboard's block 6–7 counts Claude
-  Code's only. agy writes no cache, so `idleReturn` finds none there; a
-  return to an agy session after an hour needs another sign (the gap
-  between two calls, and the context read again at full price).
-
-Follow-up work to bring the Antigravity CLI (`agy`) adapter closer to Claude
-Code's feature set.
-
-- Account quota / rate limits (`StatusReader`), cache warming (`Warmer`),
-  auto-handoff (`Handoffer`), and cross-session channel blocking (`Peer`)
-  (parked): Claude-specific features without direct `agy` equivalents today.
-  `Handoffer` alone now looks possible: agy's language server creates a
-  conversation (`ConversationService/CreateConversation`), and the adapter
-  has `ResumeInputer` and `Compactor`.
+- agy's cold returns and cache lifetime (feature): record each return to
+  an agy session after a gap (the gap, the context, how much of it came
+  from the cache), so that the dashboard counts agy's cold returns (today
+  Claude Code's only: `idleReturn` needs cache writes, which agy has none
+  of) and shows how long agy's cache lives on the user's data. Then decide
+  on warming agy (no `/rewind`, so a ping stays in the session). A one-off
+  measurement (2026-12-15, 134 transcripts) kept the cache 97-99% under
+  5 min, 90% at 10-30 min, 82% at 30-60 min, 42% past 1 h; 58 returns past
+  1 h re-read 8.9M tokens, about $27 at list prices.
 
 ## Cross-machine
 
