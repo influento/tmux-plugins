@@ -891,7 +891,12 @@ Rules:
   back with the agent's rewind (`/rewind`, read from the screen a key at a
   time: `RewindKey`), then empties the input box. A prompt that comes
   after the ping (the user's, a job's) keeps the ping in the session: a
-  rewind to before it would drop that prompt too. Claude Code's answers
+  rewind to before it would drop that prompt too. A background job (a
+  turn held by it, a shell) keeps a move off, not a ping: the ping stays
+  in the session, whose job's end wakes the agent as before.
+  `tmux-agent/scripts/check-warm-job.sh` (after `make build`) runs a ping
+  beside a job on the real Claude Code (Haiku, about 3 min): run it after
+  a Claude Code update. Claude Code's answers
   (`read`, `send --wait`) leave out the ping's. A ping not taken back in
   `@agent_handoff_timeout` stops the warming (`↻ stopped: …`). One record
   in `@agent_keep` says what is under way; meanwhile `send` holds its text

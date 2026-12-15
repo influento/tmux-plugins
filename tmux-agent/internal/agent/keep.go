@@ -376,7 +376,7 @@ func (e *Env) coldWhy(ctx context.Context, l live, why string) error {
 // returns the option's value now. The caller holds the lock.
 func (e *Env) cacheStep(ctx context.Context, w *watchState, l live) (string, error) {
 	h, ok := w.a.(Handoffer)
-	if !ok || l.inTurn() || l.held || e.moving(l) || !h.LastCallWritten(l.transcript, l.turnEnded) {
+	if !ok || l.inTurn() || (l.held && !l.tasksHeld()) || e.moving(l) || !h.LastCallWritten(l.transcript, l.turnEnded) {
 		return l.warm, nil
 	}
 	last, until, _, ok := h.CacheExpiry(l.transcript)

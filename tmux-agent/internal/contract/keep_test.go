@@ -232,3 +232,59 @@ func TestHandoffUndoDisarmed(t *testing.T) {
 		t.Errorf("typed the handoff %d times, want 1", n)
 	}
 }
+
+// warmPinged waits until the ping is typed, rewound and taken back, with
+// no skip on the way.
+func (h *handoffEnv) warmPinged(t *testing.T) {
+	t.Helper()
+	h.waitLine(t, warmPing)
+	h.waitLine(t, "/rewind")
+	h.waitExists(t, "agent.cleared")
+	tmuxtest.WaitFor(t, 10*time.Second, "the ping's end", func() bool { return h.opt(t, "@agent_keep") == "" })
+	h.wantFlag(t, "done", "turn ended")
+	if log := h.log(); strings.Contains(log, "skipped") {
+		t.Errorf("a skip in the log:\n%s", log)
+	}
+}
+
+// A background shell that runs past the turn keeps no ping off: the ping
+// stays in the session, which the shell's end wakes.
+func TestWarmBesideShell(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"}, "STUB_IDLE=shell")
+	h.pingDue(t)
+	h.warmPinged(t)
+}
+
+// A turn held by the job it awaits gets the ping too, and stays held:
+// the job's end wakes the agent as before.
+func TestWarmBesideHeldJob(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"}, "STUB_IDLE=shell")
+	h.write(t, "tasks", "")
+	h.pingDue(t)
+	h.warmPinged(t)
+	h.wantOpt(t, "@agent_held", "tasks")
+	if rows := h.panelText(t); !strings.Contains(rows, "⧗ 1 job") {
+		t.Errorf("the panel has no ⧗ 1 job:\n%s", rows)
+	}
+}
+
+// An idle session whose turn a job holds shows its cache's state beside
+// the job.
+func TestWarmShownBesideJob(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"}, "STUB_IDLE=shell")
+	h.write(t, "tasks", "")
+	h.say(t, "hello")
+	h.wantOpt(t, "@agent_held", "tasks")
+	h.look(t)
+	tmuxtest.WaitFor(t, 5*time.Second, "@agent_warm", func() bool { return h.opt(t, "@agent_warm") != "" })
+	rows := h.panelText(t)
+	for l := range strings.SplitSeq(rows, "\n") {
+		if strings.Contains(l, "⧗ 1 job") && strings.Contains(l, "♨") {
+			return
+		}
+	}
+	t.Errorf("no line with ⧗ 1 job and ♨:\n%s", rows)
+}

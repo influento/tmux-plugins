@@ -320,7 +320,9 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	if !e.idle(w, l) {
 		return nil // its other turn-end hooks run; its status file looks again
 	}
-	if why, _ := e.hindrance(w, h, l); why != "" {
+	_, warms := w.a.(Warmer)
+	pings := warms && !full && o.mode != HandoffMove
+	if why, _ := e.hindrance(w, h, l, pings); why != "" {
 		return skip(why, coldBusy)
 	}
 	if used, ok := l.fiveHour(now); ok && used >= limitFull {
@@ -328,7 +330,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	}
 	m.Before = e.contextOf(w.a, l)
 	floor := o.min
-	if _, warms := w.a.(Warmer); warms && !full && o.mode != HandoffMove {
+	if pings {
 		floor = o.warmMin
 	}
 	if _, ok := w.a.(ContextGauge); ok && m.Before < max(floor, 1) {
@@ -397,18 +399,19 @@ func (e *Env) idle(w *watchState, l live) bool {
 
 // hindrance is why the pane's agent may not move now, "" for nothing; the
 // same at the start of a move and at its switch. passes tells what ends by
-// itself.
-func (e *Env) hindrance(w *watchState, h Handoffer, l live) (why string, passes bool) {
+// itself. A ping stays in the session, so the background jobs that a
+// move cannot take along keep none off.
+func (e *Env) hindrance(w *watchState, h Handoffer, l live, ping bool) (why string, passes bool) {
 	switch {
 	case l.inTurn():
 		return "the agent is " + string(l.flag), true
 	case len(l.subagents) > 0:
 		return "subagents run", true
-	case l.tasksHeld():
+	case l.tasksHeld() && !ping:
 		return "background jobs run", true
-	case len(l.nested) > 0 || l.held:
+	case len(l.nested) > 0 || (l.held && !l.tasksHeld()):
 		return "nested runs run", true
-	case h != nil && h.BackgroundWork(w.process, l.session, e.getenv):
+	case !ping && h != nil && h.BackgroundWork(w.process, l.session, e.getenv):
 		return "a background shell runs", false
 	}
 	return "", false
@@ -442,7 +445,7 @@ func (e *Env) typedStep(ctx context.Context, w *watchState, h Handoffer, l live,
 	if w.prep != nil {
 		return nil // an earlier run, not over yet: its end looks again
 	}
-	if why, passes := e.hindrance(w, h, l); passes {
+	if why, passes := e.hindrance(w, h, l, false); passes {
 		return nil // its end looks again
 	} else if why != "" {
 		return e.stopMove(ctx, m, why)
@@ -581,7 +584,7 @@ func (e *Env) preparingStep(ctx context.Context, w *watchState, h Handoffer, l l
 	if !h.Prepared(m.NewTranscript, m.Text) {
 		return e.stopMove(ctx, m, "the new session does not hold the handoff")
 	}
-	if why, passes := e.hindrance(w, h, l); passes {
+	if why, passes := e.hindrance(w, h, l, false); passes {
 		return nil // its end looks again
 	} else if why != "" {
 		return e.stopMove(ctx, m, why)
