@@ -307,7 +307,7 @@ Rules:
   idle look leaves it. A dev server started as a background shell holds
   it until it exits. `send` and held prompts type in as at an idle
   agent while no `send --wait` waits on the turn (its channel stays the
-  first caller's; warm pings and moves wait), and
+  first caller's; moves wait, a warm ping goes in), and
   the prompt that wakes the turn (Claude Code's `<task-notification>`,
   agy's last prompt again) is no receipt.
 - A watcher keeps a pane live from what no hook tells, while
