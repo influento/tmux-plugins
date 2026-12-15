@@ -120,18 +120,6 @@ section the entry to take first is first.
   Claude Code's own scheduled runs cover much of it. Check first what they
   lack.
 
-## tmux-agent: agy
-
-- agy's cold returns and cache lifetime (feature): record each return to
-  an agy session after a gap (the gap, the context, how much of it came
-  from the cache), so that the dashboard counts agy's cold returns (today
-  Claude Code's only: `idleReturn` needs cache writes, which agy has none
-  of) and shows how long agy's cache lives on the user's data. Then decide
-  on warming agy (no `/rewind`, so a ping stays in the session). A one-off
-  measurement (2026-12-15, 134 transcripts) kept the cache 97-99% under
-  5 min, 90% at 10-30 min, 82% at 30-60 min, 42% past 1 h; 58 returns past
-  1 h re-read 8.9M tokens, about $27 at list prices.
-
 ## Cross-machine
 
 Moving a conversation and the shared agent list wait for the second
