@@ -37,28 +37,48 @@ type Usage struct {
 	Contexts map[string][]int64 `json:"contexts,omitempty"`
 	Returns  []IdleReturn       `json:"idle_returns,omitempty"`
 	Last     *LastCall          `json:"last_call,omitempty"`
+	// Gaps are the returns after GapMin or more, of an agent whose cache
+	// lives for no time it tells (agent.CacheLifeUnknown).
+	Gaps []GapReturn `json:"gap_returns,omitempty"`
 	// Version is the reader's version that read the tally; a pass reads an
 	// older one's transcript again from its start.
 	Version int   `json:"version,omitempty"`
 	Updated int64 `json:"updated,omitempty"`
 }
 
-// LastCall is when a call began and its context.
+// LastCall is when a call began, its context and its model.
 type LastCall struct {
 	At      time.Time `json:"at"`
 	Context int64     `json:"context"`
+	Model   string    `json:"model,omitempty"`
+}
+
+// GapMin is the shortest gap before a call that a GapReturn keeps.
+const GapMin = 5 * time.Minute
+
+// GapReturn is a call after a gap of GapMin or more, on the model of the
+// call before and on its context, not compacted: what it read from the
+// cache tells whether the cache lived through the gap.
+type GapReturn struct {
+	At        time.Time `json:"at"`
+	Gap       int64     `json:"gap_seconds"`
+	Context   int64     `json:"context"` // of the call before
+	CacheRead int64     `json:"cache_read"`
 }
 
 // IdleReturn is a call that came back to a session whose cache had gone
-// cold, and wrote again what the session had.
+// cold, and wrote or read again what the session had.
 type IdleReturn struct {
 	At      time.Time `json:"at"`
 	Gap     int64     `json:"gap_seconds"`
 	Context int64     `json:"context"` // of the call before
-	Tokens  int64     `json:"tokens"`  // written again
+	Tokens  int64     `json:"tokens"`  // written or read again
 	Model   string    `json:"model"`
 	Hour    bool      `json:"hour,omitempty"` // written for an hour
-	Long    bool      `json:"long,omitempty"` // see Tokens.Long
+	// Input is a return that read the context again as plain input: its
+	// agent wrote no cache (agy).
+	Input bool `json:"input,omitempty"`
+	Long  bool `json:"long,omitempty"` // see Tokens.Long
 }
 
 // UsageCalls is the first version of a tally that has the calls' contexts,

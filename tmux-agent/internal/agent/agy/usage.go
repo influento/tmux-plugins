@@ -47,9 +47,14 @@ func (Agy) Transcripts(getenv func(string) string) ([]agent.SessionFiles, error)
 	return out, nil
 }
 
-// UsageVersion is one past agent.UsageVersion: a tally of that version has
-// no folder and no title, which a read again gives.
-func (Agy) UsageVersion() int { return agent.UsageVersion + 1 }
+// UsageVersion is two past agent.UsageVersion: a tally of that version has
+// no folder and no title, one of the next no idle returns and no gap
+// returns, which a read again gives.
+func (Agy) UsageVersion() int { return agent.UsageVersion + 2 }
+
+// CacheLifeUnknown marks agy's cache as one whose lifetime the gap returns
+// measure.
+func (Agy) CacheLifeUnknown() {}
 
 type plannerLine struct {
 	StepIndex       *int   `json:"step_index"`

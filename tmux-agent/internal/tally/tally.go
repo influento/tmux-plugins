@@ -49,6 +49,7 @@ type Calls struct {
 	Session  Entry
 	Contexts map[time.Time][]int64 // by hour
 	Returns  []store.IdleReturn
+	Gaps     []store.GapReturn
 	Known    bool // false for a tally that does not have them
 }
 
@@ -90,7 +91,7 @@ func Load(st *store.Store, agents []string, at Attribution) (Data, error) {
 		}
 		for _, u := range tallies {
 			known := u.Version >= store.UsageCalls
-			c := Calls{Session: entry(u.Session), Contexts: map[time.Time][]int64{}, Returns: u.Returns, Known: known}
+			c := Calls{Session: entry(u.Session), Contexts: map[time.Time][]int64{}, Returns: u.Returns, Gaps: u.Gaps, Known: known}
 			for hour, contexts := range u.Contexts {
 				if t, err := time.Parse(store.HourLayout, hour); err == nil {
 					c.Contexts[t] = contexts

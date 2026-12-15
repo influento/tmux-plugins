@@ -626,7 +626,7 @@ func (v View) workflow(d tally.Dashboard, w int) block {
 	}
 	rows := [][4]string{
 		{"subagents", tally.Money(f.Subagents.USD), share(f.Subagents.Share), fmt.Sprintf("%d runs%s", f.Subagents.Runs, models)},
-		{"cold returns", tally.Money(f.Idle.USD), share(f.Idle.Share), fmt.Sprintf("%d returns · p90 $%.2f · Claude only", f.Idle.Returns, f.Idle.P90)},
+		{"cold returns", tally.Money(f.Idle.USD), share(f.Idle.Share), fmt.Sprintf("%d returns · p90 $%.2f", f.Idle.Returns, f.Idle.P90)},
 		{"auto-handoff", "", "", fmt.Sprintf("%d moved · %d skipped", f.Moves.Moved, f.Moves.Skipped)},
 	}
 	b.body = append(b.body, line{s(fmt.Sprintf("%-14s%7s%7s   note", "what", "cost", "share"), p.Overlay1)})

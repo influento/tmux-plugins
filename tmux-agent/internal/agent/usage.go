@@ -73,8 +73,9 @@ func usageVersion(ur UsageReader) int {
 }
 
 // A call is an idle return when it came over idleGap after the one before,
-// and wrote again at least idleShare and idleTokens of the context that one
-// had. A context below compactedShare of it was compacted, or cleared.
+// and wrote again (or, with no cache writes, read again as plain input) at
+// least idleShare and idleTokens of the context that one had. A context
+// below compactedShare of it was compacted, or cleared.
 const (
 	idleGap        = time.Hour
 	idleShare      = 0.1
@@ -88,14 +89,35 @@ func idleReturn(last *store.LastCall, c Call) (store.IdleReturn, bool) {
 		return store.IdleReturn{}, false
 	}
 	had, now := float64(last.Context), c.Tokens.Context()
+	input := c.Tokens.CacheWrite == 0
 	again := min(last.Context-c.Tokens.CacheRead, c.Tokens.CacheWrite)
+	if input {
+		again = min(last.Context-c.Tokens.CacheRead, c.Tokens.Input)
+	}
 	if float64(now) < compactedShare*had || float64(again) < idleShare*had || again < idleTokens {
 		return store.IdleReturn{}, false
 	}
 	return store.IdleReturn{
 		At: c.At, Gap: int64(c.At.Sub(last.At).Seconds()), Context: last.Context, Tokens: again, Model: c.Model,
-		Hour: 2*c.Tokens.CacheWrite1h >= c.Tokens.CacheWrite, Long: c.Tokens.Long != store.LongTokens{},
+		Hour: !input && 2*c.Tokens.CacheWrite1h >= c.Tokens.CacheWrite, Input: input, Long: c.Tokens.Long != store.LongTokens{},
 	}, true
+}
+
+// CacheLifeUnknown is a UsageReader whose agent's cache lives for no time
+// it tells (agy: Google gives none, and drops caches early): its gap
+// returns are kept in the tally, which measures it.
+type CacheLifeUnknown interface {
+	CacheLifeUnknown()
+}
+
+// gapReturn tells whether c is a return after store.GapMin or more to the
+// context of last on its model.
+func gapReturn(last *store.LastCall, c Call) (store.GapReturn, bool) {
+	if last == nil || c.At.Sub(last.At) < store.GapMin || c.Model != last.Model ||
+		float64(c.Tokens.Context()) < compactedShare*float64(last.Context) {
+		return store.GapReturn{}, false
+	}
+	return store.GapReturn{At: c.At, Gap: int64(c.At.Sub(last.At).Seconds()), Context: last.Context, CacheRead: c.Tokens.CacheRead}, true
 }
 
 // ScanUsage brings the tally of every session in the agent's files up to
@@ -180,15 +202,19 @@ func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur UsageReader, sf Sessi
 		return false, nil // another pass moved it: its read stands
 	}
 	if from == 0 {
-		now.Hours, now.Contexts, now.Returns, now.Last = nil, nil, nil, nil
+		now.Hours, now.Contexts, now.Returns, now.Last, now.Gaps = nil, nil, nil, nil, nil
 	}
+	_, gaps := ur.(CacheLifeUnknown)
 	for _, c := range read.Calls {
 		now.Add(c.At, c.Model, c.Effort, c.Tokens)
 		now.AddContext(c.At, c.Tokens.Context())
 		if r, ok := idleReturn(now.Last, c); ok {
 			now.Returns = append(now.Returns, r)
 		}
-		now.Last = &store.LastCall{At: c.At, Context: c.Tokens.Context()}
+		if g, ok := gapReturn(now.Last, c); ok && gaps {
+			now.Gaps = append(now.Gaps, g)
+		}
+		now.Last = &store.LastCall{At: c.At, Context: c.Tokens.Context(), Model: c.Model}
 	}
 	now.Version = version
 	now.Transcript, now.Offset, now.Recent = sf.Transcript, read.To, read.Recent

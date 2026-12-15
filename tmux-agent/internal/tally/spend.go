@@ -89,7 +89,10 @@ func (p Prices) returned(agent string, r store.IdleReturn) (usd float64, ok bool
 		rates = price.Long
 	}
 	rate := rates.Write5m
-	if r.Hour {
+	switch {
+	case r.Input:
+		rate = rates.Input
+	case r.Hour:
 		rate = rates.Write1h
 	}
 	return float64(r.Tokens) * rate / million, true

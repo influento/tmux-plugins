@@ -17,6 +17,9 @@ What changes: a call more than `idleGap` (1 h, as Claude Code's) after the one b
 Checks:
 
 1. Two agy calls 2 h apart, the second with a context of 120k read from scratch (no cache read): one cold return of 120k tokens, priced at the model's input rate. The same with 115k of the 120k read from the cache: no cold return.
+   Test: `cli/agy_cache_test.go` `TestTokensAgyIdle`.
+   Failed before: `agy_cache_test.go:114: 0 returns, want 1`
+   pass, 2026-12-15, 6925b3e
 
 ### feature: agy's cache lifetime is recorded
 
@@ -25,6 +28,12 @@ What changes: every agy return after a gap of 5 min or more is kept in the sessi
 Checks:
 
 1. A test agy session with known returns (some kept, some cold, one after a model change, one before the period) gives exactly the expected returns and kept counts per gap in `dashboard --json`.
+   Test: `cli/agy_cache_test.go` `TestDashboardAgyCacheLife`.
+   Failed before: `agy_cache_test.go:158: agy's gaps = [], want [{5–10m 1 1} {10–30m 1 0} {30–60m 1 1} {1–2h 1 0} {>2h 1 1}]`
+   pass, 2026-12-15, 6925b3e
+
+Decision: a span of gaps runs from its lower bound up to, not including, its upper one: a gap of exactly 2 h counts in ">2h".
+Decision: `cache_life` lists only the agents with a gap return in the period; with none it is `[]`.
 
 ### feature: agy's history is read again
 
@@ -33,7 +42,18 @@ What changes: agy's tallies from before this item are read again once, so the re
 Checks:
 
 1. An agy tally of the version before this item is read again, and gains its idle returns and recorded gaps.
+   Test: `cli/agy_cache_test.go` `TestAgyTallyReadAgain`.
+   Failed before: `agy_cache_test.go:184: 0 idle returns, want 1`
+   pass, 2026-12-15, 6925b3e
 
 ## Review
 
+Review 1 found nothing. It ran main and the branch on copies of the user's transcripts: 62 agy cold returns at the input rate, cache_life as measured, Claude Code's 419 idle returns unchanged.
+
 ## Notes
+
+`TestRunCtrlZ` (contract) failed once in `workbench/checks` at the merge, on a loaded machine; the run kept too little output to name the step. Alone it passed 20 runs of 20.
+User: "Remove the test" (2026-12-15), to: search more or remove it.
+Old test: tmux-agent/internal/contract/launcher_test.go — `TestRunCtrlZ` is deleted: it failed at times with no cause found, and the user chose to remove it.
+
+User: "Yes." (2026-12-15), to the merge.

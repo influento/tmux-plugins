@@ -66,8 +66,11 @@ type Dashboard struct {
 	Cache    CacheSpend     `json:"cache"`
 	Context  []ContextSlice `json:"context"`
 	Workflow Workflow       `json:"workflow"`
-	Sessions []SessionSpend `json:"sessions"`
-	Acts     []Act          `json:"acts"`
+	// CacheLife is, for each agent with gap returns in the period, how
+	// often its cache lived through a gap, by the gap's length.
+	CacheLife []CacheLife    `json:"cache_life"`
+	Sessions  []SessionSpend `json:"sessions"`
+	Acts      []Act          `json:"acts"`
 
 	all []Plan // every agent's plans, where work can move to
 }
@@ -168,8 +171,7 @@ type Workflow struct {
 		Runs  int            `json:"runs"`
 		Types map[string]int `json:"types"` // runs by model
 	} `json:"subagents"`
-	// Idle are the returns to a cold cache: Claude's only, as only its
-	// cache writes tell them.
+	// Idle are the returns to a cold cache.
 	Idle struct {
 		Returns int      `json:"returns"`
 		USD     float64  `json:"usd"`
@@ -182,6 +184,22 @@ type Workflow struct {
 		Skipped int            `json:"skipped"`
 		Why     map[string]int `json:"why"` // the skips' reasons
 	} `json:"moves"`
+}
+
+// CacheLife is an agent's gap returns, by the gap's length.
+type CacheLife struct {
+	Agent string    `json:"agent"`
+	Gaps  []GapSpan `json:"gaps"`
+}
+
+// GapSpan is the gap returns whose gap is from Above up to Below seconds
+// (0: no bound), and how many of them kept the cache.
+type GapSpan struct {
+	Name    string `json:"name"`
+	Above   int64  `json:"above_seconds"`
+	Below   int64  `json:"below_seconds"`
+	Returns int    `json:"returns"`
+	Kept    int    `json:"kept"`
 }
 
 // SessionSpend is a session with its subagents and runs.
@@ -230,6 +248,17 @@ const (
 	shownSessions   = 30
 	unknownSessions = "?"
 )
+
+// gapBounds are the spans of CacheLife, and their names.
+var (
+	gapBounds = []time.Duration{store.GapMin, 10 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour}
+	gapNames  = []string{"5–10m", "10–30m", "30–60m", "1–2h", ">2h"}
+)
+
+// keptShare is the share of the context before that a return read from the
+// cache when the cache lived through its gap: agy's returns read 90% or
+// more, or under 30% (Dec 2026).
+const keptShare = 0.5
 
 // contextBounds are the ranges of block 5, by p90 context.
 var contextBounds = []int64{0, 100_000, 200_000, hugeContext}
@@ -352,6 +381,7 @@ func BuildDashboard(in DashInput) Dashboard {
 	d.Context = contextSlices(in, since, sessions, all)
 	d.Workflow.Subagents.Share = part(d.Workflow.Subagents.USD, all)
 	d.idle(in, since)
+	d.cacheLife(in, since)
 	d.moves(in, since)
 	d.Sessions = topSessions(in, since, keep, spend)
 	d.all = plans(in)
@@ -499,6 +529,45 @@ func (d *Dashboard) idle(in DashInput, since time.Time) {
 	d.Workflow.Idle.Agents = slices.Sorted(maps.Keys(agents))
 	d.Workflow.Idle.Share = part(d.Workflow.Idle.USD, spent)
 	d.Workflow.Idle.P90 = quantile(each, 0.9)
+}
+
+// cacheLife counts each agent's gap returns in the period by their gaps.
+func (d *Dashboard) cacheLife(in DashInput, since time.Time) {
+	agents := map[string][]GapSpan{}
+	for _, c := range in.Data.Calls {
+		ag := c.Session.Agent
+		if in.Agent != "" && ag != in.Agent {
+			continue
+		}
+		for _, g := range c.Gaps {
+			if g.At.Before(since) {
+				continue
+			}
+			spans := agents[ag]
+			if spans == nil {
+				for i, above := range gapBounds {
+					s := GapSpan{Name: gapNames[i], Above: int64(above.Seconds())}
+					if i+1 < len(gapBounds) {
+						s.Below = int64(gapBounds[i+1].Seconds())
+					}
+					spans = append(spans, s)
+				}
+				agents[ag] = spans
+			}
+			i := len(spans) - 1
+			for i > 0 && g.Gap < spans[i].Above {
+				i--
+			}
+			spans[i].Returns++
+			if float64(g.CacheRead) >= keptShare*float64(g.Context) {
+				spans[i].Kept++
+			}
+		}
+	}
+	d.CacheLife = []CacheLife{}
+	for _, ag := range slices.Sorted(maps.Keys(agents)) {
+		d.CacheLife = append(d.CacheLife, CacheLife{Agent: ag, Gaps: agents[ag]})
+	}
 }
 
 // moves counts auto-handoff's moves and skips in the period.

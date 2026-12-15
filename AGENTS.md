@@ -846,7 +846,8 @@ Rules:
   writes that last an hour and the tokens of calls with a long context
   (`Tokens.Long`, its own price), each call's context by hour, and the idle
   returns, found as it reads (`agent/usage.go`): a call's gap, and what it
-  wrote again, need the call before. A tally from before `store.UsageCalls`
+  wrote again, need the call before. agy writes no cache: its idle return
+  reads the context again as plain input, at the input price. A tally from before `store.UsageCalls`
   whose transcript is gone has no contexts (`?`) and counts its writes as an
   hour's.
 - The dashboard (`tmux-agent dashboard`, for a popup): the numbers in
@@ -861,8 +862,11 @@ Rules:
   line for each of its rules that fires; the thresholds are the constants
   there. Block 5 counts each session's own spend (its runs are sessions of
   their own) by its main agent's p90 context in the period; block 8 counts
-  a session with its runs, its share of its agent's spend. Cold returns
-  are Claude Code's only: agy writes no cache.
+  a session with its runs, its share of its agent's spend. agy's cache
+  lives for no time Google tells: its tally keeps each return after 5 min
+  or more (`store.GapReturn`; not after a change of model or a
+  compaction), and `--json`'s `cache_life` counts them by gap, and those
+  that kept the cache. What the screen shows of it is not settled yet.
 - The logs for analytics (`store/log.go`), JSON lines that are never trimmed,
   hold what no transcript does: `usage.jsonl` (readings of the account's
   limits, from the status line; a reading the pane told before, in

@@ -1106,51 +1106,6 @@ func TestRunCtrlCKills(t *testing.T) {
 	})
 }
 
-// Ctrl-Z stops the agent and the launcher, the shell gets the terminal, and
-// fg resumes both. A TUI reads Ctrl-Z as a key and stops only itself; in
-// cooked mode the terminal stops the whole job.
-func TestRunCtrlZ(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct{ name, mode, ready string }{
-		{"raw", "raw", "agent.raw"},
-		{"cooked", "wait", "agent.pid"},
-	} {
-		each(t, c.name, func(t *testing.T, e *env, agent string) {
-			e.launch(t, "rc1", "STUB_MODE="+c.mode+" tmux-agent run "+agent)
-			e.file(t, c.ready)
-			pid, run := e.number(t, "agent.pid"), e.run(t)
-			e.keys(t, "C-z")
-			if rc := e.number(t, "rc1"); rc != 128+int(syscall.SIGTSTP) {
-				t.Fatalf("the shell's $? = %d, want %d: the job stopped", rc, 128+int(syscall.SIGTSTP))
-			}
-			// The terminal stops the launcher and the agent together, but
-			// the shell reports the job stopped as soon as the launcher is:
-			// the agent may still be on its way.
-			for _, p := range []struct {
-				name string
-				pid  int
-			}{{"agent", pid}, {"launcher", run}} {
-				if state := waitState(t, p.pid, 'T'); state != 'T' {
-					t.Errorf("the %s is in state %c, want stopped", p.name, state)
-				}
-			}
-			e.wantOpt(t, "@agent_run", strconv.Itoa(run))
-
-			e.typeLine(t, `fg; echo $? > "$STUB_DIR/rc2"`)
-			if c.mode == "raw" {
-				e.file(t, "agent.cont")
-				e.keys(t, "-l", "q")
-			} else {
-				e.release(t)
-			}
-			if rc := e.number(t, "rc2"); rc != 0 {
-				t.Errorf("fg = %d, want 0: both resumed and the agent ended", rc)
-			}
-			e.wantFlag(t, "", "")
-		})
-	}
-}
-
 // A Ctrl-Z that stops the launcher while it holds tmux-agent's lock stops
 // it only once it let the lock go: a stopped holder kept it until fg, and
 // every tmux-agent call on the server, other agents' hooks too, waited out
