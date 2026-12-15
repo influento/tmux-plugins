@@ -30,8 +30,10 @@ section the entry to take first is first.
   gives the pings that kept the cache (`pings`), the returns after warming
   (`warmed`) and without it (`gaps`), by gap; each session's tally keeps
   them for good. If pings miss often (each miss reads the whole context
-  again), turn agy's warming off (`@agent_warm_for_agy 0`) or change
-  `@agent_warm_every`; if warmed returns keep the cache where unwarmed ones
+  again), turn agy's warming off or change `@agent_warm_every`. There is
+  no off switch per agent: `@agent_warm_for_agy 0` falls back to the
+  default (12h); a limit under the interval (`1m`) sends no ping, and
+  `@agent_handoff off` stops compaction too. If warmed returns keep the cache where unwarmed ones
   did not, keep it. Before v0.8.2, 30-60 min unwarmed returns kept the
   cache 82% of the time, 1-2 h 45%, past 2 h 2%.
 - Each agent says its own state, and compaction mid-work (spike): the
