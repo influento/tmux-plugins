@@ -356,11 +356,19 @@ type Compactor interface {
 }
 
 // Warmer keeps an idle session's prompt cache warm (keep.go): a prompt
-// that reads the whole context, then a rewind that takes it back, so that
-// the session keeps no trace of it. An idle session is kept warm, not
-// moved.
+// that reads the whole context, for up to WarmFor after the session's last
+// real turn. An idle session is kept warm, not moved.
 type Warmer interface {
 	WarmPrompt() string
+	// WarmFor is how long after its last real turn the adapter keeps an
+	// idle session warm when no option says.
+	WarmFor() time.Duration
+}
+
+// Rewinder is a Warmer that takes each ping back with the agent's rewind,
+// so that the session keeps no trace of it. Without it, the ping stays in
+// the session.
+type Rewinder interface {
 	// RewindInput, typed into the input box, opens the agent's rewind.
 	RewindInput() string
 	// RewindKey is the next key (a tmux key name) that takes the rewind

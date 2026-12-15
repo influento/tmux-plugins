@@ -285,13 +285,17 @@ func TestPromptHeldOutlivesSession(t *testing.T) {
 // that agy 1.5.28 draws above it, or a dialog with no box, as the file
 // $tag.screen says (empty, queued, dialog). It takes each line typed in
 // as a prompt: it notes it in $tag.lines and sends the hooks of a turn.
-// "asks TEXT" is a turn whose answer ends with a Needs you section.
+// "asks TEXT" is a turn whose answer ends with a Needs you section; the
+// warm ping's answer is "ok". Each prompt goes into the transcript as agy
+// writes it, before its hook, and each answer's call reads the tokens in
+// $tag.tokens (none without).
 // "tool COMMAND" is a turn whose tool call runs COMMAND below the agent,
 // then waits while turn.hold is there, as the Claude Code stub's. A fresh
 // one (started 0) sends SessionStart only at its first prompt, as agy
 // does for a new chat.
 const agyStandIn = `#!/usr/bin/env bash
 set -uo pipefail
+[[ ${1-} == usage ]] && exit 1 # the limits' reading, which a turn's end starts
 d=%[1]s tag=%[2]s sid=%[3]s started=%[4]s
 tr=$d/$tag.agy.jsonl
 : > "$tr"
@@ -300,6 +304,7 @@ hook() {
   printf '{"hookEventName":"%%s","conversationId":"%%s","transcriptPath":"%%s","cwd":"%%s"%%s}\n' "$1" "$sid" "$tr" "$PWD" "${2-}" | tmux-agent hook agy > /dev/null
 }
 [[ $started == 1 ]] && hook SessionStart
+step=0
 rule=$(printf '─%%.0s' {1..60})
 shown=-
 draw() {
@@ -325,6 +330,7 @@ while :; do
     line=${line//\[201~/}
     printf '%%s\n' "$line" >> "$d/$tag.lines"
     [[ $started == 1 ]] || { started=1; hook SessionStart; }
+    printf '{"step_index":%%d,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"%%s","content":"<USER_REQUEST>\\n%%s\\n</USER_REQUEST>"}\n' "$((step++))" "$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)" "$line" >> "$tr"
     hook PreInvocation ",\"invocationNum\":0,\"lastUserInput\":\"$line\""
     if [[ $line == "tool "* ]]; then
       bash -c "${line#tool }" > "$d/$tag.tool.out" 2> "$d/$tag.tool.err"
@@ -333,7 +339,9 @@ while :; do
     fi
     content="reply: $line"
     [[ $line == "asks "* ]] && content="Written.\\n\\n## 🔴 Needs you\\n\\n- **${line#asks }**"
-    printf '{"type":"PLANNER_RESPONSE","created_at":"%%s","content":"%%s"}\n' "$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)" "$content" >> "$tr"
+    [[ $line == "Reply with only: ok" ]] && content=ok
+    tokens=$(cat "$d/$tag.tokens" 2> /dev/null || echo 0)
+    printf '{"step_index":%%d,"type":"PLANNER_RESPONSE","created_at":"%%s","model":"gemini-4-neon-medium","input_tokens":%%d,"output_tokens":1,"content":"%%s"}\n' "$((step++))" "$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)" "$tokens" "$content" >> "$tr"
     hook Stop ',"terminationReason":"STOP","fullyIdle":true'
     shown=-
   else

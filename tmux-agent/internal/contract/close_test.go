@@ -504,30 +504,6 @@ func TestCloseDeadlineFromTurn(t *testing.T) {
 	})
 }
 
-// The turn that a background task's end wakes (from a held turn) restarts
-// the deadline as any turn's start does.
-func TestCloseDeadlineFromWake(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	h := startBoxed(t, e, "agent-a")
-	e.write(t, "tasks")
-	e.closeLater(t, h.pane, h.tag, "agent-a", "tmux-agent close --json agent-a")
-	e.remove(t, "turn.hold")
-	e.waitExists(t, "agent-a.stopped")
-	e.stays(t, h.pane, "agent-a", "done", "tasks")
-	e.mark(t, h.pane, 11*time.Minute) // the shell ends 11 min after the ask
-	e.remove(t, "tasks")
-	e.remove(t, "agent-a.stopped")
-	e.write(t, "turn.hold")
-	e.MustTmux(t, "send-keys", "-t", h.pane, "-l", "the shell ended")
-	e.MustTmux(t, "send-keys", "-t", h.pane, "Enter")
-	tmuxtest.WaitFor(t, 5*time.Second, "the woken turn", func() bool { return h.got("the shell ended") })
-	e.stays(t, h.pane, "agent-a", "working", "")
-	e.remove(t, "turn.hold")
-	e.waitExists(t, "agent-a.stopped")
-	e.waitGone(t, "agent-a", closeGone)
-}
-
 // A close that waits for its hook to exit leaves the window open when a
 // new turn started meanwhile: that turn's end closes it.
 func TestClosingSkipsNewTurn(t *testing.T) {

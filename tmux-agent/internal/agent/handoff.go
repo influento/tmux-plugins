@@ -119,26 +119,30 @@ type handoffOpts struct {
 	on            bool
 	mode          string // the value of OptHandoff
 	lead, timeout time.Duration
-	warmFor       time.Duration
-	full          int
-	min, warmMin  int64
-	prompt        string
-	at            string // attention.OptHandoffAt
+	// warmFor is @agent_warm_for, 0 when unset; warmEvery the time
+	// between the pings of an agent that tells no cache's expiry.
+	warmFor, warmEvery time.Duration
+	full               int
+	min, warmMin       int64
+	prompt             string
+	at                 string // attention.OptHandoffAt
 }
 
 var handoffFormat = strings.Join([]string{
 	"#{" + OptHandoff + "}", "#{" + optHandoffLead + "}", "#{" + optHandoffTimeout + "}",
 	"#{" + optHandoffFull + "}", "#{" + optHandoffMin + "}", "#{" + optHandoffPrompt + "}",
 	"#{" + attention.OptHandoffAt + "}", "#{" + optWarmFor + "}", "#{" + optWarmMin + "}",
+	"#{" + optWarmEvery + "}",
 }, "\x1f")
 
-const handoffFields = 9
+const handoffFields = 10
 
 // parseHandoffOpts reads the fields of handoffFormat.
 func parseHandoffOpts(f []string) handoffOpts {
 	o := handoffOpts{
 		on: f[0] != handoffOff, mode: f[0], lead: duration(f[1], defaultLead), timeout: duration(f[2], defaultTimeout),
-		full: defaultFull, min: defaultMin, warmMin: defaultWarmMin, prompt: f[5], at: f[6], warmFor: duration(f[7], defaultWarmFor),
+		full: defaultFull, min: defaultMin, warmMin: defaultWarmMin, prompt: f[5], at: f[6], warmFor: duration(f[7], 0),
+		warmEvery: duration(f[9], defaultWarmEvery),
 	}
 	if n, err := strconv.Atoi(f[3]); err == nil && n > 0 {
 		o.full = n
@@ -259,7 +263,9 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	if k, ok := readKeep(l.keep); ok && k.Kind == keepCompact && k.Step == keepIsDone && k.Typed >= l.turnEnded.UnixMilli() {
 		full, m.Trigger = false, store.TriggerIdle // compacted since the turn ended: the share read before it can be still the old one
 	}
-	if h == nil && (!full || o.mode == HandoffMove) {
+	_, warms := w.a.(Warmer)
+	pings := warms && !full && o.mode != HandoffMove
+	if h == nil && !pings && (!full || o.mode == HandoffMove) {
 		return e.disarm(ctx)
 	}
 	skip := func(why, cold string) error {
@@ -299,6 +305,17 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 				return nil
 			}
 		}
+	} else if pings {
+		base := warmBase(l)
+		if base.IsZero() {
+			return e.disarm(ctx)
+		}
+		expiry = base.Add(warmHorizon)
+		cold = !now.Before(expiry)
+		if fire := base.Add(o.warmEvery); !cold && now.Before(fire) {
+			w.in(fire.Sub(now))
+			return nil
+		}
 	}
 	shown, err := e.shown(ctx, l.windowID)
 	switch {
@@ -311,7 +328,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	case shown:
 		e.debugf("handoff %s: waits: a client shows the pane", e.Pane)
 		wait := shownLookEvery
-		if h != nil {
+		if !expiry.IsZero() {
 			wait = min(shownLookEvery, expiry.Sub(now))
 		}
 		w.in(wait)
@@ -320,8 +337,6 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	if !e.idle(w, l) {
 		return nil // its other turn-end hooks run; its status file looks again
 	}
-	_, warms := w.a.(Warmer)
-	pings := warms && !full && o.mode != HandoffMove
 	if why, _ := e.hindrance(w, h, l, pings); why != "" {
 		return skip(why, coldBusy)
 	}

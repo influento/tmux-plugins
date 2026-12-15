@@ -49,6 +49,7 @@ func (c compacter) Compacted(string, time.Time) bool { return c.done }
 type warmer struct{ keeper }
 
 func (warmer) WarmPrompt() string              { return "warm-now" }
+func (warmer) WarmFor() time.Duration          { return 24 * time.Hour }
 func (warmer) RewindInput() string             { return "rewind-now" }
 func (warmer) RewindKey(string, string) string { return "" }
 
@@ -242,6 +243,56 @@ func TestWarmCap(t *testing.T) {
 				return
 			}
 			typedNone(t, s, e.Pane, "warm-now")
+		})
+	}
+}
+
+// warmerFor keeps its idle sessions warm for limit when no option says.
+type warmerFor struct {
+	warmer
+	limit time.Duration
+}
+
+func (w warmerFor) WarmFor() time.Duration { return w.limit }
+
+// Each agent's sessions are kept warm for its own time: its option, else
+// the option of all agents, else its adapter's. agent-a keeps 12h, agent-b
+// 24h.
+func TestWarmForAgent(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	for _, tc := range []struct {
+		name, agent string
+		limit       time.Duration
+		opts        []string
+		over        string // the skip's why; "" for a ping
+	}{
+		{name: "a past its 12h", agent: "agent-a", limit: 12 * time.Hour, over: "kept warm for 12h0m0s"},
+		{name: "b under its 24h", agent: "agent-b", limit: 24 * time.Hour},
+		{name: "a's option", agent: "agent-a", limit: 12 * time.Hour, opts: []string{"@agent_warm_for_agent-a", "14h"}},
+		{name: "another agent's option", agent: "agent-b", limit: 24 * time.Hour, opts: []string{"@agent_warm_for_agent-a", "2h"}},
+		{name: "all agents' option", agent: "agent-b", limit: 24 * time.Hour, opts: []string{"@agent_warm_for", "10h"}, over: "kept warm for 10h0m0s"},
+		{name: "own over all", agent: "agent-a", limit: 12 * time.Hour, opts: []string{"@agent_warm_for", "10h", ";", "set-option", "-g", "@agent_warm_for_agent-a", "14h"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, e := keepPane(t, now)
+			if len(tc.opts) > 0 {
+				s.MustTmux(t, append([]string{"set-option", "-g"}, tc.opts...)...)
+			}
+			a := warmerFor{warmer{keeper{Generic: Generic(tc.agent), expiry: now.Add(time.Minute)}}, tc.limit}
+			l := liveNow(t, e, a, "40", now.Add(-13*time.Hour))
+			if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
+				t.Fatal(err)
+			}
+			if tc.over == "" {
+				waitTyped(t, s, e.Pane, "warm-now")
+				return
+			}
+			typedNone(t, s, e.Pane, "warm-now")
+			if got := handoffLog(t, e); len(got) != 1 || got[0].Why != tc.over {
+				t.Errorf("logged %+v, want a skip: %s", got, tc.over)
+			}
 		})
 	}
 }

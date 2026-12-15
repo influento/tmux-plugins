@@ -35,6 +35,9 @@ const warmPrompt = "Reply with only: ok"
 
 func (Claude) WarmPrompt() string { return warmPrompt }
 
+// WarmFor: the user's choice for Claude Code (Dec 2026).
+func (Claude) WarmFor() time.Duration { return 24 * time.Hour }
+
 // RewindInput: /rewind opens what Esc Esc opens, without the timing of two
 // keys.
 func (Claude) RewindInput() string { return "/rewind" }

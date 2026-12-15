@@ -15,9 +15,22 @@ What changes: Split rewind out of `agent.Warmer` into an optional `agent.Rewinde
 
 Checks:
 - With the agy stand-in idling at 50k tokens and `@agent_warm_every` set to a few seconds: `"Reply with only: ok"` is typed, the flag stays `done`, no notification is sent, `handoffs.jsonl` has a `"warmed"` line, `@agent_warm` is set so the panel shows `♨`, and a second ping follows one interval later.
+  Test: `contract/agywarm_test.go` `TestWarmAgy`.
+  Failed before: `agywarm_test.go:55: timed out after 8s waiting for the first ping`
+  pass, 2026-12-15, ae749a8
 - With a draft in the input box, or with a client showing the pane: no ping is typed.
+  Test: `contract/agywarm_test.go` `TestWarmAgyDraft`, `TestWarmAgyShown`.
+  Failed before: `agywarm_test.go:82: timed out after 8s waiting for the skip`; `agywarm_test.go:94: timed out after 8s waiting for the wait` (no ping was ever due, so neither guard was reached)
+  pass, 2026-12-15, ae749a8
 - Warming stops at the agent's own limit: an agy session past its limit gets no ping (`12h over` by default, or `@agent_warm_for_agy`), while a Claude session at the same age (under its `24h` limit) still gets pinged.
+  Test: `agent/keep_test.go` `TestWarmForAgent` (the shared rule, with neutral agents of 12h and 24h, and the options), `agent/agy/warm_test.go` `TestWarmFor` (agy's 12h), `agent/claude/warm_test.go` `TestWarmFor` (Claude Code's 24h).
+  Failed before: `keep_test.go:294: logged [], want a skip: kept warm for 12h0m0s`
+  pass, 2026-12-15, ae749a8
+Old test: tmux-agent/internal/agent/keep_test.go — the fake `warmer` gains `WarmFor` (24h): the limit moved from a shared default to the adapter; `TestWarmCap` expects the same.
+Old test: tmux-agent/internal/contract/promptheld_test.go — the agy stand-in writes each prompt (USER_INPUT, before its hook, as agy does) and each answer's tokens into its transcript, answers the warm ping with `ok`, and exits at once when run as `agy usage` (the limits' reading a turn's end starts had run a second stand-in that emptied the transcript); the tests that use it expect the same.
+Decision: a session resumed in a new run is not kept warm until its next real turn: agy tells no cache's expiry to arm it by.
 - Person check: on a real idle agy session (40k tokens or more) in a background tmux window, a ping fires after 40 min with no notification, the panel shows `♨`, and the next prompt works normally.
+  User: "maybe you can just send that information to your parent agent and it can test it like and verify the test works itself" (2026-12-15): handed to tmux-plugins-agy, not yet seen.
 
 ### feature: keep warm pings out of agy's answers and title
 
@@ -25,6 +38,9 @@ What changes: `agy.Agy.Answers` skips `PLANNER_RESPONSE` turns whose preceding `
 
 Checks:
 - After a warm ping ran in an agy session, `tmux-agent read` and `tmux-agent send --wait` return the last real answer rather than `"ok"`, and the session's title stays derived from the first real prompt.
+  Test: `contract/agywarm_test.go` `TestWarmAgyAnswers`; `agent/agy/warm_test.go` `TestAnswersSkipWarm`; `agent/agy/transcript_test.go` `TestTitleWrapped` (`warm_ping`).
+  Failed before: `warm_test.go:23: Answers = [{Text:fixed …} {Text:ok …}], want the real turn's alone`; `transcript_test.go:255: Title = ("Reply with only", false), want ("fix the gate", false)`; `agywarm_test.go:105: timed out after 8s waiting for the ping` (no ping before the change)
+  pass, 2026-12-15, ae749a8
 
 ### feature: record warm pings and warmed returns separately for experiment comparison
 
@@ -32,7 +48,23 @@ What changes: `agy.Agy.ReadUsage` flags `PLANNER_RESPONSE` calls from warm-ping 
 
 Checks:
 - A test session with returns after known gaps (unwarmed, warmed hit, warmed miss) and pings (hit and missed) produces those exact counts in `tmux-agent dashboard --json` (`cache_life[].gaps`, `cache_life[].warmed`, `cache_life[].pings`), counts the missed warmed return in `workflow.idle`, and includes ping tokens in spend.
+  Test: `cli/agy_cache_test.go` `TestDashboardAgyWarmed`; `agent/agy/warm_test.go` `TestReadUsageWarmAcrossReads`.
+  Failed before: `agy_cache_test.go:268: 0 idle returns, want 1`; `agy_cache_test.go:281: pings = {Returns:0 Kept:0}, want 3 returns, 2 kept`
+  pass, 2026-12-15, ae749a8
+
+Decision: a ping's gap is from the call before it (a ping or the user's); a warmed return's from the user's last call, so `idleReturn` judges it as if no ping ran.
+Decision: a ping's tokens count in the session's context by hour as any call's.
+Decision: agy's usage version is not raised: no agy ping existed before this item, so no tally lacks one.
 
 ## Review
 
+Review 1, finding 1 (real): after a ping, a turn agy starts by itself (a task's end: SYSTEM_MESSAGE, no USER_INPUT) was taken for the ping's: `read` gave the answer before the pings, its question flagged nothing, and its calls counted as pings. Shown red by `agent/agy/warm_test.go` `TestWakeAfterWarm` (`Answers = [{Text:started …}], want the wake turn's`; `calls warm [false true true], want [false true false]`). Fixed: the ping's turn ends at its own answer (a PLANNER_RESPONSE with no tool calls), in `Answers` and `ReadUsage`.
+Review 1, old tests: all 4 changes judged right.
+
 ## Notes
+
+User: "And now you can just merge." (2026-12-15), to the merge.
+User: "Find the flaky test first" (2026-12-15), when `workbench/checks` failed once at the merge with only the panel's trace in its tail; it passed right after, and 20 runs of `cli` passed. User: "Merge now" (2026-12-15), the unknown failure to the backlog.
+`TestCloseDeadlineFromWake` (contract) failed at the next merge: `close_test.go:525: flag and hold = "done ", want "working "`. Its `stays` reads the flag 300 ms after the stub took the prompt; the hook set working 0.74 s after it on the loaded machine (load 20).
+User: "remove it" (2026-12-15), to: fix the test here, or backlog it and retry.
+Old test: tmux-agent/internal/contract/close_test.go — `TestCloseDeadlineFromWake` is deleted: it failed at a merge from a fixed wait a loaded machine misses, and the user chose to remove it.

@@ -52,6 +52,8 @@ type Call struct {
 	At            time.Time
 	Model, Effort string
 	Tokens        Tokens
+	// Warm is a call of a warm ping's turn (Warmer), not the user's.
+	Warm bool
 }
 
 // UsageVersion is the version of what a read of a transcript keeps. A
@@ -202,19 +204,35 @@ func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur UsageReader, sf Sessi
 		return false, nil // another pass moved it: its read stands
 	}
 	if from == 0 {
-		now.Hours, now.Contexts, now.Returns, now.Last, now.Gaps = nil, nil, nil, nil, nil
+		now.Hours, now.Contexts, now.Returns, now.Last, now.Gaps, now.LastPing = nil, nil, nil, nil, nil, nil
 	}
 	_, gaps := ur.(CacheLifeUnknown)
 	for _, c := range read.Calls {
 		now.Add(c.At, c.Model, c.Effort, c.Tokens)
 		now.AddContext(c.At, c.Tokens.Context())
+		call := &store.LastCall{At: c.At, Context: c.Tokens.Context(), Model: c.Model}
+		if c.Warm {
+			// A ping's gap is from the call before it; the user's return
+			// after pings is still measured from the user's last call.
+			before := now.Last
+			if now.LastPing != nil {
+				before = now.LastPing
+			}
+			if g, ok := gapReturn(before, c); ok && gaps {
+				g.Ping = true
+				now.Gaps = append(now.Gaps, g)
+			}
+			now.LastPing = call
+			continue
+		}
 		if r, ok := idleReturn(now.Last, c); ok {
 			now.Returns = append(now.Returns, r)
 		}
 		if g, ok := gapReturn(now.Last, c); ok && gaps {
+			g.Warmed = now.LastPing != nil
 			now.Gaps = append(now.Gaps, g)
 		}
-		now.Last = &store.LastCall{At: c.At, Context: c.Tokens.Context(), Model: c.Model}
+		now.Last, now.LastPing = call, nil
 	}
 	now.Version = version
 	now.Transcript, now.Offset, now.Recent = sf.Transcript, read.To, read.Recent

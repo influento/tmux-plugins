@@ -186,10 +186,21 @@ type Workflow struct {
 	} `json:"moves"`
 }
 
-// CacheLife is an agent's gap returns, by the gap's length.
+// CacheLife is an agent's gap returns, by the gap's length: the user's
+// with no ping in the gap (Gaps), those after pings (Warmed), and the
+// pings.
 type CacheLife struct {
-	Agent string    `json:"agent"`
-	Gaps  []GapSpan `json:"gaps"`
+	Agent  string    `json:"agent"`
+	Gaps   []GapSpan `json:"gaps"`
+	Warmed []GapSpan `json:"warmed"`
+	Pings  Pings     `json:"pings"`
+}
+
+// Pings is how many warm pings returned after a gap, and how many of them
+// kept the cache.
+type Pings struct {
+	Returns int `json:"returns"`
+	Kept    int `json:"kept"`
 }
 
 // GapSpan is the gap returns whose gap is from Above up to Below seconds
@@ -533,7 +544,7 @@ func (d *Dashboard) idle(in DashInput, since time.Time) {
 
 // cacheLife counts each agent's gap returns in the period by their gaps.
 func (d *Dashboard) cacheLife(in DashInput, since time.Time) {
-	agents := map[string][]GapSpan{}
+	agents := map[string]*CacheLife{}
 	for _, c := range in.Data.Calls {
 		ag := c.Session.Agent
 		if in.Agent != "" && ag != in.Agent {
@@ -543,31 +554,50 @@ func (d *Dashboard) cacheLife(in DashInput, since time.Time) {
 			if g.At.Before(since) {
 				continue
 			}
-			spans := agents[ag]
-			if spans == nil {
-				for i, above := range gapBounds {
-					s := GapSpan{Name: gapNames[i], Above: int64(above.Seconds())}
-					if i+1 < len(gapBounds) {
-						s.Below = int64(gapBounds[i+1].Seconds())
-					}
-					spans = append(spans, s)
+			l := agents[ag]
+			if l == nil {
+				l = &CacheLife{Agent: ag, Gaps: gapSpans(), Warmed: gapSpans()}
+				agents[ag] = l
+			}
+			kept := float64(g.CacheRead) >= keptShare*float64(g.Context)
+			if g.Ping {
+				l.Pings.Returns++
+				if kept {
+					l.Pings.Kept++
 				}
-				agents[ag] = spans
+				continue
+			}
+			spans := l.Gaps
+			if g.Warmed {
+				spans = l.Warmed
 			}
 			i := len(spans) - 1
 			for i > 0 && g.Gap < spans[i].Above {
 				i--
 			}
 			spans[i].Returns++
-			if float64(g.CacheRead) >= keptShare*float64(g.Context) {
+			if kept {
 				spans[i].Kept++
 			}
 		}
 	}
 	d.CacheLife = []CacheLife{}
 	for _, ag := range slices.Sorted(maps.Keys(agents)) {
-		d.CacheLife = append(d.CacheLife, CacheLife{Agent: ag, Gaps: agents[ag]})
+		d.CacheLife = append(d.CacheLife, *agents[ag])
 	}
+}
+
+// gapSpans are the spans of gapBounds, with no returns.
+func gapSpans() []GapSpan {
+	var spans []GapSpan
+	for i, above := range gapBounds {
+		s := GapSpan{Name: gapNames[i], Above: int64(above.Seconds())}
+		if i+1 < len(gapBounds) {
+			s.Below = int64(gapBounds[i+1].Seconds())
+		}
+		spans = append(spans, s)
+	}
+	return spans
 }
 
 // moves counts auto-handoff's moves and skips in the period.

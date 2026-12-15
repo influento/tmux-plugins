@@ -18,6 +18,10 @@ import (
 // recentIDs is how many step indices a read hands to the next.
 const recentIDs = 64
 
+// inWarmTurn, among the ids a read hands to the next, says that the read
+// ended in a warm ping's turn: its call can come in the next read.
+const inWarmTurn = "warm"
+
 // configDir is agy's state folder: $ANTIGRAVITY_CLI_DIR, else ~/.gemini/antigravity-cli.
 func configDir(getenv func(string) string) string {
 	if d := getenv("ANTIGRAVITY_CLI_DIR"); filepath.IsAbs(d) {
@@ -57,19 +61,22 @@ func (Agy) UsageVersion() int { return agent.UsageVersion + 2 }
 func (Agy) CacheLifeUnknown() {}
 
 type plannerLine struct {
-	StepIndex       *int   `json:"step_index"`
-	Type            string `json:"type"`
-	CreatedAt       string `json:"created_at"`
-	Model           string `json:"model"`
-	InputTokens     int64  `json:"input_tokens"`
-	CacheReadTokens int64  `json:"cache_read_tokens"`
-	OutputTokens    int64  `json:"output_tokens"`
+	StepIndex       *int              `json:"step_index"`
+	Type            string            `json:"type"`
+	CreatedAt       string            `json:"created_at"`
+	Model           string            `json:"model"`
+	InputTokens     int64             `json:"input_tokens"`
+	CacheReadTokens int64             `json:"cache_read_tokens"`
+	OutputTokens    int64             `json:"output_tokens"`
+	ToolCalls       []json.RawMessage `json:"tool_calls"`
 }
 
 var plannerMark = []byte(`"PLANNER_RESPONSE"`)
 
 // ReadUsage reads model calls (PLANNER_RESPONSE lines) from byte offset from
-// up to the transcript's last whole line. Each call counts once by step_index.
+// up to the transcript's last whole line. Each call counts once by step_index;
+// a call from the warm ping's USER_INPUT up to its answer (a call with no
+// tool calls) is Warm: a turn agy starts by itself has no USER_INPUT.
 func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.UsageRead, error) {
 	read := agent.UsageRead{To: from, Recent: recent}
 	f, err := os.Open(transcript)
@@ -85,14 +92,33 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 	for _, id := range recent {
 		seen[id] = true
 	}
-	ids := slices.Clone(recent)
+	warm := slices.Contains(recent, inWarmTurn)
+	ids := slices.DeleteFunc(slices.Clone(recent), func(id string) bool { return id == inWarmTurn })
 	r := bufio.NewReaderSize(io.NewSectionReader(f, from, end-from), 64<<10)
 	err = eachLine(r, func(line []byte) {
+		if bytes.Contains(line, userInputMark) {
+			var u struct {
+				Type    string `json:"type"`
+				Source  string `json:"source"`
+				Content string `json:"content"`
+			}
+			if json.Unmarshal(line, &u) == nil && u.Type == "USER_INPUT" && u.Source == "USER_EXPLICIT" {
+				warm = isWarm(u.Content)
+			}
+			return
+		}
 		if !bytes.Contains(line, plannerMark) {
 			return
 		}
 		var l plannerLine
-		if json.Unmarshal(line, &l) != nil || l.Type != "PLANNER_RESPONSE" || l.Model == "" {
+		if json.Unmarshal(line, &l) != nil || l.Type != "PLANNER_RESPONSE" {
+			return
+		}
+		inPing := warm
+		if warm && len(l.ToolCalls) == 0 {
+			warm = false // the ping's answer ends its turn
+		}
+		if l.Model == "" {
 			return
 		}
 		if l.InputTokens == 0 && l.CacheReadTokens == 0 && l.OutputTokens == 0 {
@@ -124,6 +150,7 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 			Model:  model,
 			Effort: effort,
 			Tokens: tok,
+			Warm:   inPing,
 		})
 	})
 	if err != nil {
@@ -131,6 +158,9 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 	}
 	if len(ids) > recentIDs {
 		ids = ids[len(ids)-recentIDs:]
+	}
+	if warm {
+		ids = append(ids, inWarmTurn)
 	}
 	read.To, read.Recent = end, ids
 	return read, nil

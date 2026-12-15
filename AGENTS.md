@@ -207,8 +207,10 @@ Packages in `tmux-agent/internal/`:
   `run_command`, running tasks, stand-in title from the prompt inside
   `<USER_REQUEST>`; tool args as strings of JSON there, as JSON values in
   the `transcript_full.jsonl` the hooks name), its limits (`LimitReader`:
-  `agy usage --json`), and the empty chat `/new` and `/clear`
-  leave on screen (`EmptyChat`; agy writes its `history.jsonl` then).
+  `agy usage --json`), the empty chat `/new` and `/clear`
+  leave on screen (`EmptyChat`; agy writes its `history.jsonl` then), and
+  the warm ping (`Warmer`, no rewind), whose turns its answers, title and
+  usage readers tell apart.
 - `git`: the one place that runs git: a folder's branch and whether it is
   a linked worktree, in one `rev-parse` (a second for a detached HEAD).
 - `store`: one JSON record per session in
@@ -866,7 +868,12 @@ Rules:
   lives for no time Google tells: its tally keeps each return after 5 min
   or more (`store.GapReturn`; not after a change of model or a
   compaction), and `--json`'s `cache_life` counts them by gap, and those
-  that kept the cache. What the screen shows of it is not settled yet.
+  that kept the cache: the user's returns with no ping between (`gaps`),
+  those after pings, by the gap from the user's last call (`warmed`; one
+  that found the cache cold is an idle return too), and the pings
+  themselves (`pings`, each from the call before), whose tokens are spent
+  as any call's. A read that ends between a ping's prompt and its call
+  hands that on in its ids. What the screen shows of it is not settled yet.
 - The logs for analytics (`store/log.go`), JSON lines that are never trimmed,
   hold what no transcript does: `usage.jsonl` (readings of the account's
   limits, from the status line; a reading the pane told before, in
@@ -882,18 +889,25 @@ Rules:
   (when its handoff turn ran), and names a session by its transcript's
   last `agent-name` line (its window's name; the tally's title is the
   first prompt until Claude Code writes one).
-- Keeping the context (`agent/keep.go`; `Compactor` and `Warmer` the
-  adapter): unless `@agent_handoff off` (unset is on), at the times a move would fire (see
+- Keeping the context (`agent/keep.go`; `Compactor`, `Warmer` and
+  `Rewinder` the adapter): unless `@agent_handoff off` (unset is on), at the times a move would fire (see
   Fire below), an agent that compacts its own context compacts a session
   that ended a turn full (Claude Code: `/compact` typed in), and one that
   keeps warm gets a ping before its idle session's cache goes cold, for
-  up to `@agent_warm_for` (24h) after its last real turn, from a context
+  up to its warm-for after its last real turn (`@agent_warm_for_<agent>`,
+  else `@agent_warm_for`, else the adapter's: Claude Code 24h, agy 12h),
+  from a context
   of `@agent_warm_min_tokens` (40000; a move's is
-  `@agent_handoff_min_tokens`, 120000). A ping (`Reply
+  `@agent_handoff_min_tokens`, 120000). An agent that tells no cache's
+  expiry (no `Handoffer`: agy) is pinged `@agent_warm_every` (40m) after
+  its last real turn or ping, and its cache counts as warm for an hour
+  after it (`warmHorizon`). A ping (`Reply
   with only: ok`) is the agent's, not the user's: its hooks change nothing
   of the pane (`warmTurn`), and once it is answered the watcher takes it
   back with the agent's rewind (`/rewind`, read from the screen a key at a
-  time: `RewindKey`), then empties the input box. A prompt that comes
+  time: `RewindKey`), then empties the input box. An agent with no rewind
+  keeps the ping in its session, and its record in `@agent_keep`, done:
+  the next ping counts from it. A prompt that comes
   after the ping (the user's, a job's) keeps the ping in the session: a
   rewind to before it would drop that prompt too. A background job (a
   turn held by it, a shell) keeps a move off, not a ping: the ping stays
@@ -907,7 +921,8 @@ Rules:
   and no rename or held prompt is typed. `@agent_warm` holds an idle
   session's cache state, `SINCE UNTIL[ WHY]`, until its next prompt: the
   watcher keeps since (the last real turn's end) and until (when the cache
-  goes cold) at each look, for every agent with a `Handoffer`, `@agent_handoff`
+  goes cold) at each look, for every agent with a `Handoffer` or a
+  `Warmer`, `@agent_handoff`
   on or not; a skip, a stop or the option off writes why the session is
   not kept warm past until, in a word or two (`on screen`, `under 40k`,
   `24h over`). The panel shows `♨ 5h` on the row's second line while the

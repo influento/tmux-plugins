@@ -37,6 +37,8 @@ type Usage struct {
 	Contexts map[string][]int64 `json:"contexts,omitempty"`
 	Returns  []IdleReturn       `json:"idle_returns,omitempty"`
 	Last     *LastCall          `json:"last_call,omitempty"`
+	// LastPing is the last warm ping read since Last; nil for none.
+	LastPing *LastCall `json:"last_ping,omitempty"`
 	// Gaps are the returns after GapMin or more, of an agent whose cache
 	// lives for no time it tells (agent.CacheLifeUnknown).
 	Gaps []GapReturn `json:"gap_returns,omitempty"`
@@ -64,6 +66,10 @@ type GapReturn struct {
 	Gap       int64     `json:"gap_seconds"`
 	Context   int64     `json:"context"` // of the call before
 	CacheRead int64     `json:"cache_read"`
+	// Ping is a warm ping's call, its gap from the call before; Warmed a
+	// return of the user's after pings, its gap from the user's last call.
+	Ping   bool `json:"ping,omitempty"`
+	Warmed bool `json:"warmed,omitempty"`
 }
 
 // IdleReturn is a call that came back to a session whose cache had gone

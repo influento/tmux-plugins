@@ -190,3 +190,99 @@ func TestAgyTallyReadAgain(t *testing.T) {
 		t.Errorf("agy's gaps = %v, want %v", got, want)
 	}
 }
+
+// agyTurn is a prompt of agy's transcript and the call that answers it.
+type agyTurn struct {
+	prompt string
+	agyCall
+}
+
+// agyTurns writes an agy session's transcript of turns and returns its path.
+func agyTurns(t *testing.T, a *app, session string, turns ...agyTurn) string {
+	t.Helper()
+	p := filepath.Join(a.getenv("HOME"), ".gemini", "antigravity-cli", "brain", session, ".system_generated", "logs", "transcript.jsonl")
+	var lines []string
+	for i, c := range turns {
+		at := c.at.UTC().Format(time.RFC3339Nano)
+		lines = append(lines,
+			fmt.Sprintf(`{"step_index":%d,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":%q,"content":"<USER_REQUEST>\n%s\n</USER_REQUEST>"}`, 2*i, at, c.prompt),
+			fmt.Sprintf(`{"step_index":%d,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"model":%q,"input_tokens":%d,"cache_read_tokens":%d,"output_tokens":500}`,
+				2*i+1, at, c.model, c.in, c.cache))
+	}
+	writeHistory(t, p, lines)
+	return p
+}
+
+type warmLife struct {
+	Agent  string    `json:"agent"`
+	Gaps   []gapSpan `json:"gaps"`
+	Warmed []gapSpan `json:"warmed"`
+	Pings  struct {
+		Returns int `json:"returns"`
+		Kept    int `json:"kept"`
+	} `json:"pings"`
+}
+
+// Warm pings count apart from the returns, and so do the returns after
+// them, by the gap from the last real call; a warmed return that found the
+// cache cold is an idle return. The pings' tokens are spent.
+func TestDashboardAgyWarmed(t *testing.T) {
+	t.Parallel()
+	const ping = "Reply with only: ok"
+	at := time.Now().Add(-3 * 24 * time.Hour)
+	var turns []agyTurn
+	turn := func(after time.Duration, prompt string, in, cache int) {
+		at = at.Add(after)
+		turns = append(turns, agyTurn{prompt, agyCall{at: at, model: neon, in: in, cache: cache}})
+	}
+	turn(0, "fix the gate", 100_000, 0)
+	turn(20*time.Minute, "and the test", 2_000, 100_000) // unwarmed 10–30m, kept
+	turn(30*time.Minute, ping, 2_000, 100_000)           // ping, kept
+	turn(30*time.Minute, ping, 102_000, 0)               // ping, cold
+	turn(30*time.Minute, "next", 3_000, 100_000)         // warmed 1–2h (90m), kept
+	turn(30*time.Minute, ping, 1_000, 103_000)           // ping, kept
+	turn(40*time.Minute, "again", 104_000, 0)            // warmed 1–2h (70m), cold: an idle return
+	turn(20*time.Minute, "more", 105_000, 0)             // unwarmed 10–30m, cold
+
+	var spent []float64
+	for _, pings := range []bool{true, false} {
+		a, stdout, stderr := spendApp(t)
+		var kept []agyTurn
+		for _, tr := range turns {
+			if pings || tr.prompt != ping {
+				kept = append(kept, tr)
+			}
+		}
+		agyTurns(t, a, agySession, kept...)
+		var d struct {
+			dashCache
+			USD       float64    `json:"usd"`
+			CacheLife []warmLife `json:"cache_life"`
+		}
+		dashJSON(t, a, stdout, stderr, &d)
+		spent = append(spent, d.USD)
+		if !pings {
+			continue
+		}
+		if d.Workflow.Idle.Returns != 1 {
+			t.Errorf("%d idle returns, want 1", d.Workflow.Idle.Returns)
+		}
+		if len(d.CacheLife) != 1 {
+			t.Fatalf("cache_life = %+v, want agy's", d.CacheLife)
+		}
+		c := d.CacheLife[0]
+		if want := []gapSpan{{"5–10m", 0, 0}, {"10–30m", 2, 1}, {"30–60m", 0, 0}, {"1–2h", 0, 0}, {">2h", 0, 0}}; fmt.Sprint(c.Gaps) != fmt.Sprint(want) {
+			t.Errorf("gaps = %v, want %v", c.Gaps, want)
+		}
+		if want := []gapSpan{{"5–10m", 0, 0}, {"10–30m", 0, 0}, {"30–60m", 0, 0}, {"1–2h", 2, 1}, {">2h", 0, 0}}; fmt.Sprint(c.Warmed) != fmt.Sprint(want) {
+			t.Errorf("warmed = %v, want %v", c.Warmed, want)
+		}
+		if c.Pings.Returns != 3 || c.Pings.Kept != 2 {
+			t.Errorf("pings = %+v, want 3 returns, 2 kept", c.Pings)
+		}
+	}
+	// The pings: 105k in, 203k read, 1500 out.
+	if want := 105_000*3e-6 + 203_000*0.15e-6 + 1_500*15e-6; math.Abs(spent[0]-spent[1]-want) > 1e-9 {
+		t.Errorf("the pings cost $%v, want $%v", spent[0]-spent[1], want)
+	}
+}

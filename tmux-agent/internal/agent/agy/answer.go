@@ -16,7 +16,9 @@ import (
 const answerTail = 8 << 20
 
 // Answers returns the last n turn-ending model responses (PLANNER_RESPONSE
-// lines with no tool_calls and non-empty text content), oldest first.
+// lines with no tool_calls and non-empty text content), oldest first. A warm
+// ping's turn, from its USER_INPUT to its own answer, has none: a turn agy
+// starts by itself after it (a task's end) has no USER_INPUT.
 func (Agy) Answers(transcript string, n int) []agent.Answer {
 	if transcript == "" || n < 1 {
 		return nil
@@ -42,17 +44,30 @@ func (Agy) Answers(transcript string, n int) []agent.Answer {
 
 func answers(r *bufio.Reader, n int) []agent.Answer {
 	var out []agent.Answer
+	warm := false
 	_ = eachLine(r, func(line []byte) {
-		if !bytes.Contains(line, plannerMark) {
+		input := bytes.Contains(line, userInputMark)
+		if !input && !bytes.Contains(line, plannerMark) {
 			return
 		}
 		var e struct {
 			Type      string            `json:"type"`
+			Source    string            `json:"source"`
 			CreatedAt time.Time         `json:"created_at"`
 			Content   string            `json:"content"`
 			ToolCalls []json.RawMessage `json:"tool_calls"`
 		}
-		if json.Unmarshal(line, &e) != nil || e.Type != "PLANNER_RESPONSE" || len(e.ToolCalls) > 0 {
+		if json.Unmarshal(line, &e) != nil {
+			return
+		}
+		if e.Type == "USER_INPUT" && e.Source == "USER_EXPLICIT" {
+			warm = isWarm(e.Content)
+		}
+		if e.Type != "PLANNER_RESPONSE" || len(e.ToolCalls) > 0 {
+			return
+		}
+		if warm {
+			warm = false // the ping's answer ends its turn
 			return
 		}
 		if strings.TrimSpace(e.Content) == "" {

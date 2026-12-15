@@ -19,7 +19,8 @@ const (
 var openers = regexp.MustCompile(`(?i)^(?:(?:hey|hi|hello|ok|okay|so|now|please|pls|also|and|can you|could you|would you|will you|let'?s|i want you to|i need you to|i'd like you to)[ ,:]+)+`)
 
 // Title derives a stand-in title from the first USER_EXPLICIT USER_INPUT line
-// in transcript. Slash commands and other <tagged> messages are skipped.
+// in transcript. Slash commands, other <tagged> messages and warm pings are
+// skipped.
 func (Agy) Title(transcript string) (title string, sure bool) {
 	if transcript == "" {
 		return "", false
@@ -40,7 +41,7 @@ func (Agy) Title(transcript string) (title string, sure bool) {
 			}
 			if json.Unmarshal(line, &e) == nil && e.Type == "USER_INPUT" && e.Source == "USER_EXPLICIT" {
 				text := strings.Join(strings.Fields(typed(e.Content)), " ")
-				if text != "" && text[0] != '<' && text[0] != '/' {
+				if text != "" && text[0] != '<' && text[0] != '/' && !isWarm(e.Content) {
 					return titleFrom(text), false
 				}
 			}

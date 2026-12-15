@@ -240,6 +240,10 @@ func TestTitleWrapped(t *testing.T) {
 		{"request", "fix the gate", []string{
 			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nfix the gate\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-10T02:01:23+02:00.\n</ADDITIONAL_METADATA>"}`,
 		}},
+		{"warm_ping", "fix the gate", []string{
+			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nReply with only: ok\n</USER_REQUEST>"}`,
+			`{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\nfix the gate\n</USER_REQUEST>"}`,
+		}},
 		{"slash_command", "", []string{
 			`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"<USER_REQUEST>\n/compact\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-10T02:01:23+02:00.\n</ADDITIONAL_METADATA>"}`,
 		}},

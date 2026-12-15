@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -38,3 +39,16 @@ func (Agy) Compacted(transcript string, since time.Time) bool {
 	}
 	return false
 }
+
+// warmPrompt reads the whole context and writes almost nothing: its answer
+// is one word. Its turns stay in the session (agy has no rewind), and the
+// readers of answers, titles and usage tell them by it.
+const warmPrompt = "Reply with only: ok"
+
+func (Agy) WarmPrompt() string { return warmPrompt }
+
+// WarmFor: the user's choice for agy, an experiment (Dec 2026).
+func (Agy) WarmFor() time.Duration { return 12 * time.Hour }
+
+// isWarm reports whether a USER_INPUT's content is the warm ping.
+func isWarm(content string) bool { return strings.TrimSpace(typed(content)) == warmPrompt }

@@ -358,12 +358,13 @@ func (e *Env) closedMove(ctx context.Context, path string) {
 // closeTimeout bounds what is left to do for a pane that is gone.
 const closeTimeout = 2 * time.Second
 
-// keepsContext reports whether a keeps its context between turns: either by
-// handing off or by compacting itself when full.
+// keepsContext reports whether a keeps its context between turns: by
+// handing off, by compacting itself when full, or by keeping it warm.
 func keepsContext(a Agent) bool {
 	_, hands := a.(Handoffer)
 	_, compacts := a.(Compactor)
-	return hands || compacts
+	_, warms := a.(Warmer)
+	return hands || compacts || warms
 }
 
 // arm arms the pane at the end of a real turn. The caller holds the lock.

@@ -18,8 +18,14 @@ import (
 // can, at the times a move would fire (handoff.go's armed). An agent that
 // compacts its own context (Compactor) compacts a session that ended a
 // turn full; one that keeps warm (Warmer) gets a ping before an idle
-// session's cache goes cold, which a rewind then takes back, for up to
-// @agent_warm_for after its last real turn. A move stays for an agent with
+// session's cache goes cold, which a rewind then takes back (Rewinder), for
+// up to its warm-for after its last real turn: @agent_warm_for_<agent>, else
+// @agent_warm_for, else the adapter's. An agent that tells no cache's
+// expiry (no Handoffer) is pinged @agent_warm_every after the session's
+// last real turn or ping, and its cache counts as warm for warmHorizon
+// after it. A ping no rewind takes back stays in the session: its record
+// stays too, done, as the time the next counts from. A move stays for an
+// agent with
 // neither, for a compaction that does not end, and for every agent with
 // @agent_handoff set to move. One record in a pane option (OptKeep) says
 // what is under way; while it is, send holds its text and no rename or
@@ -30,9 +36,16 @@ const (
 	// last compaction.
 	OptKeep = "@agent_keep"
 	// optWarmFor is how long after its last real turn an idle session is
-	// kept warm.
-	optWarmFor     = "@agent_warm_for"
-	defaultWarmFor = 24 * time.Hour
+	// kept warm; with "_<agent>" after it, for that agent's alone.
+	optWarmFor = "@agent_warm_for"
+	// optWarmEvery is how long an idle session of an agent that tells no
+	// cache's expiry waits for each ping.
+	optWarmEvery     = "@agent_warm_every"
+	defaultWarmEvery = 40 * time.Minute
+	// warmHorizon is how long the cache of an agent that tells no expiry
+	// counts as warm after its last read: agy's kept 82% of returns at
+	// 30-60 min, 42% past an hour (Dec 2026).
+	warmHorizon = time.Hour
 	// optWarmMin is the least context worth keeping warm; a move keeps
 	// optHandoffMin.
 	optWarmMin     = "@agent_warm_min_tokens"
@@ -178,8 +191,9 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live
 	case full && compacts:
 		why, err = e.startKeep(ctx, w, l, keep{Kind: keepCompact, Before: m.Before}, c.CompactInput())
 	case !full && warms:
-		if !l.turnEnded.IsZero() && !e.now().Before(l.turnEnded.Add(o.warmFor)) {
-			return "kept warm for " + o.warmFor.String(), warmForShown(o.warmFor) + " over", nil
+		limit := e.warmFor(ctx, w.a, wr, o)
+		if !l.turnEnded.IsZero() && !e.now().Before(l.turnEnded.Add(limit)) {
+			return "kept warm for " + limit.String(), warmForShown(limit) + " over", nil
 		}
 		why, err = e.startKeep(ctx, w, l, keep{Kind: keepWarm, Before: m.Before}, wr.WarmPrompt())
 	case h != nil:
@@ -188,6 +202,28 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live
 		return "", "", e.disarm(ctx)
 	}
 	return why, coldOf(why), err
+}
+
+// warmFor is how long after its last real turn the pane's idle session
+// is kept warm.
+func (e *Env) warmFor(ctx context.Context, a Agent, wr Warmer, o handoffOpts) time.Duration {
+	v, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+optWarmFor+"_"+a.Name()+"}")
+	if d := duration(v, 0); err == nil && d > 0 {
+		return d
+	}
+	return cmp.Or(o.warmFor, wr.WarmFor())
+}
+
+// warmBase is when the pane's idle session last read its cache: its last
+// real turn's end, or a ping since that stays in the session.
+func warmBase(l live) time.Time {
+	base := l.turnEnded
+	if k, ok := readKeep(l.keep); ok && k.Kind == keepWarm && k.Session == l.session {
+		if typed := time.UnixMilli(k.Typed); typed.After(base) {
+			base = typed
+		}
+	}
+	return base
 }
 
 // warmForShown is d as @agent_warm_for is written: 24h, not 24h0m0s or
@@ -292,7 +328,12 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 	if !ok {
 		return nil
 	}
+	rw, rewinds := w.a.(Rewinder)
+	rewinds = rewinds && h != nil
 	if left <= 0 {
+		if !rewinds {
+			return e.stopWarm(ctx, l, k, "not answered in "+l.handoff.timeout.String())
+		}
 		return e.stopWarm(ctx, l, k, "not taken back in "+l.handoff.timeout.String())
 	}
 	w.in(left)
@@ -301,6 +342,13 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 		e.logf("keep %s: a prompt came after the ping, which stays", e.Pane)
 		e.logKeep(k, keptWarm, "a prompt came after the ping, which stays")
 		return e.paneOpts(ctx, map[string]string{OptKeep: ""})
+	}
+	if !rewinds {
+		if k.Step != keepIsAnswered {
+			return nil // the ping's turn end
+		}
+		w.in(time.Millisecond) // the next ping's time
+		return e.warmed(ctx, k, true)
 	}
 	switch k.Step {
 	case keepIsTyped:
@@ -314,7 +362,7 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 			return err
 		}
 		w.in(rewindLook)
-		return e.SendText(ctx, w.a, e.Pane, wr.RewindInput())
+		return e.SendText(ctx, w.a, e.Pane, rw.RewindInput())
 	}
 	screen, err := e.screen(ctx, e.Pane)
 	if err != nil {
@@ -322,7 +370,7 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 	}
 	w.in(rewindLook)
 	if k.Step == keepIsRewinding {
-		if key := wr.RewindKey(screen, ping); key != "" {
+		if key := rw.RewindKey(screen, ping); key != "" {
 			_, err := e.Tmux.Run(ctx, "send-keys", "-t", e.Pane, key)
 			return err
 		}
@@ -342,12 +390,18 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 	if !ok || !n.Ready(w.process, l.session, screen, e.getenv) {
 		return nil
 	}
-	return e.warmed(ctx, k)
+	return e.warmed(ctx, k, false)
 }
 
-// warmed ends a ping that was taken back.
-func (e *Env) warmed(ctx context.Context, k keep) error {
-	if err := e.paneOpts(ctx, map[string]string{OptKeep: ""}); err != nil {
+// warmed ends a ping that was taken back, or one that stays, whose record
+// stays done.
+func (e *Env) warmed(ctx context.Context, k keep, stays bool) error {
+	if stays {
+		k.Step = keepIsDone
+		if err := e.saveKeep(ctx, k); err != nil {
+			return err
+		}
+	} else if err := e.paneOpts(ctx, map[string]string{OptKeep: ""}); err != nil {
 		return err
 	}
 	e.logf("keep %s: warmed session %s", e.Pane, k.Session)
@@ -386,13 +440,25 @@ func (e *Env) coldWhy(ctx context.Context, l live, why string) error {
 // idles: since its last real turn's end, until its cache goes cold. It
 // returns the option's value now. The caller holds the lock.
 func (e *Env) cacheStep(ctx context.Context, w *watchState, l live) (string, error) {
-	h, ok := w.a.(Handoffer)
-	if !ok || l.inTurn() || (l.held && !l.tasksHeld()) || e.moving(l) || !h.LastCallWritten(l.transcript, l.turnEnded) {
+	h, hands := w.a.(Handoffer)
+	_, warms := w.a.(Warmer)
+	if !hands && !warms || l.inTurn() || (l.held && !l.tasksHeld()) || e.moving(l) {
 		return l.warm, nil
 	}
-	last, until, _, ok := h.CacheExpiry(l.transcript)
-	if !ok {
-		return l.warm, nil
+	var last, until time.Time
+	if hands {
+		ok := h.LastCallWritten(l.transcript, l.turnEnded)
+		if ok {
+			last, until, _, ok = h.CacheExpiry(l.transcript)
+		}
+		if !ok {
+			return l.warm, nil
+		}
+	} else {
+		if last = warmBase(l); last.IsZero() {
+			return l.warm, nil
+		}
+		until = last.Add(warmHorizon)
 	}
 	was, _ := attention.ParseWarm(l.warm)
 	now := attention.Warm{Since: cmp.Or(l.turnEnded, last).Unix(), Until: until.Unix(), Why: was.Why}
