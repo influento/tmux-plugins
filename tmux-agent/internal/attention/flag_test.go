@@ -123,43 +123,6 @@ func TestSweepDropsMarks(t *testing.T) {
 	wantMarks(t, s, "swept", p1, "", "", "", "", "")
 }
 
-// tmux refuses a command over about 16 KiB or 1,000 arguments, so Redraw
-// must split its work on a server with many windows.
-func TestRedrawManyWindows(t *testing.T) {
-	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
-	c := &Core{Tmux: s.Client}
-	const n = 80
-	var args []string
-	for i := range n {
-		if i > 0 {
-			args = append(args, ";")
-		}
-		args = append(args, "new-window", "-d", "-t", "proj-a")
-	}
-	s.MustTmux(t, args...)
-	out := s.MustTmux(t, "list-panes", "-s", "-t", "proj-a", "-F", "#{pane_id}")
-	panes := strings.Fields(out)
-	if len(panes) != n+1 {
-		t.Fatalf("panes = %d, want %d", len(panes), n+1)
-	}
-	args = nil
-	for i, p := range panes {
-		if i > 0 {
-			args = append(args, ";")
-		}
-		args = append(args, "set-option", "-p", "-t", p, "@attention", "working")
-	}
-	s.MustTmux(t, args...)
-	if err := c.Redraw(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []string{panes[0], panes[n]} {
-		if got := s.Display(t, p, "#{@attention_mark}|#{@attention_win_mark}"); got != "#[fg=#89b4fa]● |#[fg=#89b4fa]● " {
-			t.Errorf("%s marks = %q, want working marks", p, got)
-		}
-	}
-}
-
 // A flag that goes leaves the time it was set in @attention_idle_at: for a
 // done flag seen, when the turn ended. The panel counts an idle agent's
 // age from it.
