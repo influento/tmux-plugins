@@ -125,6 +125,8 @@ func TestLastCallWritten(t *testing.T) {
 		{"at the turn's end", []string{call, user("12:00:00", "", `"hi"`)}, false},
 		{"after the turn's end", []string{call, user("12:00:01", "", `"<command-name>/model</command-name>"`)}, true},
 		{"a Stop hook's feedback", []string{call, user("11:00:00", `"isMeta":true,`, `"Stop hook feedback:\nok"`)}, true},
+		{"a compact summary", []string{call, `{"type":"system","subtype":"compact_boundary","timestamp":"2026-01-01T12:00:01Z"}`, user("11:00:00", `"isCompactSummary":true,`, `"This session is being continued"`), user("12:00:01", "", `"<command-name>/compact</command-name>"`)}, true},
+		{"a prompt before a compact summary", []string{call, prompt, `{"type":"system","subtype":"compact_boundary","timestamp":"2026-01-01T12:00:01Z"}`, user("11:00:00", `"isCompactSummary":true,`, `"This session is being continued"`)}, false},
 		{"a subagent's row", []string{call, user("11:00:00", `"isSidechain":true,`, `"hi"`)}, true},
 		{"a subagent's call", []string{call, prompt, strings.Replace(call, `"type":"assistant"`, `"type":"assistant","isSidechain":true`, 1)}, false},
 		{"no model's answer", []string{call, prompt, strings.Replace(call, "claude-opus-5-5", "<synthetic>", 1)}, false},

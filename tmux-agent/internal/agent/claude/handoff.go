@@ -118,19 +118,21 @@ const stopFeedback = "Stop hook feedback"
 // turn's last call. What a call answers (a prompt, a message, a job, a
 // tool's result, a ! command, which sends no prompt hook) is a user row and
 // comes before it; a Stop hook's feedback can come after the call of a turn
-// it does not take on.
+// it does not take on, and /compact writes a back-dated isCompactSummary
+// user row with no assistant call after it.
 func (Claude) LastCallWritten(transcript string, ended time.Time) bool {
 	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
 		var e struct {
-			Type      string    `json:"type"`
-			Sidechain bool      `json:"isSidechain"`
-			Timestamp time.Time `json:"timestamp"`
-			Message   struct {
+			Type           string    `json:"type"`
+			Sidechain      bool      `json:"isSidechain"`
+			CompactSummary bool      `json:"isCompactSummary"`
+			Timestamp      time.Time `json:"timestamp"`
+			Message        struct {
 				Model   string          `json:"model"`
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
-		if json.Unmarshal(line, &e) != nil || e.Sidechain {
+		if json.Unmarshal(line, &e) != nil || e.Sidechain || e.CompactSummary {
 			continue
 		}
 		switch {

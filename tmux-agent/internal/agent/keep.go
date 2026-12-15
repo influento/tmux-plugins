@@ -258,8 +258,15 @@ func (e *Env) startKeep(ctx context.Context, w *watchState, l live, k keep, text
 // watcher, who holds the lock.
 func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, k keep) error {
 	left := time.UnixMilli(k.Deadline).Sub(e.now())
-	if !k.processLives() || k.ByCommand && left <= 0 {
-		return e.paneOpts(ctx, map[string]string{OptKeep: ""}) // its agent, or its command, ended
+	alive := k.processLives()
+	if !alive || k.ByCommand && left <= 0 {
+		if err := e.paneOpts(ctx, map[string]string{OptKeep: ""}); err != nil {
+			return err
+		}
+		if alive {
+			w.in(time.Millisecond)
+		}
+		return nil // its agent, or its command, ended
 	}
 	if k.Kind == keepCompact {
 		c, ok := w.a.(Compactor)
@@ -270,7 +277,11 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 			w.in(left)
 			return nil // its command ends it
 		case c.Compacted(l.transcript, time.UnixMilli(k.Typed)):
-			return e.compacted(ctx, k)
+			if err := e.compacted(ctx, k); err != nil {
+				return err
+			}
+			w.in(time.Millisecond)
+			return nil
 		case left <= 0:
 			return e.compactFailed(ctx, w, h, l, k, "not done in "+l.handoff.timeout.String())
 		}
@@ -501,12 +512,18 @@ func (e *Env) Compact(ctx context.Context, timeout time.Duration) error {
 			} else if now, ok := readKeep(v); !ok || now.Typed != k.Typed {
 				return nil
 			}
-			return e.compacted(ctx, k)
+			if err := e.compacted(ctx, k); err != nil {
+				return err
+			}
+			e.wake(e.Pane, wakeLook)
+			return nil
 		}
 		if !e.now().Before(time.UnixMilli(k.Deadline)) {
 			defer e.lock(ctx)()
 			e.logKeep(k, compactFailed, "not done in "+timeout.String())
-			return errors.Join(ErrNotCompacted, e.paneOpts(ctx, map[string]string{OptKeep: ""}))
+			err := errors.Join(ErrNotCompacted, e.paneOpts(ctx, map[string]string{OptKeep: ""}))
+			e.wake(e.Pane, wakeLook)
+			return err
 		}
 		select {
 		case <-ctx.Done():

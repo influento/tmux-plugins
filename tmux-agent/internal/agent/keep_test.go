@@ -181,6 +181,42 @@ func TestFullCompactFails(t *testing.T) {
 	}
 }
 
+// A compaction that ends asks for another look so an armed pane schedules its
+// next warm ping right away instead of re-compacting or going cold.
+func TestCompactDoneSchedulesLook(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	s, e := keepPane(t, now)
+	a := compacter{keeper: keeper{Generic: "fakeagent", expiry: now.Add(time.Hour)}, done: true}
+	l := liveNow(t, e, a, "92", now.Add(-time.Minute))
+	p, err := readProc(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := keep{
+		Kind: keepCompact, Step: keepIsTyped, Typed: now.Add(-10 * time.Second).UnixMilli(), Deadline: now.Add(time.Minute).UnixMilli(),
+		Pid: os.Getpid(), Start: p.start, Session: "s-1", Agent: a.Name(),
+	}
+	w := &watchState{a: a, process: os.Getpid()}
+	if err := e.keepStep(context.Background(), w, a, l, k); err != nil {
+		t.Fatal(err)
+	}
+	if w.next <= 0 {
+		t.Fatalf("w.next = %v, want > 0 to re-arm handoff after compact", w.next)
+	}
+	l2 := liveNow(t, e, a, "92", now.Add(-time.Minute))
+	if got, ok := readKeep(l2.keep); !ok || got.Step != keepIsDone {
+		t.Fatalf("OptKeep = %q, want step %s", l2.keep, keepIsDone)
+	}
+	if err := e.moveStep(context.Background(), w, l2); err != nil {
+		t.Fatal(err)
+	}
+	typedNone(t, s, e.Pane, "compact-now")
+	if want := time.Hour - defaultLead; w.next != want {
+		t.Errorf("w.next after moveStep = %v, want %v", w.next, want)
+	}
+}
+
 // An idle session gets its ping for up to a day after its last real turn.
 func TestWarmCap(t *testing.T) {
 	t.Parallel()
