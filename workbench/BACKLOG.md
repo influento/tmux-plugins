@@ -120,12 +120,6 @@ section the entry to take first is first.
   Claude Code's own scheduled runs cover much of it. Check first what they
   lack.
 
-## tmux-agent: panel and views
-
-- The dashboard's Act lines name agy "Agy" (edge, release review):
-  `cli/dashboard.go` capitalises an agent's name; everywhere else it is
-  `agy`.
-
 ## tmux-agent: agy
 
 - agy's cold returns (feature): the dashboard's block 6–7 counts Claude

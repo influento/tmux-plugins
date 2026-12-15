@@ -56,6 +56,8 @@ func (Agy) LimitGroup(model string) string {
 // LimitName names a group.
 func (Agy) LimitName(group string) string {
 	switch group {
+	case "":
+		return "agy"
 	case groupGemini:
 		return "Gemini"
 	case groupOthers:

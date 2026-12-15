@@ -243,7 +243,7 @@ func (a *app) limitGroup(name, model string) string {
 
 // planName names a set of limits: the agent's name, or its group's.
 func (a *app) planName(name, group string) string {
-	if lr, ok := a.reg.Get(name).(agent.LimitReader); ok && group != "" {
+	if lr, ok := a.reg.Get(name).(agent.LimitReader); ok {
 		return lr.LimitName(group)
 	}
 	if name == "" {

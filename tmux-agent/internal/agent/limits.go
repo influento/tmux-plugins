@@ -22,7 +22,8 @@ type LimitReader interface {
 	// LimitGroup is the group whose limits a model uses, as the pane's
 	// model option or a tally names it.
 	LimitGroup(model string) string
-	// LimitName names a group to the user.
+	// LimitName names a group to the user; the empty group is the
+	// agent's whole plan.
 	LimitName(group string) string
 }
 
