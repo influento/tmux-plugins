@@ -709,14 +709,34 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
-// dump logs what a failed test left: the pane's screen and the processes
-// in it.
+// dump logs what a failed test left: each pane's screen and the processes
+// in it, the stub's records, and tmux-agent's log.
 func (e *env) dump(t *testing.T) {
-	screen, _ := e.Tmux("capture-pane", "-p", "-t", e.pane)
-	t.Logf("pane:\n%s", strings.TrimRight(screen, "\n")) // not the empty rows below its text
-	shell, _ := e.Tmux("display-message", "-p", "-t", e.pane, "#{pane_pid}")
-	out, _ := exec.Command("ps", "-o", "pid,ppid,pgid,tpgid,stat,args", "--ppid", shell, "-g", shell).CombinedOutput()
-	t.Logf("processes:\n%s", out)
+	panes, _ := e.Tmux("list-panes", "-a", "-F", "#{pane_id} #{window_name} #{pane_pid}")
+	for line := range strings.Lines(panes) {
+		f := strings.Fields(line)
+		if len(f) != 3 {
+			continue
+		}
+		screen, _ := e.Tmux("capture-pane", "-p", "-t", f[0])
+		t.Logf("pane %s (%s):\n%s", f[0], f[1], strings.TrimRight(screen, "\n")) // not the empty rows below its text
+		out, _ := exec.Command("ps", "-o", "pid,ppid,pgid,tpgid,stat,etime,args", "--ppid", f[2], "-g", f[2]).CombinedOutput()
+		t.Logf("processes:\n%s", out)
+	}
+	if ents, err := os.ReadDir(e.dir); err == nil {
+		var names []string
+		for _, ent := range ents {
+			if info, err := ent.Info(); err == nil {
+				names = append(names, fmt.Sprintf("%s %d %s", info.ModTime().Format("15:04:05.000"), info.Size(), ent.Name()))
+			}
+		}
+		t.Logf("stub records:\n%s", strings.Join(names, "\n"))
+	}
+	for _, name := range []string{"log", "events.jsonl"} {
+		if b, err := os.ReadFile(filepath.Join(e.StateHome, "tmux-agent", name)); err == nil {
+			t.Logf("tmux-agent %s:\n%s", name, b)
+		}
+	}
 }
 
 // each runs fn for every agent, each in its own server.

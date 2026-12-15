@@ -395,12 +395,15 @@ func (a *app) closeWindows(ctx context.Context, args []string) error {
 func (a *app) closeThese(ctx context.Context, ws []window, print func([]window) error) error {
 	pane, own, panePid := a.getenv("TMUX_PANE"), "", 0
 	if pane != "" {
+		// A pane that is gone expands to nothing: nothing of it to keep. A
+		// failed look closes nothing, as it may be the caller's own window.
 		out, err := a.tmux.Display(ctx, pane, "#{window_id} #{pane_pid}")
-		if err == nil { // else the caller's pane is gone: nothing of it to keep
-			id, pid, _ := strings.Cut(out, " ")
-			own = id
-			panePid, _ = strconv.Atoi(pid) // 0 matches no pane
+		if err != nil {
+			return err
 		}
+		id, pid, _ := strings.Cut(out, " ")
+		own = id
+		panePid, _ = strconv.Atoi(pid) // 0 matches no pane
 	}
 	var others, last []window
 	for _, w := range ws {
