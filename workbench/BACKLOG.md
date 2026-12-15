@@ -145,13 +145,6 @@ Code's feature set.
   conversation (`ConversationService/CreateConversation`), and the adapter
   has `ResumeInputer` and `Compactor`.
 
-## jobgate
-
-- A waiting job stopped with Ctrl-Z keeps its place in line, so the jobs
-  ranked after it wait until their `--wait-max` (edge, second review).
-- A killed job's grandchildren can run on for a moment after its lease
-  goes, and an exclusive job can start beside them (edge, second review).
-
 ## Cross-machine
 
 Moving a conversation and the shared agent list wait for the second
