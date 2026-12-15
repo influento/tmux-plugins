@@ -569,14 +569,14 @@ func TestClosingSkipsNewTurn(t *testing.T) {
 func TestCloseOwnWindowLookFails(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	real, err := exec.LookPath("tmux")
+	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fails := filepath.Join(e.dir, "look.fails")
 	e.Stub(t, "tmux", fmt.Sprintf("#!/usr/bin/env bash\n"+
 		"if [[ -e %[1]q && \" $* \" == *' #{window_id} #{pane_pid} '* ]]; then echo 'server busy' >&2; exit 1; fi\n"+
-		"exec %[2]q \"$@\"\n", fails, real))
+		"exec %[2]q \"$@\"\n", fails, tmuxPath))
 	a := startAgy(t, e, "agy-a")
 	e.write(t, "look.fails")
 	out, code := e.toolTurn(t, a.pane, a.tag, "tmux-agent close --json agy-a")
