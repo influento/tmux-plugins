@@ -315,8 +315,11 @@ draw() {
   esac
 }
 draw
+buf=
 while :; do
-  if IFS= read -r -t 0.05 line; then
+  if IFS= read -r -t 0.05 part; then
+    line=$buf$part
+    buf=
     line=${line//$'\e'/}
     line=${line//\[200~/}
     line=${line//\[201~/}
@@ -333,6 +336,8 @@ while :; do
     printf '{"type":"PLANNER_RESPONSE","created_at":"%%s","content":"%%s"}\n' "$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)" "$content" >> "$tr"
     hook Stop ',"terminationReason":"STOP","fullyIdle":true'
     shown=-
+  else
+    buf+=$part
   fi
   draw
 done
