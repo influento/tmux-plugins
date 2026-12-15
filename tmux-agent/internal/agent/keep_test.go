@@ -319,3 +319,83 @@ func TestWarmForShown(t *testing.T) {
 		}
 	}
 }
+
+// A job that holds the turn keeps a move off, the one a warm ping lets
+// through; runs and Stop hooks that hold the turn keep a ping off too.
+func TestHeldTurnSkips(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	mover := keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}
+	pinger := warmer{mover}
+	for _, tc := range []struct {
+		name   string
+		a      Handoffer
+		mode   string
+		heldBy string
+		why    string
+	}{
+		{name: "a move beside a job", a: mover, heldBy: heldTasks, why: "background jobs run"},
+		{name: "a move a warmer is set to, beside a job", a: pinger, mode: HandoffMove, heldBy: heldTasks, why: "background jobs run"},
+		{name: "a ping beside runs", a: pinger, heldBy: heldRuns, why: "nested runs run"},
+		{name: "a ping beside Stop hooks", a: pinger, heldBy: heldHooks, why: "nested runs run"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, e := keepPane(t, now)
+			a := tc.a.(Agent)
+			l := liveNow(t, e, a, "40", now.Add(-time.Hour))
+			l.held, l.heldBy = true, tc.heldBy
+			l.warm = attention.Warm{Since: now.Add(-time.Hour).Unix(), Until: now.Add(time.Minute).Unix()}.String() // cacheStep's, before the look
+			if tc.mode != "" {
+				l.handoff.mode = tc.mode
+			}
+			if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, tc.a, l); err != nil {
+				t.Fatal(err)
+			}
+			got := handoffLog(t, e)
+			if len(got) != 1 || got[0].What != store.HandoffSkipped || got[0].Why != tc.why {
+				t.Errorf("logged %+v, want one skip: %s", got, tc.why)
+			}
+			if k := s.Display(t, e.Pane, "#{"+OptKeep+"}"); k != "" {
+				t.Errorf("%s = %q, want none", OptKeep, k)
+			}
+			if w := s.Display(t, e.Pane, "#{"+attention.OptWarm+"}"); !strings.HasSuffix(w, " "+coldBusy) {
+				t.Errorf("%s = %q, want why %s", attention.OptWarm, w, coldBusy)
+			}
+			if moveRecorded(e) {
+				t.Error("a move record was written")
+			}
+		})
+	}
+}
+
+// An idle turn a job holds shows its cache's state; one that runs or
+// Stop hooks hold shows none, as the agent is not idle.
+func TestCacheStateOfHeldTurn(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	for _, tc := range []struct {
+		name, heldBy string
+		shown        bool
+	}{
+		{name: "a job", heldBy: heldTasks, shown: true},
+		{name: "runs", heldBy: heldRuns},
+		{name: "Stop hooks", heldBy: heldHooks},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, e := keepPane(t, now)
+			a := warmer{keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}}
+			l := liveNow(t, e, a, "40", now.Add(-time.Hour))
+			l.held, l.heldBy = true, tc.heldBy
+			v, err := e.cacheStep(context.Background(), &watchState{a: a, process: os.Getpid()}, l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			opt := s.Display(t, e.Pane, "#{"+attention.OptWarm+"}")
+			if shown := v != "" && opt == v; shown != tc.shown {
+				t.Errorf("returned %q, %s = %q; want shown %v", v, attention.OptWarm, opt, tc.shown)
+			}
+		})
+	}
+}
