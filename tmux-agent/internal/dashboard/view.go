@@ -649,7 +649,97 @@ func (v View) workflow(d tally.Dashboard, w int) block {
 			b.body = append(b.body, line{s(cond(i == 0, "", "       ")+l, p.Overlay1)})
 		}
 	}
+	for _, c := range d.CacheLife {
+		b.body = append(b.body, nil)
+		b.body = append(b.body, v.cacheLife(c)...)
+	}
 	return b
+}
+
+// The cache lifetime table: its label column, and each span's cell at
+// least, wider when its widest cell needs it.
+const (
+	lifeLabel = 17
+	lifeCell  = 15
+)
+
+// The cache lifetime's rules: a rate shows from fewReturns returns, and
+// its colour by its size.
+const (
+	fewReturns = 10
+	keptWell   = 80 // percent
+	keptHalf   = 50
+	shortGap   = 30 * 60 // seconds: the spans below it show as one
+)
+
+// cacheLife is an agent's lines of block 6–7: how often its cache lived
+// through a gap, with no ping and after pings, and its pings.
+func (v View) cacheLife(c tally.CacheLife) []line {
+	p := v.Palette
+	gaps, warmed := joinShort(c.Gaps), joinShort(c.Warmed)
+	rows := []struct {
+		name  string
+		cells []line
+	}{{name: "hit, no ping"}, {name: "hit, after ping"}}
+	cw := lifeCell
+	for i, spans := range [][]tally.GapSpan{gaps, warmed} {
+		for _, g := range spans {
+			cell := v.kept(g.Kept, g.Returns, "–")
+			rows[i].cells = append(rows[i].cells, cell)
+			cw = max(cw, cell.width()+1)
+		}
+	}
+	head := line{s(v.mark(c.Agent), v.colour(c.Agent)), s(fmt.Sprintf("%-*s", lifeLabel-1, " cache lifetime"), p.Overlay1)}
+	for _, g := range gaps {
+		head = append(head, s(fmt.Sprintf("%-*s", cw, g.Name), p.Overlay1))
+	}
+	out := []line{head}
+	for _, r := range rows {
+		l := line{s(fmt.Sprintf("%-*s", lifeLabel, r.name), p.Text)}
+		for _, cell := range r.cells {
+			l = append(append(l, cell...), spaces(cw-cell.width()))
+		}
+		out = append(out, l)
+	}
+	pings := append(line{s("warm pings: ", p.Text)}, v.kept(c.Pings.Kept, c.Pings.Returns, "none yet")...)
+	return append(out, pings)
+}
+
+// kept is kept of n returns: a rate in its colour and the counts, the
+// counts alone under fewReturns, none for no returns.
+func (v View) kept(kept, n int, none string) line {
+	p := v.Palette
+	switch {
+	case n == 0:
+		return line{s(none, p.Overlay1)}
+	case n < fewReturns:
+		return line{s(fmt.Sprintf("%d/%d · few", kept, n), p.Overlay1)}
+	}
+	pct := tally.Pct(float64(kept) / float64(n))
+	colour := p.Red
+	switch {
+	case pct >= keptWell:
+		colour = p.Green
+	case pct >= keptHalf:
+		colour = p.Yellow
+	}
+	return line{bold(fmt.Sprintf("%d%%", pct), colour), s(fmt.Sprintf(" (%d/%d)", kept, n), p.Subtext0)}
+}
+
+// joinShort makes the spans below shortGap one span.
+func joinShort(spans []tally.GapSpan) []tally.GapSpan {
+	var out []tally.GapSpan
+	for _, g := range spans {
+		short := g.Below > 0 && g.Below <= shortGap
+		if n := len(out); short && n > 0 && out[n-1].Below > 0 && out[n-1].Below <= shortGap {
+			j := &out[n-1]
+			j.Below, j.Returns, j.Kept = g.Below, j.Returns+g.Returns, j.Kept+g.Kept
+			j.Name = fmt.Sprintf("%d–%dm", j.Above/60, j.Below/60)
+			continue
+		}
+		out = append(out, g)
+	}
+	return out
 }
 
 // sessions is block 8: the sessions that cost most, as many as n.
