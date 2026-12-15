@@ -136,7 +136,8 @@ func TestWorkflowCacheLife(t *testing.T) {
 func TestWorkflowCacheLifeWide(t *testing.T) {
 	t.Parallel()
 	v := View{Palette: testPalette}
-	d := tally.Dashboard{CacheLife: []tally.CacheLife{{Agent: "agy",
+	d := tally.Dashboard{CacheLife: []tally.CacheLife{{
+		Agent:  "agy",
 		Gaps:   spans([2]int{1000, 1000}, [2]int{614, 479}, [2]int{}, [2]int{}, [2]int{}),
 		Warmed: spans([2]int{12345, 12000}, [2]int{}, [2]int{}, [2]int{}, [2]int{}),
 	}}}
