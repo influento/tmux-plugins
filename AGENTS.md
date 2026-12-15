@@ -873,10 +873,11 @@ Rules:
   that found the cache cold is an idle return too), and the pings
   themselves (`pings`, each from the call before), whose tokens are spent
   as any call's. A read that ends between a ping's prompt and its call
-  hands that on in its ids. Block 6–7 shows it per agent: kept over
-  returns by gap, with no ping and after pings (5–10m and 10–30m as one
-  span), and the pings; a rate from 10 returns, the counts and `few`
-  under that, `–` for none.
+  hands that on in its ids. Block 6–7 shows it per agent (`cache after
+  idle`): a row per idle span (5–10m and 10–30m as one), kept over
+  returns with no ping and after pings, a bar of the share kept and the
+  rate from 10 returns, the counts and `few` under that, `–` for none;
+  the pings in its head line.
 - The logs for analytics (`store/log.go`), JSON lines that are never trimmed,
   hold what no transcript does: `usage.jsonl` (readings of the account's
   limits, from the status line; a reading the pane told before, in

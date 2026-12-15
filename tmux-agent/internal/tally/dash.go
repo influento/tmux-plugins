@@ -266,10 +266,10 @@ var (
 	gapNames  = []string{"5–10m", "10–30m", "30–60m", "1–2h", ">2h"}
 )
 
-// keptShare is the share of the context before that a return read from the
+// KeptShare is the share of the context before that a return read from the
 // cache when the cache lived through its gap: agy's returns read 90% or
 // more, or under 30% (Dec 2026).
-const keptShare = 0.5
+const KeptShare = 0.5
 
 // contextBounds are the ranges of block 5, by p90 context.
 var contextBounds = []int64{0, 100_000, 200_000, hugeContext}
@@ -559,7 +559,7 @@ func (d *Dashboard) cacheLife(in DashInput, since time.Time) {
 				l = &CacheLife{Agent: ag, Gaps: gapSpans(), Warmed: gapSpans()}
 				agents[ag] = l
 			}
-			kept := float64(g.CacheRead) >= keptShare*float64(g.Context)
+			kept := float64(g.CacheRead) >= KeptShare*float64(g.Context)
 			if g.Ping {
 				l.Pings.Returns++
 				if kept {

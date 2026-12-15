@@ -653,17 +653,21 @@ func (v View) workflow(d tally.Dashboard, w int) block {
 		b.body = append(b.body, nil)
 		b.body = append(b.body, v.cacheLife(c)...)
 	}
+	if len(d.CacheLife) > 0 {
+		b.note = line{s(fmt.Sprintf("hit = ≥%d%% of prior context from cache · rates need ≥%d returns", tally.Pct(tally.KeptShare), fewReturns), p.Overlay0)}.right(w - 4)
+	}
 	return b
 }
 
-// The cache lifetime table: its label column, and each span's cell at
-// least, wider when its widest cell needs it.
+// The cache after idle table: its idle column, each cell at least (wider
+// when its widest cell needs it), and a bar's cells.
 const (
-	lifeLabel = 17
-	lifeCell  = 15
+	lifeLabel = 9
+	lifeCell  = 26
+	lifeBar   = 10
 )
 
-// The cache lifetime's rules: a rate shows from fewReturns returns, and
+// The cache after idle's rules: a rate shows from fewReturns returns, and
 // its colour by its size.
 const (
 	fewReturns = 10
@@ -673,57 +677,61 @@ const (
 )
 
 // cacheLife is an agent's lines of block 6–7: how often its cache lived
-// through a gap, with no ping and after pings, and its pings.
+// through an idle gap, with no ping and after pings, and its pings.
 func (v View) cacheLife(c tally.CacheLife) []line {
 	p := v.Palette
 	gaps, warmed := joinShort(c.Gaps), joinShort(c.Warmed)
-	rows := []struct {
-		name  string
-		cells []line
-	}{{name: "hit, no ping"}, {name: "hit, after ping"}}
+	head := line{s(v.mark(c.Agent), v.colour(c.Agent)), bold(" "+c.Agent+" cache after idle", p.Text), s(" · ", p.Overlay0), s("warm pings: ", p.Overlay1)}
+	switch n, k := c.Pings.Returns, c.Pings.Kept; {
+	case n == 0:
+		head = append(head, s("none yet", p.Overlay1))
+	case n < fewReturns:
+		head = append(head, s(fmt.Sprintf("%d/%d hit", k, n), p.Subtext0), s(" · few", p.Overlay1))
+	default:
+		pct, colour := v.keptColour(k, n)
+		head = append(head, seg{text: fmt.Sprintf("%d%%", pct), fg: colour, bold: pct < keptHalf}, s(fmt.Sprintf(" hit (%d/%d)", k, n), p.Subtext0))
+	}
+	var rows [][2]line
 	cw := lifeCell
-	for i, spans := range [][]tally.GapSpan{gaps, warmed} {
-		for _, g := range spans {
-			cell := v.kept(g.Kept, g.Returns, "–")
-			rows[i].cells = append(rows[i].cells, cell)
-			cw = max(cw, cell.width()+1)
-		}
+	for i, g := range gaps {
+		r := [2]line{v.keptCell(g.Kept, g.Returns), v.keptCell(warmed[i].Kept, warmed[i].Returns)}
+		cw = max(cw, r[0].width()+1, r[1].width()+1)
+		rows = append(rows, r)
 	}
-	head := line{s(v.mark(c.Agent), v.colour(c.Agent)), s(fmt.Sprintf("%-*s", lifeLabel-1, " cache lifetime"), p.Overlay1)}
-	for _, g := range gaps {
-		head = append(head, s(fmt.Sprintf("%-*s", cw, g.Name), p.Overlay1))
+	out := []line{head, {s(fmt.Sprintf("%-*s%-*s %s", lifeLabel, "idle", cw, "hit, no ping", "hit, after ping"), p.Overlay1)}}
+	for i, r := range rows {
+		l := append(line{s(fmt.Sprintf("%-*s", lifeLabel, gaps[i].Name), p.Subtext0)}, r[0]...)
+		out = append(out, append(append(l, spaces(cw-r[0].width()+1)), r[1]...))
 	}
-	out := []line{head}
-	for _, r := range rows {
-		l := line{s(fmt.Sprintf("%-*s", lifeLabel, r.name), p.Text)}
-		for _, cell := range r.cells {
-			l = append(append(l, cell...), spaces(cw-cell.width()))
-		}
-		out = append(out, l)
-	}
-	pings := append(line{s("warm pings: ", p.Text)}, v.kept(c.Pings.Kept, c.Pings.Returns, "none yet")...)
-	return append(out, pings)
+	return out
 }
 
-// kept is kept of n returns: a rate in its colour and the counts, the
-// counts alone under fewReturns, none for no returns.
-func (v View) kept(kept, n int, none string) line {
+// keptCell is kept of n returns: a bar of the share kept and the rate in
+// its colour, and the counts; the counts alone under fewReturns, "–" for
+// none.
+func (v View) keptCell(kept, n int) line {
 	p := v.Palette
 	switch {
 	case n == 0:
-		return line{s(none, p.Overlay1)}
+		return line{s("–", p.Overlay0)}
 	case n < fewReturns:
-		return line{s(fmt.Sprintf("%d/%d · few", kept, n), p.Overlay1)}
+		return line{s(fmt.Sprintf("%d/%d", kept, n), p.Subtext0), s(" · few", p.Overlay1)}
 	}
+	pct, colour := v.keptColour(kept, n)
+	b := hbar([]part{{float64(kept) / float64(n) * 100, colour}}, lifeBar/100.0, lifeBar)
+	return append(append(b, spaces(lifeBar-b.width())), seg{text: fmt.Sprintf(" %3d%%", pct), fg: colour, bold: pct < keptHalf}, s(fmt.Sprintf(" (%d/%d)", kept, n), p.Subtext0))
+}
+
+// keptColour is the percent kept of n, and its colour.
+func (v View) keptColour(kept, n int) (int, string) {
 	pct := tally.Pct(float64(kept) / float64(n))
-	colour := p.Red
 	switch {
 	case pct >= keptWell:
-		colour = p.Green
+		return pct, v.Palette.Green
 	case pct >= keptHalf:
-		colour = p.Yellow
+		return pct, v.Palette.Yellow
 	}
-	return line{bold(fmt.Sprintf("%d%%", pct), colour), s(fmt.Sprintf(" (%d/%d)", kept, n), p.Subtext0)}
+	return pct, v.Palette.Red
 }
 
 // joinShort makes the spans below shortGap one span.

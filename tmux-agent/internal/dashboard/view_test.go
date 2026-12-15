@@ -22,6 +22,8 @@ func spans(rk ...[2]int) []tally.GapSpan {
 	return out
 }
 
+var noReturns = spans([2]int{}, [2]int{}, [2]int{}, [2]int{}, [2]int{})
+
 func text(l line) string {
 	var b strings.Builder
 	for _, x := range l {
@@ -30,15 +32,13 @@ func text(l line) string {
 	return b.String()
 }
 
-// cells are a row of the cache lifetime table: its label and each span's
-// cell, trimmed.
-func cells(l line) []string {
+// cells are an idle row's label, and its two cells' words: the bar, the
+// rate and the counts.
+func cells(l line) (string, []string, []string) {
 	r := []rune(text(l))
-	out := []string{strings.TrimSpace(string(r[:min(len(r), lifeLabel)]))}
-	for at := lifeLabel; at < len(r); at += lifeCell {
-		out = append(out, strings.TrimSpace(string(r[at:min(len(r), at+lifeCell)])))
-	}
-	return out
+	at := func(from, to int) string { return string(r[min(len(r), from):min(len(r), to)]) }
+	first := lifeLabel + lifeCell
+	return strings.TrimSpace(at(0, lifeLabel)), strings.Fields(at(lifeLabel, first)), strings.Fields(at(first+1, len(r)))
 }
 
 // row is the body's line that starts with prefix.
@@ -61,92 +61,123 @@ func dump(body []line) string {
 	return strings.Join(out, "\n")
 }
 
-// colourOf is the colour of the segment whose text is x.
-func colourOf(t *testing.T, l line, x string) string {
+// look is the segment whose text is x.
+func look(t *testing.T, l line, x string) seg {
 	t.Helper()
 	for _, sg := range l {
 		if strings.TrimSpace(sg.text) == x {
-			return sg.fg
+			return sg
 		}
 	}
 	t.Fatalf("no segment %q in %q", x, text(l))
-	return ""
+	return seg{}
 }
 
-// Block 6–7 shows each agent's cache lifetime: 5–10m and 10–30m as one
-// span, a rate with its counts from 10 returns, the counts and "few"
-// under 10, "–" for none, and the rate's colour by its size.
+func bar(n int) string { return strings.Repeat("█", n) }
+
+// Block 6–7 shows each agent's cache after idle: an idle span a row, 5–10m
+// and 10–30m as one; with no ping and after pings, a bar of the share kept
+// in 10 cells, the rate and the counts from 10 returns, the counts and
+// "few" under 10, "–" for none; the rate's colour by its size.
 func TestWorkflowCacheLife(t *testing.T) {
 	t.Parallel()
 	v := View{Palette: testPalette, Marks: map[string][2]string{"agy": {"✦", "blue"}}}
 	d := tally.Dashboard{CacheLife: []tally.CacheLife{{
 		Agent:  "agy",
-		Gaps:   spans([2]int{6, 5}, [2]int{6, 4}, [2]int{10, 8}, [2]int{20, 9}, [2]int{3, 1}),
-		Warmed: spans([2]int{}, [2]int{}, [2]int{}, [2]int{}, [2]int{}),
-		Pings:  tally.Pings{Returns: 42, Kept: 40},
+		Gaps:   spans([2]int{6, 5}, [2]int{4, 4}, [2]int{10, 6}, [2]int{20, 8}, [2]int{10, 0}),
+		Warmed: spans([2]int{}, [2]int{}, [2]int{3, 1}, [2]int{}, [2]int{}),
+		Pings:  tally.Pings{Returns: 25, Kept: 20},
 	}}}
-	body := v.workflow(d, 120).body
+	b := v.workflow(d, 120)
 
-	head := row(t, body, "✦ cache lifetime")
-	if got, want := cells(head), []string{"✦ cache lifetime", "5–30m", "30–60m", "1–2h", ">2h"}; !slices.Equal(got, want) {
-		t.Errorf("header = %q, want %q", got, want)
+	if got, want := strings.TrimSpace(text(row(t, b.body, "✦"))), "✦ agy cache after idle · warm pings: 80% hit (20/25)"; got != want {
+		t.Errorf("head = %q, want %q", got, want)
 	}
-	gaps := row(t, body, "hit, no ping")
-	if got, want := cells(gaps), []string{"hit, no ping", "75% (9/12)", "80% (8/10)", "45% (9/20)", "1/3 · few"}; !slices.Equal(got, want) {
-		t.Errorf("no ping = %q, want %q", got, want)
+	if got := strings.Fields(text(row(t, b.body, "idle"))); !slices.Equal(got, []string{"idle", "hit,", "no", "ping", "hit,", "after", "ping"}) {
+		t.Errorf("column heads = %q", got)
 	}
-	for x, want := range map[string]string{"75%": "yellow", "80%": "green", "45%": "red"} {
-		if got := colourOf(t, gaps, x); got != want {
-			t.Errorf("%s in %s, want %s", x, got, want)
+	for _, c := range []struct {
+		idle          string
+		noPing, after []string
+	}{
+		{"5–30m", []string{bar(9), "90%", "(9/10)"}, []string{"–"}},
+		{"30–60m", []string{bar(6), "60%", "(6/10)"}, []string{"1/3", "·", "few"}},
+		{"1–2h", []string{bar(4), "40%", "(8/20)"}, []string{"–"}},
+		{">2h", []string{"0%", "(0/10)"}, []string{"–"}},
+	} {
+		label, noPing, after := cells(row(t, b.body, c.idle))
+		if label != c.idle || !slices.Equal(noPing, c.noPing) || !slices.Equal(after, c.after) {
+			t.Errorf("row %s = %q %q %q, want %q %q", c.idle, label, noPing, after, c.noPing, c.after)
 		}
 	}
-	warmed := row(t, body, "hit, after ping")
-	if got, want := cells(warmed), []string{"hit, after ping", "–", "–", "–", "–"}; !slices.Equal(got, want) {
-		t.Errorf("after ping = %q, want %q", got, want)
+	for _, c := range []struct {
+		idle, rate, colour string
+		bold               bool
+	}{{"5–30m", "90%", "green", false}, {"30–60m", "60%", "yellow", false}, {"1–2h", "40%", "red", true}} {
+		l := row(t, b.body, c.idle)
+		if sg := look(t, l, c.rate); sg.fg != c.colour || sg.bold != c.bold {
+			t.Errorf("%s in %s bold %v, want %s bold %v", c.rate, sg.fg, sg.bold, c.colour, c.bold)
+		}
+		for _, sg := range l {
+			if strings.Contains(sg.text, "█") && sg.fg != c.colour {
+				t.Errorf("%s's bar in %s, want %s", c.idle, sg.fg, c.colour)
+			}
+		}
 	}
-	pings := row(t, body, "warm pings:")
-	if got, want := strings.TrimSpace(text(pings)), "warm pings: 95% (40/42)"; got != want {
-		t.Errorf("pings = %q, want %q", got, want)
+	if got := look(t, row(t, b.body, "✦"), "80%").fg; got != "green" {
+		t.Errorf("pings' 80%% in %s, want green", got)
 	}
-	if got := colourOf(t, pings, "95%"); got != "green" {
-		t.Errorf("95%% in %s, want green", got)
+	if got := strings.TrimSpace(text(b.note)); got != "hit = ≥50% of prior context from cache · rates need ≥10 returns" {
+		t.Errorf("note = %q", got)
+	}
+}
+
+// Wide counts keep each cell under its column head.
+func TestWorkflowCacheLifeWide(t *testing.T) {
+	t.Parallel()
+	v := View{Palette: testPalette}
+	d := tally.Dashboard{CacheLife: []tally.CacheLife{{Agent: "agy",
+		Gaps:   spans([2]int{1000, 1000}, [2]int{614, 479}, [2]int{}, [2]int{}, [2]int{}),
+		Warmed: spans([2]int{12345, 12000}, [2]int{}, [2]int{}, [2]int{}, [2]int{}),
+	}}}
+	body := v.workflow(d, 200).body
+	head, r := text(row(t, body, "idle")), text(row(t, body, "5–30m"))
+	col := len([]rune(head[:strings.Index(head, "hit, after ping")]))
+	if got := []rune(r)[col-1:]; got[0] != ' ' || !strings.HasPrefix(strings.TrimSpace(string(got)), bar(9)) {
+		t.Errorf("after ping's cell does not start under its head:\n%s\n%s", head, r)
 	}
 }
 
 func TestWorkflowCacheLifePings(t *testing.T) {
 	t.Parallel()
-	v := View{Palette: testPalette}
+	v := View{Palette: testPalette, Marks: map[string][2]string{"agy": {"✦", "blue"}}}
 	for _, c := range []struct {
 		name  string
 		pings tally.Pings
 		want  string
 	}{
-		{"none", tally.Pings{}, "warm pings: none yet"},
-		{"few", tally.Pings{Returns: 4, Kept: 3}, "warm pings: 3/4 · few"},
+		{"none", tally.Pings{}, "✦ agy cache after idle · warm pings: none yet"},
+		{"few", tally.Pings{Returns: 4, Kept: 3}, "✦ agy cache after idle · warm pings: 3/4 hit · few"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			none := spans([2]int{}, [2]int{}, [2]int{}, [2]int{}, [2]int{1, 1})
-			d := tally.Dashboard{CacheLife: []tally.CacheLife{{Agent: "agy", Gaps: none, Warmed: none, Pings: c.pings}}}
+			d := tally.Dashboard{CacheLife: []tally.CacheLife{{Agent: "agy", Gaps: spans([2]int{}, [2]int{}, [2]int{}, [2]int{}, [2]int{1, 1}), Warmed: noReturns, Pings: c.pings}}}
 			body := v.workflow(d, 120).body
-			if got := strings.TrimSpace(text(row(t, body, "warm pings:"))); got != c.want {
-				t.Errorf("pings = %q, want %q", got, c.want)
-			}
-			if strings.Contains(text(row(t, body, "hit, no ping")), "%") {
-				t.Errorf("a few returns show a rate: %q", text(row(t, body, "hit, no ping")))
+			if got := strings.TrimSpace(text(row(t, body, "✦"))); got != c.want {
+				t.Errorf("head = %q, want %q", got, c.want)
 			}
 		})
 	}
 }
 
-// With no gap returns in the period, block 6–7 has no cache lifetime.
+// With no gap returns in the period, block 6–7 has no cache after idle.
 func TestWorkflowNoCacheLife(t *testing.T) {
 	t.Parallel()
 	v := View{Palette: testPalette}
 	for _, d := range []tally.Dashboard{{}, {CacheLife: []tally.CacheLife{}}} {
-		body := v.workflow(d, 120).body
-		if strings.Contains(dump(body), "cache lifetime") || strings.Contains(dump(body), "warm pings") {
-			t.Errorf("cache lifetime shown without returns:\n%s", dump(body))
+		b := v.workflow(d, 120)
+		if strings.Contains(dump(b.body), "cache after idle") || b.note != nil {
+			t.Errorf("cache after idle shown without returns:\n%s\nnote %q", dump(b.body), text(b.note))
 		}
 	}
 }
