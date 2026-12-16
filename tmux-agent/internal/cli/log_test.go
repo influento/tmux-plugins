@@ -13,8 +13,10 @@ import (
 
 // The hook logs each event it gets, a dropped one too, only with
 // TMUX_AGENT_DEBUG set; its errors always.
+//
+// Serial: a hook's tmux call ends at its time limit, which a machine
+// loaded by the parallel tests misses, and the hook logs that error.
 func TestHookLog(t *testing.T) {
-	t.Parallel()
 	sb := tmuxtest.NewSandbox(t)
 	selftest.Install(t, sb)
 	s := tmuxtest.StartIn(t, sb, tmuxtest.Options{Session: "proj-a"})
