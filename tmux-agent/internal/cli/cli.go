@@ -105,6 +105,12 @@ const usage = `usage:
                                        agent (as send names it). Exit 4: no such job or
                                        no agent runs in TARGET
   tmux-agent job cancel [--json] ID    stop a running tmux-agent job. Exit 4: no such job
+  tmux-agent procs [--json] [TARGET]   non-agent processes running in agent boxes (live and
+                                       detached)
+  tmux-agent box kill [--json] BOX     stop every process in BOX (agent-<pid>.scope)
+  tmux-agent box give [--json] SRC TARGET
+                                       move non-agent processes from SRC (box or agent) into
+                                       TARGET's box and tell TARGET what it now owns
   tmux-agent close [--json] NAME...    close every window with one of the names, in
                                        any session, the caller's own last; prints each.
                                        Run by its pane's agent, the caller's own window
@@ -345,6 +351,10 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return a.runCode(cmd, func() error { return a.jobsCommand(rest) })
 	case "job":
 		return a.runCode(cmd, func() error { return a.jobCommand(rest) })
+	case "procs":
+		return a.runCode(cmd, func() error { return a.procsCommand(rest) })
+	case "box":
+		return a.runCode(cmd, func() error { return a.boxCommand(rest) })
 	case "revive":
 		if len(rest) != 2 {
 			fmt.Fprint(stderr, usage)
@@ -408,24 +418,26 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 	a.core = &attention.Core{Tmux: a.tmux, Agents: a.reg.CommandNames(), Marks: marks(a.reg), Notify: a.spawnNotify, OwnerRuns: agent.OwnerRuns, Close: a.spawnClosing}
 	a.env = &agent.Env{
 		Tmux: a.tmux, Core: a.core, Registry: a.reg,
-		Store:     &store.Store{Dir: store.StateDir(getenv)},
-		Pane:      getenv("TMUX_PANE"),
-		Run:       agent.RunFromEnv(getenv),
-		LockPath:  filepath.Join(store.RuntimeDir(getenv), "lock"),
-		Fill:      a.spawnFill,
-		Limits:    a.spawnLimits,
-		Watcher:   a.spawnWatch,
-		Getenv:    getenv,
-		NotesDir:  filepath.Join(store.RuntimeDir(getenv), "agents"),
-		Tools:     agentTools(usage),
-		MoreTools: jobgateTools,
-		Emit:      a.emit,
+		Store:          &store.Store{Dir: store.StateDir(getenv)},
+		Pane:           getenv("TMUX_PANE"),
+		Run:            agent.RunFromEnv(getenv),
+		LockPath:       filepath.Join(store.RuntimeDir(getenv), "lock"),
+		Fill:           a.spawnFill,
+		Limits:         a.spawnLimits,
+		Watcher:        a.spawnWatch,
+		NotifyLeftover: a.spawnNotifyLeftover,
+		Getenv:         getenv,
+		NotesDir:       filepath.Join(store.RuntimeDir(getenv), "agents"),
+		Tools:          agentTools(usage),
+		MoreTools:      jobgateTools,
+		Emit:           a.emit,
 	}
 	a.core.ChangedGuard = "#{" + sidebar.OptOpen + "}"
 	a.core.EventFormat = agent.EventFormat
 	a.core.OnFlag = a.flagChanged
 	a.core.MoveStep = a.env.MoveStep
 	a.core.ModelParts = a.reg.ModelParts
+	a.core.Boxes = a.panelBoxes
 	a.core.Changed = func(ctx context.Context) {
 		if err := a.reloadPanels(ctx); err != nil {
 			a.logf("reload panels: %v", err)
@@ -1064,6 +1076,9 @@ func (a *app) command(ctx context.Context, cmd string, args []string) error {
 		if len(args) != 1 {
 			return errUsage
 		}
+		if box, ok := strings.CutPrefix(args[0], "box:"); ok {
+			return a.boxKillCommand([]string{box})
+		}
 		if err := a.evacuate(ctx, args[0]); err != nil {
 			return err
 		}
@@ -1447,6 +1462,12 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 		if saw = read(); saw == "" || saw == string(g) {
 			return ""
 		}
+		if strings.HasPrefix(saw, "box:") {
+			// A detached box row has no live pane to switch to on cursor
+			// move; mark it done so place keeps the cursor on it.
+			_ = writeFileAtomic(gone, []byte(saw))
+			return ""
+		}
 		_ = os.Remove(gone)
 		saw = read()
 		if saw == "" || saw == string(g) { // a key meanwhile, back to the row done
@@ -1540,6 +1561,10 @@ func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, client str
 			// at .want once more and takes it again.
 			if gone != want {
 				trace(i+1, "the row in .want, a go on its way")
+				return i + 1, nil
+			}
+			if strings.HasPrefix(want, "box:") {
+				trace(i+1, "the detached box row in .want")
 				return i + 1, nil
 			}
 			win, err := a.tmux.Output(ctx, "display-message", "-p", "-t", want, "=#{session_name}:#{window_index}")
@@ -1878,7 +1903,7 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 	if inPanel {
 		return a.leavePanel(ctx, client, self, startPane, target)
 	}
-	if target == "" { // Esc: back to where the panel opened
+	if target == "" || strings.HasPrefix(target, "box:") { // Esc or detached box with no live window
 		if startPane == "" {
 			return nil
 		}
@@ -1902,7 +1927,7 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 // target, a window or a pane, or for "" (Esc) back on origin. The pane it
 // lands on is marked seen first: closing the panel ends this process.
 func (a *app) leavePanel(ctx context.Context, client, self, origin, target string) error {
-	if target == "" {
+	if target == "" || strings.HasPrefix(target, "box:") {
 		target = origin
 	}
 	if target == "" {

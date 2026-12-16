@@ -141,8 +141,32 @@ type Core struct {
 	// EventFormat is a tmux format read with a pane's flag, before a
 	// change, for OnFlag: it costs no tmux call of its own.
 	EventFormat string
+	// Boxes, when set, returns the non-agent processes per live box (keyed
+	// by box name) and the detached boxes whose agent is gone.
+	Boxes func(ctx context.Context, now int64) (live map[string][]BoxProc, detached []DetachedBox)
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
+}
+
+// BoxProc is one non-agent process running in an agent's systemd scope.
+type BoxProc struct {
+	PID     int    `json:"pid"`
+	Command string `json:"command"`
+	Cwd     string `json:"cwd,omitempty"`
+	Age     string `json:"age,omitempty"`
+	Started int64  `json:"started,omitempty"`
+}
+
+// DetachedBox is a box whose agent has exited while processes remain running.
+type DetachedBox struct {
+	Box      string    `json:"box"`
+	Commands []string  `json:"commands"`
+	Window   string    `json:"window,omitempty"`
+	WindowID string    `json:"window_id,omitempty"`
+	Cwd      string    `json:"cwd,omitempty"`
+	Age      string    `json:"age,omitempty"`
+	Started  int64     `json:"started,omitempty"`
+	Procs    []BoxProc `json:"procs"`
 }
 
 // FlagChange is a change of a pane's flag, for Core.OnFlag.

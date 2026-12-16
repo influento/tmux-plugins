@@ -604,13 +604,26 @@ Rules:
   `agents.slice/agent-<its pid>.scope` (`internal/agentbox`, through
   systemd's D-Bus `StartTransientUnit`, which can move a running process),
   before the agent starts, so the agent and every process it starts are in
-  it, in any repository; `@agent_box` names it, and `list --json` gives it
-  as `box`. No user systemd, or no answer within 2 s: the agent runs as
-  before, with no box. The login shell after the run (start's) is the
-  user's: the launcher first moves to a scope of its own,
+  it, in any repository; `@agent_box` names it, `Session.Box` and
+  `$XDG_STATE_HOME/tmux-agent/boxes/<box>.json` keep its tie to the session
+  and window after exit (pruned once the scope is gone), and `list --json`
+  gives it as `box`. No user systemd, or no answer within 2 s: the agent
+  runs as before, with no box. The login shell after the run (start's) is
+  the user's: the launcher first moves to a scope of its own,
   `tmux-shell-<pid>.scope`, in the slice it came from (tmux's pane scope
-  ended when it left). jobgate caps the boxes for a measurement. `tmux-agent/scripts/check-box.sh`
-  (after `make build`) checks it on the real machine.
+  ended when it left). jobgate caps the boxes for a measurement.
+  `tmux-agent procs [--json]` lists non-agent processes in live and detached
+  boxes (excluding the launcher, the main agent process, `tmux-agent`
+  helpers and their children, and zombies); `tmux-agent box kill` stops a
+  box (`SIGTERM`, brief grace, `cgroup.kill`); `tmux-agent box give` moves
+  non-agent processes into another live agent's box via direct
+  `cgroup.procs` writes (systemd's user manager rejects
+  `AttachProcessesToUnit` on non-delegated scopes) and tells that agent what
+  it now owns. When a session ends with non-agent processes still in its
+  box, the launcher (or sweep) sends a non-blocking desktop notification
+  naming the window and commands and logs `box.leftover` without killing
+  them. `tmux-agent/scripts/check-box.sh` (after `make build`) checks it on
+  the real machine.
 - A one-shot run (`claude -p`) is flagged working at launch and done or
   failed at exit by the launcher; its own hooks only name the session.
 - `popup` waits until the user closes the popup, with no timeout; `pick`
@@ -753,8 +766,13 @@ Rules:
   and closes the panel, Esc goes back to where it opened, `/` shows the
   search, hidden at the start (letters type nothing); `/` or Esc hides it
   and clears the query, ctrl-x kills the
-  window or pane and reloads, C-l gives focus to the pane on the right
-  (vim-tmux-navigator sends C-l to fzf).
+  window, pane or detached box and reloads, ctrl-g opens a live-agent picker
+  to give a box's non-agent processes to another live agent, C-l gives focus
+  to the pane on the right (vim-tmux-navigator sends C-l to fzf). Live agent
+  rows with non-agent processes in their box show `▣ N` on line two and list
+  each process (command, age, folder) when open; boxes whose agent exited
+  with processes left appear under a `detached` group after the sessions
+  (Enter jumps to the source window if it still exists).
 - Labels (C1): what a source says about a pane, in the pane option
   `@labels` (a JSON list, one entry per source in the order they first
   reported). `tmux-agent report --source S --text T --token k=v --ttl D`

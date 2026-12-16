@@ -8,17 +8,24 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // Slice is the systemd slice the boxes are in.
 const Slice = "agents.slice"
+
+// CgroupRoot is where the cgroup v2 tree is mounted.
+const CgroupRoot = "/sys/fs/cgroup"
 
 // prefix starts every box's unit name.
 const prefix = "agent-"
@@ -31,11 +38,37 @@ const cpuWeight = "100"
 // movePoll is how often Create looks whether systemd moved the process.
 const movePoll = 10 * time.Millisecond
 
-// cgroupRoot is where the cgroup v2 tree is mounted.
-const cgroupRoot = "/sys/fs/cgroup"
+// killGrace is how long Kill waits after SIGTERM before writing cgroup.kill.
+const killGrace = 500 * time.Millisecond
+
+// killPoll is how often Kill checks whether the box emptied after SIGTERM.
+const killPoll = 25 * time.Millisecond
 
 // Name is the box of the process pid.
 func Name(pid int) string { return prefix + strconv.Itoa(pid) + ".scope" }
+
+// Valid reports whether name is a box unit name (agent-<pid>.scope).
+func Valid(name string) bool {
+	_, ok := BoxPID(name)
+	return ok
+}
+
+// BoxPID returns the launcher pid from a box unit name (agent-<pid>.scope).
+func BoxPID(name string) (int, bool) {
+	mid, ok := strings.CutPrefix(name, prefix)
+	if !ok {
+		return 0, false
+	}
+	mid, ok = strings.CutSuffix(mid, ".scope")
+	if !ok || mid == "" {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(mid)
+	if err != nil || pid <= 0 {
+		return 0, false
+	}
+	return pid, true
+}
 
 // Create makes the box Name(pid) and moves pid into it, through systemd's
 // D-Bus interface: systemd-run starts a process of its own, and cannot move
@@ -61,7 +94,7 @@ func Create(ctx context.Context, proc string, pid int) (name, from string, err e
 // gone when the process was its last one, as the launcher is in the scope
 // tmux makes for a pane. The box ends with its last process.
 func Leave(ctx context.Context, proc, from string, pid int) error {
-	if os.WriteFile(filepath.Join(cgroupRoot, from, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0) == nil {
+	if os.WriteFile(filepath.Join(CgroupRoot, from, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0) == nil {
 		return nil
 	}
 	slice := filepath.Base(filepath.Dir(from))
@@ -130,4 +163,174 @@ func InCgroup(path string) string {
 		}
 	}
 	return ""
+}
+
+// SliceDir returns the path to agents.slice under root from the cgroup path
+// self (read from /proc/self/cgroup); "" when self is outside a user systemd
+// manager or the slice directory does not exist.
+func SliceDir(root, self string) string {
+	parts := strings.Split(self, "/")
+	for i, p := range parts {
+		if strings.HasPrefix(p, "user@") && strings.HasSuffix(p, ".service") {
+			slice := filepath.Join(root, strings.Join(parts[:i+1], "/"), Slice)
+			if fi, err := os.Stat(slice); err == nil && fi.IsDir() {
+				return slice
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// List returns the sorted names of every agent-*.scope box in sliceDir.
+// Returns nil, nil when sliceDir is "" or does not exist.
+func List(sliceDir string) ([]string, error) {
+	if sliceDir == "" {
+		return nil, nil
+	}
+	entries, err := os.ReadDir(sliceDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("agentbox: list %s: %w", sliceDir, err)
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() && Valid(e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// PIDs returns the sorted unique PIDs in box (including any nested sub-cgroups).
+// Returns nil, nil when sliceDir is "" or the box does not exist.
+func PIDs(sliceDir, box string) ([]int, error) {
+	if sliceDir == "" || !Valid(box) {
+		return nil, nil
+	}
+	root, err := os.OpenRoot(filepath.Join(sliceDir, box))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("agentbox: pids %s: %w", box, err)
+	}
+	defer func() { _ = root.Close() }()
+	seen := map[int]bool{}
+	var pids []int
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if d.IsDir() || d.Name() != "cgroup.procs" {
+			return nil
+		}
+		b, err := root.ReadFile(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		s := bufio.NewScanner(bytes.NewReader(b))
+		for s.Scan() {
+			pid, err := strconv.Atoi(strings.TrimSpace(s.Text()))
+			if err == nil && pid > 0 && !seen[pid] {
+				seen[pid] = true
+				pids = append(pids, pid)
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("agentbox: pids %s: %w", box, err)
+	}
+	slices.Sort(pids)
+	return pids, nil
+}
+
+// Move moves pids into dstBox by writing each PID to dstBox's cgroup.procs.
+// Processes that exited before being moved (ESRCH) are skipped.
+func Move(sliceDir, dstBox string, pids []int) error {
+	if sliceDir == "" || !Valid(dstBox) {
+		return fmt.Errorf("agentbox: invalid target box %q", dstBox)
+	}
+	procsPath := filepath.Join(sliceDir, dstBox, "cgroup.procs")
+	if _, err := os.Stat(procsPath); err != nil {
+		return fmt.Errorf("agentbox: target box %s: %w", dstBox, err)
+	}
+	for _, pid := range pids {
+		if pid <= 0 {
+			continue
+		}
+		err := os.WriteFile(procsPath, []byte(strconv.Itoa(pid)), 0)
+		if err == nil {
+			continue
+		}
+		if errors.Is(err, syscall.ESRCH) || errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		return fmt.Errorf("agentbox: move pid %d to %s: %w", pid, dstBox, err)
+	}
+	return nil
+}
+
+// Kill stops every process in box: SIGTERM first, waiting briefly for them
+// to exit, then cgroup.kill (falling back to SIGKILL).
+func Kill(ctx context.Context, sliceDir, box string) error {
+	if sliceDir == "" || !Valid(box) {
+		return fmt.Errorf("agentbox: invalid box %q", box)
+	}
+	pids, err := PIDs(sliceDir, box)
+	if err != nil {
+		return err
+	}
+	if len(pids) == 0 {
+		return nil
+	}
+	for _, pid := range pids {
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+	}
+	deadline := time.NewTimer(killGrace)
+	defer deadline.Stop()
+	tick := time.NewTicker(killPoll)
+	defer tick.Stop()
+	for {
+		pids, err = PIDs(sliceDir, box)
+		if err != nil || len(pids) == 0 {
+			return err
+		}
+		alive := false
+		for _, pid := range pids {
+			if syscall.Kill(pid, 0) == nil {
+				alive = true
+				break
+			}
+		}
+		if !alive {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline.C:
+			killPath := filepath.Join(sliceDir, box, "cgroup.kill")
+			if err := os.WriteFile(killPath, []byte("1"), 0); err != nil {
+				for _, pid := range pids {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+				}
+			}
+			return nil
+		case <-tick.C:
+		}
+	}
 }

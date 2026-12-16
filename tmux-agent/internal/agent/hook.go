@@ -31,6 +31,12 @@ type Env struct {
 	// runBox is the box the launcher's agent runs in, "" for none, and
 	// runFrom the cgroup the launcher left for it.
 	runBox, runFrom string
+	// BoxSlice overrides the agents.slice directory for box operations;
+	// discovered from /proc/self/cgroup when empty.
+	BoxSlice string
+	// NotifyLeftover is called when a session ends with non-agent processes
+	// still running in its box; none when nil.
+	NotifyLeftover func(window, box string, procs []BoxProcess)
 	// LockPath is the lock file; no locking when empty.
 	LockPath string
 	// LockWait bounds the wait for the lock. Past it the event goes ahead
@@ -217,6 +223,7 @@ type live struct {
 	rest       bool   // optRest
 	labels     string // attention.OptLabels
 	jobs       string // optJobs
+	box        string // attention.OptBox
 }
 
 var liveFormat = strings.Join([]string{
@@ -234,13 +241,13 @@ var liveFormat = strings.Join([]string{
 	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}", "#{pane_id}",
 	"#{window_id}", "#{" + OptKeep + "}", "#{" + attention.OptWarm + "}", "#{" + attention.OptClosing + "}",
 	"#{@attention_reason}", "#{@attention_failed}", "#{" + optRest + "}", "#{" + attention.OptLabels + "}",
-	"#{" + optPromptFrom + "}", "#{" + optJobs + "}",
+	"#{" + optPromptFrom + "}", "#{" + optJobs + "}", "#{" + attention.OptBox + "}",
 	handoffFormat,
 }, "\x1f")
 
 // liveFields is the fields of liveFormat, the last handoffFields of them
 // handoffFormat's.
-const liveFields = 50 + handoffFields
+const liveFields = 51 + handoffFields
 
 // errPaneGone is a read of a pane that is gone: tmux 3.8 answers
 // display-message for a missing pane with empty fields and exit 0.
@@ -283,7 +290,7 @@ func parseLive(pane, out string) (live, error) {
 		usage: f[34], promptSent: f[35], contextTokens: f[36], asks: f[37], promptsHeld: atoi(f[38]), windowID: f[40],
 		keep: f[41], warm: f[42], closing: f[43] != "",
 		flagReason: f[44], flagFailed: f[45] == "1", rest: f[46] != "", labels: f[47],
-		promptFrom: f[48], jobs: f[49], pane: f[39],
+		promptFrom: f[48], jobs: f[49], box: f[50], pane: f[39],
 		handoff: parseHandoffOpts(f[liveFields-handoffFields:]),
 	}, nil
 }
@@ -748,12 +755,18 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[s
 	e.remember(a, ev.SessionID, func(s *store.Session) {
 		s.Transcript, s.Cwd, s.State, s.Reason, s.Pane = ev.Transcript, ev.Cwd, string(state), reason, e.Pane
 		s.Task, s.Owner = task, owner
+		if l.box != "" {
+			s.Box = l.box
+		}
 		if s.Started == 0 {
 			s.Started = now
 		}
 		s.Title = l.named
 		s.End, s.Ended, s.Exit = "", 0, ""
 	})
+	if l.box != "" {
+		e.recordBox(ctx, l.box, a.Name(), ev.SessionID, e.Pane, or(ev.Cwd, l.cwd))
+	}
 	// The agents this pane's agent owns follow it to the session.
 	for _, p := range all {
 		if p.owner == e.Pane {

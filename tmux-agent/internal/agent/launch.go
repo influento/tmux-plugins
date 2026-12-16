@@ -361,6 +361,9 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 		e.logf("register run: %v", err)
 		return ""
 	}
+	if e.runBox != "" {
+		e.recordBox(ctx, e.runBox, a.Name(), resume, e.Pane, cwd)
+	}
 	if !oneShot && cwd != "" {
 		if err := e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, cwd, func() string { return cwd })); err != nil {
 			e.logf("git label: %v", err)
@@ -452,13 +455,18 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 		}
 	}()
 	l, err := e.readLive(ctx)
-	if isGone(err) {
-		// Its window closed: the hook's SessionEnd, if any, may have
-		// no window; the log takes the pane's last.
-		e.emit(events.Event{Kind: events.SessionEnd, Agent: a.Name(), Reason: string(runEnd(killed))})
+	if err != nil {
+		if isGone(err) {
+			// Its window closed: the hook's SessionEnd, if any, may have
+			// no window; the log takes the pane's last.
+			e.emit(events.Event{Kind: events.SessionEnd, Agent: a.Name(), Reason: string(runEnd(killed))})
+		}
+		// Notify even when the tmux server itself died (no server running).
+		e.notifyLeftover(a, live{pane: e.Pane}, e.runBox)
+		return
 	}
-	if err != nil || l.run != strconv.Itoa(os.Getpid()) {
-		return // the pane is gone, or another run took it
+	if l.run != strconv.Itoa(os.Getpid()) {
+		return // another run took the pane
 	}
 	ours = true
 	// A start still waiting learns that the run ended, once the pane says
@@ -505,6 +513,7 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 		e.logf("git label end: %v", err)
 	}
 	e.markEnded(a, l, l.session, end, desc)
+	e.notifyLeftover(a, l, e.runBox)
 }
 
 // runEnd is how a run's session ended: killed by a signal the launcher

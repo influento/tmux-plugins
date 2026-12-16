@@ -82,6 +82,8 @@ type Row struct {
 	Role string `json:"role,omitempty"`
 	// Box is the box the pane's agent runs in (OptBox); "" for none.
 	Box string `json:"box,omitempty"`
+	// Procs are the non-agent processes currently running in Box.
+	Procs []BoxProc `json:"procs,omitempty"`
 	// Model is the pane's agent's model and effort (OptModel).
 	Model string `json:"model,omitempty"`
 	// ModelName is the model's short name and Effort its effort's level
@@ -343,6 +345,14 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 			r.IdleAge, r.IdleAt = Humanize(max(now-at, 0)), at
 		}
 		rows = append(rows, r)
+	}
+	if c.Boxes != nil {
+		live, _ := c.Boxes(ctx, now)
+		for i := range rows {
+			if rows[i].Box != "" {
+				rows[i].Procs = live[rows[i].Box]
+			}
+		}
 	}
 	SortRows(rows)
 	return rows, now, nil

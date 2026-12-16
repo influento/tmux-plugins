@@ -42,6 +42,8 @@ type Session struct {
 	// Owner is the session of the agent that owned the session's agent,
 	// so a resume after a restart is owned again.
 	Owner string `json:"owner,omitempty"`
+	// Box is the systemd scope (agent-<pid>.scope) the session ran in.
+	Box string `json:"box,omitempty"`
 }
 
 // Store is the folder that holds the records.

@@ -44,6 +44,7 @@ const (
 	Compaction    = "compact"        // Step; Reason
 	WarmPing      = "warm"           // Step; Reason
 	Renamed       = "rename"         // From, To: names
+	BoxLeftover   = "box.leftover"   // Reason: commands left running at session end
 )
 
 // Event is one line of the log.

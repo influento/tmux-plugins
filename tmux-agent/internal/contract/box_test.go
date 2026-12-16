@@ -2,9 +2,22 @@ package contract
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/influento/tmux-plugins/internal/tmux"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/cli"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // The launcher asks systemd for a box of its own under agents.slice, with
@@ -66,4 +79,101 @@ func TestListBox(t *testing.T) {
 		}
 	}
 	t.Errorf("no row of %s in\n%s", pane, out)
+}
+
+// Ending a session whose box still holds a background process sends a desktop
+// notification naming the window and command, logs a box.leftover event, does
+// not kill the process, and does not block.
+func TestEndWithLeftoverProcesses(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	pane := e.Display(t, "proj-a:0.0", "#{pane_id}")
+	e.MustTmux(t, "rename-window", "-t", pane, "proj-leftover")
+
+	bg := exec.CommandContext(t.Context(), "sleep", "60")
+	if err := bg.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = bg.Process.Kill()
+		_ = bg.Wait()
+	})
+
+	slice := t.TempDir()
+	box := "agent-88888.scope"
+	if err := os.MkdirAll(filepath.Join(slice, box), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(slice, box, "cgroup.procs"), []byte(strconv.Itoa(bg.Process.Pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	e.MustTmux(t, "set-option", "-p", "-t", pane, "@agent", "claude")
+	e.MustTmux(t, "set-option", "-p", "-t", pane, "@agent_session", "sess-leftover")
+	e.MustTmux(t, "set-option", "-p", "-t", pane, attention.OptBox, box)
+
+	// Build an agent.Env targeting the private tmux server with BoxSlice
+	// pointed at our temp slice, spawning tmux-agent box _notify in the
+	// sandbox environment so notify-send hits the sandbox stub.
+	stateDir := t.TempDir()
+	evLog := events.Log{Dir: stateDir, Limit: events.Limit}
+	client := &tmux.Client{Timeout: 2 * time.Second, Socket: e.Socket}
+	reg := cli.Registry()
+	core := &attention.Core{Tmux: client, Agents: reg.CommandNames()}
+	doneNotify := make(chan struct{})
+	env := &agent.Env{
+		Tmux:     client,
+		Core:     core,
+		Registry: reg,
+		Store:    &store.Store{Dir: stateDir},
+		BoxSlice: slice,
+		Emit:     evLog.Append,
+		NotifyLeftover: func(window, boxName string, procs []agent.BoxProcess) {
+			cmds := strings.Join(agent.MainCommands(procs, 4), ", ")
+			go func() {
+				defer close(doneNotify)
+				_, _, _ = e.tmuxAgent(t, "box", "_notify", window, strconv.Itoa(len(procs)), cmds)
+			}()
+		},
+	}
+
+	start := time.Now()
+	if err := env.SweepAgents(t.Context()); err != nil {
+		t.Fatalf("SweepAgents: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("SweepAgents blocked for %v, want non-blocking", elapsed)
+	}
+
+	// Background process must still be alive (no kill).
+	if err := syscall.Kill(bg.Process.Pid, 0); err != nil {
+		t.Fatalf("background process %d was killed: %v", bg.Process.Pid, err)
+	}
+
+	select {
+	case <-doneNotify:
+	case <-time.After(3 * time.Second):
+		t.Fatal("box _notify did not finish in time")
+	}
+
+	var notified bool
+	for _, c := range e.Calls("notify-send") {
+		joined := strings.Join(c.Args, " ")
+		if strings.Contains(joined, "proj-leftover: 1 process left running") && strings.Contains(joined, "sleep") {
+			notified = true
+			break
+		}
+	}
+	if !notified {
+		t.Fatalf("notify-send not called with leftover notice; calls = %v", e.Calls("notify-send"))
+	}
+
+	// Event log must contain box.leftover.
+	evBytes, err := os.ReadFile(filepath.Join(stateDir, events.File))
+	if err != nil {
+		t.Fatalf("read events.jsonl: %v", err)
+	}
+	if !strings.Contains(string(evBytes), `"event":"box.leftover"`) {
+		t.Errorf("events.jsonl missing box.leftover:\n%s", string(evBytes))
+	}
 }

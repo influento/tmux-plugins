@@ -1,0 +1,118 @@
+package attention
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+var testANSI = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+func stripANSI(s string) string { return testANSI.ReplaceAllString(s, "") }
+
+func TestPanelProcesses(t *testing.T) {
+	t.Parallel()
+	rows := []Row{
+		{
+			Rank: 2, Pane: "%1", Window: "proj-a", WindowID: "@1",
+			Session: "main", SessionID: "$0", Target: "main:0.0",
+			Agent: "claude", IsAgent: true, State: string(Working), Age: "5m",
+			Box: "agent-100.scope",
+			Procs: []BoxProc{
+				{PID: 104, Command: "node dev.js", Cwd: "/work/proj-a", Age: "3m"},
+				{PID: 105, Command: "esbuild --watch", Cwd: "/work/proj-a", Age: "3m"},
+			},
+		},
+	}
+	detached := []DetachedBox{
+		{
+			Box: "agent-200.scope", Commands: []string{"sway", "swaybg"},
+			Window: "proj-a", WindowID: "@1", Cwd: "/work/proj-a", Age: "2h",
+			Procs: []BoxProc{
+				{PID: 201, Command: "sway --config /tmp/c", Cwd: "/work/proj-a", Age: "2h"},
+				{PID: 202, Command: "swaybg -o HEADLESS-1", Cwd: "/work/proj-a", Age: "2h"},
+			},
+		},
+		{
+			Box: "agent-300.scope", Commands: []string{"adb"},
+			Window: "old-win", WindowID: "@99", Cwd: "/work/phone", Age: "1d",
+			Procs: []BoxProc{
+				{PID: 301, Command: "adb fork-server", Cwd: "/work/phone", Age: "1d"},
+			},
+		},
+	}
+
+	for _, view := range []View{TreeView, StateView} {
+		t.Run(string(view), func(t *testing.T) {
+			t.Parallel()
+			p := Panel{View: view, Width: 39, Current: "main", Detached: detached}
+			got := RenderPickRows(rows, []string{"main"}, p)
+
+			// Find the live agent row.
+			var agentRow *PickRow
+			var detachedLabel bool
+			var detRows []PickRow
+			for i := range got {
+				if got[i].Key == "%1" {
+					agentRow = &got[i]
+				}
+				if got[i].Label == "detached" {
+					detachedLabel = true
+				}
+				if strings.HasPrefix(got[i].Key, "box:") {
+					detRows = append(detRows, got[i])
+				}
+			}
+			if agentRow == nil {
+				t.Fatalf("live agent row not found in %v", view)
+			}
+			closed := stripANSI(agentRow.Display())
+			if !strings.Contains(closed, ProcGlyph+" 2") {
+				t.Errorf("closed agent row = %q, want %q", closed, ProcGlyph+" 2")
+			}
+			if strings.Contains(closed, "node dev.js") {
+				t.Errorf("closed agent row should not list processes: %q", closed)
+			}
+			if agentRow.Give != "agent-100.scope" {
+				t.Errorf("agentRow.Give = %q, want agent-100.scope", agentRow.Give)
+			}
+
+			agentRow.Open = true
+			opened := stripANSI(agentRow.Display())
+			if !strings.Contains(opened, "node dev.js") || !strings.Contains(opened, "esbuild --watch") {
+				t.Errorf("open agent row = %q, want both processes listed", opened)
+			}
+
+			if !detachedLabel {
+				t.Errorf("missing detached group label in %v", view)
+			}
+			if len(detRows) != 2 {
+				t.Fatalf("got %d detached rows, want 2", len(detRows))
+			}
+
+			// First detached box's source window @1 still exists -> Target jumps to =main:0.
+			d0 := detRows[0]
+			if d0.Target != "=main:0" {
+				t.Errorf("d0.Target = %q, want =main:0", d0.Target)
+			}
+			if d0.Kill != "box:agent-200.scope" || d0.Give != "box:agent-200.scope" {
+				t.Errorf("d0 Kill=%q Give=%q, want box:agent-200.scope", d0.Kill, d0.Give)
+			}
+			d0Closed := stripANSI(d0.Display())
+			if !strings.Contains(d0Closed, "sway, swaybg") || !strings.Contains(d0Closed, "proj-a") || !strings.Contains(d0Closed, "2h") {
+				t.Errorf("d0 closed = %q, want commands, source window, age", d0Closed)
+			}
+			d0.Open = true
+			d0Open := stripANSI(d0.Display())
+			if !strings.Contains(d0Open, "sway --config") || !strings.Contains(d0Open, "swaybg") {
+				t.Errorf("d0 open = %q, want process details", d0Open)
+			}
+
+			// Second detached box's source window @99 is gone -> Target is box:agent-300.scope.
+			d1 := detRows[1]
+			if d1.Target != "box:agent-300.scope" {
+				t.Errorf("d1.Target = %q, want box:agent-300.scope", d1.Target)
+			}
+		})
+	}
+}

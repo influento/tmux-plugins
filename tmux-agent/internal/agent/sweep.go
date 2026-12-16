@@ -170,7 +170,7 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		if err := e.dropHeldPrompts(ctx, p.id, "the agent is gone"); err != nil && !isGone(err) {
 			return err
 		}
-		opts := map[string]string{optNamed: "", attention.OptOwner: "", attention.OptOwnerName: "", attention.OptAfterTurn: "", attention.OptAfterTurnOwner: ""}
+		opts := map[string]string{optNamed: "", attention.OptBox: "", attention.OptOwner: "", attention.OptOwnerName: "", attention.OptAfterTurn: "", attention.OptAfterTurnOwner: ""}
 		for _, o := range sessionOpts {
 			opts[o] = ""
 		}
@@ -181,6 +181,7 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 			return err
 		}
 		e.markEnded(e.Registry.Get(p.agent), l, p.session, EndUnknown, "")
+		e.notifyLeftover(e.Registry.Get(p.agent), l, l.box)
 		if err := e.Core.CloseMarked(ctx, p.id); err != nil {
 			return err
 		}

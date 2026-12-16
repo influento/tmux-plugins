@@ -84,7 +84,7 @@ func PickLines(rows []attention.PickRow, query string) []string {
 	for i, r := range rows {
 		up, upTo := stepFrom(rows, i, -1, "up")
 		down, downTo := stepFrom(rows, i, 1, "down")
-		out[i] = strings.Join([]string{r.Label, r.Target, r.Display(), r.Kill, "", up, upTo, down, downTo, r.Key, query}, "\t")
+		out[i] = strings.Join([]string{r.Label, r.Target, r.Display(), r.Kill, r.Give, up, upTo, down, downTo, r.Key, query}, "\t")
 	}
 	return out
 }
@@ -191,6 +191,7 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		// A plain reload: the killed row goes at once. With reload-sync
 		// it stays until the new rows are read, and Enter could choose it.
 		fmt.Sprintf("--bind=ctrl-x:execute-silent([ -z {4} ] || %s kill {4})+reload(%s)", opts.Self, list),
+		fmt.Sprintf("--bind=ctrl-g:execute([ -z {5} ] || %s box pick-give {5})+reload(%s)", opts.Self, list),
 		"--bind=tab:transform:" + opts.Self + " pick-key tab",
 		"--bind=btab:transform:" + opts.Self + " pick-key tab",
 		"--bind=resize:transform:" + opts.Self + " pick-key resize",

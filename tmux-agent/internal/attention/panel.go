@@ -3,12 +3,15 @@ package attention
 import (
 	"cmp"
 	"context"
-	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 )
 
 // View is a layout of the panel's rows.
@@ -37,17 +40,21 @@ const defaultGlyph = "◆"
 
 // Panel is what the panel's rows depend on besides the panes.
 type Panel struct {
-	View    View
-	Words   []string // the search query's words
-	Current string   // the client's session: its line marked ▾, the others ▸
-	Width   int      // the columns of a row
-	Col     Colours
-	Marks   map[string]AgentMark // by agent name or command
-	modelW  int                  // the model column's width, 0 for no column
+	View     View
+	Words    []string // the search query's words
+	Current  string   // the client's session: its line marked ▾, the others ▸
+	Width    int      // the columns of a row
+	Col      Colours
+	Marks    map[string]AgentMark // by agent name or command
+	Detached []DetachedBox        // boxes whose agent has exited, with processes left
+	modelW   int                  // the model column's width, 0 for no column
 }
 
 // SubagentGlyph marks a row's count of running subagents.
 const SubagentGlyph = "⑂"
+
+// ProcGlyph marks a row's count of non-agent processes running in its box.
+const ProcGlyph = "▣"
 
 // runsTag is what runs below a row's agent, as the panel shows it after
 // the name in the working colour: the count of its subagents, then of the
@@ -106,9 +113,11 @@ type PickRow struct {
 	Window  string      // the window's name
 	Target  string      // what switch-client takes: "=name:", "=name:index" or "=name:index.pane"
 	Kill    string      // what ctrl-x kills; "" for nothing
+	Give    string      // what ctrl-g gives to another agent (a box name); "" for nothing
 	Also    []string    // on an item's row, its other windows ("=name:index")
 	Text    string      // line one, with colour escapes
 	Labels  []LabelText // line two: the pane's labels; none, no line
+	Details []string    // extra lines shown only when Open (e.g. box processes)
 	// Key names the row across reloads, as its target does not: the
 	// panel's join renumbers its window's panes. tmux's id of the pane
 	// the row stands for, of the window for a split window's row; "" for
@@ -168,24 +177,31 @@ func (r PickRow) Display() string {
 		text = or(r.opened, text)
 	}
 	labels, colours := r.joined()
-	if labels == "" {
-		return text
-	}
-	room := max(r.width-r.indent, 1)
 	pad := strings.Repeat(" ", r.indent)
-	if !r.Open || len(colours) <= room {
-		return text + "\n" + pad + coloured(truncEllipsis(labels, room), colours)
-	}
-	lines, at := wrap(labels, room, max(room-labelsIndent, 1)), 0
-	runes := []rune(labels)
-	for i, l := range lines {
-		for i > 0 && at < len(runes) && runes[at] == ' ' { // the break's spaces, which wrap trims
-			at++
+	out := text
+	if labels != "" {
+		room := max(r.width-r.indent, 1)
+		if !r.Open || len(colours) <= room {
+			out += "\n" + pad + coloured(truncEllipsis(labels, room), colours)
+		} else {
+			lines, at := wrap(labels, room, max(room-labelsIndent, 1)), 0
+			runes := []rune(labels)
+			for i, l := range lines {
+				for i > 0 && at < len(runes) && runes[at] == ' ' { // the break's spaces, which wrap trims
+					at++
+				}
+				lines[i] = coloured(l, colours[at:])
+				at += utf8.RuneCountInString(l)
+			}
+			out += "\n" + pad + strings.Join(lines, "\n"+pad+strings.Repeat(" ", labelsIndent))
 		}
-		lines[i] = coloured(l, colours[at:])
-		at += utf8.RuneCountInString(l)
 	}
-	return text + "\n" + pad + strings.Join(lines, "\n"+pad+strings.Repeat(" ", labelsIndent))
+	if r.Open && len(r.Details) > 0 {
+		for _, d := range r.Details {
+			out += "\n" + pad + d
+		}
+	}
+	return out
 }
 
 // LabelText is a label as line two shows it: Colour is an escape, "" for
@@ -282,6 +298,13 @@ func shownLabels(r Row, p Panel) []LabelText {
 		return 2
 	}
 	slices.SortStableFunc(labels, func(a, b Label) int { return cmp.Compare(order(a), order(b)) })
+	addedProcs := false
+	addProcs := func() {
+		if !addedProcs && len(r.Procs) > 0 {
+			out = append(out, LabelText{Text: ProcGlyph + " " + strconv.Itoa(len(r.Procs)), Colour: ansiFg(col.Jobs)})
+			addedProcs = true
+		}
+	}
 	for _, l := range labels {
 		s, colour := l.Shown(), ""
 		switch {
@@ -290,12 +313,16 @@ func shownLabels(r Row, p Panel) []LabelText {
 		case strings.HasPrefix(s, handoffMark):
 			colour = ansiFg(col.Move)
 		case l.Tokens["branch"] != "":
+			addProcs()
 			colour = ansiFg(col.Branch)
 		case l.Tokens[JobsToken] != "":
 			colour = ansiFg(col.Jobs)
+		default:
+			addProcs()
 		}
 		out = append(out, LabelText{Text: s, Colour: colour, OpenOnly: l.onMain()})
 	}
+	addProcs()
 	if r.Model != "" {
 		out = append(out, LabelText{Text: r.Model, Colour: ansiFg(col.effort(r.Effort)), OpenOnly: modelCell(r, p) != ""})
 	}
@@ -574,6 +601,7 @@ func renderTree(rows []Row, sessions []string, p Panel) []PickRow {
 			Text: "\x1b[1m" + ansiFg(p.Col.Session) + mark + highlight(s, p.Words) + "\x1b[0m"})
 		out = append(out, body...)
 	}
+	out = append(out, detachedRows(rows, p)...)
 	return out
 }
 
@@ -736,6 +764,7 @@ func itemRow(rows []Row, title string, p Panel, depth int) PickRow {
 		}
 	}
 	row.Labels = shownLabels(r, p)
+	attachProcs(&row, r, p)
 	row.Key = r.paneKey()
 	for _, o := range rows {
 		if o.Pane != r.Pane {
@@ -831,6 +860,7 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 	}
 	if len(busy) < 2 {
 		row.Labels = shownLabels(r, p)
+		attachProcs(&row, r, p)
 		if len(w.panes) > 1 && len(busy) == 1 {
 			row.Target = w.target() + "." + strconv.Itoa(busy[0].index)
 		}
@@ -855,6 +885,7 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 		}
 		row := c.render(p)
 		row.Labels = shownLabels(pr, p)
+		attachProcs(&row, pr, p)
 		target := w.target() + "." + strconv.Itoa(pn.index)
 		row.Session, row.Window, row.Target, row.Kill = w.session, r.Window, target, target
 		row.Key = pr.paneKey()
@@ -955,6 +986,7 @@ func renderState(rows []Row, p Panel) []PickRow {
 					row.Session, row.Window, row.Target, row.Kill = r.Session, r.Window, "="+r.Target, "="+r.Target
 					row.Key = r.paneKey()
 					row.Labels = shownLabels(r, p)
+					attachProcs(&row, r, p)
 				}
 				if owner := u.owner(); owner != "" {
 					row.Labels = append([]LabelText{{Text: ownerLabel + owner}}, row.Labels...)
@@ -963,6 +995,7 @@ func renderState(rows []Row, p Panel) []PickRow {
 			}
 		}
 	}
+	out = append(out, detachedRows(rows, p)...)
 	if out == nil && len(p.Words) == 0 {
 		out = append(out, PickRow{Label: "none", Text: " " + ansiFg(p.Col.Dim) + "no agents\x1b[0m"})
 	}
@@ -1295,6 +1328,9 @@ func (c *Core) PickRowsNext(ctx context.Context, p Panel) ([]PickRow, int64, err
 	sessions := lines(out)
 	p.Current = c.clientSession(ctx)
 	p.Col, p.Marks = c.colours(ctx), c.Marks
+	if c.Boxes != nil {
+		_, p.Detached = c.Boxes(ctx, now)
+	}
 	return RenderPickRows(rows, sessions, p), next, nil
 }
 
@@ -1322,4 +1358,134 @@ func (c *Core) clientSession(ctx context.Context) string {
 		}
 	}
 	return f[1]
+}
+
+// attachProcs populates a row's open-row process list and ctrl-g give target
+// when the pane's box has non-agent processes running.
+func attachProcs(row *PickRow, r Row, p Panel) {
+	if len(r.Procs) == 0 {
+		return
+	}
+	if r.Box != "" {
+		row.Give = r.Box
+	}
+	row.Details = procDetailLines(r.Procs, max(p.Width-row.indent, 1), p.Col)
+}
+
+// procDetailLines formats a box's non-agent processes for an open row:
+// command, age, and shortened folder, one line per process.
+func procDetailLines(procs []BoxProc, room int, col Colours) []string {
+	dim := ansiFg(col.Dim)
+	home, _ := os.UserHomeDir()
+	lines := make([]string, 0, len(procs))
+	for _, pr := range procs {
+		var meta []string
+		if pr.Age != "" {
+			meta = append(meta, pr.Age)
+		}
+		if dir := shortPath(pr.Cwd, home); dir != "" {
+			meta = append(meta, dir)
+		}
+		suffix := strings.Join(meta, " ")
+		cmd := pr.Command
+		if suffix == "" {
+			lines = append(lines, truncEllipsis(cmd, room))
+			continue
+		}
+		sufLen := utf8.RuneCountInString(suffix)
+		cmdRoom := room - sufLen - 1
+		if cmdRoom < 6 {
+			// Very narrow panel: keep command readable, cut suffix.
+			cmdRoom = max(room/2, 1)
+			suffix = truncEllipsis(suffix, max(room-cmdRoom-1, 0))
+		}
+		cmd = truncEllipsis(cmd, cmdRoom)
+		line := cmd
+		if suffix != "" {
+			line += " " + dim + suffix + "\x1b[0m"
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// shortPath shortens dir for the open row: replaces home with ~ and keeps the
+// last two path components when longer than two levels.
+func shortPath(dir, home string) string {
+	if dir == "" || dir == "/" {
+		return ""
+	}
+	if home != "" && dir == home {
+		return "~"
+	}
+	if home != "" && strings.HasPrefix(dir, home+"/") {
+		dir = "~/" + strings.TrimPrefix(dir, home+"/")
+	}
+	parts := strings.Split(dir, "/")
+	if len(parts) > 3 {
+		return "…/" + filepath.Join(parts[len(parts)-2], parts[len(parts)-1])
+	}
+	return dir
+}
+
+// detachedRows renders the "detached" group after the sessions: one row per
+// box whose agent is gone and that still has processes running.
+func detachedRows(liveRows []Row, p Panel) []PickRow {
+	if len(p.Detached) == 0 {
+		return nil
+	}
+	// Map live window IDs to their switch-client target so Enter on a detached
+	// box jumps to its source window when that window is still open.
+	winTarget := map[string]string{}
+	for _, r := range liveRows {
+		if r.WindowID != "" && winTarget[r.WindowID] == "" {
+			winTarget[r.WindowID] = "=" + strings.SplitN(r.Target, ".", 2)[0]
+		}
+	}
+	dim := ansiFg(p.Col.Dim)
+	var body []PickRow
+	for _, d := range p.Detached {
+		cmds := strings.Join(d.Commands, ", ")
+		if cmds == "" {
+			cmds = d.Box
+		}
+		source := d.Window
+		if source == "" && d.Cwd != "" && d.Cwd != "/" {
+			source = filepath.Base(d.Cwd)
+		}
+		if source == "" {
+			source = d.Box
+		}
+		if !matchesAll("detached "+cmds+" "+source+" "+d.Box+" "+d.Cwd, p.Words) {
+			continue
+		}
+		lead := "   " + ansiFg(p.Col.Jobs) + ProcGlyph + "\x1b[0m "
+		row := line(lead, leadLen, cmds, "", d.Age, "", Row{}, p)
+		key := "box:" + d.Box
+		target := key
+		if wt := winTarget[d.WindowID]; wt != "" {
+			target = wt
+		}
+		row.Session = "detached"
+		row.Window = source
+		row.Target = target
+		row.Key = key
+		row.Kill = key
+		row.Give = key
+		label := source
+		if len(d.Procs) > 1 {
+			label += " · " + strconv.Itoa(len(d.Procs)) + " procs"
+		}
+		row.Labels = []LabelText{{Text: label, Colour: dim}}
+		row.Details = procDetailLines(d.Procs, max(p.Width-row.indent, 1), p.Col)
+		body = append(body, row)
+	}
+	if len(body) == 0 {
+		return nil
+	}
+	head := PickRow{
+		Label: "detached",
+		Text:  "\x1b[1m" + ansiFg(p.Col.Session) + "▾ detached\x1b[0m",
+	}
+	return append([]PickRow{head}, body...)
 }
