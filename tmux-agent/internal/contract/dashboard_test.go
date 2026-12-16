@@ -61,6 +61,7 @@ func TestDashboardJSON(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	dashFixtures(t, e)
+	e.MustTmux(t, "rename-window", "-t", e.pane, "w-agy")
 	e.MustTmux(t, "set-option", "-p", "-t", e.pane, "@agent", "agy")
 	e.MustTmux(t, "set-option", "-p", "-t", e.pane, "@agent_model", "neon 4 medium")
 	out, stderr, code := e.tmuxAgent(t, "dashboard", "--json")
@@ -136,8 +137,8 @@ func TestDashboardJSON(t *testing.T) {
 		near("c1's share of Claude", d.Sessions[0].Share, 7.80/11.80)
 		near("g1's share of agy", d.Sessions[1].Share, 1)
 	}
-	if len(d.Plans) != 2 || d.Plans[0].Name != "Claude" || d.Plans[1].Name != "Gemini" || strings.Join(d.Plans[1].Live, " ") != e.Display(t, e.pane, "#{window_name}") {
-		t.Errorf("plans = %+v; want Claude, then Gemini with the live agy pane's window", d.Plans)
+	if len(d.Plans) != 2 || d.Plans[0].Name != "Claude" || d.Plans[1].Name != "Gemini" || strings.Join(d.Plans[1].Live, " ") != "w-agy" {
+		t.Errorf("plans = %+v; want Claude, then Gemini with w-agy", d.Plans)
 	}
 }
 
