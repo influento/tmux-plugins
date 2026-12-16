@@ -41,14 +41,56 @@ func (Agy) Compacted(transcript string, since time.Time) bool {
 }
 
 // warmPrompt reads the whole context and writes almost nothing: its answer
-// is one word. Its turns stay in the session (agy has no rewind), and the
-// readers of answers, titles and usage tell them by it.
+// is one word. Rewind takes each ping back; the readers of answers, titles
+// and usage still skip it in case a ping stays (a user prompt arrived first).
 const warmPrompt = "Reply with only: ok"
 
 func (Agy) WarmPrompt() string { return warmPrompt }
 
 // WarmFor: the user's choice for agy, an experiment (Dec 2026).
 func (Agy) WarmFor() time.Duration { return 12 * time.Hour }
+
+// RewindInput: /rewind opens agy's chat-only Rewind Conversation picker.
+func (Agy) RewindInput() string { return "/rewind" }
+
+const rewindTitle = "Rewind Conversation"
+
+// RewindKey drives agy's Rewind Conversation picker (agy 1.5.32): a title
+// line followed by prompt rows and "> (current)" at the bottom. Up/Down
+// moves toward the last row holding prompt; Enter rewinds immediately and
+// loads prompt into the input box.
+func (Agy) RewindKey(screen, prompt string) string {
+	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
+	top := -1
+	for i, l := range slices.Backward(lines) {
+		if strings.TrimSpace(sgr.ReplaceAllString(l, "")) == rewindTitle {
+			top = i
+			break
+		}
+	}
+	if top < 0 {
+		return ""
+	}
+	at, ping := -1, -1
+	for i, l := range lines[top+1:] {
+		plain := strings.TrimSpace(sgr.ReplaceAllString(l, ""))
+		if at < 0 && strings.HasPrefix(plain, promptMark) {
+			at = i
+		}
+		if strings.Contains(plain, prompt) {
+			ping = i
+		}
+	}
+	switch {
+	case at < 0 || ping < 0:
+		return ""
+	case at < ping:
+		return "Down"
+	case at > ping:
+		return "Up"
+	}
+	return "Enter"
+}
 
 // isWarm reports whether a USER_INPUT's content is the warm ping.
 func isWarm(content string) bool { return strings.TrimSpace(typed(content)) == warmPrompt }

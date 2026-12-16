@@ -486,3 +486,81 @@ func TestCacheStateOfHeldTurn(t *testing.T) {
 		})
 	}
 }
+
+// rewinderOnly is a Warmer + Rewinder + DraftReader with no Handoffer.
+type rewinderOnly struct {
+	Generic
+	holds bool
+	draft bool
+	key   string
+}
+
+func (*rewinderOnly) WarmPrompt() string                { return "warm-now" }
+func (*rewinderOnly) WarmFor() time.Duration            { return 12 * time.Hour }
+func (*rewinderOnly) RewindInput() string               { return "rewind-now" }
+func (r *rewinderOnly) RewindKey(string, string) string { return r.key }
+func (r *rewinderOnly) InputHolds(string, string) bool  { return r.holds }
+func (*rewinderOnly) ClearInput(string) []string        { return []string{"C-u"} }
+func (r *rewinderOnly) Draft(string) (draft, ok bool)   { return r.draft, true }
+func (*rewinderOnly) Context(string, string, string, int64, func(string) string) (used, limit int64, ok bool) {
+	return 100_000, 400_000, true
+}
+
+// A non-Handoffer Warmer+Rewinder runs through the rewind and clear steps,
+// logs "warmed", and keeps OptKeep done so warmBase schedules the next ping.
+func TestWarmRewindWithoutHandoffer(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	s, e := keepPane(t, now)
+	a := &rewinderOnly{Generic: "fakeagent", key: "Up"}
+	p, err := readProc(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := liveNow(t, e, a, "25", now.Add(-time.Hour))
+	k := keep{
+		Kind: keepWarm, Step: keepIsAnswered, Typed: now.Add(-time.Second).UnixMilli(), Deadline: now.Add(time.Minute).UnixMilli(),
+		Pid: os.Getpid(), Start: p.start, Session: "s-1", Agent: a.Name(),
+	}
+	w := &watchState{a: a, process: os.Getpid()}
+
+	// Step 1: answered -> types RewindInput and moves to rewinding.
+	if err := e.keepStep(context.Background(), w, nil, l, k); err != nil {
+		t.Fatal(err)
+	}
+	waitTyped(t, s, e.Pane, "rewind-now")
+	got, ok := readKeep(s.Display(t, e.Pane, "#{"+OptKeep+"}"))
+	if !ok || got.Step != keepIsRewinding {
+		t.Fatalf("after answered: OptKeep = %+v (ok=%v), want step %s", got, ok, keepIsRewinding)
+	}
+
+	// Step 2: rewinding with restored prompt in input box -> moves to clearing.
+	a.key = ""
+	a.holds = true
+	a.draft = true
+	if err := e.keepStep(context.Background(), w, nil, l, got); err != nil {
+		t.Fatal(err)
+	}
+	got, ok = readKeep(s.Display(t, e.Pane, "#{"+OptKeep+"}"))
+	if !ok || got.Step != keepIsClearing {
+		t.Fatalf("after rewind: OptKeep = %+v (ok=%v), want step %s", got, ok, keepIsClearing)
+	}
+
+	// Step 3: clearing once input box is empty -> warmed, OptKeep stays done for warmBase.
+	a.holds = false
+	a.draft = false
+	if err := e.keepStep(context.Background(), w, nil, l, got); err != nil {
+		t.Fatal(err)
+	}
+	got, ok = readKeep(s.Display(t, e.Pane, "#{"+OptKeep+"}"))
+	if !ok || got.Step != keepIsDone {
+		t.Fatalf("after clear: OptKeep = %+v (ok=%v), want step %s", got, ok, keepIsDone)
+	}
+	l.keep = s.Display(t, e.Pane, "#{"+OptKeep+"}")
+	if base := warmBase(l); !base.Equal(time.UnixMilli(k.Typed)) {
+		t.Errorf("warmBase = %v, want %v", base, time.UnixMilli(k.Typed))
+	}
+	if logs := handoffLog(t, e); len(logs) != 1 || logs[0].What != keptWarm {
+		t.Errorf("logged %+v, want one %s", logs, keptWarm)
+	}
+}

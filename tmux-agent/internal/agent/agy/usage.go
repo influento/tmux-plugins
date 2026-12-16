@@ -125,7 +125,9 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 			return
 		}
 		if l.StepIndex != nil {
-			id := strconv.Itoa(*l.StepIndex)
+			// Include created_at: after /rewind agy appends the next turn reusing
+			// the rewound turn's step_index.
+			id := strconv.Itoa(*l.StepIndex) + ":" + l.CreatedAt
 			if seen[id] {
 				return
 			}

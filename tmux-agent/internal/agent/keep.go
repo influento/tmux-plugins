@@ -329,7 +329,6 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 		return nil
 	}
 	rw, rewinds := w.a.(Rewinder)
-	rewinds = rewinds && h != nil
 	if left <= 0 {
 		if !rewinds {
 			return e.stopWarm(ctx, l, k, "not answered in "+l.handoff.timeout.String())
@@ -374,7 +373,7 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 			_, err := e.Tmux.Run(ctx, "send-keys", "-t", e.Pane, key)
 			return err
 		}
-		if !h.InputHolds(screen, ping) {
+		if !rw.InputHolds(screen, ping) {
 			return nil // not drawn yet
 		}
 		k.Step = keepIsClearing
@@ -382,15 +381,31 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 			return err
 		}
 	}
-	if h.InputHolds(screen, ping) {
-		_, err := e.Tmux.Run(ctx, "send-keys", "-t", e.Pane, h.ClearInput())
+	if rw.InputHolds(screen, ping) {
+		args := append([]string{"send-keys", "-t", e.Pane}, rw.ClearInput(screen)...)
+		_, err := e.Tmux.Run(ctx, args...)
 		return err
 	}
-	n, ok := w.a.(Namer)
-	if !ok || !n.Ready(w.process, l.session, screen, e.getenv) {
+	if !e.boxReady(w.a, w.process, l.session, screen) {
 		return nil
 	}
-	return e.warmed(ctx, k, false)
+	if h == nil {
+		w.in(time.Millisecond) // the next ping's time
+	}
+	return e.warmed(ctx, k, h == nil)
+}
+
+// boxReady reports whether the agent's input box on screen is visible and
+// empty: Namer.Ready for agents with a Namer, else DraftReader.Draft.
+func (e *Env) boxReady(a Agent, pid int, session, screen string) bool {
+	if n, ok := a.(Namer); ok {
+		return n.Ready(pid, session, screen, e.getenv)
+	}
+	if dr, ok := a.(DraftReader); ok {
+		draft, ok := dr.Draft(screen)
+		return ok && !draft
+	}
+	return false
 }
 
 // warmed ends a ping that was taken back, or one that stays, whose record

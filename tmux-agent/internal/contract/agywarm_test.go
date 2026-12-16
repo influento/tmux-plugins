@@ -68,8 +68,12 @@ func TestWarmAgy(t *testing.T) {
 	if w := a.paneOpt(t, a.pane, "@agent_warm"); w == "" || len(strings.Fields(w)) != 2 {
 		t.Errorf("@agent_warm = %q, want a warm cache", w)
 	}
-	if strings.Contains(a.lines(), "/rewind") {
-		t.Errorf("a rewind typed: %q", a.lines())
+	if got := strings.Count(a.lines(), "/rewind\n"); got < 2 {
+		t.Errorf("%d rewinds typed, want at least 2: %q", got, a.lines())
+	}
+	rewound, _ := os.ReadFile(filepath.Join(e.dir, a.tag+".rewound"))
+	if got := strings.Count(string(rewound), warmPing+"\n"); got < 2 {
+		t.Errorf("%d pings rewound, want at least 2: %q", got, string(rewound))
 	}
 }
 
@@ -103,7 +107,7 @@ func TestWarmAgyAnswers(t *testing.T) {
 	e, a := idleAgy(t)
 	a.prompt(t, "hello")
 	tmuxtest.WaitFor(t, 8*time.Second, "the ping", func() bool { return a.pings() >= 1 })
-	tmuxtest.WaitFor(t, 5*time.Second, "the ping's end", func() bool { return !strings.Contains(a.paneOpt(t, a.pane, "@agent_keep"), `"step":"typed"`) })
+	tmuxtest.WaitFor(t, 8*time.Second, "the ping's end", func() bool { return strings.Contains(a.paneOpt(t, a.pane, "@agent_keep"), `"step":"done"`) })
 	if out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "read", "agy-a"); code != 0 || strings.TrimSpace(out) != "reply: hello" {
 		t.Errorf("read: exit %d, %q (%s), want reply: hello", code, out, stderr)
 	}

@@ -365,10 +365,21 @@ type Warmer interface {
 	WarmFor() time.Duration
 }
 
+// InputClearer inspects the agent's input box on screen and gives the tmux
+// key names that empty it.
+type InputClearer interface {
+	// InputHolds reports whether the input box on the screen (capture-pane
+	// -e) holds exactly text; ClearInput is the tmux key names (for
+	// send-keys) that empty the box on screen.
+	InputHolds(screen, text string) bool
+	ClearInput(screen string) []string
+}
+
 // Rewinder is a Warmer that takes each ping back with the agent's rewind,
 // so that the session keeps no trace of it. Without it, the ping stays in
 // the session.
 type Rewinder interface {
+	InputClearer
 	// RewindInput, typed into the input box, opens the agent's rewind.
 	RewindInput() string
 	// RewindKey is the next key (a tmux key name) that takes the rewind
@@ -434,10 +445,7 @@ type Handoffer interface {
 	HoldsContext(transcript, text string) bool
 	// SessionOf is the session the agent process pid is in now.
 	SessionOf(pid int, getenv func(string) string) (session string, ok bool)
-	// InputHolds reports whether the input box on the screen (capture-pane
-	// -e) holds exactly text; ClearInput is the key that empties the box.
-	InputHolds(screen, text string) bool
-	ClearInput() string
+	InputClearer
 }
 
 // Preparation is the session a Handoffer prepares.

@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
 var (
@@ -116,3 +118,42 @@ func queued(plain []string, up, low int) bool {
 func isRule(s string) bool {
 	return s != "" && strings.Trim(s, string(ruleChar)) == ""
 }
+
+// InputHolds reports whether agy's input box on screen holds exactly text
+// (ignoring whitespace wrapping, and never matching a dim placeholder).
+func (Agy) InputHolds(screen, text string) bool {
+	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
+	plain := make([]string, len(lines))
+	for i, l := range lines {
+		plain[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace)
+	}
+	up, ok := inputBox(plain)
+	if !ok {
+		return false
+	}
+	low := up + 1
+	for !isRule(plain[low]) {
+		low++
+	}
+	first, _ := strings.CutPrefix(plain[up+1], promptMark)
+	if low-up == 2 {
+		raw := lines[up+1]
+		rawAfter := raw[strings.Index(raw, promptMark)+len(promptMark):]
+		if strings.TrimSpace(sgr.ReplaceAllString(dim.ReplaceAllString(rawAfter, ""), "")) == "" {
+			return false
+		}
+	}
+	box := append([]string{first}, plain[up+2:low]...)
+	return agent.PromptKey(strings.Join(box, "\n")) == agent.PromptKey(text)
+}
+
+// ClearInput empties agy's input box in Vim Normal, Vim Insert, and default
+// editor modes: A enters Insert at end-of-line in Vim Normal (or appends A in
+// Insert/default mode), and C-u kills the line. No leading Escape (tmux
+// send-keys writes ESC+A as Alt-A) and no trailing Escape (in default mode an
+// Esc on an empty box arms "press esc again to browse or rewind").
+func (Agy) ClearInput(string) []string {
+	return []string{"A", "C-u"}
+}
+
+var _ agent.Rewinder = Agy{}

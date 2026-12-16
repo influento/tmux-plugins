@@ -305,6 +305,7 @@ hook() {
 }
 [[ $started == 1 ]] && hook SessionStart
 step=0
+taken=()
 rule=$(printf '─%%.0s' {1..60})
 shown=-
 draw() {
@@ -319,6 +320,49 @@ draw() {
     *) printf '%%s\n\e[94m>\e[39m\n%%s\n? for shortcuts\n' "$rule" "$rule" ;;
   esac
 }
+rewind() {
+  local saved c sel i restored
+  local -a items=("${taken[@]}" "(current)")
+  sel=$((${#items[@]} - 1))
+  draw_rewind() {
+    printf '\e[2J\e[HRewind Conversation\n\n'
+    for i in "${!items[@]}"; do
+      if [[ $i == "$sel" ]]; then printf '> %%s\n' "${items[i]}"; else printf '  %%s\n' "${items[i]}"; fi
+    done
+  }
+  saved=$(stty -g)
+  stty -icanon -echo
+  draw_rewind
+  while IFS= read -rsn1 c; do
+    if [[ $c == $'\e' ]]; then
+      if ! read -rsn2 -t 0.1 c; then break; fi
+      case $c in
+        '[A') ((sel > 0)) && sel=$((sel - 1)) ;;
+        '[B') ((sel < ${#items[@]} - 1)) && sel=$((sel + 1)) ;;
+      esac
+      draw_rewind
+      continue
+    fi
+    [[ -z $c ]] || continue
+    ((sel == ${#items[@]} - 1)) && break
+    restored=${items[sel]}
+    printf '%%s\n' "$restored" >> "$d/$tag.rewound"
+    taken=("${taken[@]:0:sel}")
+    printf '\e[2J\e[H%%s\n\e[94m>\e[39m %%s\n%%s\n' "$rule" "$restored" "$rule"
+    while IFS= read -rsn1 c; do
+      if [[ $c == $'\x15' ]]; then
+        break
+      fi
+    done
+    stty "$saved"
+    shown=-
+    draw
+    return
+  done
+  stty "$saved"
+  shown=-
+  draw
+}
 draw
 buf=
 while :; do
@@ -329,6 +373,11 @@ while :; do
     line=${line//\[200~/}
     line=${line//\[201~/}
     printf '%%s\n' "$line" >> "$d/$tag.lines"
+    if [[ $line == "/rewind" ]]; then
+      rewind
+      continue
+    fi
+    taken+=("$line")
     [[ $started == 1 ]] || { started=1; hook SessionStart; }
     printf '{"step_index":%%d,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"%%s","content":"<USER_REQUEST>\\n%%s\\n</USER_REQUEST>"}\n' "$((step++))" "$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)" "$line" >> "$tr"
     hook PreInvocation ",\"invocationNum\":0,\"lastUserInput\":\"$line\""

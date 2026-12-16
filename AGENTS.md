@@ -209,7 +209,7 @@ Packages in `tmux-agent/internal/`:
   the `transcript_full.jsonl` the hooks name), its limits (`LimitReader`:
   `agy usage --json`), the empty chat `/new` and `/clear`
   leave on screen (`EmptyChat`; agy writes its `history.jsonl` then), and
-  the warm ping (`Warmer`, no rewind), whose turns its answers, title and
+  the warm ping (`Warmer`, `Rewinder`), whose turns its answers, title and
   usage readers tell apart.
 - `git`: the one place that runs git: a folder's branch and whether it is
   a linked worktree, in one `rev-parse` (a second for a detached HEAD).
@@ -909,9 +909,10 @@ Rules:
   with only: ok`) is the agent's, not the user's: its hooks change nothing
   of the pane (`warmTurn`), and once it is answered the watcher takes it
   back with the agent's rewind (`/rewind`, read from the screen a key at a
-  time: `RewindKey`), then empties the input box. An agent with no rewind
-  keeps the ping in its session, and its record in `@agent_keep`, done:
-  the next ping counts from it. A prompt that comes
+  time: `RewindKey`), then empties the input box (`InputClearer`). An agent
+  with no rewind keeps the ping in its session; an agent without `Handoffer`
+  (agy) keeps its record in `@agent_keep`, done, so the next ping counts
+  from it. A prompt that comes
   after the ping (the user's, a job's) keeps the ping in the session: a
   rewind to before it would drop that prompt too. A background job (a
   turn held by it, a shell) keeps a move off, not a ping: the ping stays

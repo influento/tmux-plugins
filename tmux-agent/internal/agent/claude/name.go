@@ -144,7 +144,7 @@ func (Claude) InputHolds(screen, text string) bool {
 }
 
 // ClearInput: Ctrl-C empties a box with text in it, all its lines.
-func (Claude) ClearInput() string { return "C-c" }
+func (Claude) ClearInput(string) []string { return []string{"C-c"} }
 
 // isRule is a line of rule characters only.
 func isRule(s string) bool {

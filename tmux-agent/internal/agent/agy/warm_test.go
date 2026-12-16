@@ -90,3 +90,138 @@ func TestWakeAfterWarm(t *testing.T) {
 		t.Errorf("calls warm %v, want %v", warm, want)
 	}
 }
+
+// After /rewind, agy appends the next turn reusing the rewound turn's
+// step_index with a new created_at: every call counts, while a duplicate
+// line with the same step_index and created_at is still dropped.
+func TestReadUsageAfterRewind(t *testing.T) {
+	t.Parallel()
+	dup := `{"step_index":8,"type":"PLANNER_RESPONSE","created_at":"2026-12-16T11:00:15Z","model":"gemini-4-neon-medium","cache_read_tokens":50000,"input_tokens":2000,"output_tokens":2,"content":"ok"}`
+	p := writeTranscript(t,
+		`{"step_index":6,"type":"PLANNER_RESPONSE","created_at":"2026-12-16T10:15:00Z","model":"gemini-4-neon-medium","input_tokens":52000,"output_tokens":10,"content":"ready"}`,
+		`{"step_index":7,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-16T11:00:14Z","content":"<USER_REQUEST>\nReply with only: ok\n</USER_REQUEST>"}`,
+		dup,
+		dup,
+		`{"step_index":7,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-16T11:40:14Z","content":"<USER_REQUEST>\nReply with only: ok\n</USER_REQUEST>"}`,
+		`{"step_index":8,"type":"PLANNER_RESPONSE","created_at":"2026-12-16T11:40:15Z","model":"gemini-4-neon-medium","cache_read_tokens":51000,"input_tokens":1000,"output_tokens":2,"content":"ok"}`,
+		`{"step_index":7,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-16T12:00:00Z","content":"<USER_REQUEST>\ncontinue\n</USER_REQUEST>"}`,
+		`{"step_index":8,"type":"PLANNER_RESPONSE","created_at":"2026-12-16T12:00:05Z","model":"gemini-4-neon-medium","cache_read_tokens":51500,"input_tokens":1500,"output_tokens":40,"content":"done"}`,
+	)
+	read, err := (agy.Agy{}).ReadUsage(p, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var warm []bool
+	for _, c := range read.Calls {
+		warm = append(warm, c.Warm)
+	}
+	if want := []bool{false, true, true, false}; !slices.Equal(warm, want) {
+		t.Errorf("calls warm %v (len %d), want %v", warm, len(warm), want)
+	}
+}
+
+// RewindKey navigates agy's Rewind Conversation picker to the last row
+// holding the ping prompt and presses Enter; non-rewind screens return "".
+func TestRewindKey(t *testing.T) {
+	t.Parallel()
+	const prompt = "Reply with only: ok"
+	cases := []struct {
+		name, screen, want string
+	}{
+		{
+			name: "cursor on current below ping",
+			screen: "Rewind Conversation\n\n" +
+				"  fix the gate\n    (2m ago)\n\n" +
+				"  Reply with only: ok\n    (just now)\n\n" +
+				"> (current)\n",
+			want: "Up",
+		},
+		{
+			name: "cursor above ping",
+			screen: "Rewind Conversation\n\n" +
+				"> fix the gate\n    (2m ago)\n\n" +
+				"  Reply with only: ok\n    (just now)\n\n" +
+				"  (current)\n",
+			want: "Down",
+		},
+		{
+			name: "cursor on ping",
+			screen: "Rewind Conversation\n\n" +
+				"  fix the gate\n    (2m ago)\n\n" +
+				"> Reply with only: ok\n    (just now)\n\n" +
+				"  (current)\n",
+			want: "Enter",
+		},
+		{
+			name: "picks last matching row when prompt appeared earlier",
+			screen: "Rewind Conversation\n\n" +
+				"> Reply with only: ok\n    (40m ago)\n\n" +
+				"  Reply with only: ok\n    (just now)\n\n" +
+				"  (current)\n",
+			want: "Down",
+		},
+		{
+			name:   "not a rewind screen",
+			screen: "──────────\n> Reply with only: ok\n──────────\n",
+			want:   "",
+		},
+	}
+	var a agy.Agy
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := a.RewindKey(tc.screen, prompt); got != tc.want {
+				t.Errorf("RewindKey = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// InputHolds matches the restored ping in agy's input box (including wrapped
+// lines) and ignores dim placeholders, other text, or screens without a box.
+func TestInputHoldsAndClear(t *testing.T) {
+	t.Parallel()
+	rule := strings.Repeat("─", 40)
+	var a agy.Agy
+	cases := []struct {
+		name, screen string
+		want         bool
+	}{
+		{
+			name:   "exact prompt",
+			screen: rule + "\n\x1b[94m>\x1b[39m Reply with only: ok\n" + rule + "\n",
+			want:   true,
+		},
+		{
+			name:   "wrapped prompt",
+			screen: rule + "\n> Reply with\n  only: ok\n" + rule + "\n",
+			want:   true,
+		},
+		{
+			name:   "dim placeholder",
+			screen: rule + "\n> \x1b[90mReply with only: ok\x1b[39m\n" + rule + "\n",
+			want:   false,
+		},
+		{
+			name:   "other text",
+			screen: rule + "\n> fix the gate\n" + rule + "\n",
+			want:   false,
+		},
+		{
+			name:   "no box",
+			screen: "Rewind Conversation\n> Reply with only: ok\n",
+			want:   false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := a.InputHolds(tc.screen, "Reply with only: ok"); got != tc.want {
+				t.Errorf("InputHolds = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if keys, want := a.ClearInput(""), []string{"A", "C-u"}; !slices.Equal(keys, want) {
+		t.Errorf("ClearInput = %v, want %v", keys, want)
+	}
+}

@@ -661,7 +661,8 @@ func (e *Env) clearLeft(ctx context.Context, w *watchState, h Handoffer, l live,
 		return true, err
 	}
 	w.in(clearWait)
-	_, err = e.Tmux.Run(ctx, "send-keys", "-t", e.Pane, h.ClearInput())
+	args := append([]string{"send-keys", "-t", e.Pane}, h.ClearInput(screen)...)
+	_, err = e.Tmux.Run(ctx, args...)
 	return true, err
 }
 
