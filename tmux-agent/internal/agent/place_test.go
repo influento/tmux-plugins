@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -64,6 +65,37 @@ func TestGitLabelFollowsTheFolder(t *testing.T) {
 		}
 		if got != step.want || calls != step.calls {
 			t.Errorf("%s: label %q after %d git calls, want %q after %d", step.name, got, calls, step.want, step.calls)
+		}
+	}
+}
+
+// The label shows commits ahead (↑), behind (↓) and uncommitted changes
+// (*) after the branch and wt; tokens give the same to tools.
+func TestGitLabelAheadBehindDirty(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		h      git.Head
+		text   string
+		tokens map[string]string
+	}{
+		{git.Head{Branch: "main"}, "⎇ main", map[string]string{"branch": "main"}},
+		{git.Head{Branch: "main", Ahead: 3}, "⎇ main ↑3", map[string]string{"branch": "main", "ahead": "3"}},
+		{git.Head{Branch: "main", Behind: 2}, "⎇ main ↓2", map[string]string{"branch": "main", "behind": "2"}},
+		{git.Head{Branch: "main", Dirty: true}, "⎇ main *", map[string]string{"branch": "main", "dirty": "1"}},
+		{
+			git.Head{Branch: "w-item", Worktree: true, Ahead: 5, Dirty: true},
+			"⎇ w-item wt ↑5 *",
+			map[string]string{"branch": "w-item", "worktree": "1", "ahead": "5", "dirty": "1"},
+		},
+		{
+			git.Head{Branch: "w-item", Worktree: true, Ahead: 3, Behind: 1, Repo: "proj-a"},
+			"⎇ w-item wt ↑3 ↓1",
+			map[string]string{"branch": "w-item", "worktree": "1", "ahead": "3", "behind": "1", "repo": "proj-a"},
+		},
+	} {
+		l := gitLabel(c.h)
+		if l.Text != c.text || !maps.Equal(l.Tokens, c.tokens) {
+			t.Errorf("gitLabel(%+v) = %q %v, want %q %v", c.h, l.Text, l.Tokens, c.text, c.tokens)
 		}
 	}
 }

@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -53,4 +54,84 @@ func TestHeadOf(t *testing.T) {
 			t.Errorf("HeadOf(%s) = %v, want ErrNotARepo", dir, err)
 		}
 	}
+}
+
+func writeFile(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Ahead and Behind count against the branch's upstream, else against the
+// repository's default branch (a worktree's branch has no upstream); Dirty
+// is any change git status shows: staged, unstaged or untracked.
+func TestHeadOfAheadBehindDirty(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	counts := func(name, dir string, ahead, behind int, dirty bool) {
+		t.Helper()
+		h, err := HeadOf(ctx, dir)
+		if err != nil || h.Ahead != ahead || h.Behind != behind || h.Dirty != dirty {
+			t.Errorf("%s: %+v, %v; want ↑%d ↓%d dirty %v", name, h, err, ahead, behind, dirty)
+		}
+	}
+
+	origin := filepath.Join(root, "origin.git")
+	gitIn(t, root, "init", "-q", "--bare", "-b", "main", origin)
+	seed := filepath.Join(root, "seed")
+	gitIn(t, root, "clone", "-q", origin, seed)
+	gitIn(t, seed, "commit", "-q", "--allow-empty", "-m", "one")
+	gitIn(t, seed, "push", "-q", "origin", "main")
+	repo := filepath.Join(root, "proj-a")
+	gitIn(t, root, "clone", "-q", origin, repo)
+	counts("clean, in sync", repo, 0, 0, false)
+
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "two")
+	gitIn(t, repo, "commit", "-q", "--allow-empty", "-m", "three")
+	counts("ahead of upstream", repo, 2, 0, false)
+	gitIn(t, seed, "commit", "-q", "--allow-empty", "-m", "other")
+	gitIn(t, seed, "push", "-q", "origin", "main")
+	gitIn(t, repo, "fetch", "-q")
+	counts("ahead and behind upstream", repo, 2, 1, false)
+
+	wt := filepath.Join(root, "proj-a-wt")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "feat-a", wt, "HEAD~1")
+	gitIn(t, wt, "commit", "-q", "--allow-empty", "-m", "feat")
+	counts("worktree branch against main", wt, 1, 1, false)
+
+	writeFile(t, filepath.Join(wt, "new.txt"), "x")
+	counts("untracked", wt, 1, 1, true)
+	gitIn(t, wt, "add", "new.txt")
+	counts("staged", wt, 1, 1, true)
+	gitIn(t, wt, "commit", "-q", "-m", "add")
+	counts("committed", wt, 2, 1, false)
+	writeFile(t, filepath.Join(wt, "new.txt"), "y")
+	counts("unstaged", wt, 2, 1, true)
+
+	gitIn(t, repo, "checkout", "-q", "--detach")
+	counts("detached", repo, 0, 0, false)
+
+	// No origin and no upstream: local main is the default branch, and on
+	// main itself there is nothing to count against.
+	local := filepath.Join(root, "proj-b")
+	gitIn(t, root, "init", "-q", "-b", "main", local)
+	counts("unborn", local, 0, 0, false)
+	writeFile(t, filepath.Join(local, "a.txt"), "x")
+	if h, err := HeadOf(ctx, local); err != nil || h.Branch != "main" || !h.Dirty || h.Ahead != 0 {
+		t.Errorf("unborn, untracked: %+v, %v", h, err)
+	}
+	gitIn(t, local, "add", "a.txt")
+	gitIn(t, local, "commit", "-q", "-m", "one")
+	counts("main without upstream", local, 0, 0, false)
+	gitIn(t, local, "checkout", "-q", "-b", "feat-b")
+	gitIn(t, local, "commit", "-q", "--allow-empty", "-m", "two")
+	counts("branch without upstream", local, 1, 0, false)
 }

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strconv"
 	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -105,7 +106,8 @@ func (e *Env) place(ctx context.Context, a Agent, ev Event, l live, session stri
 }
 
 // gitLabel is how the panel shows a checkout: ⎇ and the branch, then wt
-// for a linked worktree. Tokens give the same to tools.
+// for a linked worktree, ↑ and ↓ the commits ahead of and behind its base,
+// and * for uncommitted changes. Tokens give the same to tools.
 func gitLabel(h git.Head) attention.Label {
 	branch := h.Branch
 	if utf8.RuneCountInString(branch) > 48 {
@@ -118,6 +120,18 @@ func gitLabel(h git.Head) attention.Label {
 	if h.Worktree {
 		l.Text += " wt"
 		l.Tokens["worktree"] = "1"
+	}
+	if h.Ahead > 0 {
+		l.Text += " ↑" + strconv.Itoa(h.Ahead)
+		l.Tokens["ahead"] = strconv.Itoa(h.Ahead)
+	}
+	if h.Behind > 0 {
+		l.Text += " ↓" + strconv.Itoa(h.Behind)
+		l.Tokens["behind"] = strconv.Itoa(h.Behind)
+	}
+	if h.Dirty {
+		l.Text += " *"
+		l.Tokens["dirty"] = "1"
 	}
 	if h.Repo != "" {
 		l.Tokens["repo"] = h.Repo

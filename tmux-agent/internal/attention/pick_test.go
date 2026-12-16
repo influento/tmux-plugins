@@ -211,6 +211,18 @@ func TestRenderLabels(t *testing.T) {
 		"   ? .1 ✳  agent-a                 4m",
 		"   ◆  omega                        3h\n      ⎇ a-very-long-branch-name-for-a-…",
 	})
+	// A closed row leaves out a clean main branch, not one with commits
+	// ahead or uncommitted changes.
+	for _, c := range []struct{ text, want string }{
+		{"⎇ main", "   ◆  omega                        3h"},
+		{"⎇ main ↑3", "   ◆  omega                        3h\n      ⎇ main ↑3"},
+		{"⎇ main *", "   ◆  omega                        3h\n      ⎇ main *"},
+	} {
+		rows[3].Labels = []Label{{Source: "git", Text: c.text, Tokens: map[string]string{"branch": "main"}}}
+		if got := escape.ReplaceAllString(RenderPickRows(rows, testSessions, p)[4].Display(), ""); got != c.want {
+			t.Errorf("closed row with %q: %q, want %q", c.text, got, c.want)
+		}
+	}
 	p.View = StateView
 	for _, r := range RenderPickRows(rows, testSessions, p) {
 		if r.Target == "=proj-b:2.0" {

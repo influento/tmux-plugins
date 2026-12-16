@@ -212,7 +212,9 @@ Packages in `tmux-agent/internal/`:
   the warm ping (`Warmer`, `Rewinder`), whose turns its answers, title and
   usage readers tell apart.
 - `git`: the one place that runs git: a folder's branch and whether it is
-  a linked worktree, in one `rev-parse` (a second for a detached HEAD).
+  a linked worktree, in one `rev-parse` (a second for a detached HEAD),
+  then commits ahead, behind and uncommitted changes from one `status`
+  (two more calls for a branch with no upstream).
 - `store`: one JSON record per session in
   `$XDG_STATE_HOME/tmux-agent/sessions/<agent>/<id>.json` (mode 0600, never
   deleted), one per subagent in `<id>/subagents/<subagent id>.json`, the
@@ -688,7 +690,8 @@ Rules:
   flag; with one, the window's row goes to that pane. A row's second line
   is its pane's labels (see below), the jobs (`⧗ N job`) first, then the branch, then its agent's
   model and effort, cut to the width; closed, it leaves out a main branch
-  (`main` or `master`, not in a worktree) and a model line one shows. Dim, but a branch, a
+  (`main` or `master`, not in a worktree, with nothing ahead, behind or
+  uncommitted) and a model line one shows. Dim, but a branch, a
   move's labels and a session's line have colours of their own
   (`Core.colours`). The row under the cursor is open, in the same colours: its whole name and labels,
   broken after a `-` or a space, its columns on the line below, and in
@@ -785,7 +788,9 @@ Rules:
   follows the agent into a worktree (EnterWorktree, `claude -w`). At a
   session start, a turn end, or when the folder changes, the agent layer
   reads the branch and sets source `git`: `⎇ <branch>`, plus ` wt` in a
-  linked worktree. The `cwd` follows the agent's shell too: one outside git
+  linked worktree, `↑N` and `↓N` for the commits ahead of and behind its
+  base (`git.Head`), and `*` for uncommitted changes (tokens `ahead`,
+  `behind`, `dirty`). The `cwd` follows the agent's shell too: one outside git
   counts as the folder the agent process runs in (a `cd` to read a file),
   and the label clears only when that is outside git as well. It goes when
   the session ends (the hook, the launcher, the sweep).

@@ -75,10 +75,6 @@ section the entry to take first is first.
   `passed|failed`. It knows no agent and needs nothing else; about two hours.
   Useful for scripts and agents that start a server or a test run in a pane
   they can see.
-- Git label: ahead, behind and uncommitted (idea; waits until it is missed):
-  the git label shows the branch and `wt` only. `↑3 ↓1` for commits ahead and
-  behind, and `*` for uncommitted changes, were left out because each costs
-  one more git call per hook event.
 - Event stream (idea; waits for its first user): the event log
   (`events.jsonl`, version 1, read by `tmux-agent log --json`) already has
   a line for each flag change and session event, but for debugging: no

@@ -20,6 +20,12 @@ User: Approve (2026-12-16)
 
 Checks:
 - `go test -race ./tmux-agent/internal/git/...` passes, covering: clean synced branch, branch ahead and/or behind upstream, worktree branch without upstream against the default branch, dirty checkout (staged, unstaged, and untracked files), detached HEAD, and unborn branch.
+  pass 2026-12-16 d248fc8
+
+User: the git package's tests count as integration (they run real git): "Count as integration" (2026-12-16)
+Failed before: `tmux-agent/internal/git/git_test.go:82:22: h.Ahead undefined (type Head has no field or method Ahead)`
+Decision: An unborn branch (a new repository before its first commit) now gets a label, `⎇ main` (with `*` for untracked files); before, `HeadOf` failed there and the panel showed no branch. It costs one more git call only for a folder git cannot read.
+Decision: The default branch is local `main`, else local `master` (where a worktree's branch is squash-merged), else the branch `origin/HEAD` names. An upstream that is gone counts nothing.
 
 ### feature: Show `↑N`, `↓N`, and `*` on the `git` label
 
@@ -32,8 +38,16 @@ User: Approve (2026-12-16)
 
 Checks:
 - `go test -race ./tmux-agent/internal/agent/... -run TestGitLabel` passes, covering label text and tokens for ahead, behind, dirty, and worktree combinations, and verifying git is still not called on every tool call.
+  pass 2026-12-16 d248fc8
 - `go test -race ./tmux-agent/internal/attention/... -run TestRenderLabels` passes with a case confirming `⎇ main ↑3` and `⎇ main *` stay visible on a closed panel row while clean `⎇ main` stays hidden.
+  pass 2026-12-16 d248fc8
+
+Failed before: `tmux-agent/internal/agent/place_test.go:82:29: unknown field Ahead in struct literal of type git.Head`
+Decision: The `TestRenderLabels` check passed before the change: a closed row already hides the git label only when its text ends with the branch (`onMain`). It stays as a guard.
+User: if all good you can merge (2026-12-16; keeps the check as written)
 
 ## Review
+
+Review 1 found nothing.
 
 ## Notes

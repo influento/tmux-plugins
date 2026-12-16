@@ -1,11 +1,12 @@
 // Package git reads the facts tmux-agent shows about a folder's checkout:
-// its branch, and whether it is a linked worktree. It is the one place
-// that runs git.
+// its branch, whether it is a linked worktree, how far it is from its base
+// and whether it has uncommitted changes. It is the one place that runs git.
 package git
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +28,13 @@ type Head struct {
 	// Repo is the repository's name: its main checkout's folder, for a
 	// linked worktree too (a bare repository's, without .git).
 	Repo string
+	// Ahead and Behind count the commits HEAD has that its base has not,
+	// and the other way round. The base is the branch's upstream, else the
+	// repository's default branch; none for a detached HEAD, an unborn
+	// branch or the default branch itself.
+	Ahead, Behind int
+	// Dirty is a change git status shows: staged, unstaged or untracked.
+	Dirty bool
 }
 
 // Timeout bounds each git call.
@@ -35,30 +43,112 @@ const Timeout = time.Second
 // ErrNotARepo is a folder outside any git checkout, or one git cannot read.
 var ErrNotARepo = errors.New("git: not a checkout")
 
-// HeadOf reads dir's checkout. dir must be absolute.
+// HeadOf reads dir's checkout. dir must be absolute. Ahead, Behind and
+// Dirty stay zero when git cannot read them.
 func HeadOf(ctx context.Context, dir string) (Head, error) {
 	if !filepath.IsAbs(dir) {
 		return Head{}, ErrNotARepo
 	}
-	out, err := run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--symbolic-full-name", "HEAD")
+	h, ref, err := headRef(ctx, dir)
 	if err != nil {
 		return Head{}, err
+	}
+	if b, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		h.Branch = b
+	} else {
+		sha, err := run(ctx, dir, "rev-parse", "--short", "HEAD")
+		if err != nil {
+			return Head{}, err
+		}
+		h.Branch, h.Detached = sha, true
+	}
+	h.state(ctx, dir)
+	return h, nil
+}
+
+// headRef reads the checkout's folders, and the full name of the ref HEAD
+// points at: "HEAD" when detached. An unborn branch, whose HEAD names no
+// commit, takes a second call.
+func headRef(ctx context.Context, dir string) (Head, string, error) {
+	out, err := run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--symbolic-full-name", "HEAD")
+	if err != nil {
+		out, err = run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+		if err != nil {
+			return Head{}, "", err
+		}
+		ref, err := run(ctx, dir, "symbolic-ref", "-q", "HEAD")
+		if err != nil {
+			return Head{}, "", err
+		}
+		out += "\n" + ref
 	}
 	f := strings.Split(out, "\n")
 	if len(f) != 3 {
-		return Head{}, ErrNotARepo
+		return Head{}, "", ErrNotARepo
 	}
-	h := Head{Worktree: filepath.Clean(f[0]) != filepath.Clean(f[1]), Dir: filepath.Clean(f[0]), Repo: repoName(f[1])}
-	if b, ok := strings.CutPrefix(f[2], "refs/heads/"); ok {
-		h.Branch = b
-		return h, nil
-	}
-	sha, err := run(ctx, dir, "rev-parse", "--short", "HEAD")
+	return Head{Worktree: filepath.Clean(f[0]) != filepath.Clean(f[1]), Dir: filepath.Clean(f[0]), Repo: repoName(f[1])}, f[2], nil
+}
+
+// state reads Dirty, and Ahead and Behind against the upstream, from one
+// git status; a branch with no upstream counts against the default branch.
+func (h *Head) state(ctx context.Context, dir string) {
+	out, err := run(ctx, dir, "status", "--porcelain=v2", "--branch")
 	if err != nil {
-		return Head{}, err
+		return
 	}
-	h.Branch, h.Detached = sha, true
-	return h, nil
+	upstream, unborn := false, false
+	for line := range strings.SplitSeq(out, "\n") {
+		switch {
+		case line == "":
+		case line == "# branch.oid (initial)":
+			unborn = true
+		case strings.HasPrefix(line, "# branch.upstream "):
+			upstream = true
+		case strings.HasPrefix(line, "# branch.ab "):
+			// # branch.ab +<ahead> -<behind>
+			if _, err := fmt.Sscanf(line, "# branch.ab +%d -%d", &h.Ahead, &h.Behind); err != nil {
+				h.Ahead, h.Behind = 0, 0
+			}
+		case !strings.HasPrefix(line, "#"):
+			h.Dirty = true
+		}
+	}
+	if upstream || unborn || h.Detached {
+		return
+	}
+	base := defaultBranch(ctx, dir)
+	if base == "" || base == "refs/heads/"+h.Branch {
+		return
+	}
+	counts, err := run(ctx, dir, "rev-list", "--left-right", "--count", base+"...HEAD")
+	if err != nil {
+		return
+	}
+	if _, err := fmt.Sscanf(counts, "%d\t%d", &h.Behind, &h.Ahead); err != nil {
+		h.Ahead, h.Behind = 0, 0
+	}
+}
+
+// defaultBranch is the full name of the repository's default branch: local
+// main or master, where a worktree's branch is merged, else the branch
+// origin/HEAD names. "" when there is none.
+func defaultBranch(ctx context.Context, dir string) string {
+	out, err := run(ctx, dir, "for-each-ref", "--format=%(refname) %(symref)", "refs/heads/main", "refs/heads/master", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return ""
+	}
+	refs := map[string]string{}
+	for line := range strings.SplitSeq(out, "\n") {
+		if name, target, ok := strings.Cut(line, " "); ok {
+			refs[name] = target
+		}
+	}
+	for _, b := range []string{"refs/heads/main", "refs/heads/master"} {
+		if _, ok := refs[b]; ok {
+			return b
+		}
+	}
+	return refs["refs/remotes/origin/HEAD"]
 }
 
 // run runs git in dir, without the caller's GIT_* settings, which would
