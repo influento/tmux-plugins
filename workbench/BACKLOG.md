@@ -5,6 +5,11 @@ section the entry to take first is first.
 
 ## tmux-agent: bugs
 
+- A word after "agent" taken for a name (bug): the user's prompt "that
+  agent cannot end his session" got the line `no agent named cannot runs`
+  (2026-12-16). `notNames` in `agent/roster.go` has `can` but not
+  `cannot`, nor other verbs that follow a subject: `must`, `may`, `might`,
+  `can't`, `won't`, `doesn't`, `needs`, `runs`, `ends`.
 - A move and Claude Code's `/goal` and `/loop` (spike, then bug if lost):
   a goal lives in its session (the transcript's `goal_status`
   attachments), so the new session likely starts with none, and an unmet
