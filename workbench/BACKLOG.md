@@ -63,8 +63,11 @@ section the entry to take first is first.
   user would rather not see it ("ofc would be better to not see that
   userpromptsubmit operation blocked by hook but I can live with that",
   2026-12-02). It is the way the preparing run puts the handoff in the
-  session without a model call; another way needs one that Claude Code shows
-  without the prefix.
+  session without a model call. The prefix is in the row's `content` (a
+  `system` `informational` row): with it cut there, a resume shows the
+  handoff alone (spike on Claude Code 2.1.348, not yet with `closeBlocked`'s
+  row after it). A hook's `continue: false` is no way: it shows "Operation
+  stopped by hook:" and keeps the prompt and the text as user messages.
 - Subagent stats and view (idea): `tokens --by type` already gives the runs
   and tokens per subagent type. Not built: per type, the failed runs and the
   median time, and the runs at depth 2 or more and in the background, from the
