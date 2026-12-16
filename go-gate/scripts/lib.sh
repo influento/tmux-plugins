@@ -99,6 +99,10 @@ merge_base() {
 # Why and the edge cases: ecosystems/AGENTS.md in the workshop repo, "What
 # --local diffs against".
 
+# test_log <gate>: the file that holds all that the gate's last failed test
+# run printed, under the checkout's own git dir; the report names it last.
+test_log() { git rev-parse --path-format=absolute --git-path "$1-tests.log" 2>/dev/null || echo "$PWD/$1-tests.log"; }
+
 # green_file <gate>: the record, <gate>-green under the checkout's own git dir:
 # each worktree has its own.
 green_file() { git rev-parse --git-path "$1-green" 2>/dev/null; }

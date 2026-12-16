@@ -6,16 +6,27 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 )
 
-// event is one line of `go test -json` (cmd/test2json), with the build events of Go 1.24.
+// The report's bounds, the same in every gate (ecosystems/shared/failed-tests.py).
+const (
+	maxTests       = 10  // failed tests that get a block
+	assertionLines = 3   // lines of a test's assertion
+	lineWidth      = 200 // characters of a report line
+	noTestLines    = 20  // lines of a failure that names no test
+)
+
+// event is one line of `go test -json` (cmd/test2json), with the build events of Go 1.24 and the
+// OutputType of Go 1.25: "error" and "error-continue" mark what t.Error and t.Fatal printed.
 type event struct {
 	Action      string `json:"Action"`
 	Package     string `json:"Package"`
 	Test        string `json:"Test"`
 	Output      string `json:"Output"`
+	OutputType  string `json:"OutputType"`
 	ImportPath  string `json:"ImportPath"`
 	FailedBuild string `json:"FailedBuild"`
 }
@@ -24,25 +35,34 @@ type pkgRun struct {
 	ran, failed, noFiles bool
 	failedBuild          string
 	out                  []string
-	failedTests          map[string]bool // by top-level test
-	passed               map[string]bool // passed or skipped
+	failedTests          []string
+	marked, other        map[string][]string // a test's output lines: marked as its error, and the rest
 }
 
-type testLine struct {
-	pkg, test, text string
+type failedTest struct {
+	pkg, test string
+	lines     []string
 }
 
-// tests reads `go test -json`, prints what each failure printed, and fails a package that has test
-// files and ran no test: a TestMain without m.Run gives "ok" and exit 0 with a failing test in it.
-func tests(r io.Reader, w io.Writer) int {
+// A failed test with no marked line: a panic or a race, else the lines t.Log and t.Error print.
+var (
+	crashLine  = regexp.MustCompile(`^panic: |race detected`)
+	assertLine = regexp.MustCompile(`^\S+\.go:\d+: `)
+)
+
+// tests reads `go test -json`, writes all that the run printed to the log, and prints the short
+// report: each failed test with its assertion, each failure that names no test in its first lines.
+// It fails a package that has test files and ran no test: a TestMain without m.Run gives "ok" and
+// exit 0 with a failing test in it.
+func tests(r io.Reader, w, log io.Writer) int {
 	pkgs := map[string]*pkgRun{}
 	var order []string
-	var lines []testLine
+	var stray []string
 	build := map[string][]string{}
 	get := func(name string) *pkgRun {
 		p := pkgs[name]
 		if p == nil {
-			p = &pkgRun{failedTests: map[string]bool{}, passed: map[string]bool{}}
+			p = &pkgRun{marked: map[string][]string{}, other: map[string][]string{}}
 			pkgs[name] = p
 			order = append(order, name)
 		}
@@ -53,9 +73,11 @@ func tests(r io.Reader, w io.Writer) int {
 	for sc.Scan() {
 		var e event
 		if json.Unmarshal(sc.Bytes(), &e) != nil {
-			fmt.Fprintln(w, sc.Text())
+			fmt.Fprintln(log, sc.Text())
+			stray = append(stray, sc.Text()+"\n")
 			continue
 		}
+		fmt.Fprint(log, e.Output)
 		if e.Action == "build-output" {
 			build[e.ImportPath] = append(build[e.ImportPath], e.Output)
 			continue
@@ -66,19 +88,20 @@ func tests(r io.Reader, w io.Writer) int {
 		p := get(e.Package)
 		switch e.Action {
 		case "output":
-			if e.Test != "" {
-				lines = append(lines, testLine{e.Package, e.Test, e.Output})
-				continue
+			switch {
+			case e.Test == "":
+				p.out = append(p.out, e.Output)
+				p.noFiles = p.noFiles || strings.Contains(e.Output, "[no test files]")
+			case e.OutputType == "error" || e.OutputType == "error-continue":
+				p.marked[e.Test] = append(p.marked[e.Test], e.Output)
+			case e.OutputType == "":
+				p.other[e.Test] = append(p.other[e.Test], e.Output)
 			}
-			p.out = append(p.out, e.Output)
-			p.noFiles = p.noFiles || strings.Contains(e.Output, "[no test files]")
 		case "run":
 			p.ran = p.ran || e.Test != ""
-		case "pass", "skip":
-			p.passed[e.Test] = true
 		case "fail":
 			if e.Test != "" {
-				p.failedTests[topTest(e.Test)] = true
+				p.failedTests = append(p.failedTests, e.Test)
 				continue
 			}
 			p.failed, p.failedBuild = true, e.FailedBuild
@@ -91,17 +114,19 @@ func tests(r io.Reader, w io.Writer) int {
 		fmt.Fprintf(w, "go test -json: %v: the rest of its output is unread, so the run cannot pass\n", err)
 		n++
 	}
+	printHead(w, stray)
+	var failed []failedTest
 	for _, name := range order {
 		p := pkgs[name]
 		switch {
 		case p.failed && p.failedBuild != "" && len(build[p.failedBuild]) > 0:
-			fmt.Fprint(w, strings.Join(build[p.failedBuild], ""))
+			printHead(w, build[p.failedBuild])
 			n++
 		case p.failed && len(p.failedTests) > 0:
-			printFailed(w, p, name, lines)
+			failed = append(failed, failedIn(name, p)...)
 			n += len(p.failedTests)
 		case p.failed:
-			fmt.Fprint(w, strings.Join(p.out, ""))
+			printHead(w, p.out)
 			n++
 		case !p.ran && !p.noFiles:
 			fmt.Fprintf(w, "%s: no-test-ran: the package has test files and no test ran: a TestMain "+
@@ -109,65 +134,103 @@ func tests(r io.Reader, w io.Writer) int {
 			n++
 		}
 	}
+	printFailed(w, failed)
 	return n
 }
 
-// printFailed prints each failed top-level test's output. The Stop hook cuts the end, so the failure
-// comes first: each failed subtest, its result line before the rest, then the test itself, then what
-// the subtests that passed printed. That stays, without their result lines: Go can file a test's output
-// under another that runs in parallel.
-func printFailed(w io.Writer, p *pkgRun, pkg string, lines []testLine) {
-	result, rest := map[string]string{}, map[string]string{}
-	subtests := map[string][]string{} // by top-level test, in the order they printed
-	var tops []string
-	seen := map[string]bool{}
-	for _, l := range lines {
-		top := topTest(l.test)
-		if l.pkg != pkg || !p.failedTests[top] || strings.HasPrefix(l.text, "=== ") {
-			continue
-		}
-		if !seen[l.test] {
-			seen[l.test] = true
-			if subtests[top] == nil {
-				tops = append(tops, top)
-			}
-			subtests[top] = append(subtests[top], l.test)
-		}
-		switch text := strings.TrimLeft(l.text, " "); {
-		case strings.HasPrefix(text, "--- FAIL: "+l.test+" ("):
-			result[l.test] += l.text
-		case p.passed[l.test] && (strings.HasPrefix(text, "--- PASS: "+l.test+" (") || strings.HasPrefix(text, "--- SKIP: "+l.test+" (")):
-		default:
-			rest[l.test] += l.text
+// failedIn gives each failed test of a package that failed by itself: a test whose only failure is a
+// subtest's is left out, since the subtest is listed.
+func failedIn(pkg string, p *pkgRun) []failedTest {
+	parents := map[string]bool{}
+	for _, t := range p.failedTests {
+		for i := strings.LastIndex(t, "/"); i > 0; i = strings.LastIndex(t[:i], "/") {
+			parents[t[:i]] = true
 		}
 	}
-	for _, top := range tops {
-		names := subtests[top]
-		// Failed, then unfinished (a panic or a timeout ended the run), then passed; a subtest before
-		// the test it is in.
-		rank := func(n string) int {
-			switch {
-			case result[n] != "":
-				return 0
-			case !p.passed[n]:
-				return 1
-			}
-			return 2
+	var out []failedTest
+	for _, t := range p.failedTests {
+		lines := p.marked[t]
+		if len(lines) == 0 && parents[t] {
+			continue
 		}
-		slices.SortStableFunc(names, func(a, b string) int {
-			return cmp.Or(rank(a)-rank(b), strings.Count(b, "/")-strings.Count(a, "/"))
-		})
-		for _, n := range names {
-			text := result[n] + rest[n]
-			if text != "" && !strings.HasSuffix(text, "\n") {
-				text += "\n"
-			}
-			fmt.Fprint(w, text)
+		if len(lines) == 0 {
+			lines = exampleDiff(p.other[t])
+		}
+		if len(lines) == 0 {
+			lines = matching(p.other[t], crashLine)
+		}
+		if len(lines) == 0 {
+			lines = matching(p.other[t], assertLine)
+		}
+		out = append(out, failedTest{pkg, t, lines})
+	}
+	return out
+}
+
+// exampleDiff gives the first line where a failed example's output differs from its "// Output:"
+// comment: Go prints both, under "got:" and "want:", unmarked.
+func exampleDiff(lines []string) []string {
+	got := slices.Index(lines, "got:\n")
+	want := slices.Index(lines, "want:\n")
+	if got < 0 || want < got {
+		return nil
+	}
+	g, w := lines[got+1:want], lines[want+1:]
+	for i := range max(len(g), len(w)) {
+		gl, wl := "(no line)", "(no line)"
+		if i < len(g) {
+			gl = strings.TrimRight(g[i], "\n")
+		}
+		if i < len(w) {
+			wl = strings.TrimRight(w[i], "\n")
+		}
+		if gl != wl {
+			return []string{"got: " + gl, "want: " + wl}
+		}
+	}
+	return nil
+}
+
+func matching(lines []string, re *regexp.Regexp) []string {
+	var out []string
+	for _, l := range lines {
+		if re.MatchString(strings.TrimSpace(l)) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// printFailed prints the first maxTests failed tests, by package and name, each in a FAIL line and
+// its assertion, then how many more failed.
+func printFailed(w io.Writer, failed []failedTest) {
+	slices.SortFunc(failed, func(a, b failedTest) int { return cmp.Or(cmp.Compare(a.pkg, b.pkg), cmp.Compare(a.test, b.test)) })
+	for i, f := range failed {
+		if i == maxTests {
+			fmt.Fprintf(w, "… %d more failed tests\n", len(failed)-maxTests)
+			return
+		}
+		fmt.Fprintln(w, cut("FAIL "+f.pkg+" "+f.test))
+		for _, l := range f.lines[:min(len(f.lines), assertionLines)] {
+			fmt.Fprintln(w, cut("  "+strings.TrimSpace(l)))
 		}
 	}
 }
 
-func topTest(name string) string {
-	top, _, _ := strings.Cut(name, "/")
-	return top
+// printHead prints the first noTestLines lines of a failure that names no test.
+func printHead(w io.Writer, chunks []string) {
+	n := 0
+	for l := range strings.Lines(strings.Join(chunks, "")) {
+		if l = strings.TrimRight(l, "\n"); l != "" && n < noTestLines {
+			fmt.Fprintln(w, cut(l))
+			n++
+		}
+	}
+}
+
+func cut(s string) string {
+	if r := []rune(s); len(r) > lineWidth {
+		return string(r[:lineWidth])
+	}
+	return s
 }

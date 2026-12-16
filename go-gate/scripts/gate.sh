@@ -126,6 +126,8 @@ fmt() {
   return 1
 }
 tests() {
+  local log
+  log=$(test_log go-gate); rm -f "$log"
   [ ${#PKGS[@]} -gt 0 ] || { echo "no Go packages: no tests ran"; return 0; }
   light_note go-gate "${LEFT_OUT[@]}"
   # Every package left out: no go test, so no-test-ran has nothing to count.
@@ -145,7 +147,8 @@ tests() {
   # shellcheck disable=SC2016  # the inner shell's $0 and $@: go test's output into the file
   test_locked go-gate "$MODE" sh -c 'exec "$@" > "$0" 2>&1' "$TMP/test.json" go test "${args[@]}" -json "${TEST_PKGS[@]}"; trc=$?
   [ "$trc" -ne "$TEST_LOCK_TIMED_OUT" ] || return 1
-  check tests < "$TMP/test.json"; rc=$?
+  # Written beside the log and renamed: a reader never sees half of it.
+  check tests "$log.$$" < "$TMP/test.json"; rc=$?
   # go test can fail before any test event: a go.mod it cannot use, a bad flag.
   [ "$rc" -ne 0 ] || [ "$trc" -eq 0 ] || { echo "go test failed (exit $trc)"; rc=1; }
   # A report that fails is only said: the tests judge the run.
@@ -154,6 +157,7 @@ tests() {
     { sum=$(tool go-gate gotestsum) && "$sum" --format none --junitfile "$report" --raw-command -- cat "$TMP/test.json" >/dev/null 2>&1; } ||
       echo "go-gate: gotestsum could not write $report, so the run has no test report"
   fi
+  if [ "$rc" -eq 0 ]; then rm -f "$log.$$"; else mv -f "$log.$$" "$log"; echo "full test output: $log"; fi
   return "$rc"
 }
 

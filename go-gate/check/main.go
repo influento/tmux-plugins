@@ -6,8 +6,9 @@
 //	                           and no-excluded
 //	check <root> approved      the list a first install writes: go.mod's direct requires, tools,
 //	                           replaces, and GOWORK's replaces
-//	check <root> tests         reads `go test -json` on stdin: prints each failure, and fails a
-//	                           package with test files where no test ran
+//	check <root> tests <log>   reads `go test -json` on stdin: writes its output to the log, prints
+//	                           each failure in short, and fails a package with test files where no
+//	                           test ran
 //	check <root> config [--local]  golangci-lint's config for this run, on stdout
 //	check <root> pkgs          the packages to test: ./... less the ones exclude covers
 //	check <root> legacy        reads tool output on stdin: the files it names, leaf packages first
@@ -22,7 +23,7 @@ import (
 	"os"
 )
 
-const usage = "usage: check <root> rules|deps|approved|tests|config [--local]|pkgs|legacy|legacy-files|excluded|only-tests <deadcode>"
+const usage = "usage: check <root> rules|deps|approved|tests <log>|config [--local]|pkgs|legacy|legacy-files|excluded|only-tests <deadcode>"
 
 func main() {
 	if len(os.Args) < 3 {
@@ -58,7 +59,20 @@ func run(cmd string, args []string) int {
 	case "approved":
 		return printLines(approved())
 	case "tests":
-		n = tests(os.Stdin, os.Stdout)
+		if len(args) != 1 {
+			fmt.Fprintln(os.Stderr, usage)
+			return 2
+		}
+		log, err := os.Create(args[0])
+		if err != nil {
+			fmt.Fprintln(os.Stdout, err)
+			return 1
+		}
+		n = tests(os.Stdin, os.Stdout, log)
+		if err := log.Close(); err != nil {
+			fmt.Fprintln(os.Stdout, err)
+			n++
+		}
 	case "config":
 		return writeConfig(conf, len(args) > 0 && args[0] == "--local", os.Stdout)
 	case "pkgs":

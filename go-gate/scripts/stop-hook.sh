@@ -46,9 +46,12 @@ else
   cd "${CLAUDE_PROJECT_DIR:-.}" || allow_stop
 fi
 # Per gate: FINDING, the lines a failure prints, one of which the last block
-# quotes; KEEP, the lines the repeat count compares; NORMALIZE, a sed -E script
+# quotes; KEEP, the lines the repeat count compares, each with REPORT; NORMALIZE, a sed -E script
 # that drops from them what changes between two runs of the same failure; ALL,
 # the command that prints all of the output.
+# A failed test's assertion lines, under its FAIL line in the gate's report
+# (failed-tests.py, go-gate's check/tests.go): another assertion is another failure.
+REPORT='^  [^ ]'
 case "$GATE" in
   ts-gate)
     FINDING='error|unused|FAIL'
@@ -56,7 +59,7 @@ case "$GATE" in
     # section header, biome's unformatted files, a cycle's files. The hash keeps
     # them, so another unused export is another failure. Not a bare :line:col:
     # vitest's "Start at" clock is HH:MM:SS.
-    KEEP="$FINDING|"'\.[[:alpha:]]+(:[0-9]+)*([[:space:]]|$)'
+    KEEP="$FINDING|$REPORT|"'\.[[:alpha:]]+(:[0-9]+)*([[:space:]]|$)'
     # The tools print their run times (biome's "Checked … in", vitest's "Start at"
     # and "Duration") in lines that KEEP leaves out. A failed npm ci names its log
     # file by the time it started (_logs/<time>-debug-0.log).
@@ -64,8 +67,8 @@ case "$GATE" in
     ALL='npm run ts-gate:local'
     ;;
   py-gate)
-    FINDING='error|^[^ ]+:[0-9]+:|FAILED|DEP0|BROKEN'
-    KEEP=$FINDING
+    FINDING='error|^[^ ]+:[0-9]+:|FAILED|^FAIL |DEP0|BROKEN'
+    KEEP="$FINDING|$REPORT"
     # pytest's run time at the end of its summary, the number of its temp folder
     # (pytest-N), an object's address.
     NORMALIZE='s/ in [0-9.]+s( \([0-9:]+\))?$//; s/pytest-[0-9]+/pytest-N/g; s/0x[0-9a-fA-F]+/0x/g'
@@ -73,7 +76,7 @@ case "$GATE" in
     ;;
   go-gate)
     FINDING='error|^[^ ]+:[0-9]+:|FAIL|no-test-ran|^diff |does not match|DATA RACE'
-    KEEP=$FINDING
+    KEEP="$FINDING|$REPORT"
     # A run time, the shuffle seed, a goroutine's number, an address,
     # t.TempDir's numbered folder.
     NORMALIZE='s/ ?\([0-9.]+m?s\)//g; s/[[:space:]]+[0-9.]+m?s$//; s/-test\.shuffle [0-9]+/-test.shuffle N/; s/goroutine [0-9]+/goroutine N/g; s/0x[0-9a-fA-F]+/0x/g; s#(/Test[^/ ]*)[0-9]+/[0-9]+#\1N/N#g'
