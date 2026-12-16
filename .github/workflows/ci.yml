@@ -28,7 +28,9 @@ jobs:
   test:
     if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
+    # Docker's own copy of its official images: Docker Hub refuses
+    # anonymous pulls from hosted runners at times.
+    container: public.ecr.aws/docker/library/archlinux:base-devel
     # The contract tests alone take as long as all the others together on
     # a runner's 4 vCPUs: each half gets a runner of its own.
     strategy:
@@ -76,7 +78,7 @@ jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
+    container: public.ecr.aws/docker/library/archlinux:base-devel
     steps:
       - name: Install packages
         run: pacman -Syu --noconfirm --needed go git github-cli

@@ -53,7 +53,8 @@ root `internal/`.
   no tag hook: every release is an explicit command. The first release with
   three plugins is v0.2.0. An agent runs it, at the user's go; ask before
   every push to `main` and every tag.
-- CI (`ci.yml`) runs in an `archlinux:base-devel` container on amd64, as a
+- CI (`ci.yml`) runs in an `archlinux:base-devel` container (from Docker's
+  official images on `public.ecr.aws`, not Docker Hub) on amd64, as a
   non-root user, with `TMUXTEST_REQUIRE=1` so a missing tmux fails instead of
   skipping. It checks out dotfiles at the pinned `DOTFILES_REF` for the
   characterization tests. Its tests run in two jobs on two runners: the
