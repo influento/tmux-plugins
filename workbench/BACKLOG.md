@@ -18,8 +18,8 @@ section the entry to take first is first.
 
 ## tmux-agent: contract
 
-- Judge agy's warming (decision; after a few days of agy sessions restarted
-  on v0.8.2 or later): `tmux-agent dashboard --json`'s `cache_life` for agy
+- Judge agy's warming (decision; from 2026-12-19, a few days after v0.8.2;
+  only agy sessions restarted on v0.8.2 or later count): `tmux-agent dashboard --json`'s `cache_life` for agy
   gives the pings that kept the cache (`pings`), the returns after warming
   (`warmed`) and without it (`gaps`), by gap; each session's tally keeps
   them for good. If pings miss often (each miss reads the whole context
@@ -29,23 +29,14 @@ section the entry to take first is first.
   `@agent_handoff off` stops compaction too. If warmed returns keep the cache where unwarmed ones
   did not, keep it. Before v0.8.2, 30-60 min unwarmed returns kept the
   cache 82% of the time, 1-2 h 45%, past 2 h 2%.
-- Each agent says its own state, and compaction mid-work (spike): the
-  user (2026-12-05) asks whether tmux-agent should track the work per
-  agent, with the agent itself saying whether it works or is done/idle,
-  so that a compaction comes only at done/idle and a working agent is
-  left to its own (Claude Code's auto-compaction). Questions: does
-  stopping a working agent to compact, then going on, hurt its work; what
-  Claude Code's own auto-compaction does mid-turn, and what it loses;
-  what an agent with no compaction of its own does at its context limit,
-  and whether tmux-agent should compact it by the same rule.
-- Jobs as one thing for all agents (feature; after auto-handoff's core):
-  what an agent has scheduled (crons, wakeups) and what runs for it in the
-  background (shells, Monitors, watchers) seen as one kind of job, in one
-  interface for all agents. Auto-handoff carries only scheduled jobs; a
-  session with a running background shell or Monitor is not moved, and the
-  user's agents often run such watchers. Then, too: give a job to another
-  running agent, and fire one while its agent is closed, which needs
-  tmux-agent's own scheduler.
+- Jobs as one thing for all agents (feature): a background shell already
+  shows as `⧗ N jobs` on the panel's row and holds its turn, for Claude
+  Code and agy, and a move carries Claude Code's scheduled jobs (crons,
+  wakeups). Left: one interface for every kind of job (a Monitor or a
+  watcher counts as none now); a move of a session whose background job
+  runs (the job keeps the move off, and the user's agents often run such
+  watchers); give a job to another running agent; fire one while its
+  agent is closed, which needs tmux-agent's own scheduler.
 - Session-window tie and resume (feature; nothing blocks it): each window
   remembers the agent sessions that ran in it, ended ones included, and one
   key resumes one of them. Each session already has a record in
@@ -92,28 +83,24 @@ section the entry to take first is first.
   of every process an agent started (shells, background jobs, dev servers,
   apps), under its session; what an ended session left shows as "no session",
   with keys to jump, kill, kill the group and show output, and a count on the
-  pane's row. Orphan test, Claude Code 2.1.325: background Bash tasks stop at
-  `/exit` (the default "Exit and stop tasks") and at kill-pane, but keep
-  running after `kill -9` on claude; a `nohup … &` job always keeps running,
-  and its parent is pid 1 at once, so a process tree cannot find it. None were
-  left on a workstation after 10 hours. Full design: the launcher starts each
-  run in its own systemd user scope in `agents.slice`; the cgroup keeps
-  detached children; a live scope whose agent is gone holds leftovers; a hook
-  finds its scope in `/proc/self/cgroup`, and the session records map scope to
-  session to window. Not caught: apps started through `swaymsg exec`,
-  `xdg-open` or D-Bus activation. Risk: a scope per agent changes the shutdown
-  order that tmux-revive's shutdown guard was tested against; the guard then
-  needs a new test. A cheaper form: list the processes with `CLAUDECODE=1` in
-  their environment and no live claude above them, with a kill key; no scope
-  and no change to shutdown, but it cannot tell which session a detached job
-  belongs to. A use: workbench's merge or drop could kill what an item's
-  agents left running in the worktree that goes. Open: at a session's end with
-  processes left, list them, kill them after a delay, or ask; include
-  processes the user starts in an agent pane; keep a log of finished
-  processes; a popup of its own or rows in the panel. Size S-M.
-- Event stream (idea; waits for its first user): `tmux-agent events`, one JSON
-  line per change of a flag or a label, with a version. A part of the contract
-  comes only when a tool needs it. Likely first users: the live-sections
+  pane's row. Each agent already runs in its box (`internal/agentbox`,
+  `agents.slice/agent-<pid>.scope`), which holds every process it starts,
+  a `nohup … &` job too, and lives while one of them does: a box whose
+  agent is gone holds its leftovers. Left: tie a box to its session after
+  the session ends (the box is in the pane option `@agent_box`; the
+  session record names none), the list and its keys. Not caught: apps
+  started through `swaymsg exec`, `xdg-open` or D-Bus activation. A use:
+  workbench's merge or drop could kill what an item's agents left running
+  in the worktree that goes. Open: at a session's end with processes left,
+  list them, kill them after a delay, or ask; include processes the user
+  starts in an agent pane; keep a log of finished processes; a popup of its
+  own or rows in the panel. Size S.
+- Event stream (idea; waits for its first user): the event log
+  (`events.jsonl`, version 1, read by `tmux-agent log --json`) already has
+  a line for each flag change and session event, but for debugging: no
+  follow mode, no line for a label's change, and no promise to tools.
+  Left: a stream a tool can follow, with the label changes, as a part of
+  the contract once a tool needs it. Likely first users: the live-sections
   dashboard, the cross-machine agent list, a GUI. Open: what a line carries,
   and how a reader catches up after a gap.
 - Automations (feature; parked): scheduled agent runs, each with a name, a
