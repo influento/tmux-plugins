@@ -10,7 +10,7 @@ import (
 
 // agentCommands are the commands an agent runs, which a session's start
 // tells it of; the rest of usage are the user's, tmux's and the hooks'.
-var agentCommands = []string{"send", "read", "list", "start", "close", "adopt", "task"}
+var agentCommands = []string{"send", "read", "list", "start", "close", "adopt", "task", "jobs", "job"}
 
 // usageStart starts a command's first line in usage; the lines after it,
 // indented further, are its own.

@@ -363,10 +363,17 @@ func (Agy) ReadHook(payload []byte) (agent.Event, bool, error) {
 		// schedule keeps it false too, but never ends: alone, it is no wait.
 		idle, has := f.boolean("fullyIdle")
 		if !has || !idle {
-			awaited, watchers := runningTasks(ev.Transcript)
+			awaited, watchers, jobs := runningTasks(ev.Transcript)
 			ev.Awaits = awaited
+			ev.ActiveJobs = jobs
 			if awaited == 0 && has && watchers == 0 {
 				ev.Awaits = 1 // fullyIdle says one runs that the transcript does not tell
+				ev.ActiveJobs = append(ev.ActiveJobs, agent.ActiveJob{
+					ID:     "task",
+					Kind:   agent.JobKindShell,
+					Source: agent.JobSourceNative,
+					Awaits: true,
+				})
 			}
 		}
 	default:

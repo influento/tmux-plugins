@@ -29,14 +29,10 @@ section the entry to take first is first.
   `@agent_handoff off` stops compaction too. If warmed returns keep the cache where unwarmed ones
   did not, keep it. Before v0.8.2, 30-60 min unwarmed returns kept the
   cache 82% of the time, 1-2 h 45%, past 2 h 2%.
-- Jobs as one thing for all agents (feature): a background shell already
-  shows as `⧗ N jobs` on the panel's row and holds its turn, for Claude
-  Code and agy, and a move carries Claude Code's scheduled jobs (crons,
-  wakeups). Left: one interface for every kind of job (a Monitor or a
-  watcher counts as none now); a move of a session whose background job
-  runs (the job keeps the move off, and the user's agents often run such
-  watchers); give a job to another running agent; fire one while its
-  agent is closed, which needs tmux-agent's own scheduler.
+- Fire a scheduled job while its agent is closed (feature): tmux-agent's own
+  scheduler to fire one-shot and recurring jobs even when the target agent is
+  closed, waking/resuming or starting the agent and delivering the prompt.
+  Builds on the unified `tmux-agent job` / `tmux-agent jobs` layer.
 - Session-window tie and resume (feature; nothing blocks it): each window
   remembers the agent sessions that ran in it, ended ones included, and one
   key resumes one of them. Each session already has a record in

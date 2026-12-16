@@ -407,6 +407,50 @@ func TestWarmForShown(t *testing.T) {
 	}
 }
 
+// A compaction keeps the session, so a background job (heldTasks or
+// BackgroundWork) must not skip it, for either a Handoffer+Compactor or a
+// Compactor-only adapter.
+func TestCompactBesideJob(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+
+	t.Run("handoffer and compactor with held tasks", func(t *testing.T) {
+		t.Parallel()
+		s, e := keepPane(t, now)
+		a := compacter{keeper: keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}}
+		l := liveNow(t, e, a, "92", now)
+		l.held, l.heldBy = true, heldTasks
+		if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
+			t.Fatal(err)
+		}
+		waitTyped(t, s, e.Pane, "compact-now")
+		if k, ok := readKeep(s.Display(t, e.Pane, "#{"+OptKeep+"}")); !ok || k.Kind != keepCompact {
+			t.Errorf("record %+v, want a compaction", k)
+		}
+		if got := handoffLog(t, e); len(got) != 0 {
+			t.Errorf("logged %+v, want no skip", got)
+		}
+	})
+
+	t.Run("compactor-only (agy) with held tasks", func(t *testing.T) {
+		t.Parallel()
+		s, e := keepPane(t, now)
+		a := compacterOnly{Generic: "fakeagent"}
+		l := liveNow(t, e, a, "92", now)
+		l.held, l.heldBy = true, heldTasks
+		if err := e.moveStep(context.Background(), &watchState{a: a, process: os.Getpid()}, l); err != nil {
+			t.Fatal(err)
+		}
+		waitTyped(t, s, e.Pane, "compact-now")
+		if k, ok := readKeep(s.Display(t, e.Pane, "#{"+OptKeep+"}")); !ok || k.Kind != keepCompact {
+			t.Errorf("record %+v, want a compaction", k)
+		}
+		if got := handoffLog(t, e); len(got) != 0 {
+			t.Errorf("logged %+v, want no skip", got)
+		}
+	})
+}
+
 // A job that holds the turn keeps a move off, the one a warm ping lets
 // through; runs and Stop hooks that hold the turn keep a ping off too.
 func TestHeldTurnSkips(t *testing.T) {

@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"regexp"
 	"slices"
+	"strings"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
 var (
@@ -34,36 +37,66 @@ const (
 	killTask                    // manage_task: its result can cancel a task
 )
 
-// kindOf is the kind of task a tool call starts.
-func kindOf(name string, args fields) taskKind {
+type taskCall struct {
+	kind     taskKind
+	summary  string
+	schedule string
+}
+
+// callOf is the kind and metadata of the task a tool call starts.
+func callOf(name string, args fields) taskCall {
 	switch {
 	case name == "manage_task":
-		return killTask
+		return taskCall{kind: killTask}
 	case name != "run_command" && name != "schedule":
-		return noTask
+		return taskCall{kind: noTask}
 	case args.str("IsDaemon") == "true":
-		return daemonTask
+		return taskCall{kind: daemonTask}
 	case name == "schedule" && args.str("CronExpression") != "":
-		return watcherTask
+		return taskCall{
+			kind:     watcherTask,
+			summary:  truncRunes(firstLineOf(args.str("Prompt")), 64),
+			schedule: args.str("CronExpression"),
+		}
 	case name == "schedule":
-		return timerTask
+		sched := ""
+		if d := args.str("DurationSeconds"); d != "" {
+			sched = d + "s"
+		}
+		return taskCall{
+			kind:     timerTask,
+			summary:  truncRunes(firstLineOf(args.str("Prompt")), 64),
+			schedule: sched,
+		}
 	}
-	return awaitedTask
+	return taskCall{
+		kind:    awaitedTask,
+		summary: truncRunes(firstLineOf(args.str("CommandLine")), 64),
+	}
+}
+
+func firstLineOf(s string) string {
+	s = strings.TrimSpace(s)
+	if line, _, ok := strings.Cut(s, "\n"); ok {
+		return strings.TrimSpace(line)
+	}
+	return s
 }
 
 // runningTasks counts the background tasks that run, from the
-// transcript's last contextTail bytes. agy writes one result step for
-// each tool call of an answer, in the calls' order: a result that says
-// the call goes on as a task starts one of the call's kind. A command
-// ends at its "finished" message, a timer at its first message, any task
-// at a manage_task result that cancels it. awaited are those whose end
-// wakes the agent; watchers, recurring schedules that are no daemon, run
-// on and wake it at each tick. Daemons count as neither. Args are JSON
-// values in transcript_full.jsonl and strings in transcript.jsonl.
-func runningTasks(transcript string) (awaited, watchers int) {
-	var calls []taskKind             // the tool calls of the last answer, in order
+// transcript's last contextTail bytes, and returns them as ActiveJobs.
+// agy writes one result step for each tool call of an answer, in the
+// calls' order: a result that says the call goes on as a task starts one
+// of the call's kind. A command ends at its "finished" message, a timer
+// at its first message, any task at a manage_task result that cancels it.
+// awaited are those whose end wakes the agent; watchers, recurring
+// schedules that are no daemon, run on and wake it at each tick. Daemons
+// count as neither. Args are JSON values in transcript_full.jsonl and
+// strings in transcript.jsonl.
+func runningTasks(transcript string) (awaited, watchers int, jobs []agent.ActiveJob) {
+	var calls []taskCall             // the tool calls of the last answer, in order
 	results := 0                     // the result steps since that answer
-	running := map[string]taskKind{} // by task id
+	running := map[string]taskCall{} // by task id
 	for _, line := range tailLines(transcript) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
@@ -83,42 +116,61 @@ func runningTasks(transcript string) (awaited, watchers int) {
 		case "PLANNER_RESPONSE", "USER_INPUT":
 			calls, results = calls[:0], 0
 			for _, c := range s.ToolCalls {
-				calls = append(calls, kindOf(c.Name, c.Args))
+				calls = append(calls, callOf(c.Name, c.Args))
 			}
 		case "SYSTEM_MESSAGE":
 			for _, m := range taskFinished.FindAllStringSubmatch(s.Content, -1) {
 				delete(running, m[1])
 			}
 			for _, m := range taskSender.FindAllStringSubmatch(s.Content, -1) {
-				if running[m[1]] == timerTask {
+				if running[m[1]].kind == timerTask {
 					delete(running, m[1])
 				}
 			}
 		default:
-			k := awaitedTask // a result past the calls the tail shows
+			c := taskCall{kind: awaitedTask} // a result past the calls the tail shows
 			if results < len(calls) {
-				k = calls[results]
+				c = calls[results]
 			}
 			results++
-			if k == killTask {
+			if c.kind == killTask {
 				for _, m := range taskCancelled.FindAllStringSubmatch(s.Content, -1) {
 					delete(running, m[1])
 				}
 				continue
 			}
-			if m := taskStarted.FindStringSubmatch(s.Content); m != nil && k != daemonTask && k != noTask {
-				running[m[1]] = k
+			if m := taskStarted.FindStringSubmatch(s.Content); m != nil && c.kind != daemonTask && c.kind != noTask {
+				running[m[1]] = c
 			}
 		}
 	}
-	for _, k := range running {
-		if k == watcherTask {
+	for id, c := range running {
+		var kind string
+		var isAwaited bool
+		switch c.kind {
+		case watcherTask:
 			watchers++
-		} else {
+			kind, isAwaited = agent.JobKindCron, false
+		case timerTask:
 			awaited++
+			kind, isAwaited = agent.JobKindTimer, true
+		default:
+			awaited++
+			kind, isAwaited = agent.JobKindShell, true
 		}
+		jobs = append(jobs, agent.ActiveJob{
+			ID:       id,
+			Kind:     kind,
+			Source:   agent.JobSourceNative,
+			Summary:  c.summary,
+			Schedule: c.schedule,
+			Awaits:   isAwaited,
+		})
 	}
-	return awaited, watchers
+	slices.SortFunc(jobs, func(a, b agent.ActiveJob) int {
+		return strings.Compare(a.ID, b.ID)
+	})
+	return awaited, watchers, jobs
 }
 
 // lastStep is the type of the transcript's last step; "" for none.

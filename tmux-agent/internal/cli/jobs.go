@@ -1,0 +1,509 @@
+package cli
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/influento/tmux-plugins/internal/lockfile"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
+)
+
+func (a *app) lockJobs(ctx context.Context) (func(), error) {
+	if a.env.LockPath == "" {
+		return func() {}, nil
+	}
+	return lockfile.Lock(ctx, filepath.Join(filepath.Dir(a.env.LockPath), "jobs.lock"))
+}
+
+const (
+	jobOutputLimit    = 2048
+	jobDeliverTimeout = 30 * time.Second
+)
+
+type jobsListJSON struct {
+	Version int             `json:"version"`
+	Jobs    []agent.JobView `json:"jobs"`
+}
+
+type jobStartedJSON struct {
+	Version int      `json:"version"`
+	ID      string   `json:"id"`
+	Kind    string   `json:"kind"`
+	Pane    string   `json:"pane"`
+	Window  string   `json:"window"`
+	PID     int      `json:"pid"`
+	Name    string   `json:"name,omitempty"`
+	Command []string `json:"command,omitempty"`
+}
+
+type jobGivenJSON struct {
+	Version      int    `json:"version"`
+	ID           string `json:"id"`
+	Pane         string `json:"pane"`
+	Window       string `json:"window"`
+	PreviousPane string `json:"previous_pane"`
+}
+
+type jobCancelledJSON struct {
+	Version   int    `json:"version"`
+	ID        string `json:"id"`
+	Pane      string `json:"pane"`
+	Cancelled bool   `json:"cancelled"`
+}
+
+func newJobID() string {
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	return "j-" + hex.EncodeToString(b)
+}
+
+// jobsCommand implements `tmux-agent jobs [--json] [TARGET]`.
+func (a *app) jobsCommand(args []string) error {
+	fs := flag.NewFlagSet("jobs", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	asJSON := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil || fs.NArg() > 1 {
+		return errUsage
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	filterPane := ""
+	if fs.NArg() == 1 {
+		target := fs.Arg(0)
+		if strings.HasPrefix(target, "%") {
+			filterPane = target
+		} else {
+			p, err := a.agentTarget(ctx, target)
+			if err != nil {
+				return err
+			}
+			filterPane = p.Pane
+		}
+	}
+	jobs, err := a.env.ListJobs(ctx, filterPane)
+	if err != nil {
+		return err
+	}
+	if jobs == nil {
+		jobs = []agent.JobView{}
+	}
+	if *asJSON {
+		return json.NewEncoder(a.stdout).Encode(jobsListJSON{Version: contractVersion, Jobs: jobs})
+	}
+	if len(jobs) == 0 {
+		return nil
+	}
+	tw := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tKIND\tSOURCE\tWINDOW\tPANE\tSCHEDULE\tSUMMARY")
+	for _, j := range jobs {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", j.ID, j.Kind, j.Source, j.Window, j.Pane, j.Schedule, j.Summary)
+	}
+	return tw.Flush()
+}
+
+// jobCommand implements `tmux-agent job <run|watch|give|cancel|_worker> ...`.
+func (a *app) jobCommand(args []string) error {
+	if len(args) == 0 {
+		return errUsage
+	}
+	switch args[0] {
+	case "run":
+		return a.jobStart(agent.JobKindShell, args[1:])
+	case "watch":
+		return a.jobStart(agent.JobKindWatch, args[1:])
+	case "give":
+		return a.jobGive(args[1:])
+	case "cancel":
+		return a.jobCancel(args[1:])
+	case "_worker":
+		return a.jobWorker(args[1:])
+	default:
+		return errUsage
+	}
+}
+
+func (a *app) jobStart(kind string, args []string) error {
+	fs := flag.NewFlagSet("job "+kind, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	target := fs.String("target", "", "")
+	name := fs.String("name", "", "")
+	asJSON := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil || fs.NArg() == 0 {
+		return errUsage
+	}
+	cmdArgs := fs.Args()
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	t := *target
+	if t == "" {
+		t = a.getenv("TMUX_PANE")
+	}
+	if t == "" {
+		return exitWith(exitNoAgent, "no target pane (pass --target)")
+	}
+	p, err := a.agentTarget(ctx, t)
+	if err != nil {
+		return err
+	}
+	cwd, _ := os.Getwd()
+	j := store.ManagedJob{
+		ID:      newJobID(),
+		Kind:    kind,
+		Pane:    p.Pane,
+		Name:    *name,
+		Command: cmdArgs,
+		Cwd:     cwd,
+		Started: time.Now().Unix(),
+	}
+	unlock, err := a.lockJobs(ctx)
+	if err != nil {
+		return err
+	}
+	if err := a.env.Store.SaveJob(j); err != nil {
+		unlock()
+		return err
+	}
+	worker := exec.CommandContext(context.WithoutCancel(ctx), a.self, "job", "_worker", j.ID)
+	worker.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := worker.Start(); err != nil {
+		_, _ = a.env.Store.DeleteJob(j.ID)
+		unlock()
+		return err
+	}
+	j.PID = worker.Process.Pid
+	if err := a.env.Store.SaveJob(j); err != nil {
+		_ = syscall.Kill(-j.PID, syscall.SIGTERM)
+		_, _ = a.env.Store.DeleteJob(j.ID)
+		unlock()
+		return err
+	}
+	unlock()
+	if err := a.env.SyncPaneJobsLabel(ctx, p.Pane); err != nil {
+		a.logf("job %s: sync label: %v", j.ID, err)
+	}
+	if *asJSON {
+		return json.NewEncoder(a.stdout).Encode(jobStartedJSON{
+			Version: contractVersion, ID: j.ID, Kind: j.Kind, Pane: p.Pane, Window: p.WindowName,
+			PID: j.PID, Name: j.Name, Command: j.Command,
+		})
+	}
+	fmt.Fprintln(a.stdout, j.ID)
+	return nil
+}
+
+func (a *app) jobGive(args []string) error {
+	fs := flag.NewFlagSet("job give", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	asJSON := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 2 {
+		return errUsage
+	}
+	id, target := fs.Arg(0), fs.Arg(1)
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	p, err := a.agentTarget(ctx, target)
+	if err != nil {
+		return err
+	}
+	unlock, err := a.lockJobs(ctx)
+	if err != nil {
+		return err
+	}
+	j, ok, err := a.env.Store.LoadJob(id)
+	if err != nil {
+		unlock()
+		return err
+	}
+	if !ok {
+		unlock()
+		return exitWith(exitNoAgent, "no job %s", id)
+	}
+	oldPane := j.Pane
+	j.Pane = p.Pane
+	if err := a.env.Store.SaveJob(j); err != nil {
+		unlock()
+		return err
+	}
+	unlock()
+	if oldPane != "" && oldPane != p.Pane {
+		_ = a.env.SyncPaneJobsLabel(ctx, oldPane)
+	}
+	_ = a.env.SyncPaneJobsLabel(ctx, p.Pane)
+	if *asJSON {
+		return json.NewEncoder(a.stdout).Encode(jobGivenJSON{
+			Version: contractVersion, ID: id, Pane: p.Pane, Window: p.WindowName, PreviousPane: oldPane,
+		})
+	}
+	fmt.Fprintf(a.stdout, "%s -> %s (%s)\n", id, p.WindowName, p.Pane)
+	return nil
+}
+
+func (a *app) jobCancel(args []string) error {
+	fs := flag.NewFlagSet("job cancel", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	asJSON := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
+		return errUsage
+	}
+	id := fs.Arg(0)
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	unlock, err := a.lockJobs(ctx)
+	if err != nil {
+		return err
+	}
+	j, ok, err := a.env.Store.LoadJob(id)
+	if err != nil {
+		unlock()
+		return err
+	}
+	if !ok {
+		unlock()
+		return exitWith(exitNoAgent, "no job %s", id)
+	}
+	_, _ = a.env.Store.DeleteJob(id)
+	unlock()
+	if j.PID > 0 {
+		_ = syscall.Kill(-j.PID, syscall.SIGTERM)
+	}
+	if j.Pane != "" {
+		_ = a.env.SyncPaneJobsLabel(ctx, j.Pane)
+	}
+	if *asJSON {
+		return json.NewEncoder(a.stdout).Encode(jobCancelledJSON{
+			Version: contractVersion, ID: id, Pane: j.Pane, Cancelled: true,
+		})
+	}
+	fmt.Fprintf(a.stdout, "cancelled %s\n", id)
+	return nil
+}
+
+// tailBuffer keeps the last limit bytes written to it.
+type tailBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(p) >= t.limit {
+		t.buf.Reset()
+		t.buf.Write(p[len(p)-t.limit:])
+		return n, nil
+	}
+	if t.buf.Len()+len(p) > t.limit {
+		drop := t.buf.Len() + len(p) - t.limit
+		t.buf.Next(drop)
+	}
+	t.buf.Write(p)
+	return n, nil
+}
+
+func jobTag(j store.ManagedJob) string {
+	if j.Name != "" {
+		return fmt.Sprintf("[job %s %s]", j.ID, j.Name)
+	}
+	return fmt.Sprintf("[job %s]", j.ID)
+}
+
+func (a *app) jobWorker(args []string) error {
+	if len(args) != 1 {
+		return errUsage
+	}
+	id := args[0]
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// Wait for the parent to finish writing PID and releasing the lock.
+	loadCtx, loadCancel := context.WithTimeout(sigCtx, commandTimeout)
+	unlock, err := a.lockJobs(loadCtx)
+	loadCancel()
+	if err != nil {
+		return err
+	}
+	j, ok, err := a.env.Store.LoadJob(id)
+	unlock()
+	if err != nil || !ok || len(j.Command) == 0 {
+		return err
+	}
+
+	if j.Kind == agent.JobKindWatch {
+		return a.runWatchWorker(sigCtx, j)
+	}
+	return a.runShellWorker(sigCtx, j)
+}
+
+func (a *app) runShellWorker(sigCtx context.Context, j store.ManagedJob) error {
+	cmd := exec.CommandContext(sigCtx, j.Command[0], j.Command[1:]...)
+	cmd.Dir = j.Cwd
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out := &tailBuffer{limit: jobOutputLimit}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	if err := cmd.Start(); err != nil {
+		a.finishJobAndDeliver(sigCtx, j, fmt.Sprintf("%s failed to start: %v", jobTag(j), err))
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+
+	select {
+	case <-sigCtx.Done():
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		select {
+		case err := <-done:
+			_ = err
+		case <-time.After(2 * time.Second):
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			err := <-done
+			_ = err
+		}
+		a.cleanupJob(sigCtx, j)
+		return nil
+	case err := <-done:
+		code := 0
+		if err != nil {
+			if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+				code = ee.ExitCode()
+			} else {
+				code = 1
+			}
+		}
+		msg := fmt.Sprintf("%s exited %d", jobTag(j), code)
+		if body := strings.TrimSpace(out.buf.String()); body != "" {
+			msg += "\n" + body
+		}
+		a.finishJobAndDeliver(sigCtx, j, msg)
+		return nil
+	}
+}
+
+func (a *app) runWatchWorker(sigCtx context.Context, j store.ManagedJob) error {
+	cmd := exec.CommandContext(sigCtx, j.Command[0], j.Command[1:]...)
+	cmd.Dir = j.Cwd
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		a.cleanupJob(sigCtx, j)
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		a.cleanupJob(sigCtx, j)
+		return err
+	}
+	go func() {
+		<-sigCtx.Done()
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	}()
+
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 0, 4096), 256*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		cur, ok := a.currentJob(sigCtx, j.ID)
+		if !ok {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+			break
+		}
+		a.deliverJobText(sigCtx, cur.Pane, "job:"+j.ID, jobTag(cur)+" "+line)
+	}
+	_ = cmd.Wait()
+	a.cleanupJob(sigCtx, j)
+	return nil
+}
+
+func (a *app) currentJob(parent context.Context, id string) (store.ManagedJob, bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), commandTimeout)
+	defer cancel()
+	unlock, err := a.lockJobs(ctx)
+	if err != nil {
+		return store.ManagedJob{}, false
+	}
+	defer unlock()
+	j, ok, err := a.env.Store.LoadJob(id)
+	if err != nil || !ok {
+		return store.ManagedJob{}, false
+	}
+	return j, true
+}
+
+func (a *app) cleanupJob(parent context.Context, j store.ManagedJob) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), commandTimeout)
+	defer cancel()
+	pane := j.Pane
+	if unlock, err := a.lockJobs(ctx); err == nil {
+		if cur, ok, err := a.env.Store.LoadJob(j.ID); err == nil && ok {
+			pane = cur.Pane
+		}
+		_, _ = a.env.Store.DeleteJob(j.ID)
+		unlock()
+	}
+	if pane != "" {
+		_ = a.env.SyncPaneJobsLabel(ctx, pane)
+	}
+}
+
+func (a *app) finishJobAndDeliver(parent context.Context, j store.ManagedJob, msg string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), commandTimeout)
+	defer cancel()
+	unlock, err := a.lockJobs(ctx)
+	if err != nil {
+		return
+	}
+	cur, ok, err := a.env.Store.LoadJob(j.ID)
+	if err == nil && ok {
+		_, _ = a.env.Store.DeleteJob(j.ID)
+	}
+	unlock()
+	if err != nil || !ok {
+		return // already cancelled
+	}
+	_ = a.env.SyncPaneJobsLabel(ctx, cur.Pane)
+	a.deliverJobText(parent, cur.Pane, "job:"+cur.ID, msg)
+}
+
+func (a *app) deliverJobText(parent context.Context, pane, from, text string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), jobDeliverTimeout)
+	defer cancel()
+	p, err := a.agentTarget(ctx, pane)
+	if err != nil {
+		a.logf("job %s: target %s gone: %v", from, pane, err)
+		return
+	}
+	claimedAt := time.Now()
+	claim, _, err := a.env.ClaimForPrompt(ctx, p.Pane, text, from, "")
+	if err != nil {
+		a.logf("job %s: claim %s: %v", from, pane, err)
+		return
+	}
+	if claim == agent.PromptHeld {
+		return
+	}
+	if err := a.typePrompt(ctx, a.reg.Get(p.Agent), p.Pane, text, ""); err != nil {
+		a.logf("job %s: type %s: %v", from, pane, err)
+		return
+	}
+	if _, _, err := a.receipt(ctx, p, text, claimedAt, ""); err != nil {
+		a.logf("job %s: receipt %s: %v", from, pane, err)
+	}
+}

@@ -264,8 +264,10 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		full, m.Trigger = false, store.TriggerIdle // compacted since the turn ended: the share read before it can be still the old one
 	}
 	_, warms := w.a.(Warmer)
+	_, compacts := w.a.(Compactor)
 	pings := warms && !full && o.mode != HandoffMove
-	if h == nil && !pings && (!full || o.mode == HandoffMove) {
+	keeps := o.mode != HandoffMove && ((full && compacts) || (!full && warms))
+	if h == nil && !keeps {
 		return e.disarm(ctx)
 	}
 	skip := func(why, cold string) error {
@@ -337,7 +339,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	if !e.idle(w, l) {
 		return nil // its other turn-end hooks run; its status file looks again
 	}
-	if why, _ := e.hindrance(w, h, l, pings); why != "" {
+	if why, _ := e.hindrance(w, h, l, keeps); why != "" {
 		return skip(why, coldBusy)
 	}
 	if used, ok := l.fiveHour(now); ok && used >= limitFull {
@@ -414,19 +416,19 @@ func (e *Env) idle(w *watchState, l live) bool {
 
 // hindrance is why the pane's agent may not move now, "" for nothing; the
 // same at the start of a move and at its switch. passes tells what ends by
-// itself. A ping stays in the session, so the background jobs that a
-// move cannot take along keep none off.
-func (e *Env) hindrance(w *watchState, h Handoffer, l live, ping bool) (why string, passes bool) {
+// itself. A ping or compaction stays in the session, so the background jobs
+// that a move cannot take along keep neither off.
+func (e *Env) hindrance(w *watchState, h Handoffer, l live, stays bool) (why string, passes bool) {
 	switch {
 	case l.inTurn():
 		return "the agent is " + string(l.flag), true
 	case len(l.subagents) > 0:
 		return "subagents run", true
-	case l.tasksHeld() && !ping:
+	case l.tasksHeld() && !stays:
 		return "background jobs run", true
 	case len(l.nested) > 0 || (l.held && !l.tasksHeld()):
 		return "nested runs run", true
-	case !ping && h != nil && h.BackgroundWork(w.process, l.session, e.getenv):
+	case !stays && h != nil && h.BackgroundWork(w.process, l.session, e.getenv):
 		return "a background shell runs", false
 	}
 	return "", false

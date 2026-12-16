@@ -297,19 +297,25 @@ Rules:
   running tasks) shows the user its own end: done, or needs-you with
   its asks, notified as any turn's end. A background job is no state:
   it runs beside any of them. The panel's row says `⧗ N job(s)` on its
-  second line (label source `jobs`, token `jobs`, Yellow), set at each
-  turn end from the count and gone at one with none or at the session's
-  end. Inside tmux-agent the turn stays held (`@agent_held` `tasks`):
-  its flag carries `@attention_goes_on` (`Flag.GoesOn`), so a `send
-  --wait` goes on waiting and a window marked to close stays open, until
-  a flag without it, a cancel or the session's end (`Core.Clear`); the
-  user's look (`Seen`) clears the flag but keeps the mark. The work's end
-  wakes the agent, and the next turn end that awaits none ends the hold.
-  A cancel, a prompt and the session's end drop the hold; the watcher's
-  idle look leaves it. A dev server started as a background shell holds
-  it until it exits. `send` and held prompts type in as at an idle
-  agent while no `send --wait` waits on the turn (its channel stays the
-  first caller's; moves wait, a warm ping goes in), and
+  second line (label source `jobs`, token `jobs`, Yellow), counting all
+  active jobs of the pane: native shells, monitors, timers and recurring
+  crons (`@agent_jobs`), plus tmux-agent-owned jobs (`tmux-agent job
+  run`/`watch`, stored in `$XDG_STATE_HOME/tmux-agent/jobs/<id>.json` and
+  transferable between running agents with `tmux-agent job give`, surviving
+  `@agent_handoff move` because they target the pane). `tmux-agent jobs
+  [--json] [TARGET]` lists all of them in one view. Inside tmux-agent the
+  turn stays held (`@agent_held` `tasks`) only for finite native awaited
+  jobs (`Event.Awaits`): its flag carries `@attention_goes_on`
+  (`Flag.GoesOn`), so a `send --wait` goes on waiting and a window marked
+  to close stays open, until a flag without it, a cancel or the session's
+  end (`Core.Clear`); the user's look (`Seen`) clears the flag but keeps
+  the mark. The work's end wakes the agent, and the next turn end that
+  awaits none ends the hold. A cancel, a prompt and the session's end drop
+  the hold; the watcher's idle look leaves it. A dev server started as a
+  background shell holds it until it exits. `send` and held prompts type
+  in as at an idle agent while no `send --wait` waits on the turn (its
+  channel stays the first caller's; moves wait for native background jobs,
+  while both warm pings and compactions go in), and
   the prompt that wakes the turn (Claude Code's `<task-notification>`,
   agy's last prompt again) is no receipt.
 - A watcher keeps a pane live from what no hook tells, while

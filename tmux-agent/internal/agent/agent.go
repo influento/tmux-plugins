@@ -636,6 +636,9 @@ type Event struct {
 	// started and awaits, other than subagents where it tells them apart
 	// (a shell, a task): their end wakes it with a new turn.
 	Awaits int
+	// ActiveJobs are, on a TurnEnd, all running or scheduled jobs the agent
+	// reports (shells, monitors, one-shot timers, recurring crons).
+	ActiveJobs []ActiveJob
 	// Canceled is true on a TurnEnd when the user cut the turn short: the
 	// flag clears instead of marking the pane done.
 	Canceled bool

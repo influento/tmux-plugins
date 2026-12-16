@@ -319,6 +319,41 @@ func TestToolNote(t *testing.T) {
 // a task that is no daemon, with no word of its end, still runs. A
 // recurring schedule that is no daemon keeps fullyIdle false but never
 // ends: alone, it is no wait.
+// Stop normalizes agy's running commands, one-shot timers, and recurring
+// schedules into ActiveJobs, while only commands and timers set Awaits.
+func TestStopActiveJobs(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "transcript.jsonl")
+	lines := []string{
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"CommandLine":"make gate","IsDaemon":false}},{"name":"schedule","args":{"CronExpression":"*/5 * * * *","IsDaemon":false,"Prompt":"check ci"}}]}`,
+		`{"step_index":2,"source":"SYSTEM","type":"RUN_COMMAND","status":"DONE","content":"Tool is running as a background task with task id: conv/task-1"}`,
+		`{"step_index":3,"source":"SYSTEM","type":"SCHEDULE","status":"DONE","content":"Tool is running as a background task with task id: conv/task-2"}`,
+		`{"step_index":4,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Waiting."}`,
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{"hookEventName": "Stop", "transcriptPath": path, "fullyIdle": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, ok, err := agy.Agy{}.ReadHook(raw)
+	if err != nil || !ok {
+		t.Fatalf("ReadHook = %v, %v", ok, err)
+	}
+	if ev.Awaits != 1 {
+		t.Errorf("Awaits = %d, want 1", ev.Awaits)
+	}
+	want := []agent.ActiveJob{
+		{ID: "conv/task-1", Kind: agent.JobKindShell, Source: agent.JobSourceNative, Summary: "make gate", Awaits: true},
+		{ID: "conv/task-2", Kind: agent.JobKindCron, Source: agent.JobSourceNative, Summary: "check ci", Schedule: "*/5 * * * *"},
+	}
+	if !slices.Equal(ev.ActiveJobs, want) {
+		t.Errorf("ActiveJobs = %+v, want %+v", ev.ActiveJobs, want)
+	}
+}
+
 func TestStopAwaitsTasks(t *testing.T) {
 	t.Parallel()
 	const (

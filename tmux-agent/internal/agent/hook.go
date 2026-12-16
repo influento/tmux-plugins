@@ -216,6 +216,7 @@ type live struct {
 	flagFailed bool
 	rest       bool   // optRest
 	labels     string // attention.OptLabels
+	jobs       string // optJobs
 }
 
 var liveFormat = strings.Join([]string{
@@ -233,13 +234,13 @@ var liveFormat = strings.Join([]string{
 	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}", "#{pane_id}",
 	"#{window_id}", "#{" + OptKeep + "}", "#{" + attention.OptWarm + "}", "#{" + attention.OptClosing + "}",
 	"#{@attention_reason}", "#{@attention_failed}", "#{" + optRest + "}", "#{" + attention.OptLabels + "}",
-	"#{" + optPromptFrom + "}",
+	"#{" + optPromptFrom + "}", "#{" + optJobs + "}",
 	handoffFormat,
 }, "\x1f")
 
 // liveFields is the fields of liveFormat, the last handoffFields of them
 // handoffFormat's.
-const liveFields = 49 + handoffFields
+const liveFields = 50 + handoffFields
 
 // errPaneGone is a read of a pane that is gone: tmux 3.8 answers
 // display-message for a missing pane with empty fields and exit 0.
@@ -282,7 +283,7 @@ func parseLive(pane, out string) (live, error) {
 		usage: f[34], promptSent: f[35], contextTokens: f[36], asks: f[37], promptsHeld: atoi(f[38]), windowID: f[40],
 		keep: f[41], warm: f[42], closing: f[43] != "",
 		flagReason: f[44], flagFailed: f[45] == "1", rest: f[46] != "", labels: f[47],
-		promptFrom: f[48], pane: f[39],
+		promptFrom: f[48], jobs: f[49], pane: f[39],
 		handoff: parseHandoffOpts(f[liveFields-handoffFields:]),
 	}, nil
 }
@@ -709,7 +710,7 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[s
 	opts := map[string]string{
 		optAgent: a.Name(), optSession: ev.SessionID, optTranscript: ev.Transcript, optCwd: ev.Cwd,
 		optState: string(state), optReason: reason, optWait: "", optWaitBy: "", optAsks: "", optResume: "",
-		attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "",
+		attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", optJobs: "",
 	}
 	if ev.Clear {
 		delete(opts, attention.OptSubagents)
@@ -852,7 +853,13 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 	if err := e.syncSubagents(ctx, a, ev, l, session); err != nil {
 		return err
 	}
-	if label := jobsLabel(ev.Awaits); !attention.HasLabel(l.labels, label, e.now().Unix()) {
+	if encoded := formatJobs(ev.ActiveJobs); encoded != l.jobs {
+		if err := e.paneOpts(ctx, map[string]string{optJobs: encoded}); err != nil {
+			return err
+		}
+	}
+	nativeCount := max(len(ev.ActiveJobs), ev.Awaits)
+	if label := jobsLabel(nativeCount + e.managedJobCount(e.Pane)); !attention.HasLabel(l.labels, label, e.now().Unix()) {
 		if err := e.Core.Report(ctx, e.Pane, label); err != nil {
 			return err
 		}
@@ -886,8 +893,17 @@ const (
 const JobsSource = "jobs"
 
 // heldEnd is the end of a turn that something held after the agent's turn
-// end: the jobs that end left (its label) still hold it.
+// end: the awaited jobs that end left still hold it.
 func (l live) heldEnd() Event {
+	if jobs := parseJobs(l.jobs); len(jobs) > 0 {
+		n := 0
+		for _, j := range jobs {
+			if j.Awaits {
+				n++
+			}
+		}
+		return Event{Kind: TurnEnd, Awaits: n, ActiveJobs: jobs}
+	}
 	for _, lb := range attention.ParseLabels(l.labels, 0) {
 		if lb.Source == JobsSource {
 			n, _ := strconv.Atoi(lb.Tokens[attention.JobsToken])
@@ -1031,7 +1047,7 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 	if err := e.Core.Clear(ctx, e.Pane); err != nil {
 		return err
 	}
-	opts := map[string]string{attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: ""}
+	opts := map[string]string{attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", optJobs: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: ""}
 	if l.name == "" {
 		if err := e.releaseTitle(ctx, e.Pane, l); err != nil {
 			return err
@@ -1063,7 +1079,7 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 
 // sessionOpts are the pane options that name the pane's session; they go
 // when the session ends for good.
-var sessionOpts = []string{optAgent, optSession, optTranscript, optCwd, optState, optReason, optWait, optWaitBy, OptRevive, attention.OptSubagents, attention.OptNested, attention.OptNestedRoles, optHeld, attention.OptContext, attention.OptContextTokens, attention.OptModel, optWindow, attention.OptRole, optTurnEnded, optAsks}
+var sessionOpts = []string{optAgent, optSession, optTranscript, optCwd, optState, optReason, optWait, optWaitBy, OptRevive, attention.OptSubagents, attention.OptNested, attention.OptNestedRoles, optHeld, optJobs, attention.OptContext, attention.OptContextTokens, attention.OptModel, optWindow, attention.OptRole, optTurnEnded, optAsks}
 
 // releaseTitle gives the window of pane back to tmux when its name is
 // still the title the pane's agent set.

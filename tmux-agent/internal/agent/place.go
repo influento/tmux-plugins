@@ -131,7 +131,7 @@ func (e *Env) dropSessionLabels(ctx context.Context, pane string) error {
 	if err := e.Core.Report(ctx, pane, attention.Label{Source: GitSource}); err != nil {
 		return err
 	}
-	return e.Core.Report(ctx, pane, jobsLabel(0))
+	return e.Core.Report(ctx, pane, jobsLabel(e.managedJobCount(pane)))
 }
 
 // Report sets a label of pane under the lock, for a tool's report.

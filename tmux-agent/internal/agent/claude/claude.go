@@ -255,6 +255,7 @@ func (Claude) ReadHook(payload []byte) (agent.Event, bool, error) {
 		ev.Kind, ev.Subagents, ev.Awaits = agent.TurnEnd, f.running("subagent"), len(f.running("shell"))
 		ev.PromptID, ev.Answer = f.str("prompt_id"), f.rawStr("last_assistant_message")
 		ev.Jobs, ev.JobsKnown = f.jobs()
+		ev.ActiveJobs = f.activeJobs(ev.Jobs)
 	case "SubagentStart", "SubagentStop":
 		if f.str("agent_type") == "" || ev.By == "" {
 			return dropped, false, nil
@@ -343,6 +344,61 @@ func (f fields) jobs() (jobs []agent.Job, ok bool) {
 		})
 	}
 	return jobs, true
+}
+
+// activeJobs normalizes running shells, running monitors, and scheduled
+// session_crons into the unified ActiveJob view.
+func (f fields) activeJobs(crons []agent.Job) []agent.ActiveJob {
+	var tasks []fields
+	if raw, ok := f["background_tasks"]; ok {
+		_ = json.Unmarshal(raw, &tasks)
+	}
+	var out []agent.ActiveJob
+	for _, t := range tasks {
+		if t.str("status") != "running" {
+			continue
+		}
+		var kind string
+		var awaits bool
+		switch t.str("type") {
+		case "shell":
+			kind, awaits = agent.JobKindShell, true
+		case "monitor":
+			kind, awaits = agent.JobKindMonitor, false
+		default:
+			continue
+		}
+		summary := truncRunes(firstLineOf(or(t.str("description"), or(t.str("command"), t.str("name")))), 64)
+		out = append(out, agent.ActiveJob{
+			ID:      t.str("id"),
+			Kind:    kind,
+			Source:  agent.JobSourceNative,
+			Summary: summary,
+			Awaits:  awaits,
+		})
+	}
+	for _, c := range crons {
+		kind := agent.JobKindTimer
+		if c.Recurring {
+			kind = agent.JobKindCron
+		}
+		out = append(out, agent.ActiveJob{
+			ID:       c.ID,
+			Kind:     kind,
+			Source:   agent.JobSourceNative,
+			Summary:  truncRunes(firstLineOf(c.Prompt), 64),
+			Schedule: c.Schedule,
+		})
+	}
+	return out
+}
+
+func firstLineOf(s string) string {
+	s = strings.TrimSpace(s)
+	if line, _, ok := strings.Cut(s, "\n"); ok {
+		return strings.TrimSpace(line)
+	}
+	return s
 }
 
 // spawned is the subagent an Agent tool call started, from its

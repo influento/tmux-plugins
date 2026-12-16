@@ -61,7 +61,9 @@ func TestReadHook(t *testing.T) {
 			map[string]any{"id": "b2", "type": "shell", "status": "running"},
 			map[string]any{"id": "a3", "type": "subagent", "status": "completed"},
 			map[string]any{"id": "a4", "type": "subagent", "status": "running"},
-		}}, true, agent.Event{Kind: agent.TurnEnd, Subagents: []string{"a1", "a4"}, Awaits: 1}},
+		}}, true, agent.Event{Kind: agent.TurnEnd, Subagents: []string{"a1", "a4"}, Awaits: 1, ActiveJobs: []agent.ActiveJob{
+			{ID: "b2", Kind: agent.JobKindShell, Source: agent.JobSourceNative, Awaits: true},
+		}}},
 		{"stop with odd tasks", map[string]any{"hook_event_name": "Stop", "background_tasks": "none"},
 			true, agent.Event{Kind: agent.TurnEnd}},
 		{"subagent tool", map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a1", "tool_name": "Bash"},
@@ -72,6 +74,9 @@ func TestReadHook(t *testing.T) {
 		}}, true, agent.Event{Kind: agent.TurnEnd, PromptID: "p1", Answer: "a\nb", JobsKnown: true, Jobs: []agent.Job{
 			{ID: "c1", Schedule: "0 9 * * *", Recurring: true, Prompt: "go\non"},
 			{ID: "c2", Schedule: "5 9 1 1 *", Prompt: "yyy… [+500 chars]", Cut: true},
+		}, ActiveJobs: []agent.ActiveJob{
+			{ID: "c1", Kind: agent.JobKindCron, Source: agent.JobSourceNative, Summary: "go", Schedule: "0 9 * * *"},
+			{ID: "c2", Kind: agent.JobKindTimer, Source: agent.JobSourceNative, Summary: "yyy… [+500 chars]", Schedule: "5 9 1 1 *"},
 		}}},
 		{"unknown", map[string]any{"hook_event_name": "TeammateIdle"}, false, agent.Event{}},
 		{"subagent start", map[string]any{"hook_event_name": "SubagentStart", "agent_id": "a1", "agent_type": "general-purpose"},
@@ -390,6 +395,40 @@ func TestPastedPrompt(t *testing.T) {
 				t.Errorf("the prompt %q reads as the sent text: %v, want %v", ev.Prompt, same, c.same)
 			}
 		})
+	}
+}
+
+// Stop normalizes running shells, running monitors, and scheduled crons
+// into ActiveJobs, while only shells set Awaits.
+func TestStopActiveJobs(t *testing.T) {
+	t.Parallel()
+	raw := payload(t, map[string]any{
+		"hook_event_name": "Stop",
+		"background_tasks": []any{
+			map[string]any{"id": "s1", "type": "shell", "status": "running", "description": "make test"},
+			map[string]any{"id": "m1", "type": "monitor", "status": "running", "description": "watch logs"},
+			map[string]any{"id": "m2", "type": "monitor", "status": "completed", "description": "done"},
+		},
+		"session_crons": []any{
+			map[string]any{"id": "c1", "schedule": "*/5 * * * *", "recurring": true, "prompt": "check build"},
+			map[string]any{"id": "t1", "schedule": "0 12 1 1 *", "recurring": false, "prompt": "remind me"},
+		},
+	})
+	ev, ok, err := Claude{}.ReadHook(raw)
+	if err != nil || !ok {
+		t.Fatalf("ReadHook = %v, %v", ok, err)
+	}
+	if ev.Awaits != 1 {
+		t.Errorf("Awaits = %d, want 1", ev.Awaits)
+	}
+	want := []agent.ActiveJob{
+		{ID: "s1", Kind: agent.JobKindShell, Source: agent.JobSourceNative, Summary: "make test", Awaits: true},
+		{ID: "m1", Kind: agent.JobKindMonitor, Source: agent.JobSourceNative, Summary: "watch logs"},
+		{ID: "c1", Kind: agent.JobKindCron, Source: agent.JobSourceNative, Summary: "check build", Schedule: "*/5 * * * *"},
+		{ID: "t1", Kind: agent.JobKindTimer, Source: agent.JobSourceNative, Summary: "remind me", Schedule: "0 12 1 1 *"},
+	}
+	if !reflect.DeepEqual(ev.ActiveJobs, want) {
+		t.Errorf("ActiveJobs = %+v, want %+v", ev.ActiveJobs, want)
 	}
 }
 

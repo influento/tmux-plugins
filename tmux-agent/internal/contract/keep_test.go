@@ -270,6 +270,27 @@ func TestWarmBesideHeldJob(t *testing.T) {
 	}
 }
 
+// A full session whose turn is held by a background job compacts anyway:
+// compaction keeps the session, so the job stays attached.
+func TestCompactBesideHeldJob(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_full": "10"}, "STUB_IDLE=shell")
+	h.write(t, "tasks", "")
+	h.say(t, "hello")
+	h.waitLine(t, "/compact")
+	h.waitExists(t, "agent.compacts")
+	tmuxtest.WaitFor(t, 10*time.Second, "compaction end", func() bool {
+		return h.opt(t, "@agent_keep") == "" || strings.Contains(h.opt(t, "@agent_keep"), `"step":"done"`)
+	})
+	h.wantOpt(t, "@agent_held", "tasks")
+	if rows := h.panelText(t); !strings.Contains(rows, "⧗ 1 job") {
+		t.Errorf("the panel has no ⧗ 1 job:\n%s", rows)
+	}
+	if log := h.log(); strings.Contains(log, "skipped") {
+		t.Errorf("a skip in the log:\n%s", log)
+	}
+}
+
 // An idle session whose turn a job holds shows its cache's state beside
 // the job.
 func TestWarmShownBesideJob(t *testing.T) {

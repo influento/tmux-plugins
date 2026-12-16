@@ -91,6 +91,20 @@ const usage = `usage:
                                        the caller's own last (as close). Exit 4: no
                                        such task
   tmux-agent task list [--json]        the open tasks, their windows and roles
+  tmux-agent jobs [--json] [TARGET]    active jobs across all agents (or one TARGET):
+                                       native shells, monitors, timers, crons, and
+                                       tmux-agent jobs
+  tmux-agent job run [--target TARGET] [--name NAME] [--json] -- CMD [ARGS...]
+                                       run CMD in the background owned by tmux-agent;
+                                       survives a move and sends its exit and output to
+                                       TARGET (the caller's pane by default)
+  tmux-agent job watch [--target TARGET] [--name NAME] [--json] -- CMD [ARGS...]
+                                       run a watcher whose stdout lines go to TARGET
+  tmux-agent job give [--json] ID TARGET
+                                       give a running tmux-agent job to another running
+                                       agent (as send names it). Exit 4: no such job or
+                                       no agent runs in TARGET
+  tmux-agent job cancel [--json] ID    stop a running tmux-agent job. Exit 4: no such job
   tmux-agent close [--json] NAME...    close every window with one of the names, in
                                        any session, the caller's own last; prints each.
                                        Run by its pane's agent, the caller's own window
@@ -327,6 +341,10 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return a.runCode(cmd, func() error { return a.adopt(rest) })
 	case "task":
 		return a.taskCommand(rest)
+	case "jobs":
+		return a.runCode(cmd, func() error { return a.jobsCommand(rest) })
+	case "job":
+		return a.runCode(cmd, func() error { return a.jobCommand(rest) })
 	case "revive":
 		if len(rest) != 2 {
 			fmt.Fprint(stderr, usage)
