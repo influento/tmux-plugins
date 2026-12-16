@@ -29,10 +29,16 @@ section the entry to take first is first.
   `@agent_handoff off` stops compaction too. If warmed returns keep the cache where unwarmed ones
   did not, keep it. Before v0.8.2, 30-60 min unwarmed returns kept the
   cache 82% of the time, 1-2 h 45%, past 2 h 2%.
-- Fire a scheduled job while its agent is closed (feature): tmux-agent's own
-  scheduler to fire one-shot and recurring jobs even when the target agent is
-  closed, waking/resuming or starting the agent and delivering the prompt.
-  Builds on the unified `tmux-agent job` / `tmux-agent jobs` layer.
+- Scheduler: jobs and automations that fire while no agent runs (feature):
+  tmux-agent's own scheduler fires one-shot and recurring prompts, on the
+  `tmux-agent job` / `jobs` layer. A job for an agent that is closed resumes
+  or starts it, then delivers the prompt. An automation is a scheduled run
+  of a new agent: a name, a schedule, a repo, where it runs (a new worktree
+  through workbench, or the repo root), the agent, model, prompt and
+  timeout. A systemd timer calls `tmux-agent start`; a list shows the
+  schedules and their last runs. tmux has no forms, so a schedule is a file
+  edited in nvim in a popup. Check first what Claude Code's own scheduled
+  runs lack: they cover much of the automations.
 - Session-window tie and resume (feature; nothing blocks it): each window
   remembers the agent sessions that ran in it, ended ones included, and one
   key resumes one of them. Each session already has a record in
@@ -99,13 +105,6 @@ section the entry to take first is first.
   the contract once a tool needs it. Likely first users: the live-sections
   dashboard, the cross-machine agent list, a GUI. Open: what a line carries,
   and how a reader catches up after a gap.
-- Automations (feature; parked): scheduled agent runs, each with a name, a
-  schedule, a repo, where it runs (a new worktree through workbench, or the
-  repo root), the agent, model, prompt and timeout. A systemd timer calls
-  `tmux-agent start`; a list shows the schedules and their last runs. tmux has
-  no forms, so a schedule is a file edited in nvim in a popup. Parked because
-  Claude Code's own scheduled runs cover much of it. Check first what they
-  lack.
 
 ## Cross-machine
 
