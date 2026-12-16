@@ -15,6 +15,12 @@ section the entry to take first is first.
   background shell of the agent's ran. Not shown which of these kept the
   prompt. Nothing tells the sender or the user that a held prompt waits
   past the turns it should have gone in at.
+  Seen again on 2026-12-17 00:09 on the same pane, idle: `@agent_keep` still
+  held a compaction's record from 2026-12-16 20:29 (`step` `done`, its `deadline`
+  20:34 long past, its `pid` the live agent), and while `@agent_keep` is set
+  `send` holds and the watcher types no held prompt. Likely cause: a done
+  compaction's record that is never cleared, and nothing that ends a record
+  past its deadline while its agent lives.
 - A word after "agent" taken for a name (bug): the user's prompt "that
   agent cannot end his session" got the line `no agent named cannot runs`
   (2026-12-16). `notNames` in `agent/roster.go` has `can` but not
