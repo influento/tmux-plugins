@@ -616,8 +616,13 @@ Rules:
   `tmux-shell-<pid>.scope`, in the slice it came from (tmux's pane scope
   ended when it left). jobgate caps the boxes for a measurement.
   `tmux-agent procs [--json]` lists non-agent processes in live and detached
-  boxes (excluding the launcher, the main agent process, `tmux-agent`
-  helpers and their children, and zombies); `tmux-agent box kill` stops a
+  boxes (excluding the launcher, `tmux-agent` helpers and their children,
+  and zombies). While the agent process runs, its own tree (tool calls,
+  background shells) never counts, and a process that left it counts once
+  it is 60 s old; with no agent process (a detached box, the launcher's
+  end) every process counts at once. `procs --all` drops both rules, for a
+  caller that stops what a box holds (workbench at a merge): it leaves out
+  only the agent process itself. `tmux-agent box kill` stops a
   box (`SIGTERM`, brief grace, `cgroup.kill`); `tmux-agent box give` moves
   non-agent processes into another live agent's box via direct
   `cgroup.procs` writes (systemd's user manager rejects

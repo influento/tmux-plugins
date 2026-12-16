@@ -105,8 +105,11 @@ const usage = `usage:
                                        agent (as send names it). Exit 4: no such job or
                                        no agent runs in TARGET
   tmux-agent job cancel [--json] ID    stop a running tmux-agent job. Exit 4: no such job
-  tmux-agent procs [--json] [TARGET]   non-agent processes running in agent boxes (live and
-                                       detached)
+  tmux-agent procs [--all] [--json] [TARGET]
+                                       non-agent processes running in agent boxes (live and
+                                       detached); in a live box only those that left the
+                                       agent's tree 60 s ago or more, with --all also the
+                                       agent's own (tool calls, shells) and newer ones
   tmux-agent box kill [--json] BOX     stop every process in BOX (agent-<pid>.scope)
   tmux-agent box give [--json] SRC TARGET
                                        move non-agent processes from SRC (box or agent) into

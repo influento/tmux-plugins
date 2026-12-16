@@ -5,6 +5,21 @@ section the entry to take first is first.
 
 ## tmux-agent: bugs
 
+- `TestDashboardColumns` (contract) was deleted: it passes and fails on
+  the same code (2026-12-17: `dashboard_test.go:177: at 300×60 the screen
+  has 40 lines, the last "│  ✦ proj-a · task of proj-a …"; want block 8's
+  foot on line 60 at most` at load average 26, then a pass alone). Cause:
+  it waits until block 8's title shows, then reads the screen once; the
+  dashboard writes a frame in one write, which tmux takes from the pty in
+  chunks, so the read can catch the first frame half drawn. Write it again
+  waiting until the frame's last line (block 8's foot) shows, then check
+  the line count and the three columns at 300 and two at 200.
+- `TestCloseDeadlineFromTurn/answer_to_the_asks` fails now and then (bug):
+  on 2026-12-17, in `make test` at load average 40, `close_test.go:486:
+  flag and hold = "needs-you ", want "working "`; alone at once after, it
+  passed. The event log shows the stub took the prompt and the
+  UserPromptSubmit hook flagged working 0.2 s later: `stays` may read the
+  flag between `h.got` and the hook. Not shown.
 - A held prompt never typed in (bug): on 2026-12-17 00:00 a `send` (v0.8.5)
   to a working Claude Code agent held the text (`send.held` in the event
   log, `prompts-<server>-<pane>.json` in the runtime folder), and three turn

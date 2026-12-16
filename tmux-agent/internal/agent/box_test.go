@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -124,7 +125,7 @@ func TestBoxListAndMetadata(t *testing.T) {
 		Now:      func() time.Time { return time.Unix(1700000500, 0) },
 	}
 
-	boxes, err := env.ListBoxes(context.Background())
+	boxes, err := env.ListBoxes(context.Background(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +229,7 @@ func TestBoxOtherServerNotDetached(t *testing.T) {
 		Registry: NewRegistry(boxTestAgent{name: "claude"}),
 		BoxSlice: slice,
 	}
-	boxes, err := env.ListBoxes(context.Background())
+	boxes, err := env.ListBoxes(context.Background(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,5 +238,148 @@ func TestBoxOtherServerNotDetached(t *testing.T) {
 	}
 	if err := env.KillBox(context.Background(), "agent-100.scope"); err == nil {
 		t.Error("KillBox succeeded on a box with a live launcher, want error")
+	}
+}
+
+// setStarts gives the fake processes of fakeProcs a start time and the fake
+// /proc a boot time, so a process's start is btime + ticks/100 seconds.
+func setStarts(t *testing.T, btime int64, ticks map[int]int64) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(procRoot, "stat"), []byte("cpu 0 0 0\nbtime "+strconv.FormatInt(btime, 10)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for pid, tk := range ticks {
+		f := filepath.Join(procRoot, strconv.Itoa(pid), "stat")
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		line := string(b) + strings.Repeat(" 0", 13) + " " + strconv.FormatInt(tk, 10)
+		if err := os.WriteFile(f, []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func writeBox(t *testing.T, slice, box string, pids ...int) {
+	t.Helper()
+	d := filepath.Join(slice, box)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for _, p := range pids {
+		b.WriteString(strconv.Itoa(p) + "\n")
+	}
+	if err := os.WriteFile(filepath.Join(d, "cgroup.procs"), []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func boxPIDs(t *testing.T, env *Env, box string) []int {
+	t.Helper()
+	procs, err := env.BoxProcesses(box)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pids []int
+	for _, p := range procs {
+		pids = append(pids, p.PID)
+	}
+	return pids
+}
+
+func TestBoxEscapedProcesses(t *testing.T) {
+	const btime = 1700000000
+	// Every process starts at btime+1000 s.
+	const started = btime + 1000
+	const startTicks = 1000 * 100
+	at := func(age int64) func() time.Time {
+		return func() time.Time { return time.Unix(started+age, 0) }
+	}
+	reg := NewRegistry(boxTestAgent{name: "claude"})
+
+	t.Run("live box", func(t *testing.T) {
+		// 100 launcher, 101 agent, 102 a tool call (zsh) -> 103 timeout ->
+		// 104 sleep; 105 a daemon orphaned to pid 1, 106 one orphaned to a
+		// user manager (900) outside the box, 107 its child.
+		fakeProcs(t, map[int][]string{
+			100: {"1", "S", "tmux-agent", "claude", "run", "claude"},
+			101: {"100", "S", "claude", "claude"},
+			102: {"101", "S", "zsh", "/bin/zsh", "-c", "source x"},
+			103: {"102", "S", "timeout", "timeout", "60", "sleep", "60"},
+			104: {"103", "S", "sleep", "sleep", "60"},
+			105: {"1", "S", "node", "node", "dev.js"},
+			106: {"900", "S", "adb", "adb", "fork-server"},
+			107: {"106", "S", "adb", "adb", "worker"},
+		})
+		setStarts(t, btime, map[int]int64{100: startTicks, 101: startTicks, 102: startTicks, 103: startTicks, 104: startTicks, 105: startTicks, 106: startTicks, 107: startTicks})
+		slice := t.TempDir()
+		writeBox(t, slice, "agent-100.scope", 100, 101, 102, 103, 104, 105, 106, 107)
+		env := &Env{Registry: reg, BoxSlice: slice, Now: at(59)}
+		if got := boxPIDs(t, env, "agent-100.scope"); len(got) != 0 {
+			t.Errorf("at 59 s: %v, want none", got)
+		}
+		env.Now = at(60)
+		if got := boxPIDs(t, env, "agent-100.scope"); !slices.Equal(got, []int{105, 106, 107}) {
+			t.Errorf("at 60 s: %v, want [105 106 107]", got)
+		}
+		env.Now = at(3600)
+		if got := boxPIDs(t, env, "agent-100.scope"); !slices.Equal(got, []int{105, 106, 107}) {
+			t.Errorf("at 1 h: %v, want [105 106 107] (the agent's own tree never)", got)
+		}
+	})
+
+	t.Run("detached box", func(t *testing.T) {
+		// The launcher and the agent are gone.
+		fakeProcs(t, map[int][]string{
+			105: {"1", "S", "node", "node", "dev.js"},
+			106: {"105", "S", "esbuild", "esbuild", "--watch"},
+		})
+		setStarts(t, btime, map[int]int64{105: startTicks, 106: startTicks})
+		slice := t.TempDir()
+		writeBox(t, slice, "agent-100.scope", 105, 106)
+		env := &Env{Registry: reg, BoxSlice: slice, Now: at(1)}
+		if got := boxPIDs(t, env, "agent-100.scope"); !slices.Equal(got, []int{105, 106}) {
+			t.Errorf("at 1 s: %v, want [105 106]", got)
+		}
+	})
+
+	t.Run("launcher exit", func(t *testing.T) {
+		// The launcher runs its finish(): the agent exited, its tool call's
+		// child is left under pid 1.
+		fakeProcs(t, map[int][]string{
+			100: {"1", "S", "tmux-agent", "claude", "run", "claude"},
+			104: {"1", "S", "sleep", "sleep", "60"},
+		})
+		setStarts(t, btime, map[int]int64{100: startTicks, 104: startTicks})
+		slice := t.TempDir()
+		writeBox(t, slice, "agent-100.scope", 100, 104)
+		env := &Env{Registry: reg, BoxSlice: slice, Now: at(1)}
+		if got := boxPIDs(t, env, "agent-100.scope"); !slices.Equal(got, []int{104}) {
+			t.Errorf("at 1 s: %v, want [104]", got)
+		}
+	})
+
+	t.Run("command", testFormatProcCommand)
+}
+
+func testFormatProcCommand(t *testing.T) {
+	cases := []struct {
+		name string
+		p    proc
+		want string
+	}{
+		{"path", proc{comm: "node", argv: []string{"/usr/bin/node", "dev.js"}}, "node dev.js"},
+		{"proctitle with spaces and slashes", proc{comm: "postgres", argv: []string{"postgres: writer /var/lib/pg"}}, "postgres: writer /var/lib/pg"},
+		{"proctitle ending in a path", proc{comm: "sshd", argv: []string{"sshd: user@pts/0"}}, "sshd: user@pts/0"},
+		{"empty argv[0]", proc{comm: "worker", argv: []string{"", "--flag"}}, "worker --flag"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := formatProcCommand(c.p); got != c.want {
+				t.Errorf("formatProcCommand = %q, want %q", got, c.want)
+			}
+		})
 	}
 }

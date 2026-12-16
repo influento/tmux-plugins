@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -19,6 +21,10 @@ import (
 
 // linuxClockTick is Linux's USER_HZ for /proc/<pid>/stat start time ticks.
 const linuxClockTick = 100
+
+// escapedMinAge is how old a process that left a live agent's tree must be
+// to count: a tool call's helper that exits within it never shows.
+const escapedMinAge = 60 * time.Second
 
 // BoxProcess is one non-agent process running inside an agent's systemd scope.
 type BoxProcess struct {
@@ -101,7 +107,13 @@ func formatProcCommand(p proc) string {
 	parts := make([]string, 0, len(p.argv))
 	for i, arg := range p.argv {
 		if i == 0 {
-			arg = filepath.Base(arg)
+			// A proctitle (`sshd: user@pts/0`) is no path.
+			switch {
+			case arg == "":
+				arg = p.comm
+			case !strings.ContainsFunc(arg, unicode.IsSpace):
+				arg = filepath.Base(arg)
+			}
 		}
 		arg = strings.TrimSpace(strings.ReplaceAll(arg, "\n", " "))
 		if arg == "" {
@@ -125,14 +137,18 @@ func isHelperProc(p proc) bool {
 }
 
 // BoxProcesses returns the non-agent processes currently running in box.
-// It excludes the box's launcher, the agent process itself, tmux-agent helper
-// processes (such as notify/watch) and their descendants, and zombies.
+// It excludes the box's launcher, tmux-agent helper processes (such as
+// notify/watch) and their descendants, and zombies. While the agent process
+// runs under the launcher, it also excludes the agent and its descendants,
+// and a process that escaped the agent's tree until it is escapedMinAge old.
 func (e *Env) BoxProcesses(box string) ([]BoxProcess, error) {
-	procs, _, err := e.boxProcesses(box)
+	procs, _, err := e.boxProcesses(box, false)
 	return procs, err
 }
 
-func (e *Env) boxProcesses(box string) (procs []BoxProcess, launcherAlive bool, err error) {
+// boxProcesses with all lists the agent's descendants and escaped processes
+// of any age too: what a caller that stops a box's processes needs.
+func (e *Env) boxProcesses(box string, all bool) (procs []BoxProcess, launcherAlive bool, err error) {
 	sliceDir := e.boxSliceDir()
 	if sliceDir == "" || !agentbox.Valid(box) {
 		return nil, false, nil
@@ -160,6 +176,7 @@ func (e *Env) boxProcesses(box string) (procs []BoxProcess, launcherAlive bool, 
 	// notify-send), and the main agent process directly under the launcher.
 	excluded := map[int]bool{}
 	helperRoots := map[int]bool{}
+	agentRoots := map[int]bool{}
 	if p, ok := byPID[boxPID]; ok && isHelperProc(p) {
 		excluded[boxPID] = true
 		launcherAlive = true
@@ -175,16 +192,17 @@ func (e *Env) boxProcesses(box string) (procs []BoxProcess, launcherAlive bool, 
 		}
 		if launcherAlive && p.ppid == boxPID && isAgentProc(p, agentNames) {
 			excluded[pid] = true
+			agentRoots[pid] = true
 		}
 	}
-	if len(helperRoots) > 0 {
+	if len(helperRoots) > 0 || (!all && len(agentRoots) > 0) {
 		for pid := range byPID {
 			if excluded[pid] {
 				continue
 			}
 			cur := byPID[pid].ppid
 			for steps := 0; cur > 1 && steps < 32; steps++ {
-				if helperRoots[cur] {
+				if helperRoots[cur] || (!all && agentRoots[cur]) {
 					excluded[pid] = true
 					break
 				}
@@ -198,19 +216,24 @@ func (e *Env) boxProcesses(box string) (procs []BoxProcess, launcherAlive bool, 
 	}
 
 	btime := procBootTime()
+	now := e.now()
 	out := make([]BoxProcess, 0, len(byPID))
 	for _, pid := range pids {
 		p, ok := byPID[pid]
 		if !ok || excluded[pid] {
 			continue
 		}
-		cwd, _ := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), "cwd"))
 		var started int64
 		if btime > 0 && p.start != "" {
 			if ticks, err := strconv.ParseInt(p.start, 10, 64); err == nil && ticks >= 0 {
 				started = btime + ticks/linuxClockTick
 			}
 		}
+		// An unknown start counts as old: hiding it could lose it.
+		if !all && len(agentRoots) > 0 && started > 0 && now.Sub(time.Unix(started, 0)) < escapedMinAge {
+			continue
+		}
+		cwd, _ := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), "cwd"))
 		out = append(out, BoxProcess{
 			PID:     pid,
 			PPID:    p.ppid,
@@ -315,8 +338,9 @@ func (e *Env) liveBoxPanes(ctx context.Context) (map[string]liveBoxPane, error) 
 }
 
 // ListBoxes lists every live and detached box in agents.slice with its
-// non-agent processes. Detached boxes with no remaining processes are omitted.
-func (e *Env) ListBoxes(ctx context.Context) ([]BoxInfo, error) {
+// non-agent processes, with all as boxProcesses takes it. Detached boxes with
+// no remaining processes are omitted.
+func (e *Env) ListBoxes(ctx context.Context, all bool) ([]BoxInfo, error) {
 	sliceDir := e.boxSliceDir()
 	if sliceDir == "" {
 		return nil, nil
@@ -338,7 +362,7 @@ func (e *Env) ListBoxes(ctx context.Context) ([]BoxInfo, error) {
 	}
 	var out []BoxInfo
 	for _, name := range names {
-		procs, launcherAlive, err := e.boxProcesses(name)
+		procs, launcherAlive, err := e.boxProcesses(name, all)
 		if err != nil {
 			continue
 		}
@@ -400,7 +424,7 @@ func (e *Env) KillBox(ctx context.Context, box string) error {
 	if sliceDir == "" {
 		return fmt.Errorf("box: no agents.slice on this machine")
 	}
-	if _, launcherAlive, err := e.boxProcesses(box); err == nil && launcherAlive {
+	if _, launcherAlive, err := e.boxProcesses(box, false); err == nil && launcherAlive {
 		return fmt.Errorf("box: %s still has a live agent launcher", box)
 	}
 	if err := agentbox.Kill(ctx, sliceDir, box); err != nil {

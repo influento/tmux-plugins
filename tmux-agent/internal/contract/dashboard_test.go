@@ -142,49 +142,6 @@ func TestDashboardJSON(t *testing.T) {
 	}
 }
 
-// The dashboard has three columns of blocks from 250 columns wide, and two
-// below; at 300×60 it fits the screen.
-func TestDashboardColumns(t *testing.T) {
-	t.Parallel()
-	e := newEnv(t)
-	dashFixtures(t, e)
-	pane := e.MustTmux(t, "new-window", "-d", "-n", "dash", "-P", "-F", "#{pane_id}")
-	e.MustTmux(t, "resize-window", "-t", "dash", "-x", "300", "-y", "60")
-	e.WaitForContent(t, pane, "$")
-	e.MustTmux(t, "send-keys", "-t", pane, "tmux-agent dashboard", "Enter")
-	screen := func(want string) []string {
-		t.Helper()
-		var lines []string
-		tmuxtest.WaitFor(t, 10*time.Second, "the dashboard to show "+want, func() bool {
-			lines = strings.Split(strings.TrimRight(e.MustTmux(t, "capture-pane", "-p", "-t", pane), "\n"), "\n")
-			return strings.Contains(strings.Join(lines, "\n"), want)
-		})
-		return lines
-	}
-	row := func(lines []string, text string) string {
-		for _, l := range lines {
-			if strings.Contains(l, text) {
-				return l
-			}
-		}
-		return ""
-	}
-	lines := screen("8 Sessions that cost most")
-	if r := row(lines, "1 Runway"); !strings.Contains(r, "2 Spend") || !strings.Contains(r, "3 Models") {
-		t.Errorf("at 300 columns the first row of blocks is %q; want blocks 1, 2 and 3", r)
-	}
-	if last := lines[len(lines)-1]; len(lines) > 60 || !strings.HasPrefix(last, "╰") {
-		t.Errorf("at 300×60 the screen has %d lines, the last %q; want block 8's foot on line 60 at most", len(lines), last)
-	}
-	e.MustTmux(t, "resize-window", "-t", "dash", "-x", "200", "-y", "60")
-	tmuxtest.WaitFor(t, 10*time.Second, "two columns at 200", func() bool {
-		r := row(screen("1 Runway"), "1 Runway")
-		return strings.Contains(r, "2 Spend") && !strings.Contains(r, "3 Models")
-	})
-	e.MustTmux(t, "send-keys", "-t", pane, "q")
-	e.WaitForContent(t, pane, "$")
-}
-
 // A click on a period's chip in the header shows that period, and one on
 // an agent's mark that agent alone.
 func TestDashboardClick(t *testing.T) {

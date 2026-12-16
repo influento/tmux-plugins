@@ -40,11 +40,12 @@ type boxKilledJSON struct {
 	Killed  bool   `json:"killed"`
 }
 
-// procsCommand implements `tmux-agent procs [--json] [TARGET]`.
+// procsCommand implements `tmux-agent procs [--all] [--json] [TARGET]`.
 func (a *app) procsCommand(args []string) error {
 	fs := flag.NewFlagSet("procs", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	asJSON := fs.Bool("json", false, "")
+	all := fs.Bool("all", false, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 {
 		return errUsage
 	}
@@ -63,7 +64,7 @@ func (a *app) procsCommand(args []string) error {
 			filterBox = box
 		}
 	}
-	boxes, err := a.env.ListBoxes(ctx)
+	boxes, err := a.env.ListBoxes(ctx, *all)
 	if err != nil {
 		return err
 	}
@@ -292,7 +293,7 @@ func (a *app) boxPickGiveCommand(args []string) error {
 // panelBoxes converts Env.ListBoxes into the live process map and detached box
 // slice that attention.Core uses for the panel.
 func (a *app) panelBoxes(ctx context.Context, now int64) (live map[string][]attention.BoxProc, detached []attention.DetachedBox) {
-	boxes, err := a.env.ListBoxes(ctx)
+	boxes, err := a.env.ListBoxes(ctx, false)
 	if err != nil || len(boxes) == 0 {
 		return nil, nil
 	}

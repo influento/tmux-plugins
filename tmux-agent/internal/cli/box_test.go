@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -216,5 +218,230 @@ func TestPanelDetached(t *testing.T) {
 	case <-bgDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("bg process did not exit after kill box:")
+	}
+}
+
+// liveBox is a real launcher, agent and tool call in a box of a fake
+// agents.slice, with a pane that runs it on a private tmux server.
+type liveBox struct {
+	a                                    *app
+	out                                  *bytes.Buffer
+	box                                  string
+	launcher, agent, child, tool, daemon int
+}
+
+// startLiveBox starts the agent with a child of its own and a tool call
+// that starts a daemon the way `(cmd &)` does: the subshell exits, so the
+// daemon leaves the agent's tree while the call runs.
+func startLiveBox(t *testing.T) liveBox {
+	t.Helper()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	s.InPane(t, pane)
+
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"tmux-agent", "claude"} {
+		if err := os.Symlink(bash, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agentScript := `sleep 300 & echo $! > "$D/child"
+bash -c '(sleep 301 & echo $! > "$D/escaped"); exec sleep 302' & echo $! > "$D/tool"
+wait`
+	launcher := exec.CommandContext(t.Context(), filepath.Join(dir, "tmux-agent"), "-c", `"$D/claude" -c "$1" & echo $! > "$D/agent"; wait`, "launcher", agentScript)
+	launcher.Env = append(os.Environ(), "D="+dir)
+	launcher.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := launcher.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = syscall.Kill(-launcher.Process.Pid, syscall.SIGKILL)
+		_ = launcher.Wait()
+	})
+	pidOf := func(name string) int {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			b, err := os.ReadFile(filepath.Join(dir, name))
+			if n, convErr := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && convErr == nil {
+				return n
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no pid for %s", name)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	lb := liveBox{launcher: launcher.Process.Pid, agent: pidOf("agent"), child: pidOf("child"), tool: pidOf("tool"), daemon: pidOf("escaped")}
+
+	slice := t.TempDir()
+	lb.box = "agent-" + strconv.Itoa(lb.launcher) + ".scope"
+	if err := os.MkdirAll(filepath.Join(slice, lb.box), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var procs strings.Builder
+	for _, p := range []int{lb.launcher, lb.agent, lb.child, lb.tool, lb.daemon} {
+		procs.WriteString(strconv.Itoa(p) + "\n")
+	}
+	if err := os.WriteFile(filepath.Join(slice, lb.box, "cgroup.procs"), []byte(procs.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent", "claude")
+	s.MustTmux(t, "set-option", "-p", "-t", pane, attention.OptBox, lb.box)
+
+	lb.out = &bytes.Buffer{}
+	lb.a = newApp("tmux-agent", lb.out, &bytes.Buffer{}, os.Getenv)
+	lb.a.env.BoxSlice = slice
+	return lb
+}
+
+// procs runs `procs` with args, the clock at now (none: the real one), and
+// returns the live box's processes by pid with their start, and the raw JSON.
+func (lb liveBox) procs(t *testing.T, now time.Time, args ...string) (map[int]int64, map[string]any) {
+	t.Helper()
+	lb.a.env.Now = nil
+	if !now.IsZero() {
+		lb.a.env.Now = func() time.Time { return now }
+	}
+	lb.out.Reset()
+	if err := lb.a.procsCommand(args); err != nil {
+		t.Fatalf("procs %v: %v", args, err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(lb.out.Bytes(), &raw); err != nil {
+		t.Fatalf("unmarshal procs: %v (%s)", err, lb.out.String())
+	}
+	var got procsListJSON
+	if err := json.Unmarshal(lb.out.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal procs: %v (%s)", err, lb.out.String())
+	}
+	if len(got.Boxes) != 1 || got.Boxes[0].Box != lb.box || got.Boxes[0].Detached {
+		t.Fatalf("boxes = %+v, want the live box %s", got.Boxes, lb.box)
+	}
+	res := map[int]int64{}
+	for _, p := range got.Boxes[0].Processes {
+		res[p.PID] = p.Started
+	}
+	return res, raw
+}
+
+// TestBoxEscapedInvariant reads `procs --json` of a live box at chosen
+// times: the agent's own tree never shows, a process that escaped it shows
+// from 60 s old, also after its tool call ends.
+func TestBoxEscapedInvariant(t *testing.T) {
+	lb := startLiveBox(t)
+
+	// An hour on, once the daemon left the tool call's subshell, only it
+	// shows: the agent, its child and its tool call never do.
+	late := time.Now().Add(time.Hour)
+	var got map[int]int64
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		got, _ = lb.procs(t, late, "--json")
+		if _, ok := got[lb.daemon]; ok || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(got) != 1 || got[lb.daemon] == 0 {
+		t.Fatalf("at 1 h: %v, want only the escaped pid %d with its start (agent %d, child %d, tool %d)", got, lb.daemon, lb.agent, lb.child, lb.tool)
+	}
+	started := time.Unix(got[lb.daemon], 0)
+
+	if got, _ := lb.procs(t, started.Add(59*time.Second), "--json"); len(got) != 0 {
+		t.Errorf("at 59 s: %v, want none", got)
+	}
+	if got, _ := lb.procs(t, started.Add(60*time.Second), "--json"); len(got) != 1 || got[lb.daemon] == 0 {
+		t.Errorf("at 60 s: %v, want only %d", got, lb.daemon)
+	}
+
+	// The tool call ends; the daemon stays.
+	if err := syscall.Kill(lb.tool, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(lb.tool), "stat"))
+		if err != nil || strings.Contains(string(b), ") Z ") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("tool call did not end")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got, _ := lb.procs(t, started.Add(60*time.Second), "--json"); len(got) != 1 || got[lb.daemon] == 0 {
+		t.Errorf("after the tool call: %v, want only %d", got, lb.daemon)
+	}
+}
+
+// TestProcsAll: `procs --all` lists what the agent still holds and what
+// escaped it moments ago, never the launcher or the agent itself, in the
+// JSON plain `procs` gives.
+func TestProcsAll(t *testing.T) {
+	lb := startLiveBox(t)
+	plain, plainRaw := lb.procs(t, time.Time{}, "--json")
+	all, allRaw := lb.procs(t, time.Time{}, "--all", "--json")
+	if len(plain) != 0 {
+		t.Errorf("procs --json: %v, want none", plain)
+	}
+	want := []int{lb.child, lb.tool, lb.daemon}
+	for _, pid := range want {
+		if _, ok := all[pid]; !ok {
+			t.Errorf("procs --all --json: %v, want pid %d (child %d, tool %d, daemon %d)", all, pid, lb.child, lb.tool, lb.daemon)
+		}
+	}
+	for _, pid := range []int{lb.launcher, lb.agent} {
+		if _, ok := all[pid]; ok {
+			t.Errorf("procs --all --json lists %d (launcher %d, agent %d)", pid, lb.launcher, lb.agent)
+		}
+	}
+	if allRaw["version"] != plainRaw["version"] {
+		t.Errorf("version: --all %v, plain %v", allRaw["version"], plainRaw["version"])
+	}
+
+	// The fields: beside plain `procs` once it lists the daemon too (an
+	// hour on), as fields with no value are left out.
+	var lateRaw map[string]any
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		var late map[int]int64
+		late, lateRaw = lb.procs(t, time.Now().Add(time.Hour), "--json")
+		if _, ok := late[lb.daemon]; ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("procs --json an hour on: %v, want pid %d", late, lb.daemon)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	keys := func(raw map[string]any) (box, proc string) {
+		t.Helper()
+		boxes, ok := raw["boxes"].([]any)
+		if !ok || len(boxes) != 1 {
+			t.Fatalf("boxes = %v", raw["boxes"])
+		}
+		b, _ := boxes[0].(map[string]any)
+		procs, _ := b["processes"].([]any)
+		var bk, pk []string
+		for k := range b {
+			bk = append(bk, k)
+		}
+		for _, p := range procs {
+			if m, ok := p.(map[string]any); ok && m["pid"] == float64(lb.daemon) {
+				for k := range m {
+					pk = append(pk, k)
+				}
+			}
+		}
+		slices.Sort(bk)
+		slices.Sort(pk)
+		return strings.Join(bk, ","), strings.Join(pk, ",")
+	}
+	allBox, allProc := keys(allRaw)
+	lateBox, lateProc := keys(lateRaw)
+	if allBox != lateBox || allProc != lateProc {
+		t.Errorf("fields: --all box %s proc %s, plain box %s proc %s", allBox, allProc, lateBox, lateProc)
 	}
 }
