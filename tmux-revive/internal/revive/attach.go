@@ -17,6 +17,13 @@ const fallbackSession = "main"
 // the restore itself used.
 const afterRestore = 30 * time.Second
 
+// restoreAttempts and restoreRetryDelay bound retries when attach races a
+// dying tmux server (e.g. kill-server still tearing down its socket).
+const (
+	restoreAttempts   = 10
+	restoreRetryDelay = 50 * time.Millisecond
+)
+
 // Attach is the terminal's entry point, run before a client attaches. It
 // restores the newest snapshot once per server, before any shell exists,
 // and returns the session the terminal should attach to.
@@ -57,20 +64,38 @@ func (r *Reviver) Attach(ctx context.Context, tty string) (string, error) {
 	}
 	target := ""
 	if !r.isReady(ctx, sessions) {
-		rep, err := r.restoreLatest(ctx)
-		errs = append(errs, err)
-		target = rep.Target
-		// Typing may have used up ctx. What is left must still run, or
-		// the terminal lands on a new main beside the restored sessions.
+		for attempt := range restoreAttempts {
+			rep, hasSnap, err := r.restoreLatest(ctx)
+			// Typing may have used up ctx. What is left must still run, or
+			// the terminal lands on a new main beside the restored sessions.
+			afterCtx, afterCancel := context.WithTimeout(context.WithoutCancel(ctx), afterRestore)
+			if merr := r.markReady(afterCtx); merr != nil && !errors.Is(merr, errNoServer) {
+				err = errors.Join(err, merr)
+			}
+			var serr error
+			sessions, serr = r.sessions(afterCtx)
+			afterCancel()
+			if serr != nil {
+				return "", errors.Join(append(errs, err, serr)...)
+			}
+			// A reattach right after kill-server can race the dying server:
+			// restore talks to it before it exits, then sessions is empty.
+			// Retry once it is gone instead of falling through to a fresh main.
+			if hasSnap && len(sessions) == 0 && attempt+1 < restoreAttempts {
+				select {
+				case <-ctx.Done():
+					return "", errors.Join(append(errs, err, ctx.Err())...)
+				case <-time.After(restoreRetryDelay):
+				}
+				continue
+			}
+			errs = append(errs, err)
+			target = rep.Target
+			break
+		}
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), afterRestore)
 		defer cancel()
-		if err := r.markReady(ctx); err != nil && !errors.Is(err, errNoServer) {
-			errs = append(errs, err)
-		}
-		if sessions, err = r.sessions(ctx); err != nil {
-			return "", errors.Join(append(errs, err)...)
-		}
 	}
 	if tty != "" {
 		if s := r.keptSession(ctx, tty); s != "" && hasSession(sessions, s) {
@@ -96,14 +121,14 @@ func (r *Reviver) Attach(ctx context.Context, tty string) (string, error) {
 
 // restoreLatest restores the newest snapshot, if there is one with
 // something in it, unless the server is ready by the time it holds the
-// save lock.
-func (r *Reviver) restoreLatest(ctx context.Context) (Report, error) {
+// save lock. hasSnap reports whether a non-empty snapshot existed.
+func (r *Reviver) restoreLatest(ctx context.Context) (rep Report, hasSnap bool, err error) {
 	snap, e, ok, err := r.Store.Latest()
 	if err != nil || !ok || len(snap.Sessions) == 0 {
-		return Report{}, err
+		return Report{}, false, err
 	}
-	rep, _, err := r.restore(ctx, snap, e, true)
-	return rep, err
+	rep, _, err = r.restore(ctx, snap, e, true)
+	return rep, true, err
 }
 
 // liveSession is one line of list-sessions.
