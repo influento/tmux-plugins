@@ -68,17 +68,17 @@ find them. Compare each one with main's copy:
 `git diff <base> HEAD -- <file>`. `<base>` is the output of
 `git merge-base <main> HEAD`, and `<main>` is the default branch.
 
-Compare each change also with its `Old test:` line in the item. The line is
-a claim. Check it against the entries, the code and the project. Use these
-rules:
+Check each change against the item's entries, the code and the project.
+Use these rules:
 
 - Right: an entry needs the new result, and nothing in the project still
   needs the old one.
 - Right: a `User:` line agrees to the change.
 - Right: the change only adds tests.
+- Right: the item deletes a test that passes and fails on the same code,
+  outside the item's area, and adds a backlog entry that names it.
 - Wrong: no entry needs the change. For example, a test is weaker so that
-  the code passes. Report the change as a finding, also when the item has no
-  `Old test:` line for it.
+  the code passes. Report the change as a finding.
 - For the user: only the user can decide. For example, the old test records
   a need of someone that the item does not address. Report it as a
   finding for the user, and say what the user must decide.

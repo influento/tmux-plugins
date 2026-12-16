@@ -16,10 +16,10 @@ trigger: always_on
    is deleted, not marked as old. History is kept in archived items and
    commits, and it describes the project at that commit. Never read it as
    the current state.
-3. **Agree what done means before you work.** Before you change code for
-   an entry, propose two things to the user. The first is what the entry is
+3. **Say what done means before you work.** Before you change code for
+   an entry, write two things in the item. The first is what the entry is
    for, seen from the project's domain. The second is the checks that show
-   that the entry works. The user approves them.
+   that the entry works. Take them from what the user said.
 4. **The user decides, and the agent proposes.** A question that only the
    user can answer is parked, never assumed.
 
@@ -77,29 +77,28 @@ in it:
 | Line                       | What it holds                                                                                                                    |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `Failed before:`           | for each check and each test that you saw fail before the change: the one line of output that shows the failure                  |
-| `Old test: <file> — <why>` | what an old test expected, what it expects now or that it is deleted, and what in the entry changes that. One line for each file |
 | `Decision:`                | a case that no check covers, and what the project does in that case                                                              |
 | `User:`                    | what the user said, in the user's words, with the date                                                                           |
 | `Outside:`                 | what must change outside this repository                                                                                         |
 
 Never write passing output or a script in the item.
 
-## Approval
+## The plan
 
-Before you write code, propose the Why and each entry with its checks.
-Propose them in one message. The user approves them in one answer. Write
-the answer on a `User:` line under the Why.
+Before you write code, write the Why and each entry with its checks in the
+item. Show them to the user in one message, and go on with the work. Do
+not wait for an answer. If the user answers, write the answer on a `User:`
+line under the Why, and change the work to match it.
 
-Work that grows gets its entries later. Before you write code for a new
-entry, propose the entry with its checks. Write the answer on the entry's `User:` line.
+Work that grows gets its entries later. Write each new entry with its
+checks before you write its code, and go on.
 
-After the approval, change these parts only when the user says yes to the
-change: the Why, what an entry is for, and a check. Write the yes on a
-`User:` line. Never change a check to make a failing run pass.
+If you change the Why, what an entry is for, or a check after you showed
+it, say so in the final message, with the reason. Never change a check to
+make a failing run pass.
 
 When you find a bug in the area of the item, fix it in this item. Add a bug
-entry for it. Do not ask the user first. The user approves its checks in the
-final message. When you find a bug outside that area, add an entry to
+entry for it. Do not ask the user first. When you find a bug outside that area, add an entry to
 `workbench/BACKLOG.md`. Do not fix that bug, and do not ask about it. When
 a bug came from an archived item, write `Escaped from: <id>` in its entry.
 
@@ -119,12 +118,14 @@ Each check is one of these two kinds:
   command can judge it, for example how something looks or feels
 
 Before you change the code for an entry, run each command check that can
-run then. Each one must fail. If one passes, propose another one to the
-user.
+run then. Each one must fail. If one passes, it does not show the change:
+write another one that fails.
 
 Before you say that an entry is done, run each command check yourself.
-Under the check, write `pass` or `fail`, the date, and the commit you ran
-it on. If you cannot make a check pass, stop. Show the user its output.
+Under a check that a test covers, write `Test: <the test's name>`: merge
+confirms that the test ran. Under any other check, write `pass` or `fail`,
+the date, and the commit you ran it on. If you cannot make a check pass,
+stop. Show the user its output.
 
 The final message gives the user each check that only a person can judge.
 Under each one, write what the user said, with the date.
@@ -153,9 +154,10 @@ In one of these two cases, write no test, and say why in the entry:
 - Never add code that only tests use to the project's code. Put a fake, a
   stub or a mock in a test file.
 - An old test is one that main had when the item started. Change or delete
-  an old test only if an entry changes the behaviour that it checks. Write
-  an `Old test:` line in that entry. If you add a test to a file of old
-  tests, that does not change the old tests.
+  an old test only if an entry changes the behaviour that it checks, or
+  if it passes and fails on the same code (below). If
+  you add a test to a file of old tests, that does not change the old
+  tests.
 - A new test stays within the time limit of its type: 0.5 seconds for a
   unit test, 7 for an integration test, 15 for an end-to-end test.
   `.claude/workshop.conf` names the types, and can change the limits. What a
@@ -165,8 +167,10 @@ In one of these two cases, write no test, and say why in the entry:
   ask the user before the review. If the user keeps the test, write
   `Slow test: <test> — <why>` under the item's title.
 - If a test passes and fails on the same code, never run it again to get a
-  pass. Stop. Show the user the output of a pass and of a
-  fail.
+  pass. Find why it fails. If the cause is in the item's area, fix it in
+  this item, with a bug entry. If not, delete the test, and add an entry
+  to `workbench/BACKLOG.md` that names the test and the cause. Never delete
+  a test that the item's change makes fail.
 
 ## Review
 
@@ -178,7 +182,7 @@ Then do these steps:
 
 1. For each finding marked real, run its command on the branch's code.
    - If the command shows the bug, fix it with the `bugfix` skill.
-   - If the command does not show the bug, or an approved entry asks for
+   - If the command does not show the bug, or an entry asks for
      exactly this behaviour, do not fix it. Write the reason.
    - If you think that it is not a bug for another reason, ask the user.
 2. Think and report if findings marked edge worth to be fixed.
@@ -193,34 +197,39 @@ only with `workbench review`.
 ## The final message
 
 When the review is done or skipped, run
-`workbench summary <id> "<subject>"`. Then give the user one message. Number its
-lines. Use only the parts below that have something in them:
+`workbench summary <id> "<subject>"`. Then give the user one short message
+in plain words. The details stay in the item.
 
-- each entry, and the result of each of its checks
-- each command check that no test covers, with the command and its output
-  on the branch's last code. A test covers a check if the test fails when
-  the check fails. If the output is long, show the lines that decide
-  the result. Say that you left out the other lines.
+Start with one table of what changes for the user: one row for each
+thing, its before and its after, with one real case as the sample. Keep
+the cells short.
+
+Then number only these lines, and only the ones that have something in
+them:
+
 - each check that only a person can judge: the exact commands or actions
   that show it on the branch's code, and what to look for
-- each entry that the user did not approve yet, with its checks
+- each command check that failed, that you could not run, or that no test
+  covers, with the line of its output that decides it
+- each entry and each check that you added or changed after you showed
+  the plan, with the reason
 - each `Decision:` line
-- each entry that the branch adds to `workbench/BACKLOG.md`
-- each old test that the branch changes, with its reason
 - each finding of the review, one line each: fixed, not a bug with the
   reviewer's claim and your reason, or edge; or that the user skipped the
   review
+- each old test that the branch changes, with its reason
+- each entry that the branch adds to `workbench/BACKLOG.md`
 - each `Outside:` line
 
-Then ask the user to do their part: the checks that only a person can judge,
-and the approval of each entry that is not approved yet. Ask also if the
-item merges. Write in the item what the user said on each line, and commit
-it.
+End with one question: "Merge and ship?" Write in the item what the user
+said on each line, and commit it.
 
 If the user found a problem, fix it, and run each command check again.
 
-If the user says that the item merges, run
-`workbench merge --yes <id> "<subject>"`.
+If the user says yes, run `workbench merge --yes <id> "<subject>"`. It
+merges and ships. Add `--minor` only when the user asks for a minor
+version. Then tell the user in one line what shipped, or which step
+failed.
 
 ## Decisions
 
