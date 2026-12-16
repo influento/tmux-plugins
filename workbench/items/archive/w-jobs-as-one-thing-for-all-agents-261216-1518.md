@@ -78,4 +78,14 @@ Tests: `TestManagedJobSurvivesMove`, `TestManagedJobGive`, `TestManagedJobWatchG
 
 ## Review
 
+Review 1 (subagent code review of `8ebe697`):
+- Real: `SyncPaneJobsLabel` called `Core.Report` without holding `e.lock(ctx)` — fixed by acquiring `defer e.lock(ctx)()` in `SyncPaneJobsLabel`.
+- Real: `live.heldEnd()` fell back to `JobsToken` when `@agent_jobs` was empty, which could turn a managed job into `@agent_held=tasks` when a hook/nested-held turn ended — fixed by reading only `@agent_jobs` in `heldEnd()`.
+- Real: `watch.go:newChat` (agy `/new` or `/clear`) and `hook.go:sessionStart` cleared `@agent_jobs` without refreshing the panel `⧗ N jobs` label — fixed by reporting `jobsLabel(e.managedJobCount(e.Pane))` in both.
+- Real: `agy.ReadHookEnv` left a synthetic `task` shell job in `ActiveJobs` when `fullyIdle: false` was caused by running subagents — fixed by clearing the synthetic job when `len(ev.Subagents) > 0`.
+- Edge: `runShellWorker`/`runWatchWorker` used `CommandContext(sigCtx, ...)` bypassing graceful group `SIGTERM -> 2s -> SIGKILL` and lacked a `done` guard in `runWatchWorker` — fixed with `context.WithoutCancel(sigCtx)` and a `done` channel.
+- Edge: `jobGive` did not prune dead worker PIDs — fixed by checking `agent.JobProcessAlive(j.PID)` and pruning stale records.
+- Edge: item text wrote `ID TARGET [--json]` while CLI expects flags before positional args (`[--json] ID TARGET`) — documented in `--help`.
+- Old test (`claude_test.go` `TestReadHook`): justified.
+
 ## Notes

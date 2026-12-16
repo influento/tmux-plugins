@@ -84,8 +84,8 @@ func managedToActive(m store.ManagedJob) ActiveJob {
 	}
 }
 
-// jobProcessAlive reports whether a managed job's runner process is still alive.
-func jobProcessAlive(pid int) bool {
+// JobProcessAlive reports whether a managed job's runner process is still alive.
+func JobProcessAlive(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
@@ -105,7 +105,7 @@ func (e *Env) liveManagedJobs() ([]store.ManagedJob, error) {
 	}
 	var live []store.ManagedJob
 	for _, j := range all {
-		if j.PID > 0 && !jobProcessAlive(j.PID) {
+		if j.PID > 0 && !JobProcessAlive(j.PID) {
 			_, _ = e.Store.DeleteJob(j.ID)
 			continue
 		}
@@ -132,6 +132,7 @@ func (e *Env) managedJobCount(pane string) int {
 // SyncPaneJobsLabel recomputes and reports the pane's `⧗ N jobs` label from
 // its native jobs option and live managed jobs.
 func (e *Env) SyncPaneJobsLabel(ctx context.Context, pane string) error {
+	defer e.lock(ctx)()
 	raw, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+optJobs+"}")
 	if err != nil {
 		if isGone(err) {
@@ -196,7 +197,7 @@ func (e *Env) ListJobs(ctx context.Context, filterPane string) ([]JobView, error
 		info, ok := panes[m.Pane]
 		if !ok {
 			// Target pane no longer exists; clean up if process is gone.
-			if m.PID > 0 && !jobProcessAlive(m.PID) {
+			if m.PID > 0 && !JobProcessAlive(m.PID) {
 				_, _ = e.Store.DeleteJob(m.ID)
 				continue
 			}

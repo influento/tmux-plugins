@@ -308,6 +308,10 @@ func (a Agy) ReadHookEnv(ctx context.Context, payload []byte, getenv func(string
 							ev.Subagents = append(ev.Subagents, c.ID)
 						}
 					}
+					if len(ev.Subagents) > 0 && len(ev.ActiveJobs) == 1 && ev.ActiveJobs[0].ID == "task" {
+						ev.Awaits = 0
+						ev.ActiveJobs = nil
+					}
 				}
 			}
 		}

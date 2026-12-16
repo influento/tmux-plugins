@@ -764,6 +764,11 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[s
 		me.session, me.ownerSession = ev.SessionID, opts[optOwnerSession]
 		all[e.Pane] = me
 	}
+	if l.jobs != "" {
+		if err := e.Core.Report(ctx, e.Pane, jobsLabel(e.managedJobCount(e.Pane))); err != nil {
+			return err
+		}
+	}
 	return e.claimOwners(ctx, all)
 }
 
@@ -893,7 +898,8 @@ const (
 const JobsSource = "jobs"
 
 // heldEnd is the end of a turn that something held after the agent's turn
-// end: the awaited jobs that end left still hold it.
+// end: only native awaited jobs in @agent_jobs hold it (never managed jobs,
+// monitors, or recurring schedules counted in the panel label).
 func (l live) heldEnd() Event {
 	if jobs := parseJobs(l.jobs); len(jobs) > 0 {
 		n := 0
@@ -903,12 +909,6 @@ func (l live) heldEnd() Event {
 			}
 		}
 		return Event{Kind: TurnEnd, Awaits: n, ActiveJobs: jobs}
-	}
-	for _, lb := range attention.ParseLabels(l.labels, 0) {
-		if lb.Source == JobsSource {
-			n, _ := strconv.Atoi(lb.Tokens[attention.JobsToken])
-			return Event{Kind: TurnEnd, Awaits: n}
-		}
 	}
 	return Event{Kind: TurnEnd}
 }

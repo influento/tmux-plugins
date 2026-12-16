@@ -235,6 +235,14 @@ func (a *app) jobGive(args []string) error {
 		unlock()
 		return exitWith(exitNoAgent, "no job %s", id)
 	}
+	if j.PID > 0 && !agent.JobProcessAlive(j.PID) {
+		_, _ = a.env.Store.DeleteJob(id)
+		unlock()
+		if j.Pane != "" {
+			_ = a.env.SyncPaneJobsLabel(ctx, j.Pane)
+		}
+		return exitWith(exitNoAgent, "no job %s", id)
+	}
 	oldPane := j.Pane
 	j.Pane = p.Pane
 	if err := a.env.Store.SaveJob(j); err != nil {
@@ -276,6 +284,14 @@ func (a *app) jobCancel(args []string) error {
 	}
 	if !ok {
 		unlock()
+		return exitWith(exitNoAgent, "no job %s", id)
+	}
+	if j.PID > 0 && !agent.JobProcessAlive(j.PID) {
+		_, _ = a.env.Store.DeleteJob(id)
+		unlock()
+		if j.Pane != "" {
+			_ = a.env.SyncPaneJobsLabel(ctx, j.Pane)
+		}
 		return exitWith(exitNoAgent, "no job %s", id)
 	}
 	_, _ = a.env.Store.DeleteJob(id)
@@ -351,7 +367,7 @@ func (a *app) jobWorker(args []string) error {
 }
 
 func (a *app) runShellWorker(sigCtx context.Context, j store.ManagedJob) error {
-	cmd := exec.CommandContext(sigCtx, j.Command[0], j.Command[1:]...)
+	cmd := exec.CommandContext(context.WithoutCancel(sigCtx), j.Command[0], j.Command[1:]...)
 	cmd.Dir = j.Cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	out := &tailBuffer{limit: jobOutputLimit}
@@ -396,7 +412,7 @@ func (a *app) runShellWorker(sigCtx context.Context, j store.ManagedJob) error {
 }
 
 func (a *app) runWatchWorker(sigCtx context.Context, j store.ManagedJob) error {
-	cmd := exec.CommandContext(sigCtx, j.Command[0], j.Command[1:]...)
+	cmd := exec.CommandContext(context.WithoutCancel(sigCtx), j.Command[0], j.Command[1:]...)
 	cmd.Dir = j.Cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdout, err := cmd.StdoutPipe()
@@ -408,9 +424,18 @@ func (a *app) runWatchWorker(sigCtx context.Context, j store.ManagedJob) error {
 		a.cleanupJob(sigCtx, j)
 		return err
 	}
+	done := make(chan struct{})
 	go func() {
-		<-sigCtx.Done()
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-sigCtx.Done():
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			}
+		}
 	}()
 
 	sc := bufio.NewScanner(stdout)
@@ -428,6 +453,7 @@ func (a *app) runWatchWorker(sigCtx context.Context, j store.ManagedJob) error {
 		a.deliverJobText(sigCtx, cur.Pane, "job:"+j.ID, jobTag(cur)+" "+line)
 	}
 	_ = cmd.Wait()
+	close(done)
 	a.cleanupJob(sigCtx, j)
 	return nil
 }
