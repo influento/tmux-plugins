@@ -349,15 +349,17 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	case channel == "":
 		opts[OptStarting] = ""
 	}
-	if err := e.paneOpts(ctx, opts); err != nil {
-		e.logf("register run: %v", err)
-		return ""
-	}
 	if hooks && channel != "" {
 		// The session's start signals it (or the watcher for a LazyStarter).
+		// Run before paneOpts sets @agent_run so readers waiting on @agent_run
+		// never observe a stale gone:CHANNEL mark.
 		if err := e.holdStart(ctx, channel); err != nil {
 			e.logf("start %s: %v", channel, err)
 		}
+	}
+	if err := e.paneOpts(ctx, opts); err != nil {
+		e.logf("register run: %v", err)
+		return ""
 	}
 	if !oneShot && cwd != "" {
 		if err := e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, cwd, func() string { return cwd })); err != nil {
