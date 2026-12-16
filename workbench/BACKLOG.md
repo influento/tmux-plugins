@@ -58,16 +58,6 @@ section the entry to take first is first.
   window's sessions or only the last 30 days; should a plain `claude` in a
   window with history offer to resume; a popup of its own or a mode of the
   panel. Size S, about a day; a live demo first.
-- A moved session's first line starts with Claude Code's own "UserPromptSubmit
-  operation blocked by hook:" before tmux-agent's header and the handoff. The
-  user would rather not see it ("ofc would be better to not see that
-  userpromptsubmit operation blocked by hook but I can live with that",
-  2026-12-02). It is the way the preparing run puts the handoff in the
-  session without a model call. The prefix is in the row's `content` (a
-  `system` `informational` row): with it cut there, a resume shows the
-  handoff alone (spike on Claude Code 2.1.348, not yet with `closeBlocked`'s
-  row after it). A hook's `continue: false` is no way: it shows "Operation
-  stopped by hook:" and keeps the prompt and the text as user messages.
 - Subagent stats and view (idea): `tokens --by type` already gives the runs
   and tokens per subagent type. Not built: per type, the failed runs and the
   median time, and the runs at depth 2 or more and in the background, from the
