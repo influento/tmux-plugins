@@ -369,14 +369,16 @@ func TestPanelMoveWhileReloading(t *testing.T) {
 			note(c, client())
 			if c != from {
 				to = c
+				break
 			}
+			time.Sleep(10 * time.Millisecond)
 		}
 		if to == "" {
 			t.Fatalf("%s from %s: the cursor did not move", key, from)
 		}
 		// Until the client is there, and a moment after: the cursor stays.
 		var followed time.Duration
-		for end := start.Add(limit); time.Now().Before(end); {
+		for end := start.Add(limit); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 			c, w := panelCursor(t, socket), client()
 			note(c, w)
 			if c != to {
@@ -403,6 +405,7 @@ func TestPanelMoveWhileReloading(t *testing.T) {
 			if time.Since(start) > limit {
 				t.Fatalf("cursor on %s %v after a switch to %s", c, time.Since(start), to)
 			}
+			time.Sleep(10 * time.Millisecond)
 		}
 	}
 }
@@ -497,19 +500,35 @@ func TestPanelHeldKey(t *testing.T) {
 		return s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}")
 	}
 	// A held key's repeat: one every 30 ms.
-	key := func(k string) {
-		s.MustTmux(t, "send-keys", "-t", panel, k)
-		time.Sleep(30 * time.Millisecond)
-	}
 	var keys sync.WaitGroup
+	defer keys.Wait()
+	var keyErr error
+	key := func(k string) bool {
+		if t.Context().Err() != nil {
+			return false
+		}
+		if _, err := s.Client.Run(t.Context(), "send-keys", "-t", panel, k); err != nil {
+			if t.Context().Err() == nil {
+				keyErr = err
+			}
+			return false
+		}
+		time.Sleep(30 * time.Millisecond)
+		return true
+	}
 	keys.Go(func() {
-		key("Up") // from w-one to w-six
+		if !key("Up") { // from w-one to w-six
+			return
+		}
 		for range 30 {
-			key("Up")
-			key("Down")
+			if !key("Up") || !key("Down") {
+				return
+			}
 		}
 		for range 8 { // past the top
-			key("Up")
+			if !key("Up") {
+				return
+			}
 		}
 	})
 	// The keys end in the top row. From when the cursor is there, the
@@ -518,19 +537,29 @@ func TestPanelHeldKey(t *testing.T) {
 	keysSent := make(chan struct{})
 	go func() { keys.Wait(); close(keysSent) }()
 	var labels []string
+	for done := false; !done; {
+		label, _ := panelRow(t, socket)
+		if label != "" {
+			labels = append(labels, label)
+		}
+		select {
+		case <-keysSent:
+			done = true
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if keyErr != nil {
+		t.Fatalf("send-keys: %v", keyErr)
+	}
 	var settled time.Time // the cursor on its last row, the keys sent
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		label, target := panelRow(t, socket)
 		if label != "" {
 			labels = append(labels, label)
 		}
 		if settled.IsZero() {
-			select {
-			case <-keysSent:
-				if target == "=proj-a:1" {
-					settled = time.Now()
-				}
-			default:
+			if target == "=proj-a:1" {
+				settled = time.Now()
 			}
 			continue
 		}

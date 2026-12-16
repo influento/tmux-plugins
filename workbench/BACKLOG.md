@@ -159,5 +159,3 @@ whether the server runs agents or is only a target for remote tmux.
   send` and `read` exist, and the tmux-peers skill uses them on this machine.
   A skill that teaches agents to use them over ssh on another machine (`ssh
   HOST tmux-agent send --wait NAME`) is not written.
-
-- A test of `workbench/checks` failed once at a merge (load 30–50, 2026-12-15); the kept tail of its output was only the panel's trace (`sidebar go`, `follow`, `place` lines of a client moving between `proj-a` rows), so it is likely a panel test in `cli/sidebar_test.go`. The checks passed right after, and 20 runs of `cli` in a row passed at load 4–16. Which test, and why, is not known: the next failure's full output names it.
