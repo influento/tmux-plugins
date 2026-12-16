@@ -56,6 +56,18 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/go-gate/scripts/format-hook.sh",
+            "timeout": 60
+          }
+        ]
+      }
     ]
   },
   "autoMemoryEnabled": false

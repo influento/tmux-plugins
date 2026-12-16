@@ -5,7 +5,8 @@
 # tests with -race. Modes: none (the whole project), --local (what the Stop hook
 # runs: format on the branch's changed files, the tests from Go's test cache,
 # less the packages of the test types light_skip names),
-# --fix (the linters' fixes and the formatters, nothing else), --legacy (the
+# --fix (the linters' fixes and the formatters, nothing else), --fmt <file>...
+# (the formatters on those files: the format hook's), --legacy (the
 # files that fail lint, format or the gate's own rules, for install's
 # go-gate-legacy.txt). Every check runs even when another fails.
 set -uo pipefail
@@ -49,6 +50,13 @@ LINT_FLAGS=(--output.text.print-issued-lines=false --show-stats=false)
 
 CONFIG="$TMP/golangci.yml"
 check config > "$CONFIG" || exit 1
+
+if [ "$MODE" = "--fmt" ]; then
+  shift
+  [ $# -gt 0 ] || exit 0
+  "$LINT_BIN" fmt -c "$CONFIG" "$@"
+  exit
+fi
 # A go list that fails must not leave lint and tests with nothing to check.
 PKGS=()
 if PKG_LIST=$(check pkgs 2>&1); then
