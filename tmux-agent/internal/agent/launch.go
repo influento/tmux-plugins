@@ -342,14 +342,22 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 		transcript = e.resumed(a, resume, opts)
 	}
 	channel := e.startChannel()
-	if _, hooks := a.(HookReader); hooks {
-		opts[OptStarting] = channel // the session's start signals it (or the watcher for a LazyStarter)
-	} else {
+	_, hooks := a.(HookReader)
+	switch {
+	case !hooks:
 		defer e.signalStart(ctx, channel) // no hook tells more than this
+	case channel == "":
+		opts[OptStarting] = ""
 	}
 	if err := e.paneOpts(ctx, opts); err != nil {
 		e.logf("register run: %v", err)
 		return ""
+	}
+	if hooks && channel != "" {
+		// The session's start signals it (or the watcher for a LazyStarter).
+		if err := e.holdStart(ctx, channel); err != nil {
+			e.logf("start %s: %v", channel, err)
+		}
 	}
 	if !oneShot && cwd != "" {
 		if err := e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, cwd, func() string { return cwd })); err != nil {

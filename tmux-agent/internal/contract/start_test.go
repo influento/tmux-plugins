@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 )
 
@@ -170,10 +171,36 @@ func TestStartTimeout(t *testing.T) {
 		t.Error("the window went")
 	}
 	pane := e.MustTmux(t, "list-panes", "-t", "=proj-a:rev-t", "-F", "#{pane_id}")
-	if ch := e.MustTmux(t, "show-options", "-pqv", "-t", pane, "@agent_starting"); ch != "" {
+	e.wantNoChannel(t, pane)
+	e.release(t)
+}
+
+// A launcher that registers after its start gave up holds no channel.
+func TestStartTimeoutBeforeLauncher(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.stubEnv(t, "STUB_MODE", "wait")
+	t.Cleanup(func() { e.release(t) })
+	unlock, err := lockfile.Lock(t.Context(), filepath.Join(e.RuntimeDir, "tmux-agent", "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, code := e.start(t, "--name", "rev-l", "--timeout", "1s", "claude")
+	unlock()
+	if code != 1 || !strings.Contains(stderr, "not ready after 1s") {
+		t.Errorf("exit %d, %q", code, stderr)
+	}
+	e.wantNoChannel(t, e.MustTmux(t, "list-panes", "-t", "=proj-a:rev-l", "-F", "#{pane_id}"))
+}
+
+// wantNoChannel waits until the pane's launcher registered its run, then
+// wants no start channel on the pane: no one waits on it.
+func (e *env) wantNoChannel(t *testing.T, pane string) {
+	t.Helper()
+	tmuxtest.WaitFor(t, 10*time.Second, "the launcher's run", func() bool { return e.paneOpt(t, pane, "@agent_run") != "" })
+	if ch := e.paneOpt(t, pane, "@agent_starting"); ch != "" {
 		t.Errorf("@agent_starting = %q: a late start would signal no one", ch)
 	}
-	e.release(t)
 }
 
 // close closes every window with a name, in every session, and the

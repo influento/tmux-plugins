@@ -200,7 +200,7 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 	defer cancelRead()
 	if waitErr != nil {
 		// No one waits now: a late start of the session signals nothing.
-		_, _ = a.tmux.Run(readCtx, "set-option", "-pu", "-t", opened.Pane, agent.OptStarting) // the pane may be gone
+		_ = agent.GiveUpStart(readCtx, a.tmux, opened.Pane, channel) // the pane may be gone
 		if ctx.Err() != nil {
 			return startedJSON{}, fmt.Errorf("%s in %s is not ready after %s", ag.Name(), opened.Pane, timeout)
 		}

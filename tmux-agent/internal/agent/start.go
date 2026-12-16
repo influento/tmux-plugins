@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"strings"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
 // `tmux-agent start` opens a window whose program runs the agent through
@@ -49,6 +51,36 @@ func (e *Env) startChannel() string {
 		return c
 	}
 	return ""
+}
+
+// A start that gives up before its launcher holds the channel marks the
+// pane with gaveUp, and the launcher then holds none: a session that starts
+// later signals no one. tmux runs one command at a time, so the two
+// if-shells cannot interleave.
+func gaveUp(channel string) string { return "gone:" + channel }
+
+// holdStart puts channel on the pane for the session's start to signal,
+// unless the start that waits on it gave up.
+func (e *Env) holdStart(ctx context.Context, channel string) error {
+	return swapStart(ctx, e.Tmux, e.Pane, gaveUp(channel), "", channel)
+}
+
+// GiveUpStart drops channel from pane once no start waits on it.
+func GiveUpStart(ctx context.Context, t attention.Tmux, pane, channel string) error {
+	return swapStart(ctx, t, pane, channel, "", gaveUp(channel))
+}
+
+// swapStart sets OptStarting on pane to then when it holds is, else to
+// otherwise; "" unsets.
+func swapStart(ctx context.Context, t attention.Tmux, pane, is, then, otherwise string) error {
+	set := func(v string) string {
+		if v == "" {
+			return "set-option -pu -t " + pane + " " + OptStarting
+		}
+		return "set-option -p -t " + pane + " " + OptStarting + " " + v
+	}
+	_, err := t.Run(ctx, "if-shell", "-F", "-t", pane, "#{==:#{"+OptStarting+"},"+is+"}", set(then), set(otherwise))
+	return err
 }
 
 // signalStart tells the start waiting on channel to look at the pane, and
