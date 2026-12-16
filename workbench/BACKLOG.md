@@ -79,22 +79,34 @@ section the entry to take first is first.
   the git label shows the branch and `wt` only. `↑3 ↓1` for commits ahead and
   behind, and `*` for uncommitted changes, were left out because each costs
   one more git call per hook event.
-- Process tracker (feature; optional, waits for the user to want it): a list
-  of every process an agent started (shells, background jobs, dev servers,
-  apps), under its session; what an ended session left shows as "no session",
-  with keys to jump, kill, kill the group and show output, and a count on the
-  pane's row. Each agent already runs in its box (`internal/agentbox`,
+- Processes in the panel (feature): what each agent left running, seen and
+  managed. Each agent already runs in its box (`internal/agentbox`,
   `agents.slice/agent-<pid>.scope`), which holds every process it starts,
   a `nohup … &` job too, and lives while one of them does: a box whose
-  agent is gone holds its leftovers. Left: tie a box to its session after
-  the session ends (the box is in the pane option `@agent_box`; the
-  session record names none), the list and its keys. Not caught: apps
-  started through `swaymsg exec`, `xdg-open` or D-Bus activation. A use:
-  workbench's merge or drop could kill what an item's agents left running
-  in the worktree that goes. Open: at a session's end with processes left,
-  list them, kill them after a delay, or ask; include processes the user
-  starts in an agent pane; keep a log of finished processes; a popup of its
-  own or rows in the panel. Size S.
+  agent is gone holds its leftovers (4 such boxes on 2026-12-16: a nested
+  sway, node and Chrome, a test tmux server, adb). Proposed with the user
+  (2026-12-16), the look from a live demo:
+  - An agent's row: `▣ N` on its second line, the processes of its box
+    but its own; the open row lists them (command, age, folder).
+  - A group "detached" after the sessions: a row per box whose agent is
+    gone, its main commands, the window it came from, its age. Keys: kill
+    (the panel's `ctrl-x`), give to an agent (a picker of live agents),
+    jump to its window if it is still there.
+  - Give: moves the processes into the other agent's box (systemd's
+    `AttachProcessesToUnit`: check first that the user manager takes it)
+    and tells that agent what it now owns, as `job give` does. Between two
+    live agents too.
+  - At a session's end with processes left: a notice that names them. No
+    kill after a delay, and no block on ending: the user, a crash or a
+    shutdown ends a session, and the user may want a dev server kept. A
+    process another agent needs runs as a job (`job give`).
+  - workbench's merge or drop kills what an item's agents left running in
+    the worktree that goes.
+  Left to build: the box's tie to its session after the session ends (the
+  box is in the pane option `@agent_box`; the session record names none),
+  and all of the above. Not caught: apps started through `swaymsg exec`,
+  `xdg-open` or D-Bus activation. Open: count the processes the user
+  starts in an agent pane; keep a log of finished ones. Size S-M.
 - Event stream (idea; waits for its first user): the event log
   (`events.jsonl`, version 1, read by `tmux-agent log --json`) already has
   a line for each flag change and session event, but for debugging: no
