@@ -217,14 +217,16 @@ them:
 - each entry that the branch adds to `workbench/BACKLOG.md`
 - each `Outside:` line
 
-End with one question: "Merge and ship?" Write in the item what the user
+End with one question: "Merge?" for an item worked on a branch, "Merge
+and ship?" for an item worked on main. Write in the item what the user
 said on each line, and commit it.
 
 If the user found a problem, fix it, and run each command check again.
 
 If the user says yes, run `workbench merge --yes <id> "<subject>"`. It
-merges and ships. Add `--minor` only when the user asks for a minor
-version. Then tell the user in one line what shipped, or which step
+merges and ships nothing. Run `workbench ship` only when the user says yes
+to ship. Add `--minor` only when the user asks for a minor version. Then
+tell the user in one line what merged and what shipped, or which step
 failed.
 
 ## Decisions
