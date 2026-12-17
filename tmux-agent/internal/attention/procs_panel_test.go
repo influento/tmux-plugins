@@ -67,8 +67,8 @@ func TestPanelProcesses(t *testing.T) {
 				t.Fatalf("live agent row not found in %v", view)
 			}
 			closed := stripANSI(agentRow.Display())
-			if !strings.Contains(closed, ProcGlyph+"2") {
-				t.Errorf("closed agent row = %q, want %q", closed, ProcGlyph+"2")
+			if !strings.Contains(closed, ProcGlyph+" 2") {
+				t.Errorf("closed agent row = %q, want %q", closed, ProcGlyph+" 2")
 			}
 			if strings.Contains(closed, "node dev.js") {
 				t.Errorf("closed agent row should not list processes: %q", closed)

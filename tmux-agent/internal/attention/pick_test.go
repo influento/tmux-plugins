@@ -836,8 +836,8 @@ func TestPanelOptionALineTwo(t *testing.T) {
 		if strings.Index(lBase, "⎇ main ↑1") != strings.Index(lLive, "⎇ main ↑1") {
 			t.Errorf("branch shifted:\nbase: %q\nlive: %q", lBase, lLive)
 		}
-		if !strings.HasSuffix(lLive, "⧗2 ▣1") {
-			t.Errorf("live line 2 = %q, want suffix ⧗2 ▣1", lLive)
+		if !strings.HasSuffix(lLive, "⧗2 ▣ 1") {
+			t.Errorf("live line 2 = %q, want suffix ⧗2 ▣ 1", lLive)
 		}
 	})
 
@@ -851,7 +851,7 @@ func TestPanelOptionALineTwo(t *testing.T) {
 		}
 		r.Procs = []BoxProc{{PID: 1, Command: "node", Age: "1m"}, {PID: 2, Command: "adb", Age: "2m"}}
 		l2 := strings.Split(escape.ReplaceAllString(RenderPickRows([]Row{r}, []string{"proj-a"}, p)[1].Display(), ""), "\n")[1]
-		if !strings.HasSuffix(l2, "cold · under 40k ⧗1 ▣2") {
+		if !strings.HasSuffix(l2, "cold · under 40k ⧗1 ▣ 2") {
 			t.Errorf("line 2 = %q, want intact right side", l2)
 		}
 		if !strings.Contains(l2, "…") {

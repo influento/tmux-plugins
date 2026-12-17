@@ -56,6 +56,9 @@ const SubagentGlyph = "⑂"
 // ProcGlyph marks a row's count of non-agent processes running in its box.
 const ProcGlyph = "▣"
 
+// procMark leads the count: terminals draw ▣ wide over the next cell.
+const procMark = ProcGlyph + " "
+
 // runsTag is what runs below a row's agent, as the panel shows it after
 // the name in the working colour: the count of its subagents, then of the
 // agents it started, each kind by its mark (✳6); "" for none.
@@ -341,7 +344,7 @@ func shownLineTwo(r Row, p Panel) (left, right []LabelText) {
 		right = append(right, LabelText{Text: JobsGlyph + strconv.Itoa(jobCount), Colour: ansiFg(col.Jobs)})
 	}
 	if len(r.Procs) > 0 {
-		right = append(right, LabelText{Text: ProcGlyph + strconv.Itoa(len(r.Procs)), Colour: ansiFg(col.Jobs)})
+		right = append(right, LabelText{Text: procMark + strconv.Itoa(len(r.Procs)), Colour: ansiFg(col.Jobs)})
 	}
 	return left, right
 }
