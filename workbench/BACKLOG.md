@@ -13,6 +13,16 @@ section the entry to take first is first.
   frame's first chunk. If it fails with `the header … has no "[30d]"`, wait
   for the chip in `click`.
 
+## Release
+
+- `make release` tags a commit CI did not check (bug): it waits for CI on
+  HEAD (`scripts/ci-passed.sh`), then tags HEAD as it is then. Two items
+  that ship close together race: on 2026-12-17 one item's release, waiting
+  on CI for `7e18311`, tagged `v0.8.9` on the next item's merge, which was
+  not pushed and had no CI run (the tag was not pushed: deleted by hand),
+  and a third release waited for the same version. Tag the commit that
+  `ci-passed.sh` checked, and refuse when HEAD moved meanwhile.
+
 ## tmux-agent: contract
 
 - Hold files never go (bug): `prompts-<server>-<pane>.json` in the
