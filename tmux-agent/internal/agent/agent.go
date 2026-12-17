@@ -365,6 +365,14 @@ type Warmer interface {
 	WarmFor() time.Duration
 }
 
+// GoalReader is an agent whose session can hold a goal that every prompt
+// wakes: the agent's turn ends check it, and an unmet one takes the turn on.
+// A ping or a move types a prompt, so neither goes to a session whose goal
+// is open (keep.go).
+type GoalReader interface {
+	GoalOpen(transcript string) bool
+}
+
 // InputClearer inspects the agent's input box on screen and gives the tmux
 // key names that empty it.
 type InputClearer interface {

@@ -175,9 +175,14 @@ func (e *Env) logKeep(k keep, what store.HandoffWhat, why string) {
 // the session shows for it once its cache went cold.
 func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live, m move) (why, cold string, err error) {
 	o := l.handoff
+	g, goals := w.a.(GoalReader)
+	goalOpen := goals && g.GoalOpen(l.transcript)
 	if o.mode == HandoffMove {
 		if h == nil {
 			return "", "", e.disarm(ctx)
+		}
+		if goalOpen {
+			return whyGoal, coldGoal, nil
 		}
 		why, err = e.fire(ctx, w, h, l, o, m)
 		return why, coldOf(why), err
@@ -190,6 +195,8 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live
 	switch wr, warms := w.a.(Warmer); {
 	case full && compacts:
 		why, err = e.startKeep(ctx, w, l, keep{Kind: keepCompact, Before: m.Before}, c.CompactInput())
+	case goalOpen && (warms || h != nil):
+		return whyGoal, coldGoal, nil
 	case !full && warms:
 		limit := e.warmFor(ctx, w.a, wr, o)
 		if !l.turnEnded.IsZero() && !e.now().Before(l.turnEnded.Add(limit)) {
@@ -250,7 +257,11 @@ const (
 	coldLimit    = "5h limit"    // the 5-hour limit is near
 	coldPing     = "ping failed" // the ping was not taken back
 	coldNotTyped = "not typed"   // the ping, compaction or move was not typed in
+	coldGoal     = "goal open"   // a ping or a move would wake the session's goal
 )
+
+// whyGoal is why a session whose goal is open gets no ping and no move.
+const whyGoal = "a goal is open"
 
 // coldOf is what a session shows for why, a reason that typing in gave.
 func coldOf(why string) string {

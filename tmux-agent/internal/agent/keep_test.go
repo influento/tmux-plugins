@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -606,5 +607,68 @@ func TestWarmRewindWithoutHandoffer(t *testing.T) {
 	}
 	if logs := handoffLog(t, e); len(logs) != 1 || logs[0].What != keptWarm {
 		t.Errorf("logged %+v, want one %s", logs, keptWarm)
+	}
+}
+
+// goalWarmer keeps warm a session whose goal is open or not.
+type goalWarmer struct {
+	warmer
+	open bool
+}
+
+func (g goalWarmer) GoalOpen(string) bool { return g.open }
+
+// goalMover moves a session whose goal is open or not.
+type goalMover struct {
+	keeper
+	open bool
+}
+
+func (g goalMover) GoalOpen(string) bool { return g.open }
+
+// A ping or a move types a prompt, which wakes a session's open goal:
+// neither goes to such a session, and the session shows why once its
+// cache goes cold. A closed goal leaves both as they were.
+func TestOpenGoalSkips(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	for _, tc := range []struct {
+		name, mode, typed string
+		open              bool
+	}{
+		{name: "ping, goal open", mode: "on", typed: "warm-now", open: true},
+		{name: "ping, no goal", mode: "on", typed: "warm-now"},
+		{name: "move, goal open", mode: HandoffMove, typed: "handoff-now", open: true},
+		{name: "move, no goal", mode: HandoffMove, typed: "handoff-now"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, e := keepPane(t, now)
+			s.MustTmux(t, "set-option", "-p", "-t", e.Pane, OptHandoff, tc.mode, ";",
+				"set-option", "-p", "-t", e.Pane, attention.OptWarm, fmt.Sprintf("%d %d", now.Add(-time.Hour).Unix(), now.Add(time.Minute).Unix()))
+			k := keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}
+			var a interface {
+				Agent
+				Handoffer
+			} = goalMover{k, tc.open}
+			if tc.typed == "warm-now" {
+				a = goalWarmer{warmer{k}, tc.open}
+			}
+			l := liveNow(t, e, a, "40", now.Add(-time.Hour))
+			if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.open {
+				waitTyped(t, s, e.Pane, tc.typed)
+				return
+			}
+			typedNone(t, s, e.Pane, tc.typed)
+			if got := handoffLog(t, e); len(got) != 1 || got[0].What != store.HandoffSkipped || got[0].Why != "a goal is open" {
+				t.Errorf("logged %+v, want a skip: a goal is open", got)
+			}
+			if got := s.Display(t, e.Pane, "#{"+attention.OptWarm+"}"); !strings.HasSuffix(got, " goal open") {
+				t.Errorf("%s = %q, want why: goal open", attention.OptWarm, got)
+			}
+		})
 	}
 }

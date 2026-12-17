@@ -200,7 +200,9 @@ Packages in `tmux-agent/internal/`:
   session's title for the token report (Claude Code's own `ai-title` from
   the transcript, cut at a word to 24 characters; the first prompt until
   then), the interrupt line of a turn cut short, the context used, the
-  turn's last shell command and auto-mode blocked tool call, `/compact` and the warm ping with its rewind.
+  turn's last shell command and auto-mode blocked tool call, `/compact` and the warm ping with its rewind,
+  and whether the session's `/goal` is open (its transcript's last
+  `goal_status` row).
 - `agent/agy`: the Antigravity CLI (`agy`) adapter: `hooks.json` mapping
   (including `EmptyReplyer` emitting `{}` on hook stdout, `Teller` via
   `injectSteps` and `ToolNoter`: `BypassSandbox`), one-shot/resume/role arguments, panel mark (`✦`), and
@@ -957,6 +959,12 @@ Rules:
   rewind to before it would drop that prompt too. A background job (a
   turn held by it, a shell) keeps a move off, not a ping: the ping stays
   in the session, whose job's end wakes the agent as before.
+  A session whose goal is open (`GoalReader`: Claude Code's `/goal`,
+  unmet and not cleared) gets no ping and no move (`cold · goal open`):
+  every prompt wakes the goal, whose checks take the turn on up to 9
+  times, and the agent acts on it in a turn a rewind takes back; a
+  move's handoff block is then not the turn's last answer, and a new
+  session has no goal.
   `tmux-agent/scripts/check-warm-job.sh` (after `make build`) runs a ping
   beside a job on the real Claude Code (Haiku, about 3 min): run it after
   a Claude Code update. Claude Code's answers
