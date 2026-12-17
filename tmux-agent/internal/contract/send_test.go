@@ -823,8 +823,8 @@ func TestTurnEndWithJobShowsDone(t *testing.T) {
 	if !strings.Contains(status, "✓ 1") || strings.Contains(status, "⧗") {
 		t.Errorf("status %q, want ✓ 1 and no ⧗", status)
 	}
-	if rows := e.panelText(t); !strings.Contains(rows, "agent-a") || !strings.Contains(rows, "\n      ⧗ 1 job") {
-		t.Errorf("the panel has no ⧗ 1 job under agent-a's row:\n%s", rows)
+	if rows := e.panelText(t); !strings.Contains(rows, "agent-a") || !strings.Contains(rows, "⧗1") {
+		t.Errorf("the panel has no ⧗1 under agent-a's row:\n%s", rows)
 	}
 	if wait := e.paneOpt(t, pane, "@attention_wait"); wait == "" {
 		t.Error("the send --wait's channel is gone from the pane")

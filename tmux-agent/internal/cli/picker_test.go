@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -396,4 +397,34 @@ func TestPickReachesPaneRow(t *testing.T) {
 	tmuxtest.WaitFor(t, 5*time.Second, "the client on "+first, func() bool {
 		return s.MustTmux(t, "list-clients", "-F", "#{pane_id}") == first
 	})
+}
+
+// End-to-end check that `tmux-agent pick-rows --fzf --open=<pane>` shows
+// active jobs (native @agent_jobs) with ⧗ and age on the open row, and
+// ⧗N right-aligned on line two both closed and open.
+func TestPickRowsOpenJobs(t *testing.T) {
+	t.Parallel()
+	tmuxtest.Require(t, "tmux")
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	selftest.Install(t, s.Sandbox)
+	pane := s.Display(t, "=proj-a:0.0", "#{pane_id}")
+	s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent", "claude")
+	s.MustTmux(t, "set-option", "-p", "-t", pane, "@attention", "working")
+	started := strconv.FormatInt(time.Now().Add(-2*time.Minute).Unix(), 10)
+	jobsJSON := `[{"id":"j1","kind":"shell","source":"native","summary":"go test ./...","awaits":true,"started":` + started + `}]`
+	s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent_jobs", jobsJSON)
+
+	cmd := s.Command(t, pane, "tmux-agent", "pick-rows", "--fzf", "--open="+pane)
+	cmd.Env = append(cmd.Env, "FZF_COLUMNS=40")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("pick-rows: %v: %s", err, out)
+	}
+	got := string(out)
+	if !strings.Contains(got, "⧗1") {
+		t.Errorf("pick-rows missing ⧗1 on line 2:\n%s", got)
+	}
+	if !strings.Contains(got, "go test ./...") || !strings.Contains(got, "2m") {
+		t.Errorf("pick-rows --open missing job detail line with age:\n%s", got)
+	}
 }

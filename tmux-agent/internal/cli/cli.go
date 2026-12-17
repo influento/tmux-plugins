@@ -441,6 +441,7 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 	a.core.MoveStep = a.env.MoveStep
 	a.core.ModelParts = a.reg.ModelParts
 	a.core.Boxes = a.panelBoxes
+	a.core.Jobs = a.panelJobs
 	a.core.Changed = func(ctx context.Context) {
 		if err := a.reloadPanels(ctx); err != nil {
 			a.logf("reload panels: %v", err)

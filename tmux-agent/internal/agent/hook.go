@@ -871,7 +871,7 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 	if err := e.syncSubagents(ctx, a, ev, l, session); err != nil {
 		return err
 	}
-	if encoded := formatJobs(ev.ActiveJobs); encoded != l.jobs {
+	if encoded := formatJobs(stampJobs(ev.ActiveJobs, parseJobs(l.jobs), e.now().Unix())); encoded != l.jobs {
 		if err := e.paneOpts(ctx, map[string]string{optJobs: encoded}); err != nil {
 			return err
 		}

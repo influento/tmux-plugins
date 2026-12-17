@@ -680,7 +680,7 @@ Rules:
   role has its model's short name there, in the colour of its effort
   (five levels: each adapter's `ModelParts` puts its
   efforts on that scale; another effort is dim); a name too long for its
-  column takes a line of its own. A task's windows are one bold row, its title, standing for
+  column is cut with `…` in place so the columns stay on line one. A task's windows are one bold row, its title, standing for
   the pane that waits for the user, else the one that works; a role run
   below that pane's agent (a review in a hook) shows instead, with `–` for
   its share. Agents group by the git label's `repo` under rule lines
@@ -693,16 +693,20 @@ Rules:
   An idle agent's age counts
   from `@attention_idle_at`, the time its last flag was set. A split
   window lists its panes only when two or more run an agent or have a
-  flag; with one, the window's row goes to that pane. A row's second line
-  is its pane's labels (see below), the jobs (`⧗ N job`) first, then the branch, then its agent's
-  model and effort, cut to the width; closed, it leaves out a main branch
-  (`main` or `master`, not in a worktree, with nothing ahead, behind or
-  uncommitted) and a model line one shows. Dim, but a branch, a
-  move's labels and a session's line have colours of their own
-  (`Core.colours`). The row under the cursor is open, in the same colours: its whole name and labels,
-  broken after a `-` or a space, its columns on the line below, and in
-  the model column the tokens in context (`142k`) in the share's colour,
-  as line two shows the model. fzf
+  flag; with one, the window's row goes to that pane. An agent row's second
+  line is always shown (including for a clean `main`/`master` branch, and the
+  shortened folder outside git) so rows keep a fixed height: stable left
+  (`← <owner>` first in by-state view, then git branch or folder, then other
+  labels joined by ` · `, cut with `…` to fit) and live right-aligned (`♨`
+  with age or `cold · WHY`, then `⧗N` for active jobs, then `▣N` for box
+  processes, never cut or moved). Dim, but a branch/folder, a move's labels,
+  live indicators and a session's line have colours of their own
+  (`Core.colours`). The row under the cursor is open with lines one and two
+  unchanged, and below them only what lines one and two do not show: full
+  left-side labels wrapped when line two cut them, full model and effort ·
+  tokens in context (`opus 5.5 high · 610k in context`), the full name when
+  line one cut it, one line per active job (`⧗ command, age`), and at most
+  three box process lines (`▣ command, age, folder`) followed by `+N more`. fzf
   shows a row only as it read it, so each move of the user's reads the
   rows again: the focus event's reload opens the row by its key (fzf's
   field 10: a pane's or window's id, which the panel's join
@@ -778,8 +782,9 @@ Rules:
   window, pane or detached box and reloads, ctrl-g opens a live-agent picker
   to give a box's non-agent processes to another live agent, C-l gives focus
   to the pane on the right (vim-tmux-navigator sends C-l to fzf). Live agent
-  rows with non-agent processes in their box show `▣ N` on line two and list
-  each process (command, age, folder) when open; boxes whose agent exited
+  rows with non-agent processes in their box show `▣N` right-aligned on line
+  two and list up to three processes (`▣ command, age, folder`, then `+N
+  more`) when open; boxes whose agent exited
   with processes left appear under a `detached` group after the sessions
   (Enter jumps to the source window if it still exists).
 - Labels (C1): what a source says about a pane, in the pane option

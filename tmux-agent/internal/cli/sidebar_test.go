@@ -1041,19 +1041,19 @@ func openPanelRows(t *testing.T) (s *tmuxtest.Server, origin, panel, socket stri
 	return s, origin, panel, socket, panes
 }
 
-// The rows' names as the panel shows them: open, whole, or cut.
+// The rows' names as the panel shows them: open (tail in detail line) or cut (on line one).
 const (
-	popupCut   = "hotkey-lea…"
-	popupWhole = "hotkey-\n"
-	splitCut   = "agent-and…"
-	splitWhole = "agent-and-\n"
+	popupCut   = "closed-by-its-…"
+	popupWhole = "leaves-the-client"
+	splitCut   = "with-an…"
+	splitWhole = "a-shell"
 )
 
 // rowState reads a captured panel screen for a row that shows its whole
-// name when open and its cut name when closed.
+// name in its open details and only its cut name when closed.
 func rowState(screen, whole, cut string) (open, closed bool) {
-	closed = strings.Contains(screen, cut)
-	return strings.Contains(screen, whole) && !closed, closed
+	open = strings.Contains(screen, whole)
+	return open, !open && strings.Contains(screen, cut)
 }
 
 // A screen that fzf is redrawing, which it clears first (a move between a
@@ -1065,8 +1065,8 @@ func TestRowStateMidRedraw(t *testing.T) {
 		open, closed bool
 	}{
 		{"blank", strings.Repeat("\n", 29), false, false},
-		{"open", "▌ a-split-window-with-an-\n  agent-and-\n", true, false},
-		{"cut", "  a-split-window-with-an-agent-and…\n", false, true},
+		{"open", "▌ a-split-window-with-an…\n▌ a-split-window-with-an-agent-and-\n▌ a-shell\n", true, false},
+		{"cut", "  a-split-window-with-an…\n", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if open, closed := rowState(tc.screen, splitWhole, splitCut); open != tc.open || closed != tc.closed {
@@ -1167,11 +1167,12 @@ func TestPanelReloadDuringMoveOpensCursorRow(t *testing.T) {
 		second := s.MustTmux(t, "split-window", "-d", "-t", origin, "-P", "-F", "#{pane_id}")
 		old := strconv.FormatInt(time.Now().Add(-2*time.Hour).Unix(), 10)
 		for i, p := range []string{origin, second} {
-			for _, args := range [][]string{{"flag", "working", "--pane", p}, {"report", "--source", "git", "--text", "⎇ a-long-branch-name-for-the-pane-" + strconv.Itoa(i) + "-here", "--pane", p}} {
+			for _, args := range [][]string{{"flag", "working", "--pane", p}, {"report", "--source", "git", "--text", "⎇ main", "--pane", p}} {
 				if out, err := s.Command(t, origin, "tmux-agent", args...).CombinedOutput(); err != nil {
 					t.Fatalf("tmux-agent %v: %v: %s", args, err, out)
 				}
 			}
+			s.MustTmux(t, "set-option", "-p", "-t", p, "@agent_model", "model-pane-"+strconv.Itoa(i)+"-here")
 			s.MustTmux(t, "set-option", "-p", "-t", p, "@attention_at", old)
 		}
 	})
@@ -1298,11 +1299,12 @@ func TestPanelOpensPaneRow(t *testing.T) {
 		panes = [2]string{origin, second}
 		old := strconv.FormatInt(time.Now().Add(-2*time.Hour).Unix(), 10)
 		for i, p := range panes {
-			for _, args := range [][]string{{"flag", "working", "--pane", p}, {"report", "--source", "git", "--text", "⎇ a-long-branch-name-for-the-pane-" + strconv.Itoa(i) + "-here", "--pane", p}} {
+			for _, args := range [][]string{{"flag", "working", "--pane", p}, {"report", "--source", "git", "--text", "⎇ main", "--pane", p}} {
 				if out, err := s.Command(t, origin, "tmux-agent", args...).CombinedOutput(); err != nil {
 					t.Fatalf("tmux-agent %v: %v: %s", args, err, out)
 				}
 			}
+			s.MustTmux(t, "set-option", "-p", "-t", p, "@agent_model", "model-pane-"+strconv.Itoa(i)+"-here")
 			s.MustTmux(t, "set-option", "-p", "-t", p, "@attention_at", old)
 		}
 	})
@@ -1370,14 +1372,14 @@ func TestPanelSplitRowStaysOpen(t *testing.T) {
 		}
 	})
 	screen := func() string { return s.MustTmux(t, "capture-pane", "-p", "-t", panel) }
-	const whole, cut = "agents-in-\n", "agents-in-…"
-	s.WaitForContent(t, panel, "its-panes")
+	const whole = "in-its-panes"
+	s.WaitForContent(t, panel, whole)
 	if out, err := s.Command(t, origin, "tmux-agent", "flag", "clear", "--pane", panes[1]).CombinedOutput(); err != nil {
 		t.Fatalf("flag: %v: %s", err, out)
 	}
 	for end := time.Now().Add(1500 * time.Millisecond); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		if sc := screen(); strings.Contains(sc, cut) || !strings.Contains(sc, whole) {
-			t.Fatalf("the open row showed cut:\n%s", sc)
+		if sc := screen(); !strings.Contains(sc, whole) {
+			t.Fatalf("the open row closed:\n%s", sc)
 		}
 	}
 }

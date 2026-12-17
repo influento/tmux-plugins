@@ -65,7 +65,7 @@ func TestModelColumn(t *testing.T) {
 	for _, c := range []struct {
 		branch, worktree string
 		lines            int
-	}{{"main", "", 1}, {"master", "", 1}, {"topic", "", 2}, {"main", "1", 2}} {
+	}{{"main", "", 2}, {"master", "", 2}, {"topic", "", 2}, {"main", "1", 2}} {
 		args := []string{"report", "--pane", pane, "--source", "demo", "--token", "branch=" + c.branch}
 		text := "⎇ " + c.branch
 		if c.worktree != "" {

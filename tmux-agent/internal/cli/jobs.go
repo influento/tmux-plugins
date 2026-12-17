@@ -22,6 +22,7 @@ import (
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -532,4 +533,28 @@ func (a *app) deliverJobText(parent context.Context, pane, from, text string) {
 	if _, _, err := a.receipt(ctx, p, text, claimedAt, ""); err != nil {
 		a.logf("job %s: receipt %s: %v", from, pane, err)
 	}
+}
+
+func (a *app) panelJobs(ctx context.Context, now int64) map[string][]attention.PaneJob {
+	views, err := a.env.ListJobs(ctx, "")
+	if err != nil {
+		return nil
+	}
+	out := map[string][]attention.PaneJob{}
+	for _, j := range views {
+		summary := j.Summary
+		if summary == "" {
+			summary = j.Kind
+		}
+		var age string
+		if j.Started > 0 {
+			age = attention.Humanize(max(now-j.Started, 0))
+		}
+		out[j.Pane] = append(out[j.Pane], attention.PaneJob{
+			Summary: summary,
+			Age:     age,
+			Started: j.Started,
+		})
+	}
+	return out
 }

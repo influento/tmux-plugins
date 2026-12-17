@@ -144,8 +144,18 @@ type Core struct {
 	// Boxes, when set, returns the non-agent processes per live box (keyed
 	// by box name) and the detached boxes whose agent is gone.
 	Boxes func(ctx context.Context, now int64) (live map[string][]BoxProc, detached []DetachedBox)
+	// Jobs, when set, returns active background jobs per pane (keyed by pane ID).
+	Jobs func(ctx context.Context, now int64) map[string][]PaneJob
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
+}
+
+// PaneJob is one active background job of a pane (native or tmux-agent managed),
+// shown on an open row in the panel.
+type PaneJob struct {
+	Summary string `json:"summary,omitempty"`
+	Age     string `json:"age,omitempty"`
+	Started int64  `json:"started,omitempty"`
 }
 
 // BoxProc is one non-agent process running in an agent's systemd scope.

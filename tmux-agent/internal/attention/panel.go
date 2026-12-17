@@ -116,8 +116,9 @@ type PickRow struct {
 	Give    string      // what ctrl-g gives to another agent (a box name); "" for nothing
 	Also    []string    // on an item's row, its other windows ("=name:index")
 	Text    string      // line one, with colour escapes
-	Labels  []LabelText // line two: the pane's labels; none, no line
-	Details []string    // extra lines shown only when Open (e.g. box processes)
+	Labels  []LabelText // line two left: stable labels joined by " · "
+	Right   []LabelText // line two right: live indicators right-aligned, joined by " "
+	Details []string    // extra lines shown only when Open (model+tokens, cut name, jobs, procs)
 	// Key names the row across reloads, as its target does not: the
 	// panel's join renumbers its window's panes. tmux's id of the pane
 	// the row stands for, of the window for a split window's row; "" for
@@ -129,15 +130,17 @@ type PickRow struct {
 	// as the pane it stands for changes with the flags; on a window's row
 	// that stands for one pane, the window's id.
 	Keys []string
-	// Open is the cursor's row: it shows its whole name and labels, and
-	// its tokens in context for its model.
+	// Open is the cursor's row: it shows details below line two (or for a
+	// plain window, its wrapped name).
 	Open bool
-	// opened is line one as the open row shows it: the whole name where
-	// Text cuts it, the tokens in context in the model column; "" for Text.
-	opened  string
-	indent  int    // the column line two starts at
-	width   int    // the columns of a row
-	dimText string // the dim colour escape, for line two
+	// opened is line one as an open plain window shows it; "" for Text.
+	opened       string
+	cutName      string // full name when line one cut it, shown in open details
+	cutNameStyle string // ANSI style of cutName
+	indent       int    // the column line two starts at
+	endGap       int    // right margin of line two (matches line one's endGap on agent rows)
+	width        int    // the columns of a row
+	dimText      string // the dim colour escape, for line two
 }
 
 // Named reports whether key names the row.
@@ -164,36 +167,54 @@ func (r Row) windowKey() string {
 // IsLabel reports whether the row is a label, not a place to go.
 func (r PickRow) IsLabel() bool { return r.Label != "" }
 
-// labelsIndent is how much further than the first the open row's next
-// lines of labels start.
-const labelsIndent = 2
-
-// Display is the row as the panel shows it: line one, and the labels on
-// line two when there are any. An open row shows its whole name and
-// labels over as many lines as they take.
+// Display is the row as the panel shows it: line one, line two (stable
+// left, live right-aligned) when either side is non-empty, and when open
+// the detail lines below line two. Lines one and two never change when an
+// agent row opens.
 func (r PickRow) Display() string {
 	text := r.Text
 	if r.Open {
 		text = or(r.opened, text)
 	}
-	labels, colours := r.joined()
+	left, leftCol := joinLabels(r.Labels, labelSep, r.dimText)
+	right, rightCol := joinLabels(r.Right, " ", r.dimText)
 	pad := strings.Repeat(" ", r.indent)
 	out := text
-	if labels != "" {
-		room := max(r.width-r.indent, 1)
-		if !r.Open || len(colours) <= room {
-			out += "\n" + pad + coloured(truncEllipsis(labels, room), colours)
-		} else {
-			lines, at := wrap(labels, room, max(room-labelsIndent, 1)), 0
-			runes := []rune(labels)
-			for i, l := range lines {
-				for i > 0 && at < len(runes) && runes[at] == ' ' { // the break's spaces, which wrap trims
-					at++
-				}
-				lines[i] = coloured(l, colours[at:])
-				at += utf8.RuneCountInString(l)
+	leftCut := false
+	room := max(r.width-r.endGap-r.indent, 1)
+	if left != "" || right != "" {
+		switch {
+		case right == "":
+			leftCut = len(leftCol) > room
+			out += "\n" + pad + coloured(truncEllipsis(left, room), leftCol)
+		case left == "":
+			gap := max(room-len(rightCol), 0)
+			out += "\n" + pad + strings.Repeat(" ", gap) + coloured(right, rightCol)
+		default:
+			rLen := len(rightCol)
+			leftRoom := room - rLen - 1
+			if leftRoom <= 0 {
+				leftCut = true
+				gap := max(room-rLen, 0)
+				out += "\n" + pad + strings.Repeat(" ", gap) + coloured(right, rightCol)
+			} else {
+				leftCut = len(leftCol) > leftRoom
+				shownLeft := truncEllipsis(left, leftRoom)
+				lLen := utf8.RuneCountInString(shownLeft)
+				gap := max(room-lLen-rLen, 1)
+				out += "\n" + pad + coloured(shownLeft, leftCol) + strings.Repeat(" ", gap) + coloured(right, rightCol)
 			}
-			out += "\n" + pad + strings.Join(lines, "\n"+pad+strings.Repeat(" ", labelsIndent))
+		}
+	}
+	if r.Open && leftCut {
+		lines, at := wrap(left, room, room), 0
+		runes := []rune(left)
+		for i, l := range lines {
+			for i > 0 && at < len(runes) && runes[at] == ' ' {
+				at++
+			}
+			out += "\n" + pad + coloured(l, leftCol[at:])
+			at += utf8.RuneCountInString(l)
 		}
 	}
 	if r.Open && len(r.Details) > 0 {
@@ -204,32 +225,31 @@ func (r PickRow) Display() string {
 	return out
 }
 
-// LabelText is a label as line two shows it: Colour is an escape, "" for
-// the dim colour. Only the open row shows one that is OpenOnly.
+// LabelText is a segment on line two: Colour is an escape, "" for dim.
 type LabelText struct {
 	Text, Colour string
-	OpenOnly     bool
 }
 
-// labelSep goes between two labels.
+// labelSep goes between two labels on line two's left side.
 const labelSep = " · "
 
-// joined is the row's labels on one line, and each character's colour.
-func (r PickRow) joined() (text string, colours []string) {
+// joinLabels joins labels with sep, returning the plain text and each
+// rune's colour escape.
+func joinLabels(labels []LabelText, sep, dim string) (text string, colours []string) {
 	add := func(s, colour string) {
 		text += s
 		for range utf8.RuneCountInString(s) {
 			colours = append(colours, colour)
 		}
 	}
-	for _, l := range r.Labels {
-		if l.OpenOnly && !r.Open {
+	for _, l := range labels {
+		if l.Text == "" {
 			continue
 		}
 		if text != "" {
-			add(labelSep, r.dimText)
+			add(sep, dim)
 		}
-		add(l.Text, or(l.Colour, r.dimText))
+		add(l.Text, or(l.Colour, dim))
 	}
 	return text, colours
 }
@@ -273,60 +293,57 @@ func wrap(s string, first, rest int) []string {
 	return append(out, string(r))
 }
 
-// shownLabels are a row's labels as line two shows them: the background
-// jobs (the token JobsToken), the branch (the token "branch"), then the
-// others, then the agent's model and effort: a long branch cut to the
-// width leaves the jobs in sight. A closed row leaves out a main branch, and the model
-// its model column shows.
-func shownLabels(r Row, p Panel) []LabelText {
+// shownLineTwo splits a row's line two into its stable left side (git
+// branch or shortened folder outside git, then other labels joined by
+// " · ") and its live right side (warm/cold, jobs count ⧗N, processes
+// count ▣N, right-aligned).
+func shownLineTwo(r Row, p Panel) (left, right []LabelText) {
 	col := p.Col
-	var out []LabelText
-	if r.HandoffIn != "" {
-		out = append(out, LabelText{Text: handoffMark + r.HandoffIn, Colour: ansiFg(col.Move)})
-	}
-	if r.WarmSince != 0 {
-		out = append(out, warmLabel(r, col))
-	}
-	labels := slices.Clone(r.Labels)
-	order := func(l Label) int {
-		switch {
-		case l.Tokens[JobsToken] != "":
-			return 0
-		case l.Tokens["branch"] != "":
-			return 1
-		}
-		return 2
-	}
-	slices.SortStableFunc(labels, func(a, b Label) int { return cmp.Compare(order(a), order(b)) })
-	addedProcs := false
-	addProcs := func() {
-		if !addedProcs && len(r.Procs) > 0 {
-			out = append(out, LabelText{Text: ProcGlyph + " " + strconv.Itoa(len(r.Procs)), Colour: ansiFg(col.Jobs)})
-			addedProcs = true
-		}
-	}
-	for _, l := range labels {
-		s, colour := l.Shown(), ""
-		switch {
-		case s == "":
+	var gitLabels, otherLabels []LabelText
+	jobCount := len(r.Jobs)
+	for _, l := range r.Labels {
+		if v := l.Tokens[JobsToken]; v != "" {
+			if jobCount == 0 {
+				jobCount, _ = strconv.Atoi(v)
+			}
 			continue
-		case strings.HasPrefix(s, handoffMark):
-			colour = ansiFg(col.Move)
-		case l.Tokens["branch"] != "":
-			addProcs()
-			colour = ansiFg(col.Branch)
-		case l.Tokens[JobsToken] != "":
-			colour = ansiFg(col.Jobs)
-		default:
-			addProcs()
 		}
-		out = append(out, LabelText{Text: s, Colour: colour, OpenOnly: l.onMain()})
+		s := l.Shown()
+		if s == "" {
+			continue
+		}
+		switch {
+		case l.Tokens["branch"] != "" || l.Source == "git":
+			gitLabels = append(gitLabels, LabelText{Text: s, Colour: ansiFg(col.Branch)})
+		case strings.HasPrefix(s, handoffMark):
+			otherLabels = append(otherLabels, LabelText{Text: s, Colour: ansiFg(col.Move)})
+		default:
+			otherLabels = append(otherLabels, LabelText{Text: s})
+		}
 	}
-	addProcs()
-	if r.Model != "" {
-		out = append(out, LabelText{Text: r.Model, Colour: ansiFg(col.effort(r.Effort)), OpenOnly: modelCell(r, p) != ""})
+	if len(gitLabels) > 0 {
+		left = append(left, gitLabels...)
+	} else if r.IsAgent && r.Cwd != "" {
+		home, _ := os.UserHomeDir()
+		if dir := shortPath(r.Cwd, home); dir != "" {
+			left = append(left, LabelText{Text: dir, Colour: ansiFg(col.Branch)})
+		}
 	}
-	return out
+	if r.HandoffIn != "" {
+		left = append(left, LabelText{Text: handoffMark + r.HandoffIn, Colour: ansiFg(col.Move)})
+	}
+	left = append(left, otherLabels...)
+
+	if r.WarmSince != 0 {
+		right = append(right, warmLabel(r, col))
+	}
+	if jobCount > 0 {
+		right = append(right, LabelText{Text: JobsGlyph + strconv.Itoa(jobCount), Colour: ansiFg(col.Jobs)})
+	}
+	if len(r.Procs) > 0 {
+		right = append(right, LabelText{Text: ProcGlyph + strconv.Itoa(len(r.Procs)), Colour: ansiFg(col.Jobs)})
+	}
+	return left, right
 }
 
 // How long a session kept warm shows before it asks for the user's
@@ -355,17 +372,10 @@ func warmLabel(r Row, col Colours) LabelText {
 	return LabelText{Text: warmMark + Humanize(r.WarmAge)}
 }
 
-// onMain reports whether the label only says that its checkout is the main
-// one, on a main branch: what most are.
-func (l Label) onMain() bool {
-	b := l.Tokens["branch"]
-	return (b == "main" || b == "master") && l.Tokens["worktree"] == "" && strings.HasSuffix(l.Shown(), b)
-}
-
 // maxModel is the longest name the model column shows; a longer one stays
-// on line two, as does that of a row with a role, whose role column takes
-// the room: beside both, few names fit. A panel too narrow for a name of
-// minName characters beside the column has no column.
+// in the open row's details, as does that of a row with a role, whose role
+// column takes the room: beside both, few names fit. A panel too narrow
+// for a name of minName characters beside the column has no column.
 const maxModel = 6
 
 // modelCell is what the model column shows of a row; "" for nothing.
@@ -376,11 +386,8 @@ func modelCell(r Row, p Panel) string {
 	return r.ModelName
 }
 
-// tokensW is the widest count tokenCount gives.
-const tokensW = 4
-
-// tokenCount is a count of tokens as the model column shows it, at most
-// tokensW characters: 980, 9.5k, 142k, 1.2M; "" for none.
+// tokenCount is a count of tokens as the open row shows it: 980, 9.5k,
+// 142k, 1.2M; "" for none.
 func tokenCount(n int64) string {
 	switch {
 	case n <= 0:
@@ -398,17 +405,13 @@ func tokenCount(n int64) string {
 	return strconv.FormatFloat(math.Round(v), 'f', 0, 64) + unit
 }
 
-// modelWidth is the width of the model column: the longest name it shows,
-// and room for an open row's count of tokens (tokensW).
+// modelWidth is the width of the model column: the longest name it shows.
 func modelWidth(rows []Row, p Panel) int {
 	w := 0
 	for _, r := range rows {
 		if n := utf8.RuneCountInString(r.ModelName); r.Role == "" && n <= maxModel {
 			w = max(w, n)
 		}
-	}
-	if w > 0 {
-		w = max(w, tokensW)
 	}
 	if p.Width-endGap-ageW-1-shareW-leadLen-1-w-1 < minName {
 		return 0
@@ -763,8 +766,7 @@ func itemRow(rows []Row, title string, p Panel, depth int) PickRow {
 			row.Also = append(row.Also, w)
 		}
 	}
-	row.Labels = shownLabels(r, p)
-	attachProcs(&row, r, p)
+	attachAgentRow(&row, r, p)
 	row.Key = r.paneKey()
 	for _, o := range rows {
 		if o.Pane != r.Pane {
@@ -859,12 +861,16 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 		row.Keys = []string{r.windowKey()}
 	}
 	if len(busy) < 2 {
-		row.Labels = shownLabels(r, p)
-		attachProcs(&row, r, p)
+		attachAgentRow(&row, r, p)
 		if len(w.panes) > 1 && len(busy) == 1 {
 			row.Target = w.target() + "." + strconv.Itoa(busy[0].index)
 		}
 		return []PickRow{row}
+	}
+	if row.cutName != "" {
+		room := max(p.Width-row.endGap-row.indent, 1)
+		colour := func(s string) string { return row.cutNameStyle + s + "\x1b[0m" }
+		row.Details = []string{wrapped(row.cutName, room, row.indent, p.Words, colour)}
 	}
 	row.Key = r.windowKey() // each pane's row has the pane's
 	out := []PickRow{row}
@@ -884,8 +890,7 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 			c.share, c.age = "", ""
 		}
 		row := c.render(p)
-		row.Labels = shownLabels(pr, p)
-		attachProcs(&row, pr, p)
+		attachAgentRow(&row, pr, p)
 		target := w.target() + "." + strconv.Itoa(pn.index)
 		row.Session, row.Window, row.Target, row.Kill = w.session, r.Window, target, target
 		row.Key = pr.paneKey()
@@ -985,8 +990,7 @@ func renderState(rows []Row, p Panel) []PickRow {
 					row = cellOf(r, r.Window, p).render(p)
 					row.Session, row.Window, row.Target, row.Kill = r.Session, r.Window, "="+r.Target, "="+r.Target
 					row.Key = r.paneKey()
-					row.Labels = shownLabels(r, p)
-					attachProcs(&row, r, p)
+					attachAgentRow(&row, r, p)
 				}
 				if owner := u.owner(); owner != "" {
 					row.Labels = append([]LabelText{{Text: ownerLabel + owner}}, row.Labels...)
@@ -1092,25 +1096,16 @@ func (c cell) moveLine(p Panel) string {
 		padRight(truncEllipsis(c.window, room), room) + " " + c.move + "\x1b[0m"
 }
 
-// render lays the cell out, and the open row in the model column has its
-// tokens in context, in the share's colour, for the model: line two shows
-// the model then.
+// render lays the cell out. Line one stays identical when the row opens;
+// model details, tokens and a cut name appear below line two.
 func (c cell) render(p Panel) PickRow {
-	row := c.layout(p)
-	if p.modelW == 0 || c.role != "" {
-		return row
-	}
-	open := c
-	open.model, open.modelFg = c.tokens, c.shareFg
-	opened := open.layout(p)
-	row.opened = or(opened.opened, opened.Text)
-	return row
+	return c.layout(p)
 }
 
 // layout lays the cell out: the lead, the name and its tag, then in their
 // columns the role or the model (blank for neither), the share and the age.
-// A name too long for its column takes a line of its own, its columns
-// below it.
+// A name too long for its column is cut with an ellipsis in place so the
+// columns never move to a line of their own.
 func (c cell) layout(p Panel) PickRow {
 	start := max(p.Width-endGap-ageW-1-shareW, c.leadLen+4) // where the share starts
 	modelArea := 0
@@ -1146,7 +1141,7 @@ func (c cell) layout(p Panel) PickRow {
 	if c.model != "" {
 		model = ansiFg(c.modelFg) + padRight(c.model, p.modelW) + "\x1b[0m"
 	}
-	row := PickRow{indent: c.leadLen + 1, width: p.Width, dimText: ansiFg(p.Col.Dim)}
+	row := PickRow{indent: c.leadLen + 1, endGap: endGap, width: p.Width, dimText: ansiFg(p.Col.Dim)}
 	cols := role
 	if model != "" || right != "" {
 		if model == "" {
@@ -1159,28 +1154,22 @@ func (c cell) layout(p Panel) PickRow {
 	colour := func(s string) string { return style + s + "\x1b[0m" }
 	shown := func(name string) string { return colour(highlight(name, p.Words)) }
 	nameLen := utf8.RuneCountInString(c.name)
-	if nameLen+tagLen <= nameArea {
-		row.Text = c.lead + " " + shown(c.name) + tag
-		if cols != "" {
-			row.Text += strings.Repeat(" ", nameArea-nameLen-tagLen) + cols
+	name := c.name
+	if nameLen+tagLen > nameArea {
+		avail := max(nameArea-tagLen, 1)
+		name = truncEllipsis(c.name, avail)
+		if name != c.name {
+			row.cutName = c.name
+			row.cutNameStyle = style
 		}
-		if c.move != "" {
-			row.Text += c.moveLine(p)
-		}
-		return row
 	}
-	room := max(p.Width-c.leadLen-1-tagLen, 1)
-	below := ""
+	shownLen := utf8.RuneCountInString(name)
+	row.Text = c.lead + " " + shown(name) + tag
 	if cols != "" {
-		below = "\n" + strings.Repeat(" ", c.leadLen+1+nameArea) + cols
+		row.Text += strings.Repeat(" ", max(nameArea-shownLen-tagLen, 0)) + cols
 	}
 	if c.move != "" {
-		below += c.moveLine(p)
-	}
-	name := truncEllipsis(c.name, room)
-	row.Text = c.lead + " " + shown(name) + tag + below
-	if name != c.name {
-		row.opened = c.lead + " " + wrapped(c.name, room, row.indent, p.Words, colour) + tag + below
+		row.Text += c.moveLine(p)
 	}
 	return row
 }
@@ -1360,25 +1349,83 @@ func (c *Core) clientSession(ctx context.Context) string {
 	return f[1]
 }
 
-// attachProcs populates a row's open-row process list and ctrl-g give target
-// when the pane's box has non-agent processes running.
-func attachProcs(row *PickRow, r Row, p Panel) {
-	if len(r.Procs) == 0 {
-		return
-	}
-	if r.Box != "" {
+// maxProcDetails is the maximum number of box process lines shown on an
+// open row before a "+N more" summary line.
+const maxProcDetails = 3
+
+// attachAgentRow populates line two (stable left, live right), open-row
+// detail lines (model + tokens, full name when cut on line one, jobs,
+// processes), and ctrl-g give target.
+func attachAgentRow(row *PickRow, r Row, p Panel) {
+	row.Labels, row.Right = shownLineTwo(r, p)
+	if len(r.Procs) > 0 && r.Box != "" {
 		row.Give = r.Box
 	}
-	row.Details = procDetailLines(r.Procs, max(p.Width-row.indent, 1), p.Col)
+	room := max(p.Width-row.endGap-row.indent, 1)
+	var details []string
+	if line := modelDetailLine(r, room, p.Col); line != "" {
+		details = append(details, line)
+	}
+	if row.cutName != "" {
+		colour := func(s string) string { return row.cutNameStyle + s + "\x1b[0m" }
+		details = append(details, wrapped(row.cutName, room, row.indent, p.Words, colour))
+	}
+	for _, j := range r.Jobs {
+		details = append(details, jobDetailLine(j, room, p.Col))
+	}
+	if len(r.Procs) > 0 {
+		details = append(details, procDetailLines(r.Procs, room, p.Col)...)
+	}
+	row.Details = details
+}
+
+// modelDetailLine formats the open row's model and tokens line:
+// "<model> · <tokens> in context", or whichever part is present.
+func modelDetailLine(r Row, room int, col Colours) string {
+	tok := tokenCount(r.ContextTokens)
+	dim := ansiFg(col.Dim)
+	var parts []LabelText
+	if r.Model != "" {
+		parts = append(parts, LabelText{Text: r.Model, Colour: ansiFg(col.effort(r.Effort))})
+	}
+	if tok != "" {
+		parts = append(parts, LabelText{Text: tok + " in context", Colour: dim})
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	text, colours := joinLabels(parts, labelSep, dim)
+	return coloured(truncEllipsis(text, room), colours)
+}
+
+// jobDetailLine formats one active background job for an open row:
+// "⧗ <summary> <age>".
+func jobDetailLine(j PaneJob, room int, col Colours) string {
+	prefix := ansiFg(col.Jobs) + JobsGlyph + "\x1b[0m "
+	dim := ansiFg(col.Dim)
+	bodyRoom := max(room-2, 1)
+	summary := j.Summary
+	if j.Age == "" {
+		return prefix + truncEllipsis(summary, bodyRoom)
+	}
+	ageLen := utf8.RuneCountInString(j.Age)
+	sumRoom := bodyRoom - ageLen - 1
+	if sumRoom < 6 {
+		sumRoom = max(bodyRoom/2, 1)
+	}
+	return prefix + truncEllipsis(summary, sumRoom) + " " + dim + j.Age + "\x1b[0m"
 }
 
 // procDetailLines formats a box's non-agent processes for an open row:
-// command, age, and shortened folder, one line per process.
+// "▣ <command> <age> <folder>", capped at maxProcDetails with "+N more".
 func procDetailLines(procs []BoxProc, room int, col Colours) []string {
 	dim := ansiFg(col.Dim)
+	prefix := ansiFg(col.Jobs) + ProcGlyph + "\x1b[0m "
+	bodyRoom := max(room-2, 1)
 	home, _ := os.UserHomeDir()
-	lines := make([]string, 0, len(procs))
-	for _, pr := range procs {
+	limit := min(len(procs), maxProcDetails)
+	lines := make([]string, 0, limit+1)
+	for _, pr := range procs[:limit] {
 		var meta []string
 		if pr.Age != "" {
 			meta = append(meta, pr.Age)
@@ -1389,22 +1436,25 @@ func procDetailLines(procs []BoxProc, room int, col Colours) []string {
 		suffix := strings.Join(meta, " ")
 		cmd := pr.Command
 		if suffix == "" {
-			lines = append(lines, truncEllipsis(cmd, room))
+			lines = append(lines, prefix+truncEllipsis(cmd, bodyRoom))
 			continue
 		}
 		sufLen := utf8.RuneCountInString(suffix)
-		cmdRoom := room - sufLen - 1
+		cmdRoom := bodyRoom - sufLen - 1
 		if cmdRoom < 6 {
 			// Very narrow panel: keep command readable, cut suffix.
-			cmdRoom = max(room/2, 1)
-			suffix = truncEllipsis(suffix, max(room-cmdRoom-1, 0))
+			cmdRoom = max(bodyRoom/2, 1)
+			suffix = truncEllipsis(suffix, max(bodyRoom-cmdRoom-1, 0))
 		}
 		cmd = truncEllipsis(cmd, cmdRoom)
-		line := cmd
+		line := prefix + cmd
 		if suffix != "" {
 			line += " " + dim + suffix + "\x1b[0m"
 		}
 		lines = append(lines, line)
+	}
+	if extra := len(procs) - maxProcDetails; extra > 0 {
+		lines = append(lines, "  "+dim+"+"+strconv.Itoa(extra)+" more\x1b[0m")
 	}
 	return lines
 }

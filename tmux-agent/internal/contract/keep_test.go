@@ -265,8 +265,8 @@ func TestWarmBesideHeldJob(t *testing.T) {
 	h.pingDue(t)
 	h.warmPinged(t)
 	h.wantOpt(t, "@agent_held", "tasks")
-	if rows := h.panelText(t); !strings.Contains(rows, "⧗ 1 job") {
-		t.Errorf("the panel has no ⧗ 1 job:\n%s", rows)
+	if rows := h.panelText(t); !strings.Contains(rows, "⧗1") {
+		t.Errorf("the panel has no ⧗1:\n%s", rows)
 	}
 }
 
@@ -283,8 +283,8 @@ func TestCompactBesideHeldJob(t *testing.T) {
 		return h.opt(t, "@agent_keep") == "" || strings.Contains(h.opt(t, "@agent_keep"), `"step":"done"`)
 	})
 	h.wantOpt(t, "@agent_held", "tasks")
-	if rows := h.panelText(t); !strings.Contains(rows, "⧗ 1 job") {
-		t.Errorf("the panel has no ⧗ 1 job:\n%s", rows)
+	if rows := h.panelText(t); !strings.Contains(rows, "⧗1") {
+		t.Errorf("the panel has no ⧗1:\n%s", rows)
 	}
 	if log := h.log(); strings.Contains(log, "skipped") {
 		t.Errorf("a skip in the log:\n%s", log)
@@ -303,9 +303,9 @@ func TestWarmShownBesideJob(t *testing.T) {
 	tmuxtest.WaitFor(t, 5*time.Second, "@agent_warm", func() bool { return h.opt(t, "@agent_warm") != "" })
 	rows := h.panelText(t)
 	for l := range strings.SplitSeq(rows, "\n") {
-		if strings.Contains(l, "⧗ 1 job") && strings.Contains(l, "♨") {
+		if strings.Contains(l, "⧗1") && strings.Contains(l, "♨") {
 			return
 		}
 	}
-	t.Errorf("no line with ⧗ 1 job and ♨:\n%s", rows)
+	t.Errorf("no line with ⧗1 and ♨:\n%s", rows)
 }

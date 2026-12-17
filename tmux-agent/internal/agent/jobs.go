@@ -34,6 +34,7 @@ type ActiveJob struct {
 	Summary  string `json:"summary,omitempty"`
 	Schedule string `json:"schedule,omitempty"`
 	Awaits   bool   `json:"awaits,omitempty"`
+	Started  int64  `json:"started,omitempty"`
 }
 
 // JobView is one entry in `tmux-agent jobs [--json]`, tying an ActiveJob
@@ -81,7 +82,34 @@ func managedToActive(m store.ManagedJob) ActiveJob {
 		Kind:    m.Kind,
 		Source:  JobSourceTmuxAgent,
 		Summary: summary,
+		Started: m.Started,
 	}
+}
+
+// stampJobs preserves Started timestamps from prev for matching job IDs
+// and sets Started to now for newly seen jobs.
+func stampJobs(cur, prev []ActiveJob, now int64) []ActiveJob {
+	if len(cur) == 0 {
+		return nil
+	}
+	prevStart := make(map[string]int64, len(prev))
+	for _, p := range prev {
+		if p.ID != "" && p.Started > 0 {
+			prevStart[p.ID] = p.Started
+		}
+	}
+	out := make([]ActiveJob, len(cur))
+	for i, j := range cur {
+		if j.Started == 0 {
+			if s := prevStart[j.ID]; s > 0 {
+				j.Started = s
+			} else {
+				j.Started = now
+			}
+		}
+		out[i] = j
+	}
+	return out
 }
 
 // JobProcessAlive reports whether a managed job's runner process is still alive.

@@ -84,6 +84,10 @@ type Row struct {
 	Box string `json:"box,omitempty"`
 	// Procs are the non-agent processes currently running in Box.
 	Procs []BoxProc `json:"procs,omitempty"`
+	// Jobs are the active background jobs of the pane (native and managed).
+	Jobs []PaneJob `json:"-"`
+	// Cwd is the pane's folder (@agent_cwd, else pane_current_path).
+	Cwd string `json:"-"`
 	// Model is the pane's agent's model and effort (OptModel).
 	Model string `json:"model,omitempty"`
 	// ModelName is the model's short name and Effort its effort's level
@@ -234,6 +238,11 @@ func NextChange(rows []Row, now int64) (at int64, ok bool) {
 				take(now + AgeChange(now-run.Start))
 			}
 		}
+		for _, j := range r.Jobs {
+			if j.Started > 0 {
+				take(now + AgeChange(max(now-j.Started, 0)))
+			}
+		}
 	}
 	return at, ok
 }
@@ -277,14 +286,14 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		"#{window_id}", "#{session_id}", "#{window_linked}", "#{" + OptModel + "}",
 		"#{" + OptOwner + "}", "#{" + OptOwnerName + "}", "#{" + OptHandoffAt + "}",
 		"#{" + OptMove + "}", "#{" + OptContextTokens + "}", "#{" + OptWarm + "}",
-		"#{" + OptBox + "}",
+		"#{" + OptBox + "}", "#{@agent_cwd}", "#{pane_current_path}",
 	}, sep)
 	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
 	if err != nil {
 		return nil, 0, err
 	}
 	now := c.now().Unix()
-	const fields = 34
+	const fields = 36
 	windowOf := map[string]string{}
 	panelAt := map[string]int{} // by window id: the panel's pane index
 	paneIndex := func(f []string) int {
@@ -313,7 +322,7 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 			Nested: strings.Fields(f[16]),
 			Role:   f[18], Runs: parseRuns(f[19], now), Task: f[20], TaskTitle: f[21],
 			WindowID: f[22], SessionID: f[23], Linked: f[24] == "1",
-			Model: f[25], Box: f[32],
+			Model: f[25], Box: f[32], Cwd: cmp.Or(f[34], f[35]),
 		}
 		if at, ok := panelAt[f[22]]; ok && at < paneIndex(f) {
 			r.PanelBefore = true
@@ -351,6 +360,14 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		for i := range rows {
 			if rows[i].Box != "" {
 				rows[i].Procs = live[rows[i].Box]
+			}
+		}
+	}
+	if c.Jobs != nil {
+		byPane := c.Jobs(ctx, now)
+		for i := range rows {
+			if js := byPane[rows[i].Pane]; len(js) > 0 {
+				rows[i].Jobs = js
 			}
 		}
 	}

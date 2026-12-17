@@ -90,8 +90,8 @@ func TestJobsNativeViewClaude(t *testing.T) {
 		if kinds["mon-1"] != "monitor" || kinds["cron-1"] != "cron" {
 			t.Errorf("kinds = %v, want monitor and cron", kinds)
 		}
-		if rows := e.panelText(t); !strings.Contains(rows, "⧗ 2 jobs") {
-			t.Errorf("panel missing ⧗ 2 jobs:\n%s", rows)
+		if rows := e.panelText(t); !strings.Contains(rows, "⧗2") {
+			t.Errorf("panel missing ⧗2:\n%s", rows)
 		}
 		e.wantOpt(t, "@agent_held", "")
 
@@ -117,8 +117,8 @@ func TestJobsNativeViewClaude(t *testing.T) {
 		if got := h.jobsJSON(t); len(got.Jobs) != 1 || got.Jobs[0].Kind != "cron" {
 			t.Fatalf("got %+v, want 1 cron", got.Jobs)
 		}
-		if rows := h.panelText(t); !strings.Contains(rows, "⧗ 1 job") {
-			t.Errorf("panel missing ⧗ 1 job:\n%s", rows)
+		if rows := h.panelText(t); !strings.Contains(rows, "⧗1") {
+			t.Errorf("panel missing ⧗1:\n%s", rows)
 		}
 		h.wantOpt(t, "@agent_held", "")
 
@@ -164,8 +164,8 @@ func TestJobsNativeViewAgy(t *testing.T) {
 		t.Fatalf("got %d jobs (%+v), want 2", len(got.Jobs), got.Jobs)
 	}
 	e.wantOpt(t, "@agent_held", "tasks")
-	if rows := e.panelText(t); !strings.Contains(rows, "⧗ 2 jobs") {
-		t.Errorf("panel missing ⧗ 2 jobs:\n%s", rows)
+	if rows := e.panelText(t); !strings.Contains(rows, "⧗2") {
+		t.Errorf("panel missing ⧗2:\n%s", rows)
 	}
 
 	// Command finishes; only the recurring schedule remains -> @agent_held clears, ⧗ 1 job stays.
@@ -187,8 +187,8 @@ func TestJobsNativeViewAgy(t *testing.T) {
 		t.Fatalf("got %+v, want 1 cron job", got2.Jobs)
 	}
 	e.wantOpt(t, "@agent_held", "")
-	if rows := e.panelText(t); !strings.Contains(rows, "⧗ 1 job") {
-		t.Errorf("panel missing ⧗ 1 job:\n%s", rows)
+	if rows := e.panelText(t); !strings.Contains(rows, "⧗1") {
+		t.Errorf("panel missing ⧗1:\n%s", rows)
 	}
 }
 
@@ -206,8 +206,8 @@ func TestManagedJobSurvivesMove(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("job run: exit %d: %s%s", code, out, stderr)
 	}
-	if rows := h.panelText(t); !strings.Contains(rows, "⧗ 1 job") {
-		t.Errorf("panel missing ⧗ 1 job:\n%s", rows)
+	if rows := h.panelText(t); !strings.Contains(rows, "⧗1") {
+		t.Errorf("panel missing ⧗1:\n%s", rows)
 	}
 
 	// Trigger the move while the managed job runs.
@@ -341,8 +341,8 @@ func TestManagedJobCancel(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &started); err != nil {
 		t.Fatal(err)
 	}
-	if rows := h.panelText(t); !strings.Contains(rows, "⧗ 1 job") {
-		t.Errorf("panel missing ⧗ 1 job:\n%s", rows)
+	if rows := h.panelText(t); !strings.Contains(rows, "⧗1") {
+		t.Errorf("panel missing ⧗1:\n%s", rows)
 	}
 
 	if out, stderr, code := h.tmuxAgent(t, "job", "cancel", "--json", started.ID); code != 0 {

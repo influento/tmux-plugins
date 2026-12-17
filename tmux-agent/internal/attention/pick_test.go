@@ -209,12 +209,11 @@ func TestRenderLabels(t *testing.T) {
 		" ? ✳  gamma",
 		"   ● .0 ✳  agent-a                 5m\n           ⎇ main · review",
 		"   ? .1 ✳  agent-a                 4m",
-		"   ◆  omega                        3h\n      ⎇ a-very-long-branch-name-for-a-…",
+		"   ◆  omega                        3h\n      ⎇ a-very-long-branch-name-for-…",
 	})
-	// A closed row leaves out a clean main branch, not one with commits
-	// ahead or uncommitted changes.
+	// A closed row always shows line two, including a clean main branch.
 	for _, c := range []struct{ text, want string }{
-		{"⎇ main", "   ◆  omega                        3h"},
+		{"⎇ main", "   ◆  omega                        3h\n      ⎇ main"},
 		{"⎇ main ↑3", "   ◆  omega                        3h\n      ⎇ main ↑3"},
 		{"⎇ main *", "   ◆  omega                        3h\n      ⎇ main *"},
 	} {
@@ -268,7 +267,7 @@ func TestRenderSubagentCount(t *testing.T) {
 	check(t, got, []string{
 		"▸ proj-a",
 		" ● ✳  build-fix ⑂2                 3m",
-		" ✓ ✳  a-very-long-window-name-here ⑂12\n                                   1m",
+		" ✓ ✳  a-very-long-window… ⑂12      1m",
 		"   ✳  docs                         2h",
 	})
 	p.View = StateView
@@ -362,7 +361,7 @@ func TestRenderItems(t *testing.T) {
 		"=proj-a:4.0| ? ✳  item one    role-d           1m\n      ⎇ item-1",
 		"=proj-a:0|   ✳  fix         role-w           2h\n      ⎇ fix",
 		"=proj-a:|  ─ repo-y ───────────────────────────",
-		"=proj-a:2| ● ✳  docs                         3m",
+		"=proj-a:2| ● ✳  docs                         3m\n      ⎇ main",
 	})
 	item := rows[3]
 	if !strings.Contains(item.Text, "\x1b[1m") {
@@ -400,7 +399,7 @@ func TestRenderItemsByState(t *testing.T) {
 		"| NEEDS YOU · 1",
 		"=proj-a:4.0| ? ✳  item one    role-d           1m\n      ⎇ item-1",
 		"| WORKING · 1",
-		"=proj-a:2.0| ● ✳  docs                         3m",
+		"=proj-a:2.0| ● ✳  docs                         3m\n      ⎇ main",
 		"| DONE · 1",
 		"=proj-a:1.0| ✓ ✳  notes                        9m",
 		"| IDLE · 1",
@@ -441,19 +440,19 @@ func TestOpenRow(t *testing.T) {
 	}
 	long := []string{
 		"▸ proj-a",
-		" ● ✳  a-popup-closed-by-its-hotkey-\n" +
-			"      leaves-the-client\n" +
-			strings.Repeat(" ", 35) + "3m\n" +
-			"      ⎇ f-a-popup-closed-by-its-hotkey-\n" +
-			"        leaves-the-client wt",
+		" ● ✳  a-popup-closed-by-its-…      3m\n" +
+			"      ⎇ f-a-popup-closed-by-its-hotk…\n" +
+			"      ⎇ f-a-popup-closed-by-its-\n" +
+			"      hotkey-leaves-the-client wt\n" +
+			"      a-popup-closed-by-its-hotkey-\n" +
+			"      leaves-the-client",
 		" ● ✳  short-one                    3m\n      ⎇ main",
 	}
 	check(t, openRows(rows, "%1"), long)
 	closed := []string{
 		"▸ proj-a",
-		" ● ✳  a-popup-closed-by-its-hotkey-lea…\n" +
-			strings.Repeat(" ", 35) + "3m\n" +
-			"      ⎇ f-a-popup-closed-by-its-hotkey…",
+		" ● ✳  a-popup-closed-by-its-…      3m\n" +
+			"      ⎇ f-a-popup-closed-by-its-hotk…",
 		" ● ✳  short-one                    3m\n      ⎇ main",
 	}
 	check(t, openRows(rows, ""), closed)
@@ -555,23 +554,28 @@ func underlined(s string) string {
 	return b.String()
 }
 
-// An agent's model and effort go after its labels on line two, also on a
-// row with no labels; a row that has no model shows none.
+// An agent's model and effort show in the open row's details, not on line
+// two when closed; a row that has no model shows none.
 func TestRenderModel(t *testing.T) {
 	rows := panelPanes()
 	rows[2].Labels = []Label{{Source: "tool-a", Text: "t"}, {Source: "git", Text: "⎇ main", Tokens: map[string]string{"branch": "main"}}}
 	rows[2].Model = "opus 5.5 high"
 	rows[0].Model = "sonnet 5.5"
+	rendered := RenderPickRows(rows, testSessions, Panel{View: TreeView, Width: 39, Marks: testMarks})[1:5]
 	var got []string
-	for _, r := range RenderPickRows(rows, testSessions, Panel{View: TreeView, Width: 39, Marks: testMarks})[1:5] {
+	for _, r := range rendered {
 		got = append(got, escape.ReplaceAllString(r.Display(), ""))
 	}
 	check(t, got, []string{
 		" ? ✳  gamma",
-		"   ● .0 ✳  agent-a                 5m\n           t · opus 5.5 high",
-		"   ? .1 ✳  agent-a                 4m\n           sonnet 5.5",
+		"   ● .0 ✳  agent-a                 5m\n           ⎇ main · t",
+		"   ? .1 ✳  agent-a                 4m",
 		"   ◆  omega                        3h",
 	})
+	rendered[1].Open = true
+	if d := escape.ReplaceAllString(rendered[1].Display(), ""); !strings.Contains(d, "\n           opus 5.5 high") {
+		t.Errorf("open row with model = %q, want opus 5.5 high in details", d)
+	}
 }
 
 // An agent on its way to a new session shows as both: the old one's name
@@ -597,7 +601,7 @@ func TestRenderMove(t *testing.T) {
 	check(t, text, []string{
 		" ● ✳  alpha                   91%  9s\n   └ ↻ alpha                  writing\n      ⎇ main",
 		" ● └ ✳  beta                  91%  9s\n     └ ↻ beta                 writing\n        ⎇ main",
-		" ● ✳  a-window-with-a-name-longer-than…\n                              91%  9s\n   └ ↻ a-window-with-a-name-… writing\n      ⎇ main",
+		" ● ✳  a-window-with-a-name-l… 91%  9s\n   └ ↻ a-window-with-a-name-… writing\n      ⎇ main",
 	})
 	for _, want := range []string{"\x1b[38;2;4;5;6malpha", "\x1b[38;2;1;2;3m└ ↻ alpha"} {
 		if !strings.Contains(got[1].Display(), want) {
@@ -624,23 +628,25 @@ func TestLabelColours(t *testing.T) {
 		t.Errorf("session line = %q, want %q first", rows[0].Text, want)
 	}
 	line := func(r PickRow) string { _, l, _ := strings.Cut(r.Display(), "\n"); return l }
-	if got, want := line(rows[1]), "      "+move+"↻ 8m"+off+dim+" · "+off+branch+"⎇ fix-the-long-name wt"+off+dim+" · "+off+move+"…"+off; got != want {
+	if got, want := line(rows[1]), "      "+branch+"⎇ fix-the-long-name wt"+off+dim+" · "+off+move+"↻ 8m"+off+dim+" …"+off; got != want {
 		t.Errorf("labels = %q, want %q", got, want)
 	}
 	rows[1].Open = true
-	if got, want := line(rows[1]), "      "+move+"↻ 8m"+off+dim+" · "+off+branch+"⎇ fix-the-long-name wt"+off+dim+" · "+off+move+"↻"+off+
-		"\n        "+move+"moved"+off+dim+" · model-a high"+off; got != want {
+	if got, want := line(rows[1]), "      "+branch+"⎇ fix-the-long-name wt"+off+dim+" · "+off+move+"↻ 8m"+off+dim+" …"+off+
+		"\n      "+branch+"⎇ fix-the-long-name wt"+off+dim+" · "+off+move+"↻ 8m"+off+dim+" ·"+off+
+		"\n      "+move+"↻ moved"+off+
+		"\n      "+dim+"model-a high"+off; got != want {
 		t.Errorf("open labels = %q, want %q", got, want)
 	}
 	col.Branch = "default"
 	rows = RenderPickRows([]Row{row}, []string{"proj-a"}, Panel{View: TreeView, Width: 39, Marks: testMarks, Col: col})
-	if got := line(rows[1]); !strings.Contains(got, dim+" · ⎇ fix") {
+	if got := line(rows[1]); !strings.Contains(got, dim+"⎇ fix") {
 		t.Errorf("a branch with no colour = %q, want it dim", got)
 	}
 }
 
-// A row's jobs label leads its second line, before the branch, in its
-// colour: a long branch cut to the row's width leaves it in sight.
+// A row's jobs count sits right-aligned on line two in its colour while
+// a long branch truncates on the left.
 func TestJobsLabelFirst(t *testing.T) {
 	const jobs, branch, off = "\x1b[38;2;1;1;1m", "\x1b[38;2;2;2;2m", "\x1b[0m"
 	col := Colours{Jobs: "#010101", Branch: "#020202", Dim: "#030303"}
@@ -651,11 +657,11 @@ func TestJobsLabelFirst(t *testing.T) {
 		}}
 	rows := RenderPickRows([]Row{row}, []string{"proj-a"}, Panel{View: TreeView, Width: 39, Marks: testMarks, Col: col})
 	_, line, _ := strings.Cut(rows[1].Display(), "\n")
-	if want := "      " + jobs + "⧗ 1 job" + off; !strings.HasPrefix(line, want) {
-		t.Errorf("labels = %q, want them to start with %q", line, want)
+	if want := " " + jobs + "⧗1" + off; !strings.HasSuffix(line, want) {
+		t.Errorf("labels = %q, want them to end with %q", line, want)
 	}
-	if !strings.Contains(line, branch+"⎇ a-very") {
-		t.Errorf("labels = %q, want the branch after the jobs", line)
+	if !strings.HasPrefix(line, "      "+branch+"⎇ a-very") {
+		t.Errorf("labels = %q, want the branch on the left", line)
 	}
 }
 
@@ -688,11 +694,11 @@ func TestModelColumn(t *testing.T) {
 		got = append(got, escape.ReplaceAllString(r.Display(), ""))
 	}
 	check(t, got, []string{
-		" ● ✳  short            opus   60%  3m",
-		" ● ✳  a-name-of-25-characters-x\n                       sonnet 60%  3m",
-		" ● ✳  none                    60%  3m",
-		" ● ✳  with-role   role-w      60%  3m\n      opus 5.5 high",
-		" ● ✳  long-model              60%  3m\n      model-x high",
+		" ● ✳  short            opus   60%  3m\n      ⎇ main",
+		" ● ✳  a-name-of-25-ch… sonnet 60%  3m\n      ⎇ main",
+		" ● ✳  none                    60%  3m\n      ⎇ main",
+		" ● ✳  with-role   role-w      60%  3m\n      ⎇ main",
+		" ● ✳  long-model              60%  3m\n      ⎇ main",
 	})
 	for _, l := range strings.Split(strings.Join(got, "\n"), "\n") {
 		if n := utf8.RuneCountInString(l); n > p.Width {
@@ -700,7 +706,7 @@ func TestModelColumn(t *testing.T) {
 		}
 	}
 	p.View = StateView
-	if state := shown(RenderPickRows(rows[:1], nil, p)); state[1] != "=proj-a:1.0| ● ✳  short              opus 60%  3m" {
+	if state := shown(RenderPickRows(rows[:1], nil, p)); state[1] != "=proj-a:1.0| ● ✳  short              opus 60%  3m\n      ⎇ main" {
 		t.Errorf("by state: %q", state[1])
 	}
 	p.View, p.Width = TreeView, 20
@@ -711,11 +717,9 @@ func TestModelColumn(t *testing.T) {
 	}
 }
 
-// The cursor's row shows the tokens in context in the model column, in
-// the share's colour, beside the share and the age; without the cursor it
-// shows the model there. A row with no count shows nothing there open.
+// The cursor's row keeps line one unchanged (model stays in the model
+// column) and shows full model and tokens in context below line two.
 func TestOpenRowTokens(t *testing.T) {
-	const failed = "\x1b[38;2;3;3;3m"
 	p := Panel{View: TreeView, Width: 39, Marks: testMarks, Col: Colours{Failed: "#030303"}}
 	r := modelRow("short", "opus 5.5 high", "opus", 3)
 	r.Context, r.ContextTokens = 88, 142_000
@@ -726,20 +730,17 @@ func TestOpenRowTokens(t *testing.T) {
 		t.Errorf("closed row = %q, want %q", got, want)
 	}
 	row.Open = true
-	if got, want := escape.ReplaceAllString(first(row), ""), " ● ✳  short"+gap+" 142k 88%  3m"; got != want {
+	if got, want := escape.ReplaceAllString(first(row), ""), " ● ✳  short"+gap+" opus 88%  3m"; got != want {
 		t.Errorf("open row = %q, want %q", got, want)
 	}
-	if !strings.Contains(first(row), failed+"142k") {
-		t.Errorf("open row = %q, want the count in the share's colour", first(row))
-	}
-	if _, labels, _ := strings.Cut(escape.ReplaceAllString(row.Display(), ""), "\n"); !strings.Contains(labels, "opus 5.5 high") {
-		t.Errorf("open row's labels = %q, want the model", labels)
+	if d := escape.ReplaceAllString(row.Display(), ""); !strings.Contains(d, "opus 5.5 high · 142k in context") {
+		t.Errorf("open row = %q, want model and tokens in context", d)
 	}
 	r.ContextTokens = 0
 	row = RenderPickRows([]Row{r}, []string{"proj-a"}, p)[1]
 	row.Open = true
-	if got, want := escape.ReplaceAllString(first(row), ""), " ● ✳  short"+gap+"      88%  3m"; got != want {
-		t.Errorf("open row with no count = %q, want %q", got, want)
+	if d := escape.ReplaceAllString(row.Display(), ""); !strings.Contains(d, "\n      opus 5.5 high") || strings.Contains(d, "in context") {
+		t.Errorf("open row with no count = %q, want model without tokens", d)
 	}
 	for n, want := range map[int64]string{980: "980", 142_000: "142k", 1_200_000: "1.2M"} {
 		if got := tokenCount(n); got != want {
@@ -748,20 +749,18 @@ func TestOpenRowTokens(t *testing.T) {
 	}
 }
 
-// The cursor's row has the whole branch and model below what it shows
-// without the cursor, in the same colours; with no count of tokens, its
-// model column is blank.
+// The cursor's row keeps lines one and two identical to closed and adds
+// the full model below line two in its effort colour.
 func TestModelColumnOpen(t *testing.T) {
 	p := Panel{View: TreeView, Width: 39, Marks: testMarks, Col: Colours{Dim: "#010101", Branch: "#010101", Effort: [EffortLevels]string{2: "#020202"}}}
 	row := RenderPickRows([]Row{modelRow("short", "opus 5.5 high", "opus", 3)}, []string{"proj-a"}, p)[1]
-	const dim, effort, off = "\x1b[38;2;1;1;1m", "\x1b[38;2;2;2;2m", "\x1b[0m"
+	const effort, off = "\x1b[38;2;2;2;2m", "\x1b[0m"
 	closed := row.Display()
-	if !strings.Contains(closed, effort+"opus") || strings.Contains(closed, "\n") {
+	if !strings.Contains(closed, effort+"opus") || !strings.Contains(closed, "\n") {
 		t.Errorf("closed row = %q", closed)
 	}
 	row.Open = true
-	blank := strings.Replace(closed, effort+"opus"+off, "    ", 1)
-	if got, want := row.Display(), blank+"\n      "+dim+"⎇ main · "+off+effort+"opus 5.5 high"+off; got != want {
+	if got, want := row.Display(), closed+"\n      "+effort+"opus 5.5 high"+off; got != want {
 		t.Errorf("open row = %q, want %q", got, want)
 	}
 }
@@ -798,5 +797,195 @@ func TestRowWarm(t *testing.T) {
 		if got := line(r); !strings.Contains(got, tc.want) {
 			t.Errorf("warm for %ds: %q, want %q in it", tc.age, got, tc.want)
 		}
+	}
+}
+
+func TestPanelOptionALineTwo(t *testing.T) {
+	t.Parallel()
+	col := Colours{
+		Branch: "#94e2d5", Jobs: "#f9e2af", Warm: "#fab387", Cold: "#f38ba8",
+		Move: "#f5c2e7", Dim: "#7f849c", Working: "#89b4fa",
+		Effort: [EffortLevels]string{"#6c7086", "#89b4fa", "#fab387", "#f38ba8", "#cba6f7"},
+	}
+	p := Panel{View: TreeView, Width: 39, Marks: testMarks, Col: col}
+
+	t.Run("clean main shows line 2 closed", func(t *testing.T) {
+		t.Parallel()
+		r := modelRow("proj-d", "opus 5.5 high", "opus", 3)
+		row := RenderPickRows([]Row{r}, []string{"proj-a"}, p)[1]
+		lines := strings.Split(escape.ReplaceAllString(row.Display(), ""), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("clean main lines = %d (%q), want 2", len(lines), row.Display())
+		}
+		if !strings.Contains(lines[1], "⎇ main") {
+			t.Errorf("line 2 = %q, want ⎇ main", lines[1])
+		}
+	})
+
+	t.Run("live indicators right-aligned without shifting branch", func(t *testing.T) {
+		t.Parallel()
+		base := modelRow("work", "opus 5.5 high", "opus", 3)
+		base.Labels = []Label{{Source: "git", Text: "⎇ main ↑1", Tokens: map[string]string{"branch": "main"}}}
+		withLive := base
+		withLive.WarmSince, withLive.WarmAge = 1, 7
+		withLive.Labels = append(slices.Clone(base.Labels), Label{Source: "jobs", Text: "⧗ 2 jobs", Tokens: map[string]string{JobsToken: "2"}})
+		withLive.Procs = []BoxProc{{PID: 1, Command: "node dev", Age: "3m"}}
+
+		lBase := strings.Split(escape.ReplaceAllString(RenderPickRows([]Row{base}, []string{"proj-a"}, p)[1].Display(), ""), "\n")[1]
+		lLive := strings.Split(escape.ReplaceAllString(RenderPickRows([]Row{withLive}, []string{"proj-a"}, p)[1].Display(), ""), "\n")[1]
+		if strings.Index(lBase, "⎇ main ↑1") != strings.Index(lLive, "⎇ main ↑1") {
+			t.Errorf("branch shifted:\nbase: %q\nlive: %q", lBase, lLive)
+		}
+		if !strings.HasSuffix(lLive, "⧗2 ▣1") {
+			t.Errorf("live line 2 = %q, want suffix ⧗2 ▣1", lLive)
+		}
+	})
+
+	t.Run("long branch truncates while right side stays intact", func(t *testing.T) {
+		t.Parallel()
+		r := modelRow("proj-e", "gemini 3 pro high", "gemini", 3)
+		r.WarmSince, r.WarmAge, r.Cold, r.ColdWhy = 1, 7200, true, "under 40k"
+		r.Labels = []Label{
+			{Source: "git", Text: "⎇ w-mic-gain-very-long-branch-name", Tokens: map[string]string{"branch": "w-mic-gain-very-long-branch-name"}},
+			{Source: "jobs", Text: "⧗ 1 job", Tokens: map[string]string{JobsToken: "1"}},
+		}
+		r.Procs = []BoxProc{{PID: 1, Command: "node", Age: "1m"}, {PID: 2, Command: "adb", Age: "2m"}}
+		l2 := strings.Split(escape.ReplaceAllString(RenderPickRows([]Row{r}, []string{"proj-a"}, p)[1].Display(), ""), "\n")[1]
+		if !strings.HasSuffix(l2, "cold · under 40k ⧗1 ▣2") {
+			t.Errorf("line 2 = %q, want intact right side", l2)
+		}
+		if !strings.Contains(l2, "…") {
+			t.Errorf("line 2 = %q, want truncated branch with …", l2)
+		}
+	})
+
+	t.Run("long name truncates on line 1 without wrapping columns", func(t *testing.T) {
+		t.Parallel()
+		r := modelRow("a-very-long-window-name-that-overflows", "opus 5.5 high", "opus", 3)
+		lines := strings.Split(escape.ReplaceAllString(RenderPickRows([]Row{r}, []string{"proj-a"}, p)[1].Display(), ""), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("lines = %d (%q), want 2", len(lines), strings.Join(lines, "\n"))
+		}
+		if !strings.Contains(lines[0], "…") || !strings.Contains(lines[0], "opus") || !strings.Contains(lines[0], "60%") || !strings.Contains(lines[0], "3m") {
+			t.Errorf("line 1 = %q, want truncated name with opus, 60%%, 3m on line 1", lines[0])
+		}
+	})
+	t.Run("outside git shows shortened folder", func(t *testing.T) {
+		t.Parallel()
+		r := Row{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "notes",
+			Rank: 3, Age: "-", IdleAge: "10m", Command: "agent-a", IsAgent: true, Cwd: "/work/docs/notes",
+			WarmSince: 1, WarmAge: 600}
+		lines := strings.Split(escape.ReplaceAllString(RenderPickRows([]Row{r}, []string{"proj-a"}, p)[1].Display(), ""), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("lines = %d, want 2", len(lines))
+		}
+		if !strings.Contains(lines[1], "…/docs/notes") || !strings.Contains(lines[1], "♨  10m") {
+			t.Errorf("line 2 = %q, want shortened folder left and warm right", lines[1])
+		}
+	})
+
+	t.Run("by-state view and task rows follow Option A", func(t *testing.T) {
+		t.Parallel()
+		r := modelRow("worker", "opus 5.5 high", "opus", 3)
+		r.Owner = "boss"
+		r.Task, r.TaskTitle = "wb/1", "panel task"
+		r.Jobs = []PaneJob{{Summary: "go test ./...", Age: "2m"}}
+		sp := p
+		sp.View = StateView
+		row := RenderPickRows([]Row{r}, []string{"proj-a"}, sp)[1]
+		lines := strings.Split(escape.ReplaceAllString(row.Display(), ""), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("lines = %d, want 2", len(lines))
+		}
+		if !strings.Contains(lines[1], "← boss · ⎇ main") || !strings.HasSuffix(lines[1], "⧗1") {
+			t.Errorf("by-state task line 2 = %q, want ← boss · ⎇ main left and ⧗1 right", lines[1])
+		}
+	})
+}
+
+func TestPanelOptionAOpenRow(t *testing.T) {
+	t.Parallel()
+	col := Colours{
+		Branch: "#94e2d5", Jobs: "#f9e2af", Warm: "#fab387", Cold: "#f38ba8",
+		Dim: "#7f849c", Working: "#89b4fa",
+		Effort: [EffortLevels]string{"#6c7086", "#89b4fa", "#fab387", "#f38ba8", "#cba6f7"},
+	}
+	p := Panel{View: TreeView, Width: 39, Marks: testMarks, Col: col}
+
+	r := modelRow("a-very-long-window-name-that-overflows", "opus 5.5 high", "opus", 3)
+	r.ContextTokens = 610_000
+	r.WarmSince, r.WarmAge, r.Cold, r.ColdWhy = 1, 7200, true, "under 40k"
+	r.Jobs = []PaneJob{{Summary: "go test ./...", Age: "2m"}}
+	r.Procs = []BoxProc{
+		{PID: 1, Command: "node dev-server", Age: "3m", Cwd: "/home/u/proj-a"},
+		{PID: 2, Command: "adb fork-server", Age: "2d", Cwd: "/home/u/proj-b"},
+		{PID: 3, Command: "sway --config /tmp/c", Age: "1h", Cwd: "/home/u"},
+		{PID: 4, Command: "python3 -m http.server", Age: "5m", Cwd: "/home/u/proj-c"},
+		{PID: 5, Command: "esbuild --watch", Age: "4m", Cwd: "/home/u/proj-c"},
+	}
+	row := RenderPickRows([]Row{r}, []string{"proj-a"}, p)[1]
+	closedLines := strings.Split(row.Display(), "\n")
+	row.Open = true
+	openLines := strings.Split(row.Display(), "\n")
+	if len(closedLines) != 2 || len(openLines) < 7 {
+		t.Fatalf("closed=%d open=%d lines\nopen:\n%s", len(closedLines), len(openLines), escape.ReplaceAllString(row.Display(), ""))
+	}
+	if openLines[0] != closedLines[0] || openLines[1] != closedLines[1] {
+		t.Errorf("open lines 1-2 differ from closed:\nclosed:\n%s\n%s\nopen:\n%s\n%s", closedLines[0], closedLines[1], openLines[0], openLines[1])
+	}
+	details := escape.ReplaceAllString(strings.Join(openLines[2:], "\n"), "")
+	for _, want := range []string{
+		"opus 5.5 high · 610k in context",
+		"a-very-long-window-name-that-",
+		"overflows",
+		"⧗ go test ./... 2m",
+		"▣ node dev-",
+		"▣ adb fork-",
+		"▣ sway --config",
+		"+2 more",
+	} {
+		if !strings.Contains(details, want) {
+			t.Errorf("open details missing %q:\n%s", want, details)
+		}
+	}
+	if strings.Contains(details, "python3") || strings.Contains(details, "esbuild") {
+		t.Errorf("open details should cap at 3 procs:\n%s", details)
+	}
+	if strings.Contains(details, "cold · under 40k") || strings.Contains(details, "⎇ main") {
+		t.Errorf("open details must not repeat line 2:\n%s", details)
+	}
+
+	// Short name is not repeated in open details.
+	short := modelRow("short", "opus 5.5 high", "opus", 3)
+	sRow := RenderPickRows([]Row{short}, []string{"proj-a"}, p)[1]
+	sRow.Open = true
+	sOpen := strings.Split(escape.ReplaceAllString(sRow.Display(), ""), "\n")
+	if len(sOpen) != 3 || strings.Contains(sOpen[2], "short") {
+		t.Errorf("short open row = %q, want only model detail line", strings.Join(sOpen, "\n"))
+	}
+
+	// Cut left-side labels (long worktree branch + trailing jobgate wait)
+	// expand below line 2 when open without repeating right-side indicators.
+	cut := modelRow("panel-layout", "opus 5.5 high", "opus", 3)
+	cut.WarmSince, cut.WarmAge, cut.Cold, cut.ColdWhy = 1, 7200, true, "under 40k"
+	cut.Labels = []Label{
+		{Source: "git", Text: "⎇ w-stable-panel-row-layout-option-a-261216-2258 wt ↑2 *", Tokens: map[string]string{"branch": "w-stable-panel-row-layout-option-a-261216-2258", "worktree": "1"}},
+		{Source: "jobgate", Text: "waiting for resources: memory low"},
+	}
+	cutRow := RenderPickRows([]Row{cut}, []string{"proj-a"}, p)[1]
+	cutClosed := strings.Split(cutRow.Display(), "\n")
+	cutRow.Open = true
+	cutOpen := strings.Split(cutRow.Display(), "\n")
+	if cutOpen[0] != cutClosed[0] || cutOpen[1] != cutClosed[1] {
+		t.Errorf("cut-label open lines 1-2 differ from closed")
+	}
+	cutDetails := escape.ReplaceAllString(strings.Join(cutOpen[2:], "\n"), "")
+	for _, want := range []string{"wt ↑2 *", "waiting for resources: memory", "low", "opus 5.5 high"} {
+		if !strings.Contains(cutDetails, want) {
+			t.Errorf("cut-label open details missing %q:\n%s", want, cutDetails)
+		}
+	}
+	if strings.Contains(cutDetails, "cold · under 40k") {
+		t.Errorf("cut-label open details must not repeat right-side cold reason:\n%s", cutDetails)
 	}
 }
