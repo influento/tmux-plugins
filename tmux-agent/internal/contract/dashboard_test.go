@@ -142,6 +142,51 @@ func TestDashboardJSON(t *testing.T) {
 	}
 }
 
+// The dashboard has three columns of blocks from 250 columns wide, and two
+// below; at 300×60 it fits the screen. The dashboard writes a frame in one
+// write, which tmux takes from the pty in parts: the screen is read once
+// block 8's foot, the frame's last line, shows at the width under test.
+func TestDashboardColumns(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	dashFixtures(t, e)
+	pane := e.MustTmux(t, "new-window", "-d", "-n", "dash", "-P", "-F", "#{pane_id}")
+	frame := func(width int) []string {
+		t.Helper()
+		foot := "╰" + strings.Repeat("─", width-2) + "╯"
+		var lines []string
+		tmuxtest.WaitFor(t, 10*time.Second, fmt.Sprintf("block 8's foot at %d columns", width), func() bool {
+			lines = strings.Split(strings.TrimRight(e.MustTmux(t, "capture-pane", "-p", "-t", pane), "\n"), "\n")
+			return lines[len(lines)-1] == foot
+		})
+		return lines
+	}
+	row := func(lines []string, text string) string {
+		for _, l := range lines {
+			if strings.Contains(l, text) {
+				return l
+			}
+		}
+		return ""
+	}
+	e.MustTmux(t, "resize-window", "-t", "dash", "-x", "300", "-y", "60")
+	e.WaitForContent(t, pane, "$")
+	e.MustTmux(t, "send-keys", "-t", pane, "tmux-agent dashboard", "Enter")
+	if r := row(frame(300), "1 Runway"); !strings.Contains(r, "2 Spend") || !strings.Contains(r, "3 Models") {
+		t.Errorf("at 300 columns the first row of blocks is %q; want blocks 1, 2 and 3", r)
+	}
+	e.MustTmux(t, "resize-window", "-t", "dash", "-x", "200", "-y", "60")
+	lines := frame(200)
+	if r := row(lines, "1 Runway"); !strings.Contains(r, "2 Spend") || strings.Contains(r, "3 Models") {
+		t.Errorf("at 200 columns the first row of blocks is %q; want blocks 1 and 2", r)
+	}
+	if r := row(lines, "3 Models"); !strings.Contains(r, "4 Cache") {
+		t.Errorf("at 200 columns the second row of blocks is %q; want blocks 3 and 4", r)
+	}
+	e.MustTmux(t, "send-keys", "-t", pane, "q")
+	e.WaitForContent(t, pane, "$")
+}
+
 // A click on a period's chip in the header shows that period, and one on
 // an agent's mark that agent alone.
 func TestDashboardClick(t *testing.T) {

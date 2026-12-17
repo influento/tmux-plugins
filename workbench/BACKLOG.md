@@ -3,6 +3,16 @@
 Open bugs, features and ideas for tmux-plugins, one entry each. In each
 section the entry to take first is first.
 
+## tmux-agent: bugs
+
+- `TestDashboardClick` (contract) can read a header that tmux took only in
+  part (not seen): it waits until `last 7d` shows, then reads the header's
+  first line once for the chip `[30d]`. The chips are drawn to the right of
+  `last 7d`, in the same write. A capture loop from the Enter caught no
+  such header in 3 runs at load 9 (2026-12-17), as the header comes in the
+  frame's first chunk. If it fails with `the header … has no "[30d]"`, wait
+  for the chip in `click`.
+
 ## tmux-agent: contract
 
 - Judge agy's warming (decision; from 2026-12-19, a few days after v0.8.2;
