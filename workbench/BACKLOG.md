@@ -3,37 +3,6 @@
 Open bugs, features and ideas for tmux-plugins, one entry each. In each
 section the entry to take first is first.
 
-## tmux-agent: bugs
-
-- `TestDashboardClick` (contract) can read a header that tmux took only in
-  part (not seen): it waits until `last 7d` shows, then reads the header's
-  first line once for the chip `[30d]`. The chips are drawn to the right of
-  `last 7d`, in the same write. A capture loop from the Enter caught no
-  such header in 3 runs at load 9 (2026-12-17), as the header comes in the
-  frame's first chunk. If it fails with `the header … has no "[30d]"`, wait
-  for the chip in `click`.
-- Hold files never go (bug): `prompts-<server>-<pane>.json` in the
-  runtime folder stays after its pane closes (a launcher's end drops the
-  held prompts only while the pane lives), and a typed prompt stays in it
-  until the next hold on that pane. On 2026-12-17 the folder had 55 such
-  files back to 2026-12-04, three with prompts never typed (%88, %222,
-  %271, all panes now gone). Not shown whether those three were stranded
-  by a second watcher, as %188's were.
-- A contract test's agent outlived its test (bug): on 2026-12-17 a
-  `claude run claude` from 2026-11-29 (pid 3119811, `TMUX` a `tt*`
-  sandbox server) still ran; the sandbox's cleanup kills processes by its
-  `TMUXTEST_CALLS` marker, which this one did not stop.
-
-## Release
-
-- `make release` tags a commit CI did not check (bug): it waits for CI on
-  HEAD (`scripts/ci-passed.sh`), then tags HEAD as it is then. Two items
-  that ship close together race: on 2026-12-17 one item's release, waiting
-  on CI for `7e18311`, tagged `v0.8.9` on the next item's merge, which was
-  not pushed and had no CI run (the tag was not pushed: deleted by hand),
-  and a third release waited for the same version. Tag the commit that
-  `ci-passed.sh` checked, and refuse when HEAD moved meanwhile.
-
 ## tmux-agent: contract
 
 - Judge agy's warming (decision; from 2026-12-19, a few days after v0.8.2;
