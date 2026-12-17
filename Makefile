@@ -83,13 +83,16 @@ release:
 	@[[ "$$(git rev-parse --abbrev-ref HEAD)" == main ]] || { echo "release: not on main" >&2; exit 1; }
 	@[[ -z "$$(git status --porcelain)" ]] || { echo "release: working tree not clean" >&2; exit 1; }
 	git fetch --quiet --tags origin main
-	@[[ "$$(git rev-parse HEAD)" == "$$(git rev-parse origin/main)" ]] || { echo "release: main differs from origin/main; push or pull first" >&2; exit 1; }
-	@! git rev-parse -q --verify "refs/tags/$(V)" >/dev/null || { echo "release: $(V) exists" >&2; exit 1; }
-	@last=$$(git tag -l 'v*' --sort=-v:refname | head -1); \
-	  [[ -z "$$last" || "$$(printf '%s\n%s\n' "$$last" "$(V)" | sort -V | tail -1)" == "$(V)" ]] || { echo "release: $(V) is not after $$last" >&2; exit 1; }
-	scripts/ci-passed.sh "$$(git rev-parse HEAD)"
-	git tag -a "$(V)" -m "$(V)"
-	git push origin "$(V)"
+	@sha=$$(git rev-parse HEAD); \
+	  [[ "$$sha" == "$$(git rev-parse origin/main)" ]] || { echo "release: main differs from origin/main; push or pull first" >&2; exit 1; }; \
+	  ! git rev-parse -q --verify "refs/tags/$(V)" >/dev/null || { echo "release: $(V) exists" >&2; exit 1; }; \
+	  last=$$(git tag -l 'v*' --sort=-v:refname | head -1); \
+	  [[ -z "$$last" || "$$(printf '%s\n%s\n' "$$last" "$(V)" | sort -V | tail -1)" == "$(V)" ]] || { echo "release: $(V) is not after $$last" >&2; exit 1; }; \
+	  scripts/ci-passed.sh "$$sha"; \
+	  now=$$(git rev-parse HEAD); \
+	  [[ "$$now" == "$$sha" ]] || { echo "release: HEAD moved while waiting for CI (checked $$sha, now $$now)" >&2; exit 1; }; \
+	  git tag -a "$(V)" -m "$(V)" "$$sha"; \
+	  git push origin "$(V)"
 
 clean:
 	rm -rf bin dist
