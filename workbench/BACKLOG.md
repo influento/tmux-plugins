@@ -3,55 +3,6 @@
 Open bugs, features and ideas for tmux-plugins, one entry each. In each
 section the entry to take first is first.
 
-## tmux-agent: bugs
-
-- `TestDashboardColumns` (contract) was deleted: it passes and fails on
-  the same code (2026-12-17: `dashboard_test.go:177: at 300×60 the screen
-  has 40 lines, the last "│  ✦ proj-a · task of proj-a …"; want block 8's
-  foot on line 60 at most` at load average 26, then a pass alone). Cause:
-  it waits until block 8's title shows, then reads the screen once; the
-  dashboard writes a frame in one write, which tmux takes from the pty in
-  chunks, so the read can catch the first frame half drawn. Write it again
-  waiting until the frame's last line (block 8's foot) shows, then check
-  the line count and the three columns at 300 and two at 200.
-- `TestCloseDeadlineFromTurn/answer_to_the_asks` fails now and then (bug):
-  on 2026-12-17, in `make test` at load average 40, `close_test.go:486:
-  flag and hold = "needs-you ", want "working "`; alone at once after, it
-  passed. The event log shows the stub took the prompt and the
-  UserPromptSubmit hook flagged working 0.2 s later: `stays` may read the
-  flag between `h.got` and the hook. Not shown.
-- A held prompt never typed in (bug): on 2026-12-17 00:00 a `send` (v0.8.5)
-  to a working Claude Code agent held the text (`send.held` in the event
-  log, `prompts-<server>-<pane>.json` in the runtime folder), and three turn
-  ends later it was still held, with no `@agent_prompt_held` on the pane,
-  no line in the log, and the agent idle. Its launcher, and so its watcher,
-  ran an older tmux-agent (started 2026-12-16 15:02); a dev build's `watch`
-  for the same pane ran beside it, and a
-  background shell of the agent's ran. Not shown which of these kept the
-  prompt. Nothing tells the sender or the user that a held prompt waits
-  past the turns it should have gone in at.
-  Seen again on 2026-12-17 00:09 on the same pane, idle: `@agent_keep` still
-  held a compaction's record from 2026-12-16 20:29 (`step` `done`, its `deadline`
-  20:34 long past, its `pid` the live agent), and while `@agent_keep` is set
-  `send` holds and the watcher types no held prompt. Likely cause: a done
-  compaction's record that is never cleared, and nothing that ends a record
-  past its deadline while its agent lives.
-- A word after "agent" taken for a name (bug): the user's prompt "that
-  agent cannot end his session" got the line `no agent named cannot runs`
-  (2026-12-16). `notNames` in `agent/roster.go` has `can` but not
-  `cannot`, nor other verbs that follow a subject: `must`, `may`, `might`,
-  `can't`, `won't`, `doesn't`, `needs`, `runs`, `ends`.
-- A move and Claude Code's `/goal` and `/loop` (spike, then bug if lost):
-  a goal lives in its session (the transcript's `goal_status`
-  attachments), so the new session likely starts with none, and an unmet
-  goal stops being followed; the handoff carries it only as prose. Does
-  a move keep an unmet `/goal`, and a fixed-interval `/loop` (its
-  recurring cron fires in the new session)? If not, carry them, or skip
-  the move with a label. A dynamic `/loop` is kept: its wakeup moves and
-  fires in the new session, which goes on with it (`check-move.sh`, Claude
-  Code 2.1.336). Seen 2026-12-04: the coordinator's goal was met at 03:00, before
-  its move at 03:50, so nothing was lost that time.
-
 ## tmux-agent: contract
 
 - Judge agy's warming (decision; from 2026-12-19, a few days after v0.8.2;
