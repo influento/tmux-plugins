@@ -23,6 +23,7 @@ import (
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/selftest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/ui"
 )
 
 // The panel end to end, with tmux-init's hooks and the real fzf: prefix f
@@ -199,6 +200,31 @@ func TestPanelTakesOlderReload(t *testing.T) {
 	older := fmt.Sprintf("unbind(focus)+reload-sync(tmux-agent pick-rows --fzf --place '%s')+transform(tmux-agent pick-key place)+rebind(focus)", client)
 	postPanel(t, s.Display(t, panel, "#{"+sidebar.OptListen+"}"), older)
 	s.WaitForContent(t, panel, "label-older")
+}
+
+// A reload that another tmux-agent sends (a watcher started from a build
+// that an upgrade replaced) reads the rows with the panel's own build: the
+// panel flickered between the rows of the two.
+func TestPanelReloadRunsItsOwnBuild(t *testing.T) {
+	s, _, panel := openPanel(t)
+	pane := s.MustTmux(t, "new-window", "-d", "-n", "w-two", "-P", "-F", "#{pane_id}")
+	s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent", s.Display(t, pane, "#{pane_current_command}"))
+	if out, err := s.Command(t, pane, "tmux-agent", "sidebar", "reload").CombinedOutput(); err != nil {
+		t.Fatalf("sidebar reload: %v: %s", err, out)
+	}
+	s.WaitForContent(t, panel, "w-two")
+	other := filepath.Join(t.TempDir(), "tmux-agent")
+	if err := os.WriteFile(other, []byte("#!/bin/sh\nprintf '\\t=x:9\\tother-build\\0'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A label set with no reload: only the reload below can show it.
+	s.MustTmux(t, "set-option", "-p", "-t", pane, "@labels", `[{"source":"probe","text":"label-own"}]`)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := ui.Reload(ctx, s.Display(t, panel, "#{"+sidebar.OptListen+"}"), other); err != nil {
+		t.Fatal(err)
+	}
+	s.WaitForContent(t, panel, "label-own")
 }
 
 // postPanel sends actions to the panel's fzf on its socket.

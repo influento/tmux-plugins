@@ -34,7 +34,7 @@ const PanelWidth = 40
 
 // PickOptions are what the panel needs besides its rows.
 type PickOptions struct {
-	Self   string // the command that runs tmux-agent, for the keys and the reloads
+	Self   string // the path of the tmux-agent the keys and the reloads run
 	Client string // the client the panel shows rows in; "" for tmux's current one
 	Start  int    // the row the cursor starts on, from 1
 	State  PanelState
@@ -135,12 +135,13 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 	if _, err := exec.LookPath("fzf"); err != nil {
 		return "", errors.New("fzf is not installed")
 	}
+	self := shell.Quote(opts.Self)
 	var in strings.Builder
 	for _, l := range PickLines(rows, "") {
 		in.WriteString(l + "\x00")
 	}
-	show := opts.Self + " sidebar go " + shell.Quote(opts.Client)
-	list := opts.Self + " pick-rows --fzf"
+	show := self + " sidebar go " + shell.Quote(opts.Client)
+	list := self + " pick-rows --fzf"
 	// A row knows how far up and down go from it, past the labels, in one
 	// step (fields 6 and 8), and the key of the row each lands on (7 and
 	// 9): a target names a pane by its index, which the panel's join
@@ -160,16 +161,16 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 	skipUp := "transform(echo {6})+execute-silent(" + goNow + ")"
 	skipDown := "transform(echo {8})+execute-silent(" + goNow + ")"
 	if opts.Want != "" {
-		goCmd := opts.Self + " sidebar go " + shell.Quote(opts.Client)
+		goCmd := self + " sidebar go " + shell.Quote(opts.Client)
 		skipUp = "transform(" + noteAndGo(opts.Want, opts.Going, goCmd, "{7}") + "; echo {6})"
 		skipDown = "transform(" + noteAndGo(opts.Want, opts.Going, goCmd, "{9}") + "; echo {8})"
 	}
 	change := "change-input-label(" + queryChanged + ")+reload-sync(" + list + ")"
 	focusGo := goNow
 	if opts.Want != "" {
-		focusGo = "[ -n {1} ] || " + noteAndGo(opts.Want, opts.Going, opts.Self+" sidebar go "+shell.Quote(opts.Client), "{10}")
+		focusGo = "[ -n {1} ] || " + noteAndGo(opts.Want, opts.Going, self+" sidebar go "+shell.Quote(opts.Client), "{10}")
 	}
-	place := opts.Self + " pick-key place " + shell.Quote(opts.Client)
+	place := self + " pick-key place " + shell.Quote(opts.Client)
 	args := []string{"--ansi", "--height=100%", "--layout=reverse", "--no-sort",
 		// Rows show the name and the detail. fzf only displays: pick-rows
 		// filters on each change of the query.
@@ -190,11 +191,11 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		"--prompt= ", "--ghost=search",
 		// A plain reload: the killed row goes at once. With reload-sync
 		// it stays until the new rows are read, and Enter could choose it.
-		fmt.Sprintf("--bind=ctrl-x:execute-silent([ -z {4} ] || %s kill {4})+reload(%s)", opts.Self, list),
-		fmt.Sprintf("--bind=ctrl-g:execute([ -z {5} ] || %s box pick-give {5})+reload(%s)", opts.Self, list),
-		"--bind=tab:transform:" + opts.Self + " pick-key tab",
-		"--bind=btab:transform:" + opts.Self + " pick-key tab",
-		"--bind=resize:transform:" + opts.Self + " pick-key resize",
+		fmt.Sprintf("--bind=ctrl-x:execute-silent([ -z {4} ] || %s kill {4})+reload(%s)", self, list),
+		fmt.Sprintf("--bind=ctrl-g:execute([ -z {5} ] || %s box pick-give {5})+reload(%s)", self, list),
+		"--bind=tab:transform:" + self + " pick-key tab",
+		"--bind=btab:transform:" + self + " pick-key tab",
+		"--bind=resize:transform:" + self + " pick-key resize",
 		"--bind=down:" + skipDown, "--bind=ctrl-j:" + skipDown, "--bind=ctrl-n:" + skipDown, "--bind=scroll-down:" + skipDown,
 		"--bind=up:" + skipUp, "--bind=ctrl-k:" + skipUp, "--bind=ctrl-p:" + skipUp, "--bind=scroll-up:" + skipUp,
 		// A new list: the first rows of a changed query (field 11) start
@@ -216,8 +217,8 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		// the client back. After up or down, the key went itself. Each move
 		// of the user's reads the rows again: fzf shows a row as it read
 		// it, and the cursor's row opens.
-		`--bind=focus:transform(case "$FZF_ACTION" in rebind|reload|reload-sync) ;; up|down) ` + openRow(opts.Self, opts.Open) + ` ;; *) { ` +
-			focusGo + `; } >/dev/null 2>&1; ` + openRow(opts.Self, opts.Open) + ` ;; esac)`,
+		`--bind=focus:transform(case "$FZF_ACTION" in rebind|reload|reload-sync) ;; up|down) ` + openRow(self, opts.Open) + ` ;; *) { ` +
+			focusGo + `; } >/dev/null 2>&1; ` + openRow(self, opts.Open) + ` ;; esac)`,
 		// The client stays where it is until the cursor is on its row: the
 		// first row fires a focus event before the cursor moves.
 		"--bind=start:unbind(focus)",
@@ -237,6 +238,7 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 			"--listen="+opts.Listen)
 	}
 	cmd := exec.CommandContext(ctx, "fzf", args...)
+	cmd.Env = append(os.Environ(), selfEnv+"="+opts.Self)
 	cmd.Stdin = strings.NewReader(in.String())
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -274,6 +276,18 @@ func noteAndGo(want, going, goCmd, key string) string {
 		`; mkdir ` + shell.Quote(going) + ` 2>/dev/null && { ` + goCmd + ` </dev/null >/dev/null 2>&1 & }; }; }`
 }
 
+// selfEnv names, in the panel's fzf, the path of the tmux-agent the panel
+// runs. A reload or a place that another process sends runs that one: the
+// sender can run a build that an upgrade replaced (a watcher lives as long
+// as its agent), which draws the rows its own way.
+const selfEnv = "TMUX_AGENT_PANEL_SELF"
+
+// panelSelf is the shell word that runs the panel's tmux-agent, and the
+// sender's, self, in a panel that an older build opened without selfEnv.
+func panelSelf(self string) string {
+	return `"${` + selfEnv + `:-$(printf %s ` + shell.Quote(self) + `)}"`
+}
+
 // placeAction puts the cursor on the row of client's window, without a
 // move of the client: the window is where the client is.
 func placeAction(self, client string) string {
@@ -282,20 +296,20 @@ func placeAction(self, client string) string {
 
 // Reload tells the panel's fzf listening on socket to read its rows again:
 // windows came, went or were renamed, a flag or an age changed. The
-// result event then puts the cursor on the client's window. self is
-// Pick's.
+// result event then puts the cursor on the client's window. self is the
+// path of the sender's tmux-agent.
 func Reload(ctx context.Context, socket, self string) error {
 	// rebind(focus) changes nothing but $FZF_ACTION: the focus event of
 	// a cursor the new rows moved is no move of the user's. No tracking
 	// of the cursor's row: fzf would undo a key pressed during the reload.
-	return send(ctx, socket, "rebind(focus)+reload-sync("+self+" pick-rows --fzf)")
+	return send(ctx, socket, "rebind(focus)+reload-sync("+panelSelf(self)+" pick-rows --fzf)")
 }
 
 // Place tells the panel's fzf listening on socket that its client moved
 // some other way than the panel: the cursor goes to the client's window.
-// self and client are Pick's.
+// self is the path of the sender's tmux-agent, client Pick's.
 func Place(ctx context.Context, socket, self, client string) error {
-	return send(ctx, socket, placeAction(self, client))
+	return send(ctx, socket, placeAction(panelSelf(self), client))
 }
 
 // send posts actions to the fzf listening on socket.

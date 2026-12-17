@@ -1759,7 +1759,7 @@ func (a *app) tickPanel(ctx context.Context, tick *net.UnixConn, socket string, 
 			set(at)
 		case <-timer.C:
 			rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			if err := ui.Reload(rctx, socket, shell.Quote(a.self)); err != nil {
+			if err := ui.Reload(rctx, socket, a.self); err != nil {
 				a.logf("tick panel: %v", err)
 			}
 			cancel()
@@ -1891,7 +1891,7 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 	}
 	// The picker waits on the user; only the tmux calls are bounded.
 	target, err := ui.Pick(context.WithoutCancel(ctx), rows, ui.PickOptions{
-		Self: shell.Quote(a.self), Client: client, Start: start, State: state, Width: width,
+		Self: a.self, Client: client, Start: start, State: state, Width: width,
 		Cursor: theme.Read(ctx, a.tmux).Surface0, Listen: listen, Want: wantIf(listen != "", want), Going: going, Noted: noted, Open: open})
 	stopTick()
 	if listen != "" {
@@ -2046,14 +2046,14 @@ func (a *app) sidebar(ctx context.Context, args []string) error {
 // placePanels puts the cursor of every open panel on its client's window.
 func (a *app) placePanels(ctx context.Context) error {
 	return a.side.Panels(ctx, func(ctx context.Context, client, socket string) error {
-		return ui.Place(ctx, socket, shell.Quote(a.self), client)
+		return ui.Place(ctx, socket, a.self, client)
 	})
 }
 
 // reloadPanels tells every open panel to read its rows again.
 func (a *app) reloadPanels(ctx context.Context) error {
 	return a.side.Panels(ctx, func(ctx context.Context, client, socket string) error {
-		return ui.Reload(ctx, socket, shell.Quote(a.self))
+		return ui.Reload(ctx, socket, a.self)
 	})
 }
 
