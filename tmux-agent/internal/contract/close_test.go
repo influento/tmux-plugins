@@ -482,7 +482,9 @@ func TestCloseDeadlineFromTurn(t *testing.T) {
 		e.MustTmux(t, "select-window", "-t", h.pane)
 		e.MustTmux(t, "send-keys", "-t", h.pane, "-l", "also fix the typo")
 		e.MustTmux(t, "send-keys", "-t", h.pane, "Enter")
-		tmuxtest.WaitFor(t, 5*time.Second, "the answer's turn", func() bool { return h.got("also fix the typo") })
+		tmuxtest.WaitFor(t, 5*time.Second, "the answer's turn", func() bool {
+			return h.got("also fix the typo") && e.paneOpt(t, h.pane, "@attention") == "working"
+		})
 		e.stays(t, h.pane, "agent-a", "working", "")
 		e.remove(t, "turn.hold")
 		e.waitExists(t, "agent-a.stopped")
@@ -496,7 +498,9 @@ func TestCloseDeadlineFromTurn(t *testing.T) {
 		e.write(t, "turn.hold")
 		e.MustTmux(t, "send-keys", "-t", h.pane, "-l", "one more thing")
 		e.MustTmux(t, "send-keys", "-t", h.pane, "Enter")
-		tmuxtest.WaitFor(t, 5*time.Second, "the turn", func() bool { return h.got("one more thing") })
+		tmuxtest.WaitFor(t, 5*time.Second, "the turn", func() bool {
+			return h.got("one more thing") && e.paneOpt(t, h.pane, "@attention") == "working"
+		})
 		e.stays(t, h.pane, "agent-a", "working", "")
 		e.remove(t, "turn.hold")
 		e.waitExists(t, "agent-a.stopped")
