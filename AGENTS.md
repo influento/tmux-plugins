@@ -86,7 +86,11 @@ Unit tests use synthetic data. Integration tests use `internal/tmux/tmuxtest`:
   process still running with its environment (a notifier a hook left in
   the background), the tmux server too, before its folders go. No test
   cleanup runs `kill-server`: an exiting server starts its
-  `session-closed` hook jobs, which can outrun the kill.
+  `session-closed` hook jobs, which can outrun the kill. A test process
+  that dies (a signal, the panic of `-test.timeout`) runs no cleanups:
+  its process holds a lock in each sandbox's runtime folder, and the
+  next test process that makes a sandbox stops and removes each one
+  whose lock is free.
 - The socket goes in a short directory with `-S`: a unix socket path must fit
   in 108 bytes, and `t.TempDir()` paths do not.
 - Servers start with `-f` and a test config, never the user's.

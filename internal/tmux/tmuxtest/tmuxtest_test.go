@@ -1,12 +1,16 @@
 package tmuxtest
 
 import (
+	"bufio"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -80,5 +84,73 @@ func TestStubStopsWithoutSandbox(t *testing.T) {
 				t.Errorf("the stub made its calls folder again (stat: %v)", err)
 			}
 		})
+	}
+}
+
+// inDyingTest tells TestDeadTestsSandboxGoes that it runs as the test
+// process that dies.
+const inDyingTest = "TMUXTEST_DYING_TEST"
+
+// A test process that dies (a signal, the panic of -test.timeout) runs no
+// cleanups: its sandbox, tmux server included, ran on for weeks. The next
+// process that makes a sandbox stops it and removes its folders.
+func TestDeadTestsSandboxGoes(t *testing.T) {
+	if os.Getenv(inDyingTest) != "" {
+		sb := NewSandbox(t)
+		out, err := sb.Cmd(t, "sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Printf("sandbox %s %s %s", sb.Dir, sb.RuntimeDir, out)
+		time.Sleep(time.Minute)
+		return
+	}
+	if _, err := os.Stat("/proc/self/environ"); err != nil {
+		t.Skip("no /proc")
+	}
+	base, err := os.MkdirTemp(shortTempBase(), "td")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	cmd := exec.Command(os.Args[0], "-test.run=^TestDeadTestsSandboxGoes$")
+	cmd.Env = append(os.Environ(), inDyingTest+"=1", "TMPDIR="+base)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var dir, rt string
+	var pid int
+	sc := bufio.NewScanner(stdout)
+	for sc.Scan() {
+		if _, err := fmt.Sscanf(sc.Text(), "sandbox %s %s %d", &dir, &rt, &pid); err == nil {
+			break
+		}
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait() // killed: the error says so
+	if pid == 0 {
+		t.Fatal("the dying test made no sandbox")
+	}
+	t.Cleanup(func() {
+		if alive(pid) {
+			_ = syscall.Kill(pid, syscall.SIGKILL) // the test failed: it may run on
+		}
+	})
+
+	reapDead(base)
+
+	if alive(pid) {
+		t.Errorf("process %d of a dead test's sandbox still runs", pid)
+	}
+	for _, d := range []string{filepath.Dir(dir), rt} {
+		if _, err := os.Stat(d); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("folder %s of a dead test's sandbox is still there (stat: %v)", d, err)
+		}
 	}
 }

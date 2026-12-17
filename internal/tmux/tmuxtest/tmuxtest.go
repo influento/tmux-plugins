@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux"
 )
 
@@ -86,13 +87,25 @@ const StubScript = "#!/bin/sh\n" + RecordCall + "exit 0\n"
 // in 108 bytes, and t.TempDir paths do not.
 func NewSandbox(t testing.TB) *Sandbox {
 	t.Helper()
+	reapDeadOnce()
 	dir := t.TempDir()
 	rt, err := os.MkdirTemp(shortTempBase(), "tt")
 	if err != nil {
 		t.Fatalf("runtime dir: %v", err)
 	}
-	t.Cleanup(func() { os.RemoveAll(rt) })
+	unlock, ok, err := lockfile.TryLock(filepath.Join(rt, ownerLock))
+	if err != nil || !ok {
+		os.RemoveAll(rt)
+		t.Fatalf("lock the sandbox (taken: %v): %v", !ok, err)
+	}
+	t.Cleanup(func() {
+		os.RemoveAll(rt)
+		unlock()
+	})
 	if err := os.Chmod(rt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rt, sandboxDirFile), []byte(dir), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	calls := filepath.Join(dir, "calls")
@@ -147,6 +160,61 @@ func NewSandbox(t testing.TB) *Sandbox {
 // session-closed hooks, whose jobs start as it goes.
 func stopLeftovers(t testing.TB, marker string) {
 	t.Helper()
+	if left := stopAll(marker); len(left) > 0 {
+		t.Errorf("processes %v outlived the sandbox", left)
+	}
+}
+
+// Files in a sandbox's runtime folder that tie it to the test process
+// that made it: that process holds the lock while the sandbox lives, and
+// the other file names the sandbox's folder.
+const (
+	ownerLock      = "tmuxtest.lock"
+	sandboxDirFile = "tmuxtest.dir"
+)
+
+// reapDeadOnce reaps the dead tests' sandboxes once per test process.
+var reapDeadOnce = sync.OnceFunc(func() { reapDead(shortTempBase()) })
+
+// reapDead stops the processes of each sandbox under base whose test
+// process died, and removes its folders: a process that dies (a signal,
+// the panic of -test.timeout) runs no cleanups. A sandbox whose processes
+// do not stop stays for the next try.
+func reapDead(base string) {
+	rts, err := filepath.Glob(filepath.Join(base, "tt*"))
+	if err != nil {
+		return // the pattern is fixed: only a bad pattern errs
+	}
+	for _, rt := range rts {
+		dirFile := filepath.Join(rt, sandboxDirFile)
+		dir, err := os.ReadFile(dirFile)
+		if err != nil {
+			continue // not a sandbox, one still being made, or one from before the lock
+		}
+		unlock, ok, err := lockfile.TryLock(filepath.Join(rt, ownerLock))
+		if err != nil || !ok {
+			continue // its test runs
+		}
+		if _, err := os.Stat(dirFile); err != nil {
+			// Its test ended meanwhile and removed the runtime folder
+			// before it let go of the lock; TryLock made the folder again.
+			os.RemoveAll(rt)
+			unlock()
+			continue
+		}
+		if len(stopAll("TMUXTEST_CALLS="+filepath.Join(string(dir), "calls"))) == 0 {
+			// The test's temporary folder holds the sandbox's (t.TempDir
+			// makes ROOT/001): all of it was the dead test's.
+			os.RemoveAll(filepath.Dir(string(dir)))
+			os.RemoveAll(rt)
+		}
+		unlock()
+	}
+}
+
+// stopAll kills every process with marker in its environment and waits
+// until they are gone. It returns those that still run after 5 s.
+func stopAll(marker string) []int {
 	// A killed process lets go of its memory, environment included, before
 	// it exits: it no longer shows the marker, so each one killed is
 	// followed until it is a zombie or gone, and only a scan after that
@@ -172,8 +240,7 @@ func stopLeftovers(t testing.TB, marker string) {
 			clean = 0
 		}
 		if time.Now().After(deadline) {
-			t.Errorf("processes %v outlived the sandbox", left)
-			return
+			return left
 		}
 		for _, pid := range left {
 			_ = syscall.Kill(pid, syscall.SIGKILL) // gone already: nothing to stop
@@ -181,6 +248,7 @@ func stopLeftovers(t testing.TB, marker string) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	return nil
 }
 
 // alive reports whether process pid still runs: it exists and is no zombie.
