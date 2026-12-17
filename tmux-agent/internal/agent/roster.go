@@ -318,14 +318,16 @@ var nameBefore = map[string]bool{
 const nameAfter = "agent"
 
 // notNames are words that follow "agent" in a sentence and are never an
-// agent's name: "the agent is slow".
+// agent's name: "agent cannot end his session".
 var notNames = map[string]bool{
 	"a": true, "an": true, "the": true, "is": true, "was": true, "are": true, "were": true, "be": true,
 	"to": true, "of": true, "in": true, "on": true, "at": true, "for": true, "and": true, "or": true,
 	"but": true, "so": true, "if": true, "it": true, "its": true, "that": true, "this": true,
 	"about": true, "with": true, "from": true, "who": true, "which": true, "will": true, "would": true,
-	"can": true, "could": true, "should": true, "does": true, "did": true, "has": true, "had": true,
-	"have": true, "not": true, "no": true, "now": true, "then": true, "again": true, "here": true,
+	"can": true, "cannot": true, "could": true, "should": true, "must": true, "may": true, "might": true,
+	"shall": true, "does": true, "did": true, "has": true, "had": true, "have": true,
+	"needs": true, "runs": true, "ends": true,
+	"not": true, "no": true, "now": true, "then": true, "again": true, "here": true,
 	"there": true, "you": true, "your": true, "i": true, "we": true, "they": true, "named": true, "called": true,
 }
 
