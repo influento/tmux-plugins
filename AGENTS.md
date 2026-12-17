@@ -1330,6 +1330,10 @@ and tmux-attach. The terminal starts `tmux-revive attach`; tmux.conf runs
 - A demo's `XDG_RUNTIME_DIR` needs a short path: the watcher's socket goes
   there, and a unix socket path must fit in 108 bytes (a scratchpad path
   does not; the watcher then fails to bind).
+- A demo's `tmux-agent` calls (`tmux-init`, `popup`) run with `TMUX` set to
+  the demo's server, as `tmux -L` does not reach them: else they act on the
+  user's server, with its folders (a run in tmux takes `HOME` and the XDG
+  folders from its server).
 - An experiment's background tmux client through `script(1)` reads
   `</dev/null`, never `</dev/zero`: `script` buffers all of it in memory,
   and the out-of-memory killer then stops the whole scope of the agent's

@@ -15,6 +15,17 @@ section the entry to take first is first.
 
 ## tmux-agent: contract
 
+- Hold files never go (bug): `prompts-<server>-<pane>.json` in the
+  runtime folder stays after its pane closes (a launcher's end drops the
+  held prompts only while the pane lives), and a typed prompt stays in it
+  until the next hold on that pane. On 2026-12-17 the folder had 55 such
+  files back to 2026-12-04, three with prompts never typed (%88, %222,
+  %271, all panes now gone). Not shown whether those three were stranded
+  by a second watcher, as %188's were.
+- A contract test's agent outlived its test (bug): on 2026-12-17 a
+  `claude run claude` from 2026-11-29 (pid 3119811, `TMUX` a `tt*`
+  sandbox server) still ran; the sandbox's cleanup kills processes by its
+  `TMUXTEST_CALLS` marker, which this one did not stop.
 - Judge agy's warming (decision; from 2026-12-19, a few days after v0.8.2;
   only agy sessions restarted on v0.8.2 or later count): `tmux-agent dashboard --json`'s `cache_life` for agy
   gives the pings that kept the cache (`pings`), the returns after warming

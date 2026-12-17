@@ -60,11 +60,23 @@ func (h *heldPane) got(text string) bool {
 // the draft that stands, and no look runs on.
 func (h *heldPane) seenByWatcher(t *testing.T) {
 	t.Helper()
-	held := func() int {
-		b, _ := os.ReadFile(filepath.Join(h.StateHome, "tmux-agent", "log"))
-		return strings.Count(string(b), "prompt "+h.pane+": held, ")
-	}
+	held := func() int { return strings.Count(h.log(t), "prompt "+h.pane+": held, ") }
 	before := held()
+	h.writeTranscript(t)
+	tmuxtest.WaitFor(t, 5*time.Second, h.tag+"'s watcher to look at the held prompt", func() bool { return held() > before })
+}
+
+// log is tmux-agent's log.
+func (h *heldPane) log(t *testing.T) string {
+	t.Helper()
+	b, _ := os.ReadFile(filepath.Join(h.StateHome, "tmux-agent", "log"))
+	return string(b)
+}
+
+// writeTranscript writes a model call to the agent's transcript, which
+// wakes its watcher.
+func (h *heldPane) writeTranscript(t *testing.T) {
+	t.Helper()
 	f, err := os.OpenFile(filepath.Join(h.dir, h.tag+".transcript"), os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +88,6 @@ func (h *heldPane) seenByWatcher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmuxtest.WaitFor(t, 5*time.Second, h.tag+"'s watcher to look at the held prompt", func() bool { return held() > before })
 }
 
 // flag is the pane's flag and its reason.
@@ -255,6 +266,34 @@ func TestPromptHeldCleared(t *testing.T) {
 	if f := h.flag(t); strings.Contains(f, "waits behind") || !strings.HasPrefix(f, "done") {
 		t.Errorf("flag = %q after the held prompt's turn, want done", f)
 	}
+}
+
+// A held prompt is typed in after a tmux-agent command ran on the
+// server from a shell with another runtime folder, as a demo's
+// `tmux-init` did with its own XDG_RUNTIME_DIR and the user's $TMUX.
+func TestPromptHeldForeignRuntime(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	h := startBoxed(t, e, "agent-a")
+	h.typeLine(t, "draft hello")
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi"); code != 0 {
+		t.Fatalf("exit %d, %q", code, stderr)
+	}
+	h.seenByWatcher(t)
+	cmd := e.Command(t, e.pane, "tmux-agent", "tmux-init")
+	cmd.Env = append(cmd.Env, "XDG_RUNTIME_DIR="+filepath.Join(e.RuntimeDir, "o"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("tmux-init: %v: %s", err, out)
+	}
+	// A watcher looked since: the pane's, which keeps the prompt held, or
+	// one of the other runtime folder, which finds none held there.
+	before := strings.Count(h.log(t), "prompt "+h.pane+": held, ")
+	h.writeTranscript(t)
+	tmuxtest.WaitFor(t, 5*time.Second, "a watcher's look", func() bool {
+		return strings.Count(h.log(t), "prompt "+h.pane+": held, ") > before || !strings.Contains(h.flag(t), "waits behind")
+	})
+	h.typeLine(t, "clear")
+	tmuxtest.WaitFor(t, 12*time.Second, "the held prompt", func() bool { return h.got("peer says hi") })
 }
 
 // A held prompt waits for the pane's agent, not for its session: a

@@ -130,9 +130,13 @@ func (h *hookCalls) callsOf(t *testing.T, no string) []string {
 	return calls
 }
 
-// atMost fails when a hook made more than limit tmux calls.
+// atMost fails when a hook made more than limit tmux calls under the
+// lock: the read of the server's folders comes before it, first.
 func atMost(t *testing.T, what string, calls []string, limit int) {
 	t.Helper()
+	if len(calls) > 0 && calls[0] == "show-environment -g" {
+		calls = calls[1:]
+	}
 	if len(calls) > limit {
 		t.Errorf("%s made %d tmux calls, want at most %d:\n%s", what, len(calls), limit, strings.Join(calls, "\n"))
 	}

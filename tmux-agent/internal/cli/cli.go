@@ -321,7 +321,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 			return Main(version, append([]string{self[0]}, args[1:]...), stdin, out, out)
 		}, func(line string) { a.logf("%s", line) })
 	}
-	a := newApp(version, stdout, stderr, os.Getenv)
+	a := newApp(version, stdout, stderr, serverEnv(context.Background(), &tmux.Client{}, os.Getenv))
 	cmd, rest := args[0], args[1:]
 	a.by = cmd
 	switch cmd {
