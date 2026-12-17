@@ -461,6 +461,15 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 			// no window; the log takes the pane's last.
 			e.emit(events.Event{Kind: events.SessionEnd, Agent: a.Name(), Reason: string(runEnd(killed))})
 		}
+		if path, perr := e.heldPath(ctx, e.Pane); perr == nil {
+			why := "the agent's run ended"
+			if isGone(err) {
+				why = "the pane closed"
+			}
+			if derr := e.dropHeldFile(e.Pane, path, why); derr != nil {
+				e.logf("held prompts end: %v", derr)
+			}
+		}
 		// Notify even when the tmux server itself died (no server running).
 		e.notifyLeftover(a, live{pane: e.Pane}, e.runBox)
 		return

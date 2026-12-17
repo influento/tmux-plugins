@@ -103,7 +103,7 @@ func (e *Env) recordedTitle(agent, session string) string {
 func (e *Env) SweepAgents(ctx context.Context) error {
 	format := strings.Join([]string{
 		"#{pane_id}", "#{pane_pid}", "#{" + optAgent + "}", "#{" + optRun + "}", "#{" + optSession + "}",
-		"#{pane_current_command}",
+		"#{pane_current_command}", "#{pid}",
 	}, "\x1f")
 	out, err := e.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
 	if err != nil {
@@ -114,9 +114,18 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		pid                int
 	}
 	var maybe, direct []pane
+	livePanes := map[string]bool{}
+	server := e.server()
 	for _, l := range strings.Split(out, "\n") {
-		f := strings.SplitN(l, "\x1f", 6)
-		if len(f) < 6 || f[3] != "" {
+		f := strings.SplitN(l, "\x1f", 7)
+		if len(f) < 7 {
+			continue
+		}
+		livePanes[f[0]] = true
+		if server == 0 {
+			server = atoi(f[6])
+		}
+		if f[3] != "" {
 			continue
 		}
 		pid, err := strconv.Atoi(f[1])
@@ -130,6 +139,9 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 			continue
 		}
 		maybe = append(maybe, pane{id: f[0], pid: pid, agent: f[2], session: f[4]})
+	}
+	if err := e.pruneHeldFiles(ctx, server, livePanes); err != nil {
+		return err
 	}
 	if len(maybe) == 0 && len(direct) == 0 {
 		return nil

@@ -2,13 +2,18 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // apiOnlyIdler is an Idler + DraftReader with no StatusFile whose IdleSince
@@ -174,5 +179,179 @@ func TestHeldPromptTypedWhileTasksHeld(t *testing.T) {
 				t.Errorf("flag %q, want %s", got, want)
 			}
 		})
+	}
+}
+
+func TestHeldPromptFileRemoved(t *testing.T) {
+	t.Parallel()
+	t.Run("non-wait typed", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+		pane := s.MustTmux(t, "display-message", "-p", "#{pane_id}")
+		a := apiOnlyIdler{}
+		e := newPromptHeldTestEnv(t, s, pane, a)
+		ctx := context.Background()
+		if err := e.optsOf(ctx, pane, map[string]string{optAgent: a.Name(), optSession: "sess-1", optState: string(attention.Done)}); err != nil {
+			t.Fatalf("optsOf: %v", err)
+		}
+		if _, err := e.holdPrompt(ctx, pane, a, "hello", "peer-a", "", ""); err != nil {
+			t.Fatalf("holdPrompt: %v", err)
+		}
+		path, err := e.heldPath(ctx, pane)
+		if err != nil {
+			t.Fatalf("heldPath: %v", err)
+		}
+		l, err := e.readLive(ctx)
+		if err != nil {
+			t.Fatalf("readLive: %v", err)
+		}
+		w := &watchState{a: a, process: os.Getpid()}
+		if typed, err := e.heldStep(ctx, w, l); err != nil || !typed {
+			t.Fatalf("heldStep = (%v, %v), want (true, nil)", typed, err)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("hold file %s still exists after typing non-wait prompt (err=%v)", path, err)
+		}
+	})
+	t.Run("wait consumed", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+		pane := s.MustTmux(t, "display-message", "-p", "#{pane_id}")
+		a := apiOnlyIdler{}
+		e := newPromptHeldTestEnv(t, s, pane, a)
+		ctx := context.Background()
+		if err := e.optsOf(ctx, pane, map[string]string{optAgent: a.Name(), optSession: "sess-1", optState: string(attention.Done)}); err != nil {
+			t.Fatalf("optsOf: %v", err)
+		}
+		id, err := e.holdPrompt(ctx, pane, a, "hello", "peer-a", "chan-w", "")
+		if err != nil {
+			t.Fatalf("holdPrompt: %v", err)
+		}
+		path, err := e.heldPath(ctx, pane)
+		if err != nil {
+			t.Fatalf("heldPath: %v", err)
+		}
+		l, err := e.readLive(ctx)
+		if err != nil {
+			t.Fatalf("readLive: %v", err)
+		}
+		w := &watchState{a: a, process: os.Getpid()}
+		if typed, err := e.heldStep(ctx, w, l); err != nil || !typed {
+			t.Fatalf("heldStep = (%v, %v), want (true, nil)", typed, err)
+		}
+		typedAt, waits, err := e.HeldPrompt(ctx, pane, id)
+		if err != nil || waits || typedAt.IsZero() {
+			t.Fatalf("HeldPrompt = (%v, %v, %v), want (non-zero, false, nil)", typedAt, waits, err)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("hold file %s still exists after HeldPrompt consumed typed record (err=%v)", path, err)
+		}
+	})
+	t.Run("wait expired", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+		pane := s.MustTmux(t, "display-message", "-p", "#{pane_id}")
+		a := apiOnlyIdler{}
+		e := newPromptHeldTestEnv(t, s, pane, a)
+		now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+		e.Now = func() time.Time { return now }
+		ctx := context.Background()
+		if err := e.optsOf(ctx, pane, map[string]string{optAgent: a.Name(), optSession: "sess-1", optState: string(attention.Done)}); err != nil {
+			t.Fatalf("optsOf: %v", err)
+		}
+		if _, err := e.holdPrompt(ctx, pane, a, "hello", "peer-a", "chan-w", ""); err != nil {
+			t.Fatalf("holdPrompt: %v", err)
+		}
+		path, err := e.heldPath(ctx, pane)
+		if err != nil {
+			t.Fatalf("heldPath: %v", err)
+		}
+		l, err := e.readLive(ctx)
+		if err != nil {
+			t.Fatalf("readLive: %v", err)
+		}
+		w := &watchState{a: a, process: os.Getpid()}
+		if typed, err := e.heldStep(ctx, w, l); err != nil || !typed {
+			t.Fatalf("heldStep = (%v, %v), want (true, nil)", typed, err)
+		}
+		if w.heldNext <= 0 {
+			t.Fatalf("w.heldNext = %v after typing wait prompt, want > 0 to schedule prune", w.heldNext)
+		}
+		now = now.Add(typedKeep + time.Second)
+		l, err = e.readLive(ctx)
+		if err != nil {
+			t.Fatalf("readLive: %v", err)
+		}
+		if _, err := e.heldStep(ctx, w, l); err != nil {
+			t.Fatalf("heldStep prune: %v", err)
+		}
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("hold file %s still exists after typedKeep elapsed (err=%v)", path, err)
+		}
+	})
+}
+
+func TestSweepPrunesHeldFiles(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	livePane := s.MustTmux(t, "display-message", "-p", "#{pane_id}")
+	expiredPane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
+	a := apiOnlyIdler{}
+	e := newPromptHeldTestEnv(t, s, livePane, a)
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	e.Now = func() time.Time { return now }
+	var emitted []events.Event
+	e.Emit = func(ev events.Event) { emitted = append(emitted, ev) }
+	ctx := context.Background()
+
+	dir := store.RuntimeDir(e.getenv)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	server := s.Display(t, livePane, "#{pid}")
+	writeJSON := func(name string, ps []heldPrompt) string {
+		t.Helper()
+		b, err := json.Marshal(ps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	gonePath := writeJSON("prompts-"+server+"-99999.json", []heldPrompt{{ID: "id-gone", At: now.UnixMilli(), From: "peer-a", Text: "hi"}})
+	deadServerPath := writeJSON("prompts-999999999-1.json", []heldPrompt{{ID: "id-dead", At: now.UnixMilli(), From: "peer-a", Text: "hi"}})
+	expiredPath := writeJSON("prompts-"+server+"-"+strings.TrimPrefix(expiredPane, "%")+".json", []heldPrompt{
+		{ID: "id-old", At: now.Add(-2 * typedKeep).UnixMilli(), From: "peer-a", Text: "old", Typed: now.Add(-2 * typedKeep).UnixMilli()},
+	})
+	livePath := writeJSON("prompts-"+server+"-"+strings.TrimPrefix(livePane, "%")+".json", []heldPrompt{
+		{ID: "id-live", At: now.UnixMilli(), From: "peer-a", Text: "wait"},
+	})
+
+	if err := e.SweepAgents(ctx); err != nil {
+		t.Fatalf("SweepAgents: %v", err)
+	}
+	for name, p := range map[string]string{
+		"closed pane":   gonePath,
+		"dead server":   deadServerPath,
+		"expired typed": expiredPath,
+	} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s hold file %s still exists after SweepAgents (err=%v)", name, p, err)
+		}
+	}
+	if _, err := os.Stat(livePath); err != nil {
+		t.Errorf("live waiting hold file %s was removed: %v", livePath, err)
+	}
+	foundDropped := false
+	for _, ev := range emitted {
+		if ev.Kind == events.SendDropped && ev.Pane == "%99999" {
+			foundDropped = true
+		}
+	}
+	if !foundDropped {
+		t.Errorf("emitted = %+v, want send.dropped for %%99999", emitted)
 	}
 }

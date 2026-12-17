@@ -580,3 +580,25 @@ func TestPromptAgyAsksDropped(t *testing.T) {
 	}
 	e.wantAsksDropped(t, a.pane)
 }
+
+// Closing a pane whose launcher runs with a held prompt removes the hold file
+// from the runtime folder.
+func TestPromptHeldPaneClosed(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	h := startBoxed(t, e, "agent-a")
+	h.typeLine(t, "draft hello")
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi"); code != 0 {
+		t.Fatalf("send: exit %d, %q", code, stderr)
+	}
+	server := e.Display(t, h.pane, "#{pid}")
+	holdFile := filepath.Join(e.RuntimeDir, "tmux-agent", "prompts-"+server+"-"+strings.TrimPrefix(h.pane, "%")+".json")
+	if _, err := os.Stat(holdFile); err != nil {
+		t.Fatalf("hold file %s missing before close: %v", holdFile, err)
+	}
+	e.MustTmux(t, "kill-pane", "-t", h.pane)
+	tmuxtest.WaitFor(t, 5*time.Second, "hold file to be removed after pane close", func() bool {
+		_, err := os.Stat(holdFile)
+		return os.IsNotExist(err)
+	})
+}

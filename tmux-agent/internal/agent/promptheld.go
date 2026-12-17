@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -85,6 +86,11 @@ func isHeldReason(reason string) bool {
 		(strings.HasSuffix(reason, heldByDraft) || strings.HasSuffix(reason, heldByNoBox))
 }
 
+const (
+	heldFilePrefix = "prompts-"
+	heldFileSuffix = ".json"
+)
+
 // heldPath is the file of the prompts held on pane, of this tmux server.
 func (e *Env) heldPath(ctx context.Context, pane string) (string, error) {
 	server := strconv.Itoa(e.server())
@@ -95,7 +101,28 @@ func (e *Env) heldPath(ctx context.Context, pane string) (string, error) {
 		}
 		server = strings.TrimSpace(out)
 	}
-	return filepath.Join(store.RuntimeDir(e.getenv), "prompts-"+server+"-"+strings.TrimPrefix(pane, "%")+".json"), nil
+	return filepath.Join(store.RuntimeDir(e.getenv), heldFilePrefix+server+"-"+strings.TrimPrefix(pane, "%")+heldFileSuffix), nil
+}
+
+// parseHeldFile extracts the tmux server pid and pane id ("%N") from a
+// prompts-<server>-<pane>.json filename.
+func parseHeldFile(name string) (server int, pane string, ok bool) {
+	if !strings.HasPrefix(name, heldFilePrefix) || !strings.HasSuffix(name, heldFileSuffix) {
+		return 0, "", false
+	}
+	body := strings.TrimSuffix(strings.TrimPrefix(name, heldFilePrefix), heldFileSuffix)
+	srvStr, paneNum, found := strings.Cut(body, "-")
+	if !found || paneNum == "" {
+		return 0, "", false
+	}
+	srv, err := strconv.Atoi(srvStr)
+	if err != nil || srv <= 0 {
+		return 0, "", false
+	}
+	if _, err := strconv.Atoi(paneNum); err != nil {
+		return 0, "", false
+	}
+	return srv, "%" + paneNum, true
 }
 
 func readHeldPrompts(path string) []heldPrompt {
@@ -295,7 +322,7 @@ func (e *Env) claimPrompt(ctx context.Context, pane string, a Agent, session str
 // for noBoxGrace. typed tells that it typed one. The caller holds the lock.
 func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, err error) {
 	w.heldNext = 0
-	if l.promptsHeld == 0 {
+	if l.promptsHeld == 0 && !w.heldTyped {
 		return false, nil
 	}
 	path, err := e.heldPath(ctx, e.Pane)
@@ -315,6 +342,8 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	}
 	waiting := waitingOf(ps)
 	if len(waiting) == 0 {
+		w.heldNext = typedPruneIn(ps, now)
+		w.heldTyped = w.heldNext > 0
 		return false, errors.Join(e.writeHeld(ctx, e.Pane, path, ps), e.unflagHeld(ctx, e.Pane))
 	}
 	if err := e.writeHeld(ctx, e.Pane, path, ps); err != nil {
@@ -371,9 +400,21 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	if err != nil {
 		return false, err
 	}
-	for i := range ps {
-		if ps[i].ID == first.ID {
-			ps[i].Typed = now.UnixMilli()
+	if first.Wait != "" {
+		for i := range ps {
+			if ps[i].ID == first.ID {
+				ps[i].Typed = now.UnixMilli()
+			}
+		}
+		w.heldTyped = true
+		if len(waiting) == 1 {
+			w.heldNext = typedPruneIn(ps, now)
+		}
+	} else {
+		ps = slices.DeleteFunc(ps, func(p heldPrompt) bool { return p.ID == first.ID })
+		if len(waiting) == 1 {
+			w.heldNext = typedPruneIn(ps, now)
+			w.heldTyped = w.heldNext > 0
 		}
 	}
 	if err := e.writeHeld(ctx, e.Pane, path, ps); err != nil {
@@ -418,8 +459,25 @@ func (e *Env) globalOpt(ctx context.Context, name string) string {
 	return strings.TrimSpace(out)
 }
 
+// typedPruneIn is how long until the oldest typed prompt in ps expires,
+// or 0 when ps has none.
+func typedPruneIn(ps []heldPrompt, now time.Time) time.Duration {
+	var soonest time.Duration
+	for _, p := range ps {
+		if p.Typed == 0 {
+			continue
+		}
+		d := max(time.UnixMilli(p.Typed).Add(typedKeep).Sub(now), time.Millisecond)
+		if soonest == 0 || d < soonest {
+			soonest = d
+		}
+	}
+	return soonest
+}
+
 // HeldPrompt tells what became of prompt id held on pane: when it was
-// typed, or whether it still waits; neither when it was dropped.
+// typed, or whether it still waits; neither when it was dropped. Reading
+// a typed prompt consumes its record so the hold file does not linger.
 func (e *Env) HeldPrompt(ctx context.Context, pane, id string) (typed time.Time, waits bool, err error) {
 	path, err := e.heldPath(ctx, pane)
 	if err != nil {
@@ -428,12 +486,28 @@ func (e *Env) HeldPrompt(ctx context.Context, pane, id string) (typed time.Time,
 	for _, p := range readHeldPrompts(path) {
 		if p.ID == id {
 			if p.Typed != 0 {
+				e.consumeTyped(ctx, path, id)
 				return time.UnixMilli(p.Typed), false, nil
 			}
 			return time.Time{}, true, nil
 		}
 	}
 	return time.Time{}, false, nil
+}
+
+// consumeTyped removes a typed prompt record after its waiter read it,
+// deleting the hold file if nothing remains.
+func (e *Env) consumeTyped(ctx context.Context, path, id string) {
+	defer e.lock(ctx)()
+	ps := keepTyped(readHeldPrompts(path), e.now())
+	ps = slices.DeleteFunc(ps, func(p heldPrompt) bool { return p.ID == id && p.Typed != 0 })
+	if len(ps) == 0 {
+		_ = removeFile(path)
+		return
+	}
+	if b, err := json.Marshal(ps); err == nil {
+		_ = writeFile(path, b)
+	}
 }
 
 // UnwaitHeld takes the waiting `prompt --wait` off prompt id held on pane:
@@ -454,13 +528,9 @@ func (e *Env) UnwaitHeld(ctx context.Context, pane, id string) error {
 	return nil
 }
 
-// dropHeldPrompts drops the prompts held on pane when its agent's run
-// ends: no agent is left to take them. The caller holds the lock.
-func (e *Env) dropHeldPrompts(ctx context.Context, pane, why string) error {
-	path, err := e.heldPath(ctx, pane)
-	if err != nil {
-		return err
-	}
+// dropHeldFile removes pane's hold file and records any waiting prompts in
+// it as dropped. The caller holds the lock.
+func (e *Env) dropHeldFile(pane, path, why string) error {
 	ps := readHeldPrompts(path)
 	if n := len(waitingOf(ps)); n > 0 {
 		e.logf("prompt %s: dropped %d held: %s", pane, n, why)
@@ -468,8 +538,89 @@ func (e *Env) dropHeldPrompts(ctx context.Context, pane, why string) error {
 	for _, p := range waitingOf(ps) {
 		e.emit(events.Event{Kind: events.SendDropped, Pane: pane, From: p.From, Reason: why})
 	}
-	if err := removeFile(path); err != nil {
+	return removeFile(path)
+}
+
+// dropHeldPrompts drops the prompts held on pane when its agent's run
+// ends: no agent is left to take them. The caller holds the lock.
+func (e *Env) dropHeldPrompts(ctx context.Context, pane, why string) error {
+	path, err := e.heldPath(ctx, pane)
+	if err != nil {
+		return err
+	}
+	if err := e.dropHeldFile(pane, path, why); err != nil {
 		return err
 	}
 	return errors.Join(e.optsOf(ctx, pane, map[string]string{OptPromptHeld: ""}), e.unflagHeld(ctx, pane))
+}
+
+// pruneHeldFiles removes hold files of panes that closed on this server, of
+// tmux servers that no longer run, and expired typed prompts on live panes.
+// The caller does not hold the lock.
+func (e *Env) pruneHeldFiles(ctx context.Context, server int, livePanes map[string]bool) error {
+	dir := store.RuntimeDir(e.getenv)
+	des, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	type stale struct {
+		path       string
+		pane       string
+		deadServer bool
+		pruneTyped bool
+	}
+	now := e.now()
+	var todo []stale
+	for _, de := range des {
+		if de.IsDir() {
+			continue
+		}
+		srv, pane, ok := parseHeldFile(de.Name())
+		if !ok {
+			continue
+		}
+		path := filepath.Join(dir, de.Name())
+		switch {
+		case server > 0 && srv == server && !livePanes[pane]:
+			todo = append(todo, stale{path: path, pane: pane})
+		case server > 0 && srv == server:
+			if ps := readHeldPrompts(path); len(keepTyped(ps, now)) < len(ps) {
+				todo = append(todo, stale{path: path, pane: pane, pruneTyped: true})
+			}
+		case srv != server:
+			if _, err := readProc(srv); errors.Is(err, os.ErrNotExist) {
+				todo = append(todo, stale{path: path, pane: pane, deadServer: true})
+			}
+		}
+	}
+	if len(todo) == 0 {
+		return nil
+	}
+	defer e.lock(ctx)()
+	var errs []error
+	for _, s := range todo {
+		switch {
+		case s.deadServer:
+			errs = append(errs, removeFile(s.path))
+		case s.pruneTyped:
+			ps := readHeldPrompts(s.path)
+			kept := keepTyped(ps, e.now())
+			if len(kept) == len(ps) {
+				continue
+			}
+			if len(kept) == 0 {
+				errs = append(errs, removeFile(s.path))
+			} else if b, err := json.Marshal(kept); err != nil {
+				errs = append(errs, err)
+			} else {
+				errs = append(errs, writeFile(s.path, b))
+			}
+		default:
+			errs = append(errs, e.dropHeldFile(s.pane, s.path, "the pane closed"))
+		}
+	}
+	return errors.Join(errs...)
 }

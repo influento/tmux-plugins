@@ -191,6 +191,7 @@ type watchState struct {
 	handoff        *time.Timer   // a move's next step is due
 	heldLook       *time.Timer   // a prompt held behind a draft is due a look
 	heldNext       time.Duration // when heldStep looks again; 0 for never
+	heldTyped      bool          // a typed --wait prompt stays in the hold file until consumed or typedKeep
 	noBoxSince     time.Time     // since when heldStep reads no input box; zero while it reads one
 	record         string        // of the pane's move, as the last look saw it
 	prep           *prepRun      // the run that prepares the session a move goes to
@@ -284,6 +285,7 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 			err = errors.Join(err, herr)
 		} else {
 			w.heldLook.Stop()
+			w.heldTyped = false
 			w.noBoxSince = time.Time{}
 		}
 		if l.move != "" {
