@@ -3,15 +3,6 @@
 Open bugs, features and ideas for tmux-plugins, one entry each. In each
 section the entry to take first is first.
 
-## tmux-agent: bugs
-
-- A subagent's MCP dialog may flag the wrong agent (bug to check; not
-  seen): a needs-you waits on one agent (`@agent_wait_by`, from the hooks'
-  `agent_id`), and only that agent's events end it. Not checked: whether
-  the notification of an MCP dialog that a subagent opened carries its
-  `agent_id`. If it does not, the needs-you waits on the main agent, whose
-  next event clears it while the dialog still waits for the user.
-
 ## tmux-agent: contract
 
 - Judge agy's warming (decision; from 2026-12-19, a few days after v0.8.2;
