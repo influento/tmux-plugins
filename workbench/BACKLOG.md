@@ -54,11 +54,6 @@ section the entry to take first is first.
   window's sessions or only the last 30 days; should a plain `claude` in a
   window with history offer to resume; a popup of its own or a mode of the
   panel. Size S, about a day; a live demo first.
-- `wait-output` (feature; parked): `tmux-agent wait-output <pane> <pattern>`
-  blocks until a pane prints a pattern, for example `listening on :3000` or
-  `passed|failed`. It knows no agent and needs nothing else; about two hours.
-  Useful for scripts and agents that start a server or a test run in a pane
-  they can see.
 - Event stream (idea; waits for its first user): the event log
   (`events.jsonl`, version 1, read by `tmux-agent log --json`) already has
   a line for each flag change and session event, but for debugging: no
