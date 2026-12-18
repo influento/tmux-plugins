@@ -3,6 +3,15 @@
 Open bugs, features and ideas for tmux-plugins, one entry each. In each
 section the entry to take first is first.
 
+## tmux-agent: bugs
+
+- A subagent's MCP dialog may flag the wrong agent (bug to check; not
+  seen): a needs-you waits on one agent (`@agent_wait_by`, from the hooks'
+  `agent_id`), and only that agent's events end it. Not checked: whether
+  the notification of an MCP dialog that a subagent opened carries its
+  `agent_id`. If it does not, the needs-you waits on the main agent, whose
+  next event clears it while the dialog still waits for the user.
+
 ## tmux-agent: contract
 
 - Judge agy's warming (decision; from 2026-12-19, a few days after v0.8.2;
@@ -45,13 +54,6 @@ section the entry to take first is first.
   window's sessions or only the last 30 days; should a plain `claude` in a
   window with history offer to resume; a popup of its own or a mode of the
   panel. Size S, about a day; a live demo first.
-- Subagent stats and view (idea): `tokens --by type` already gives the runs
-  and tokens per subagent type. Not built: per type, the failed runs and the
-  median time, and the runs at depth 2 or more and in the background, from the
-  subagent records (proposed `tmux-agent stats subagents --since 7d`); and a
-  panel view of the subagents. Not checked yet: whether a subagent's MCP
-  dialog notification carries its `agent_id`, so the needs-you goes to the
-  right agent.
 - `wait-output` (feature; parked): `tmux-agent wait-output <pane> <pattern>`
   blocks until a pane prints a pattern, for example `listening on :3000` or
   `passed|failed`. It knows no agent and needs nothing else; about two hours.
