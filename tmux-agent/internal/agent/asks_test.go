@@ -119,6 +119,18 @@ func TestTurnEndNeedsYou(t *testing.T) {
 			want(t, st, reason, attention.NeedsYou, "1 ask: Pick a name for the flag")
 		}
 	})
+	t.Run("info only", func(t *testing.T) {
+		_, st, reason := turn(t, answer+"## 🔵 Info\n\n- After your next unlock, tell me and I check the log.\n")
+		if st != attention.Done || reason != "turn ended" {
+			t.Errorf("flag %s %q, want done, turn ended", st, reason)
+		}
+	})
+	t.Run("info before the asks", func(t *testing.T) {
+		_, st, reason := turn(t, answer+"## 🔵 Info\n\n- The log is kept for a week.\n\n"+asks)
+		if st != attention.NeedsYou || reason != "2 asks: Approve the entry" {
+			t.Errorf("flag %s %q, want needs-you, 2 asks: Approve the entry", st, reason)
+		}
+	})
 	t.Run("no_points", func(t *testing.T) {
 		_, st, reason := turn(t, answer+"## 🔴 Needs you\n\nPick a colour for the label\n")
 		want(t, st, reason, attention.NeedsYou, "Pick a colour for the label")

@@ -88,10 +88,10 @@ const (
 	clearWait = 300 * time.Millisecond
 	// prepareTimeout bounds the run that prepares the new session.
 	prepareTimeout = 30 * time.Second
-	// shownLookEvery is how often a move that waits while a client shows
-	// the pane looks again: a client that leaves it for another window or
-	// session, or detaches, sends no hook the watcher hears.
-	shownLookEvery = 10 * time.Second
+	// waitLookEvery is how often what waits on the user looks again: a
+	// client that leaves the pane for another window or session, or
+	// detaches, sends no hook the watcher hears, nor does a mode's end.
+	waitLookEvery = 10 * time.Second
 )
 
 // What a handoff may copy from the session's own folder.
@@ -243,9 +243,9 @@ func (w *watchState) dropRun(m move, has bool) {
 }
 
 // armed fires the move at its time, or asks for a look then: lead before
-// the cache goes cold; at once for a context at or above full. While a
-// client shows the pane, it waits: what it types would change the session
-// under the user's eyes, and take the user's keys.
+// the cache goes cold; at once for a context at or above full. One at once
+// waits until its time while a client shows the pane: the user reads the
+// turn's answer there.
 func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) error {
 	o := l.handoff
 	if !o.on {
@@ -274,7 +274,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		m.Before = e.contextOf(w.a, l)
 		return e.skip(ctx, l, m, why, cold)
 	}
-	var expiry time.Time
+	var fire, expiry time.Time
 	cold := false
 	if h != nil {
 		// Asked before what the call tells is read: it can be written meanwhile.
@@ -289,7 +289,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		if short {
 			return skip("the cache lasts 5 minutes", coldShort)
 		}
-		fire := expiry.Add(-o.lead)
+		fire = expiry.Add(-o.lead)
 		cold = !now.Before(expiry)
 		if !cold {
 			at := strconv.FormatInt(fire.Unix(), 10)
@@ -319,22 +319,21 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 			return nil
 		}
 	}
-	shown, err := e.shown(ctx, l.windowID)
-	switch {
-	case err != nil:
-		return err
-	case cold && shown:
-		return skip("a client showed the pane until the cache went cold", coldShown)
-	case cold:
+	if cold {
 		return skip("the cache is cold already", coldLate)
-	case shown:
-		e.debugf("handoff %s: waits: a client shows the pane", e.Pane)
-		wait := shownLookEvery
-		if !expiry.IsZero() {
-			wait = min(shownLookEvery, expiry.Sub(now))
+	}
+	if full && (fire.IsZero() || now.Before(fire)) {
+		if shown, err := e.shown(ctx, l.windowID); err != nil {
+			return err
+		} else if shown {
+			e.debugf("handoff %s: waits: a client shows the pane", e.Pane)
+			wait := waitLookEvery
+			if !fire.IsZero() {
+				wait = min(wait, fire.Sub(now))
+			}
+			w.in(wait)
+			return nil
 		}
-		w.in(wait)
-		return nil
 	}
 	if !e.idle(w, l) {
 		return nil // its other turn-end hooks run; its status file looks again
@@ -356,6 +355,19 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	why, word, err := e.keepOrMove(ctx, w, h, l, m)
 	if err != nil || why == "" {
 		return err
+	}
+	// The user at the pane keeps it off for a moment only.
+	var wait time.Duration
+	switch {
+	case why == whyKeys:
+		wait = pauseRetry
+	case why == whyMode && pings:
+		wait = waitLookEvery
+	}
+	if wait > 0 && now.Add(wait).Before(expiry) {
+		e.debugf("handoff %s: waits: %s", e.Pane, why)
+		w.in(wait)
+		return nil
 	}
 	return skip(why, word)
 }

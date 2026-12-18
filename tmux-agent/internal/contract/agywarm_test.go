@@ -77,7 +77,7 @@ func TestWarmAgy(t *testing.T) {
 	}
 }
 
-// No ping goes into a draft, nor into a pane a client shows.
+// No ping goes into a draft.
 func TestWarmAgyDraft(t *testing.T) {
 	t.Parallel()
 	e, a := idleAgy(t)
@@ -89,16 +89,14 @@ func TestWarmAgyDraft(t *testing.T) {
 	}
 }
 
+// A client that shows the pane keeps no ping off.
 func TestWarmAgyShown(t *testing.T) {
 	t.Parallel()
 	e, a := idleAgy(t)
 	e.MustTmux(t, "select-window", "-t", a.pane)
 	e.Attach(t, "proj-a", 120, 40)
 	a.prompt(t, "hello")
-	tmuxtest.WaitFor(t, 8*time.Second, "the wait", func() bool { return strings.Contains(e.log(), "handoff "+a.pane+": waits: a client shows the pane") })
-	if n := a.pings(); n != 0 {
-		t.Errorf("%d pings into a pane a client shows", n)
-	}
+	tmuxtest.WaitFor(t, 8*time.Second, "the ping", func() bool { return a.pings() >= 1 })
 }
 
 // read and send --wait give the last real answer, never a ping's.

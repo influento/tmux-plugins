@@ -251,7 +251,6 @@ func warmForShown(d time.Duration) string {
 const (
 	coldOff      = "off"         // auto-handoff is off
 	coldShort    = "5m cache"    // the cache lasts 5 minutes
-	coldShown    = "on screen"   // a client showed the pane
 	coldLate     = "late"        // no look came before the cache went cold
 	coldBusy     = "busy"        // the agent's runs, subagents or shell
 	coldLimit    = "5h limit"    // the 5-hour limit is near

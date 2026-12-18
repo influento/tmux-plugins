@@ -1001,7 +1001,7 @@ Rules:
   goes cold) at each look, for every agent with a `Handoffer` or a
   `Warmer`, `@agent_handoff`
   on or not; a skip, a stop or the option off writes why the session is
-  not kept warm past until, in a word or two (`on screen`, `under 40k`,
+  not kept warm past until, in a word or two (`draft`, `under 40k`,
   `24h over`). The panel shows `♨ 5h` on the row's second line while the
   cache is warm, Peach from 4 h, Red from 12 h, and `cold · WHY` in Red
   once it went cold (`cold` with no why). A move stays for an agent with neither, for
@@ -1022,9 +1022,11 @@ Rules:
     older record); a prompt disarms it. The
     watcher fires `@agent_handoff_lead` (3m) before the cache goes cold
     (an hour from the last call's request),
-    or at once at a context share of `@agent_handoff_full` (90). Either
-    waits while an attached client, focused or not, shows the pane
-    (`shown`), and is skipped if the cache goes cold meanwhile. `armed`
+    or at once at a context share of `@agent_handoff_full` (90). The one
+    at once waits while an attached client, focused or not, shows the pane
+    (`shown`), until the lead's time. What the user's keys keep off, and a
+    ping that a mode of the pane does, tries again until the cache goes
+    cold. `armed`
     and `hindrance` hold the skips;
     one is the pane's last reading of the 5-hour limit (`limitFull`). A
     turn end the watcher sees (a turn held by other Stop hooks or by runs)
