@@ -286,8 +286,11 @@ func TestCompactBesideHeldJob(t *testing.T) {
 	if rows := h.panelText(t); !strings.Contains(rows, "⧗1") {
 		t.Errorf("the panel has no ⧗1:\n%s", rows)
 	}
-	if log := h.log(); strings.Contains(log, "skipped") {
-		t.Errorf("a skip in the log:\n%s", log)
+	// The look after the compaction skips the next ping: the context is small.
+	compacted := "keep " + h.pane + ": compacted session"
+	h.waitLog(t, compacted)
+	if before, _, _ := strings.Cut(h.log(), compacted); strings.Contains(before, "skipped") {
+		t.Errorf("a skip before the compaction in the log:\n%s", before)
 	}
 }
 
