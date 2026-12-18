@@ -35,25 +35,13 @@ section the entry to take first is first.
   schedules and their last runs. tmux has no forms, so a schedule is a file
   edited in nvim in a popup. Check first what Claude Code's own scheduled
   runs lack: they cover much of the automations.
-- Session-window tie and resume (feature; nothing blocks it): each window
-  remembers the agent sessions that ran in it, ended ones included, and one
-  key resumes one of them. Each session already has a record in
-  `$XDG_STATE_HOME/tmux-agent/sessions/<agent>/<id>.json`, never deleted, with
-  its title, folder, last flag, how it ended and the pane it last ran in. A
-  record does not know its window: pane ids change at a restore. Decided: the
-  hook writes the window's `@revive_id` (which tmux-revive keeps across
-  restarts) into the record; a window's history is every record with that id,
-  newest first; the user searches by window name; an agent the user exited
-  stays closed after a restart, and this resumes it by hand. Proposed readers:
-  a resume picker (`prefix R`: resume here, in a new window, or pick from all
-  windows), and `tmux-agent which <window>` (the session id),
-  `where <session>` (session:window, pane, flag) and `history <window>`, for
-  scripts and tmux-peers. It overlaps `claude --resume`, which lists the
-  sessions of the current folder. The process tracker, prompt and read, and
-  moving a conversation to another machine build on it. Open: show all of a
-  window's sessions or only the last 30 days; should a plain `claude` in a
-  window with history offer to resume; a popup of its own or a mode of the
-  panel. Size S, about a day; a live demo first.
+- Session-window tie (feature; waits for moving a conversation to another
+  machine, which needs it): a session's record does not know its window, as
+  pane ids change at a restore. Decided: the hook writes the window's
+  `@revive_id` (which tmux-revive keeps across restarts) into the record; a
+  window's history is every record with that id, newest first. Readers, for
+  scripts and tmux-peers: `tmux-agent which <window>` (the session id),
+  `where <session>` (session:window, pane, flag) and `history <window>`.
 - Event stream (idea; waits for its first user): the event log
   (`events.jsonl`, version 1, read by `tmux-agent log --json`) already has
   a line for each flag change and session event, but for debugging: no
