@@ -46,6 +46,17 @@ var ErrNotARepo = errors.New("git: not a checkout")
 // HeadOf reads dir's checkout. dir must be absolute. Ahead, Behind and
 // Dirty stay zero when git cannot read them.
 func HeadOf(ctx context.Context, dir string) (Head, error) {
+	h, err := BranchOf(ctx, dir)
+	if err != nil {
+		return Head{}, err
+	}
+	h.state(ctx, dir)
+	return h, nil
+}
+
+// BranchOf is HeadOf without Ahead, Behind and Dirty, whose git status
+// takes long in a large checkout.
+func BranchOf(ctx context.Context, dir string) (Head, error) {
 	if !filepath.IsAbs(dir) {
 		return Head{}, ErrNotARepo
 	}
@@ -62,7 +73,6 @@ func HeadOf(ctx context.Context, dir string) (Head, error) {
 		}
 		h.Branch, h.Detached = sha, true
 	}
-	h.state(ctx, dir)
 	return h, nil
 }
 

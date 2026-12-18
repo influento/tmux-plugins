@@ -180,6 +180,9 @@ func (l live) toldWindow() int64 {
 	return window
 }
 
+// shareOf is used of limit in percent, at least 1.
+func shareOf(used, limit int64) int { return int(max((used*100+limit/2)/limit, 1)) }
+
 // setShare sets the pane's context share (attention.OptContext), the tokens
 // behind it (attention.OptContextTokens) and its model (attention.OptModel)
 // from its agent's transcript; l holds what the pane shows and the window
@@ -190,7 +193,7 @@ func (e *Env) setShare(ctx context.Context, a Agent, transcript, cwd, start stri
 	if g, ok := a.(ContextGauge); ok {
 		share, tokens := "", ""
 		if used, limit, ok := g.Context(transcript, cwd, start, l.toldWindow(), e.getenv); ok && limit > 0 {
-			share = strconv.FormatInt(max((used*100+limit/2)/limit, 1), 10)
+			share = strconv.Itoa(shareOf(used, limit))
 			tokens = strconv.FormatInt(used, 10)
 		}
 		if share != l.context {

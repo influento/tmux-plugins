@@ -109,29 +109,37 @@ func promptText(line []byte) (string, bool) {
 	if json.Unmarshal(line, &entry) != nil || entry.Type != "user" || entry.Meta {
 		return "", false
 	}
-	var text string
-	if err := json.Unmarshal(entry.Message.Content, &text); err != nil {
-		var parts []map[string]any
-		if json.Unmarshal(entry.Message.Content, &parts) != nil {
-			return "", false
-		}
-		var texts []string
-		for _, p := range parts {
-			switch p["type"] {
-			case "tool_result":
-				return "", false
-			case "text":
-				s, _ := p["text"].(string) // a text part without text adds nothing
-				texts = append(texts, s)
-			}
-		}
-		text = strings.Join(texts, " ")
+	text, ok := userText(entry.Message.Content)
+	if !ok {
+		return "", false
 	}
 	text = strings.Join(strings.Fields(text), " ")
 	if text == "" || text[0] == '<' || text[0] == '/' {
 		return "", false
 	}
 	return text, true
+}
+
+// userText is the text of a user message; ok is false for a tool's result.
+func userText(content json.RawMessage) (text string, ok bool) {
+	if json.Unmarshal(content, &text) == nil {
+		return text, true
+	}
+	var parts []map[string]any
+	if json.Unmarshal(content, &parts) != nil {
+		return "", false
+	}
+	var texts []string
+	for _, p := range parts {
+		switch p["type"] {
+		case "tool_result":
+			return "", false
+		case "text":
+			s, _ := p["text"].(string) // a text part without text adds nothing
+			texts = append(texts, s)
+		}
+	}
+	return strings.Join(texts, " "), true
 }
 
 // titleFrom cuts a prompt to a window name: openers dropped, three words,

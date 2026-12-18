@@ -22,7 +22,8 @@ Shows what each agent pane needs: flags on windows and borders, counts in the
 status bar, a side panel (`prefix f`) with two views on Tab (each session's
 agent windows, then its other windows dimmed, or the agents by state, each
 with its labels: the branch, and what tools report through `tmux-agent
-report`) and a jump key, desktop notifications. Agents start
+report`) and a jump key, desktop notifications, and a popup (`prefix u`)
+that finds an old session of any agent by its words and resumes it. Agents start
 through one launcher; Claude Code is the first integration.
 `tmux-agent --help` lists the subcommands.
 
@@ -72,6 +73,7 @@ you had last, in its folder:
 
 ```tmux
 bind f run-shell -b "tmux-agent popup #{client_name}"
+bind u run-shell -b "tmux-agent resume --popup '#{client_name}'"
 bind n if -F '#{@sidebar_open}' "run-shell \"tmux-agent sidebar step '#{client_name}' +\"" 'next-window'
 bind p if -F '#{@sidebar_open}' "run-shell \"tmux-agent sidebar step '#{client_name}' -\"" 'previous-window'
 bind 1 if -F '#{@sidebar_open}' "run-shell \"tmux-agent sidebar step '#{client_name}' 1\"" 'select-window -t :=1'

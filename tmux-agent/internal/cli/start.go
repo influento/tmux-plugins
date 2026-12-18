@@ -153,33 +153,19 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 			return startedJSON{}, err
 		}
 	}
-	sh, _, err := a.tmux.Option(ctx, "-g", "", "default-shell")
-	if err != nil {
-		return startedJSON{}, err
-	}
 	channel := agent.NewStartChannel()
-	cmd := []string{"new-window", "-P", "-F", "#{pane_id}\x1f#{window_id}\x1f#{session_name}",
-		"-t", target, "-c", dir, "-e", agent.StartEnv + "=" + channel}
+	opts := []string{"-e", agent.StartEnv + "=" + channel}
 	if !o.focus {
-		cmd = append(cmd, "-d")
+		opts = append(opts, "-d")
 	}
 	if o.name != "" {
-		cmd = append(cmd, "-n", o.name)
+		opts = append(opts, "-n", o.name)
 	}
-	// The launcher is the pane's first process, so tmux names the pane
-	// after the agent; then it leaves a login shell, as an agent typed into
-	// a shell would.
-	cmd = append(cmd, a.self, "run", thenShellFlag, cmp.Or(sh, "/bin/sh"), ag.Name())
-	cmd = append(cmd, o.args...)
-	out, err := a.tmux.Output(ctx, cmd...)
+	opened, err := a.openWindow(ctx, target, dir, ag, o.args, opts...)
 	if err != nil {
 		return startedJSON{}, err
 	}
-	f := strings.SplitN(out, "\x1f", 3)
-	if len(f) != 3 {
-		return startedJSON{}, fmt.Errorf("new-window printed %q", out)
-	}
-	opened := startedJSON{Version: contractVersion, Pane: f[0], Window: f[1], Session: f[2], Name: o.name, Agent: ag.Name()}
+	opened.Name = o.name
 	if owned {
 		if err := a.env.Own(ctx, opened.Pane, owner); err != nil {
 			return startedJSON{}, err
@@ -220,6 +206,31 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 	}
 	a.emit(ev)
 	return opened, nil
+}
+
+// openWindow opens a window at target, in dir, that runs the agent with
+// args through the launcher; opts are more options of new-window. It does
+// not wait for the agent.
+func (a *app) openWindow(ctx context.Context, target, dir string, ag agent.Agent, args []string, opts ...string) (startedJSON, error) {
+	sh, _, err := a.tmux.Option(ctx, "-g", "", "default-shell")
+	if err != nil {
+		return startedJSON{}, err
+	}
+	cmd := append([]string{"new-window", "-P", "-F", "#{pane_id}\x1f#{window_id}\x1f#{session_name}", "-t", target,
+		"-c", strings.ReplaceAll(dir, "#", "##")}, opts...) // -c is a format
+	// The launcher is the pane's first process, so tmux names the pane
+	// after the agent; then it leaves a login shell, as an agent typed into
+	// a shell would.
+	cmd = append(cmd, a.self, "run", thenShellFlag, cmp.Or(sh, "/bin/sh"), ag.Name())
+	out, err := a.tmux.Output(ctx, append(cmd, args...)...)
+	if err != nil {
+		return startedJSON{}, err
+	}
+	f := strings.SplitN(out, "\x1f", 3)
+	if len(f) != 3 {
+		return startedJSON{}, fmt.Errorf("new-window printed %q", out)
+	}
+	return startedJSON{Version: contractVersion, Pane: f[0], Window: f[1], Session: f[2], Agent: ag.Name()}, nil
 }
 
 // bindWindow binds the panes of a window to the task.

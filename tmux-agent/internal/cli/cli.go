@@ -243,6 +243,13 @@ const usage = `usage:
                                        or click a period or an agent in the header. It
                                        shows the tallies at once, and reads what the
                                        transcripts gained then and each minute
+  tmux-agent resume [--popup CLIENT] [--pane PANE] [--json]
+                                       every agent's sessions of the last 7 days that do
+                                       not run now, to search and resume: enter in a new
+                                       window, ctrl-o in the pane when it is at a shell
+                                       prompt. Starts on the repository of PANE (the
+                                       caller's); tab shows all. With --popup, in a popup
+                                       on CLIENT
   tmux-agent watch AGENT PANE PID     keep the pane's flags, title, labels and context
                                        share live while process PID runs; the hooks
                                        and tmux-init start it for agents without one
@@ -373,6 +380,8 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return a.dashboard(rest, os.Stdin)
 	case "tokens":
 		return a.tokenReport(rest, time.Now())
+	case "resume":
+		return a.runCode(cmd, func() error { return a.resumeCommand(rest, os.Stdin) })
 	case "log":
 		return a.logCommand(rest, time.Now())
 	case "handoff":

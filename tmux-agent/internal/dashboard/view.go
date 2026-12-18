@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/draw"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/tally"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/theme"
 )
@@ -59,16 +60,16 @@ func Render(d tally.Dashboard, v View) ([]string, []Hit) {
 	out := make([]string, len(ls))
 	var hits []Hit
 	for i, l := range ls {
-		l = l.fit(v.Width)
+		l = l.Fit(v.Width)
 		col := 0
 		for _, x := range l {
-			n := runes(x.text)
-			if x.click != "" {
-				hits = append(hits, Hit{Line: i, From: col, To: col + n, Pick: x.click})
+			n := runes(x.Text)
+			if x.Click != "" {
+				hits = append(hits, Hit{Line: i, From: col, To: col + n, Pick: x.Click})
 			}
 			col += n
 		}
-		out[i] = l.ansi(v.Palette.Base)
+		out[i] = l.ANSI(v.Palette.Base)
 	}
 	return out, hits
 }
@@ -116,15 +117,15 @@ func (v View) header(d tally.Dashboard, W int) line {
 			segs = line{s("[", p.Overlay0), bold(text, colour), s("]", p.Overlay0)}
 		}
 		for _, x := range segs {
-			x.click = pick
+			x.Click = pick
 			chips = append(chips, x)
 		}
-		chips = append(chips, spaces(1))
+		chips = append(chips, draw.Spaces(1))
 	}
 	for _, x := range v.Periods {
 		chip(x, p.Text, x == d.Period, "period "+x)
 	}
-	chips = append(chips, spaces(2))
+	chips = append(chips, draw.Spaces(2))
 	for _, a := range v.Agents {
 		if a == "" {
 			chip("all", p.Text, d.Agent == "", "agent ")
@@ -132,7 +133,7 @@ func (v View) header(d tally.Dashboard, W int) line {
 		}
 		chip(v.mark(a), v.colour(a), d.Agent == a, "agent "+a)
 	}
-	return append(head, chips.right(W-head.width())...)
+	return append(head, chips.Right(W-head.Width())...)
 }
 
 func (v View) mark(agent string) string   { return or(v.Marks[agent][0], "•") }
@@ -218,7 +219,7 @@ func (v View) tiles(d tally.Dashboard, W int) []line {
 		border := cond(t.alarm, p.Red, p.Surface1)
 		b := []line{{s("╭"+strings.Repeat("─", w-2)+"╮", border)}}
 		for _, body := range []line{t.head, t.value, t.note, t.foot} {
-			b = append(b, append(append(line{s("│ ", border)}, body.fit(w-4)...), s(" │", border)))
+			b = append(b, append(append(line{s("│ ", border)}, body.Fit(w-4)...), s(" │", border)))
 		}
 		blocks = append(blocks, append(b, line{s("╰"+strings.Repeat("─", w-2)+"╯", border)}))
 	}
@@ -258,7 +259,7 @@ func (v View) card(b block, w, h int, d tally.Dashboard) []line {
 	border := p.Surface1
 	inner := w - 4
 	head := line{s("╭─ ", border), s(b.num+" ", p.Overlay0), bold(b.title, p.Text), s(" ", border)}
-	out := []line{append(head, s(strings.Repeat("─", max(0, w-head.width()-1))+"╮", border))}
+	out := []line{append(head, s(strings.Repeat("─", max(0, w-head.Width()-1))+"╮", border))}
 	body := append([]line{{s(b.question, p.Overlay1)}}, b.body...)
 	for len(body) < h+1 {
 		body = append(body, nil)
@@ -267,12 +268,12 @@ func (v View) card(b block, w, h int, d tally.Dashboard) []line {
 		body = append(body, b.note)
 	}
 	for _, l := range body {
-		out = append(out, append(append(line{s("│ ", border)}, l.fit(inner)...), s(" │", border)))
+		out = append(out, append(append(line{s("│ ", border)}, l.Fit(inner)...), s(" │", border)))
 	}
 	if acts := v.acts(d, b.num, inner); len(acts) > 0 {
 		out = append(out, line{s("├"+strings.Repeat("─", w-2)+"┤", border)})
 		for _, l := range acts {
-			out = append(out, append(append(line{s("│ ", border)}, l.fit(inner)...), s(" │", border)))
+			out = append(out, append(append(line{s("│ ", border)}, l.Fit(inner)...), s(" │", border)))
 		}
 	}
 	return append(out, line{s("╰"+strings.Repeat("─", w-2)+"╯", border)})
@@ -295,30 +296,12 @@ func (v View) acts(d tally.Dashboard, num string, w int) []line {
 		if a.Block != num {
 			continue
 		}
-		for i, text := range wrap(a.Text, w-runes(lead)) {
-			pre := cond(i == 0, bold(lead, p.Peach), spaces(runes(lead)))
+		for i, text := range draw.Wrap(a.Text, w-runes(lead)) {
+			pre := cond(i == 0, bold(lead, p.Peach), draw.Spaces(runes(lead)))
 			out = append(out, line{pre, s(text, p.Text)})
 		}
 	}
 	return out
-}
-
-// wrap breaks text at spaces into lines of at most w runes.
-func wrap(text string, w int) []string {
-	var out []string
-	cur := ""
-	for word := range strings.FieldsSeq(text) {
-		switch {
-		case cur == "":
-			cur = word
-		case runes(cur)+1+runes(word) > w:
-			out = append(out, cur)
-			cur = word
-		default:
-			cur += " " + word
-		}
-	}
-	return append(out, cur)
 }
 
 // runway is block 1: each plan's weekly use against the days of its
@@ -394,7 +377,7 @@ func (v View) runway(d tally.Dashboard, w int) block {
 	for i, l := range g.lines() {
 		row := line{s(fmt.Sprintf("%5s ", yl[i]), p.Overlay1)}
 		row = append(row, l...)
-		b.body = append(b.body, append(append(row, spaces(1)), labels[i].fit(right-1)...))
+		b.body = append(b.body, append(append(row, draw.Spaces(1)), labels[i].Fit(right-1)...))
 	}
 	ticks := []rune(strings.Repeat(" ", cw))
 	for day := range 8 {
@@ -453,7 +436,7 @@ func (v View) spend(d tally.Dashboard, w int) block {
 			row := line{s(fmt.Sprintf("%*s ", yw-1, label), p.Overlay1)}
 			for _, sl := range d.Days {
 				row = append(row, v.column(sl, agents, most, r, colw)...)
-				row = append(row, spaces(1))
+				row = append(row, draw.Spaces(1))
 			}
 			b.body = append(b.body, row)
 		}
@@ -484,7 +467,7 @@ func (v View) spend(d tally.Dashboard, w int) block {
 		bar := hbar(parts, float64(bw)/max(top, 1e-9), bw)
 		row := line{s(fmt.Sprintf("%*s ", name, cut(r.Repo, name)), p.Subtext0)}
 		row = append(row, bar...)
-		b.body = append(b.body, append(append(row, spaces(bw-bar.width()+1)), s(tally.Money(r.USD), p.Text)))
+		b.body = append(b.body, append(append(row, draw.Spaces(bw-bar.Width()+1)), s(tally.Money(r.USD), p.Text)))
 	}
 	return b
 }
@@ -503,11 +486,11 @@ func (v View) column(sl tally.Slot, agents []string, most float64, r, colw int) 
 	}
 	switch {
 	case len(cover) == 0:
-		return line{spaces(colw)}
+		return line{draw.Spaces(colw)}
 	case len(cover) == 1:
 		return line{s(strings.Repeat(string(eighthsV[max(1, min(8, int(cover[0].v+0.5)))]), colw), cover[0].colour)}
 	}
-	return line{{text: strings.Repeat(string(eighthsV[max(1, min(7, int(cover[0].v+0.5)))]), colw), fg: cover[0].colour, bg: cover[1].colour}}
+	return line{{Text: strings.Repeat(string(eighthsV[max(1, min(7, int(cover[0].v+0.5)))]), colw), Fg: cover[0].colour, Bg: cover[1].colour}}
 }
 
 func cut(text string, n int) string {
@@ -535,12 +518,12 @@ func (v View) models(d tally.Dashboard) block {
 		bar := hbar([]part{{m.Share * 100, v.colour(m.Agent)}}, 0.1, 10)
 		row := line{s(v.mark(m.Agent), v.colour(m.Agent)), s(" "+fmt.Sprintf("%-22s", cut(label, 22)), p.Text), s(fmt.Sprintf("%8s  ", tally.Money(m.USD)), p.Text)}
 		row = append(row, bar...)
-		row = append(row, spaces(10-bar.width()), s(fmt.Sprintf("%4d%%", tally.Pct(m.Share)), p.Subtext0))
+		row = append(row, draw.Spaces(10-bar.Width()), s(fmt.Sprintf("%4d%%", tally.Pct(m.Share)), p.Subtext0))
 		hit, low := "–", false
 		if m.MainHit != nil && m.MainUSD > 0 {
 			hit, low = tenths(*m.MainHit), *m.MainHit < 0.9
 		}
-		row = append(row, seg{text: fmt.Sprintf("%8s", hit), fg: cond(low, p.Red, p.Text), bold: low}, s(fmt.Sprintf("%11d", m.Subagents), p.Subtext0))
+		row = append(row, seg{Text: fmt.Sprintf("%8s", hit), Fg: cond(low, p.Red, p.Text), Bold: low}, s(fmt.Sprintf("%11d", m.Subagents), p.Subtext0))
 		b.body = append(b.body, row)
 	}
 	if rest > 0 {
@@ -567,11 +550,11 @@ func (v View) cache(d tally.Dashboard) block {
 		bar := hbar([]part{{share * 100, cond(high, p.Red, p.Overlay0)}}, 0.12, 12)
 		row := line{
 			s(fmt.Sprintf("%-18s", cut(r.Repo, 17)), p.Text),
-			seg{text: fmt.Sprintf("%7s", hit), fg: cond(low, p.Red, p.Text), bold: low},
+			seg{Text: fmt.Sprintf("%7s", hit), Fg: cond(low, p.Red, p.Text), Bold: low},
 			s(fmt.Sprintf("%9s   ", tally.Money(r.Misses)), p.Text),
 		}
 		row = append(row, bar...)
-		row = append(row, spaces(13-bar.width()), seg{text: fmt.Sprintf("%3d%%", tally.Pct(share)), fg: cond(high, p.Red, p.Subtext0), bold: high})
+		row = append(row, draw.Spaces(13-bar.Width()), seg{Text: fmt.Sprintf("%3d%%", tally.Pct(share)), Fg: cond(high, p.Red, p.Subtext0), Bold: high})
 		b.body = append(b.body, row)
 	}
 	return b
@@ -595,10 +578,10 @@ func (v View) context(d tally.Dashboard, w int) block {
 		bar := hbar([]part{{c.USD, cond(huge, p.Red, p.Overlay0)}}, float64(bw)/max(top, 1e-9), bw)
 		row := line{s(fmt.Sprintf("%9s ", c.Name), p.Subtext0)}
 		row = append(row, bar...)
-		row = append(row, spaces(bw-bar.width()), seg{text: fmt.Sprintf(" %s · %d%%", tally.Money(c.USD), tally.Pct(c.Share)), fg: cond(huge, p.Red, p.Text), bold: huge})
+		row = append(row, draw.Spaces(bw-bar.Width()), seg{Text: fmt.Sprintf(" %s · %d%%", tally.Money(c.USD), tally.Pct(c.Share)), Fg: cond(huge, p.Red, p.Text), Bold: huge})
 		b.body = append(b.body, row)
 	}
-	b.note = line{s("sessions by their p90 context; ? where it is unknown", p.Overlay0)}.right(inner)
+	b.note = line{s("sessions by their p90 context; ? where it is unknown", p.Overlay0)}.Right(inner)
 	return b
 }
 
@@ -645,7 +628,7 @@ func (v View) workflow(d tally.Dashboard, w int) block {
 			parts = append(parts, fmt.Sprintf("%d more", more))
 		}
 		b.body = append(b.body, nil)
-		for i, l := range wrap("skips: "+strings.Join(parts, " · "), w-4-7) {
+		for i, l := range draw.Wrap("skips: "+strings.Join(parts, " · "), w-4-7) {
 			b.body = append(b.body, line{s(cond(i == 0, "", "       ")+l, p.Overlay1)})
 		}
 	}
@@ -654,7 +637,7 @@ func (v View) workflow(d tally.Dashboard, w int) block {
 		b.body = append(b.body, v.cacheLife(c)...)
 	}
 	if len(d.CacheLife) > 0 {
-		b.note = line{s(fmt.Sprintf("hit = ≥%d%% of prior context from cache · rates need ≥%d returns", tally.Pct(tally.KeptShare), fewReturns), p.Overlay0)}.right(w - 4)
+		b.note = line{s(fmt.Sprintf("hit = ≥%d%% of prior context from cache · rates need ≥%d returns", tally.Pct(tally.KeptShare), fewReturns), p.Overlay0)}.Right(w - 4)
 	}
 	return b
 }
@@ -689,19 +672,19 @@ func (v View) cacheLife(c tally.CacheLife) []line {
 		head = append(head, s(fmt.Sprintf("%d/%d hit", k, n), p.Subtext0), s(" · few", p.Overlay1))
 	default:
 		pct, colour := v.keptColour(k, n)
-		head = append(head, seg{text: fmt.Sprintf("%d%%", pct), fg: colour, bold: pct < keptHalf}, s(fmt.Sprintf(" hit (%d/%d)", k, n), p.Subtext0))
+		head = append(head, seg{Text: fmt.Sprintf("%d%%", pct), Fg: colour, Bold: pct < keptHalf}, s(fmt.Sprintf(" hit (%d/%d)", k, n), p.Subtext0))
 	}
 	var rows [][2]line
 	cw := lifeCell
 	for i, g := range gaps {
 		r := [2]line{v.keptCell(g.Kept, g.Returns), v.keptCell(warmed[i].Kept, warmed[i].Returns)}
-		cw = max(cw, r[0].width()+1, r[1].width()+1)
+		cw = max(cw, r[0].Width()+1, r[1].Width()+1)
 		rows = append(rows, r)
 	}
 	out := []line{head, {s(fmt.Sprintf("%-*s%-*s %s", lifeLabel, "idle", cw, "hit, no ping", "hit, after ping"), p.Overlay1)}}
 	for i, r := range rows {
 		l := append(line{s(fmt.Sprintf("%-*s", lifeLabel, gaps[i].Name), p.Subtext0)}, r[0]...)
-		out = append(out, append(append(l, spaces(cw-r[0].width()+1)), r[1]...))
+		out = append(out, append(append(l, draw.Spaces(cw-r[0].Width()+1)), r[1]...))
 	}
 	return out
 }
@@ -719,7 +702,7 @@ func (v View) keptCell(kept, n int) line {
 	}
 	pct, colour := v.keptColour(kept, n)
 	b := hbar([]part{{float64(kept) / float64(n) * 100, colour}}, lifeBar/100.0, lifeBar)
-	return append(append(b, spaces(lifeBar-b.width())), seg{text: fmt.Sprintf(" %3d%%", pct), fg: colour, bold: pct < keptHalf}, s(fmt.Sprintf(" (%d/%d)", kept, n), p.Subtext0))
+	return append(append(b, draw.Spaces(lifeBar-b.Width())), seg{Text: fmt.Sprintf(" %3d%%", pct), Fg: colour, Bold: pct < keptHalf}, s(fmt.Sprintf(" (%d/%d)", kept, n), p.Subtext0))
 }
 
 // keptColour is the percent kept of n, and its colour.
@@ -765,7 +748,7 @@ func (v View) sessions(d tally.Dashboard, w, n int) block {
 			s(" "+v.mark(r.Agent)+" ", v.colour(r.Agent)), s(fmt.Sprintf("%-*s", key, cut(r.Key, key-1)), p.Text),
 			bold(fmt.Sprintf("%8s", tally.Money(r.USD)), p.Text), s(fmt.Sprintf("%7.1f%%", r.Share*100), p.Subtext0),
 			s(fmt.Sprintf("   %-22s", fmt.Sprintf("%s %d%%", r.Most, tally.Pct(r.MostShare))), p.Subtext0),
-			seg{text: fmt.Sprintf("%12s", ctx), fg: cond(big, p.Red, p.Text), bold: big},
+			seg{Text: fmt.Sprintf("%12s", ctx), Fg: cond(big, p.Red, p.Text), Bold: big},
 		})
 	}
 	b.note = line{s("shares are of each agent's own spend", p.Overlay0)}

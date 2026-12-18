@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/influento/tmux-plugins/internal/foreground"
 )
 
 // fakeProc writes a process table with the given processes: pid → tpgid
@@ -72,8 +74,8 @@ func TestProgramAndShell(t *testing.T) {
 			if got := program(c.pid, allowed); !slices.Equal(got, c.program) {
 				t.Errorf("program = %q, want %q", got, c.program)
 			}
-			if got := shellUp(c.pid, "/usr/bin/zsh"); got != c.shell {
-				t.Errorf("shellUp = %v, want %v", got, c.shell)
+			if got := foreground.IsShell(procRoot, c.pid, "/usr/bin/zsh"); got != c.shell {
+				t.Errorf("IsShell = %v, want %v", got, c.shell)
 			}
 		})
 	}

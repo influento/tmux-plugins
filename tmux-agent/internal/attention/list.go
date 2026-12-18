@@ -559,7 +559,8 @@ func lowerRunes(s string) []rune {
 	return runes
 }
 
-func matchesAll(s string, words []string) bool {
+// MatchesAll reports whether s holds each of words, case aside.
+func MatchesAll(s string, words []string) bool {
 	text := lowerRunes(s)
 	for _, w := range words {
 		if matchAt(text, lowerRunes(w), 0) < 0 {
@@ -585,11 +586,11 @@ func highlight(s string, words []string) string {
 	if s == "" || len(words) == 0 {
 		return s
 	}
-	return underline([]rune(s), matched(s, words))
+	return underline([]rune(s), Matched(s, words))
 }
 
-// matched marks each rune of s that a match of one of words covers.
-func matched(s string, words []string) []bool {
+// Matched marks each rune of s that a match of one of words covers.
+func Matched(s string, words []string) []bool {
 	lower := lowerRunes(s)
 	marked := make([]bool, len(lower))
 	for _, w := range words {

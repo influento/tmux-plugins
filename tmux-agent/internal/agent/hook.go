@@ -659,6 +659,7 @@ func (e *Env) oneShot(ctx context.Context, a Agent, ev Event, l live) error {
 	now := e.now().Unix()
 	e.remember(a, ev.SessionID, func(s *store.Session) {
 		s.Transcript, s.Cwd, s.Pane = or(ev.Transcript, s.Transcript), or(ev.Cwd, s.Cwd), e.Pane
+		s.OneShot = true
 		if s.Started == 0 {
 			s.Started = now
 		}
@@ -761,7 +762,7 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[s
 		if s.Started == 0 {
 			s.Started = now
 		}
-		s.Title = l.named
+		s.Title, s.OneShot = l.named, OneShotHook(a, e.Registry.ProcessNames(), e.Run, e.server())
 		s.End, s.Ended, s.Exit = "", 0, ""
 	})
 	if l.box != "" {

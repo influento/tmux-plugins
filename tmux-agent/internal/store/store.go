@@ -26,10 +26,11 @@ type Session struct {
 	ID         string `json:"session_id"`
 	Transcript string `json:"transcript,omitempty"`
 	Cwd        string `json:"cwd,omitempty"`
-	State      string `json:"state,omitempty"`  // the last flag; empty for idle
-	Reason     string `json:"reason,omitempty"` // the flag's reason
-	Title      string `json:"title,omitempty"`  // the window title it set
-	Pane       string `json:"pane,omitempty"`   // the pane it last ran in
+	State      string `json:"state,omitempty"`    // the last flag; empty for idle
+	Reason     string `json:"reason,omitempty"`   // the flag's reason
+	Title      string `json:"title,omitempty"`    // the window title it set
+	OneShot    bool   `json:"one_shot,omitempty"` // a run of one prompt, which never goes on
+	Pane       string `json:"pane,omitempty"`     // the pane it last ran in
 	Started    int64  `json:"started,omitempty"`
 	TurnEnded  int64  `json:"turn_ended,omitempty"` // the last real turn's end, unix ms
 	Updated    int64  `json:"updated,omitempty"`

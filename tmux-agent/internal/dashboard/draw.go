@@ -1,55 +1,19 @@
 package dashboard
 
 import (
-	"strconv"
-	"strings"
 	"unicode/utf8"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/draw"
 )
 
-// seg is a run of text in one look.
-type seg struct {
-	text   string
-	fg, bg string // #rrggbb; bg "" is the screen's
-	bold   bool
-	click  string // what a click on it picks (Hit.Pick), or ""
-}
+type (
+	seg  = draw.Seg
+	line = draw.Line
+)
 
-// line is a row of the screen.
-type line []seg
-
-func s(text, fg string) seg    { return seg{text: text, fg: fg} }
-func bold(text, fg string) seg { return seg{text: text, fg: fg, bold: true} }
+func s(text, fg string) seg    { return seg{Text: text, Fg: fg} }
+func bold(text, fg string) seg { return seg{Text: text, Fg: fg, Bold: true} }
 func runes(text string) int    { return utf8.RuneCountInString(text) }
-func spaces(n int) seg         { return seg{text: strings.Repeat(" ", max(0, n))} }
-func (l line) width() (n int) {
-	for _, x := range l {
-		n += runes(x.text)
-	}
-	return n
-}
-
-// fit cuts or pads the line to w cells.
-func (l line) fit(w int) line {
-	var out line
-	n := 0
-	for _, x := range l {
-		if n >= w {
-			break
-		}
-		if r := []rune(x.text); n+len(r) > w {
-			x.text = string(r[:w-n])
-		}
-		out = append(out, x)
-		n += runes(x.text)
-	}
-	if n < w {
-		out = append(out, spaces(w-n))
-	}
-	return out
-}
-
-// right puts the line at the right of w cells.
-func (l line) right(w int) line { return append(line{spaces(w - l.width())}, l...) }
 
 // beside puts blocks of lines side by side, gap cells apart; a short block
 // is padded with blank lines of its width.
@@ -62,34 +26,20 @@ func beside(gap int, blocks ...[]line) []line {
 	for i := range n {
 		for j, b := range blocks {
 			if j > 0 {
-				out[i] = append(out[i], spaces(gap))
+				out[i] = append(out[i], draw.Spaces(gap))
 			}
 			w := 0
 			if len(b) > 0 {
-				w = b[0].width()
+				w = b[0].Width()
 			}
 			if i < len(b) {
 				out[i] = append(out[i], b[i]...)
 			} else {
-				out[i] = append(out[i], spaces(w))
+				out[i] = append(out[i], draw.Spaces(w))
 			}
 		}
 	}
 	return out
-}
-
-// ansi is the line in a terminal's escapes, on the base colour.
-func (l line) ansi(base string) string {
-	var b strings.Builder
-	for _, x := range l {
-		b.WriteString("\x1b[0;48;2;" + rgb(or(x.bg, base)))
-		if x.bold {
-			b.WriteString(";1")
-		}
-		b.WriteString(";38;2;" + rgb(x.fg) + "m" + x.text)
-	}
-	b.WriteString("\x1b[0;48;2;" + rgb(base) + "m\x1b[K\x1b[0m")
-	return b.String()
 }
 
 func or(a, b string) string {
@@ -97,15 +47,6 @@ func or(a, b string) string {
 		return a
 	}
 	return b
-}
-
-// rgb is #rrggbb as an escape's r;g;b; white for anything else.
-func rgb(hex string) string {
-	v, err := strconv.ParseUint(strings.TrimPrefix(hex, "#"), 16, 32)
-	if err != nil || len(hex) != 7 {
-		return "255;255;255"
-	}
-	return strconv.Itoa(int(v>>16)) + ";" + strconv.Itoa(int(v>>8&0xff)) + ";" + strconv.Itoa(int(v&0xff))
 }
 
 // The eighths of a cell that bars fill.
@@ -147,11 +88,11 @@ func hbar(parts []part, scale float64, width int) line {
 		}
 		switch {
 		case len(cover) == 0:
-			out = append(out, spaces(1))
+			out = append(out, draw.Spaces(1))
 		case len(cover) == 1:
 			out = append(out, s(string(eighthsH[max(1, min(8, int(cover[0].to-cover[0].from+0.5)))]), cover[0].colour))
 		default:
-			out = append(out, seg{text: string(eighthsH[max(1, min(7, int(cover[0].to-cover[0].from+0.5)))]), fg: cover[0].colour, bg: cover[1].colour})
+			out = append(out, seg{Text: string(eighthsH[max(1, min(7, int(cover[0].to-cover[0].from+0.5)))]), Fg: cover[0].colour, Bg: cover[1].colour})
 		}
 	}
 	return out
@@ -218,7 +159,7 @@ func abs(x float64) float64 {
 // label writes text over the canvas from cell (cx, cy), moved left to fit.
 func (b *braille) label(cx, cy int, l line) {
 	if cy >= 0 && cy < b.h {
-		b.labels[[2]int{max(0, min(cx, b.w-l.width())), cy}] = l
+		b.labels[[2]int{max(0, min(cx, b.w-l.Width())), cy}] = l
 	}
 }
 
@@ -229,17 +170,17 @@ func (b *braille) lines() []line {
 		for cx := 0; cx < b.w; {
 			if lab, ok := b.labels[[2]int{cx, cy}]; ok {
 				l = append(l, lab...)
-				cx += lab.width()
+				cx += lab.Width()
 				continue
 			}
 			if bits := b.bits[cy][cx]; bits != 0 {
 				l = append(l, s(string(0x2800+bits), b.colour[cy][cx]))
 			} else {
-				l = append(l, spaces(1))
+				l = append(l, draw.Spaces(1))
 			}
 			cx++
 		}
-		out[cy] = l.fit(b.w)
+		out[cy] = l.Fit(b.w)
 	}
 	return out
 }

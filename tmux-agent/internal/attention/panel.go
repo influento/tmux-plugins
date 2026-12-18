@@ -95,17 +95,21 @@ const (
 // gaugeOf is a row's context share as the panel shows it before the age,
 // and its colour: dim, then warning near the limit; "" for unknown.
 func gaugeOf(r Row, col Colours) (text, colour string) {
-	switch {
-	case r.Context <= 0:
+	if r.Context <= 0 {
 		return "", ""
-	case r.Context >= contextCritical:
-		colour = col.NeedsYou
-	case r.Context >= contextWarn:
-		colour = col.Failed
-	default:
-		colour = col.Dim
 	}
-	return strconv.Itoa(r.Context) + "%", colour
+	return strconv.Itoa(r.Context) + "%", col.OfShare(r.Context)
+}
+
+// OfShare is the colour of a context share, in percent.
+func (c Colours) OfShare(percent int) string {
+	switch {
+	case percent >= contextCritical:
+		return c.NeedsYou
+	case percent >= contextWarn:
+		return c.Failed
+	}
+	return c.Dim
 }
 
 // PickRow is one item of the panel: a label (a session's name, a group's
@@ -545,7 +549,7 @@ func renderTree(rows []Row, sessions []string, p Panel) []PickRow {
 		var plain []*window
 		for _, w := range ws {
 			key, title := w.task()
-			if !matchesAll(s+" "+w.best().Window+" "+title, p.Words) {
+			if !MatchesAll(s+" "+w.best().Window+" "+title, p.Words) {
 				continue
 			}
 			switch {
@@ -785,7 +789,7 @@ func itemRow(rows []Row, title string, p Panel, depth int) PickRow {
 func cellOf(r Row, name string, p Panel) cell {
 	share, fg := gaugeOf(r, p.Col)
 	return cell{move: r.Move, window: r.Window, dimName: r.Move != "", lead: " " + glyphOf(r, p.Col) + " " + markOf(r, p) + " ", leadLen: leadLen,
-		name: name, tag: runsTag(r, p), role: r.Role, model: modelCell(r, p), modelFg: p.Col.effort(r.Effort), share: share, shareFg: fg, age: ageOf(r),
+		name: name, tag: runsTag(r, p), role: r.Role, model: modelCell(r, p), modelFg: p.Col.OfEffort(r.Effort), share: share, shareFg: fg, age: ageOf(r),
 		tokens: tokenCount(r.ContextTokens)}
 }
 
@@ -969,7 +973,7 @@ func renderState(rows []Row, p Panel) []PickRow {
 		var members []stateUnit
 		for _, u := range units {
 			r := u.row()
-			if r.Rank > 3 || !g.holds(r) || !matchesAll(r.Session+" "+r.Window+" "+u.title, p.Words) {
+			if r.Rank > 3 || !g.holds(r) || !MatchesAll(r.Session+" "+r.Window+" "+u.title, p.Words) {
 				continue
 			}
 			members = append(members, u)
@@ -1182,7 +1186,7 @@ func (c cell) layout(p Panel) PickRow {
 // underlined on each line it falls on.
 func wrapped(name string, room, indent int, words []string, colour func(string) string) string {
 	lines := wrap(name, room, room)
-	runes, marked := []rune(name), matched(name, words)
+	runes, marked := []rune(name), Matched(name, words)
 	at := 0
 	for i, l := range lines {
 		for i > 0 && at < len(runes) && runes[at] == ' ' { // the break's spaces, which wrap trims
@@ -1389,7 +1393,7 @@ func modelDetailLine(r Row, room int, col Colours) string {
 	dim := ansiFg(col.Dim)
 	var parts []LabelText
 	if r.Model != "" {
-		parts = append(parts, LabelText{Text: r.Model, Colour: ansiFg(col.effort(r.Effort))})
+		parts = append(parts, LabelText{Text: r.Model, Colour: ansiFg(col.OfEffort(r.Effort))})
 	}
 	if tok != "" {
 		parts = append(parts, LabelText{Text: tok + " in context", Colour: dim})
@@ -1509,7 +1513,7 @@ func detachedRows(liveRows []Row, p Panel) []PickRow {
 		if source == "" {
 			source = d.Box
 		}
-		if !matchesAll("detached "+cmds+" "+source+" "+d.Box+" "+d.Cwd, p.Words) {
+		if !MatchesAll("detached "+cmds+" "+source+" "+d.Box+" "+d.Cwd, p.Words) {
 			continue
 		}
 		lead := "   " + ansiFg(p.Col.Jobs) + ProcGlyph + "\x1b[0m "

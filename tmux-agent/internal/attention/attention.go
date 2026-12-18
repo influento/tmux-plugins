@@ -405,7 +405,7 @@ func (c *Core) read(ctx context.Context, pane string) (paneRead, error) {
 	return paneRead{
 		st: State(f[0]), reason: f[1], lk: look{failed: f[2] == "1", goesOn: f[4] == "1"}, wait: f[3], closing: f[5] != "",
 		afterTurn: f[6], afterTurnOwner: f[7], panels: c.ChangedGuard == "" || f[8] != "",
-		col: coloursOf(theme.Parse(f[9])), info: f[10],
+		col: ColoursOf(theme.Parse(f[9])), info: f[10],
 	}, nil
 }
 
@@ -869,8 +869,8 @@ type Colours struct {
 // agent's adapter puts its own on that scale (Core.ModelParts).
 const EffortLevels = 5
 
-// effort is the colour of an effort level; dim for one that is unknown.
-func (c Colours) effort(level int) string {
+// OfEffort is the colour of an effort level; dim for one that is unknown.
+func (c Colours) OfEffort(level int) string {
 	if level < 1 || level > EffortLevels {
 		return c.Dim
 	}
@@ -879,10 +879,10 @@ func (c Colours) effort(level int) string {
 
 // colours gives each thing the panel and the status show its colour of the
 // theme's palette.
-func (c *Core) colours(ctx context.Context) Colours { return coloursOf(theme.Read(ctx, c.Tmux)) }
+func (c *Core) colours(ctx context.Context) Colours { return ColoursOf(theme.Read(ctx, c.Tmux)) }
 
-// coloursOf gives each thing its colour of palette p.
-func coloursOf(p theme.Palette) Colours {
+// ColoursOf gives each thing its colour of palette p.
+func ColoursOf(p theme.Palette) Colours {
 	return Colours{
 		NeedsYou: p.Red, Done: p.Green, Failed: p.Peach, Working: p.Blue, Jobs: p.Yellow, Dim: p.Overlay1,
 		Role: p.Mauve, Repo: p.Teal, Agent: p.Mauve,

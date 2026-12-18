@@ -11,8 +11,8 @@ import (
 
 // Palette is the theme's colours, each as #rrggbb.
 type Palette struct {
-	Red, Peach, Yellow, Green, Teal, Blue, Mauve, Pink, Lavender           string
-	Text, Subtext0, Overlay2, Overlay1, Overlay0, Surface1, Surface0, Base string
+	Red, Peach, Yellow, Green, Teal, Blue, Mauve, Pink, Lavender, Rosewater string
+	Text, Subtext0, Overlay2, Overlay1, Overlay0, Surface1, Surface0, Base  string
 }
 
 // optPrefix starts the global tmux option of each colour.
@@ -39,6 +39,7 @@ var colours = []colour{
 	{"mauve", "#cba6f7"},
 	{"pink", "#f5c2e7"},
 	{"lavender", "#b4befe"},
+	{"rosewater", "#f5e0dc"},
 	{"text", "#cdd6f4"},
 	{"subtext0", "#a6adc8"},
 	{"overlay2", "#9399b2"},
@@ -52,7 +53,7 @@ var colours = []colour{
 func (p *Palette) values() []*string {
 	return []*string{
 		&p.Red, &p.Peach, &p.Yellow, &p.Green, &p.Teal, &p.Blue, &p.Mauve, &p.Pink,
-		&p.Lavender, &p.Text, &p.Subtext0, &p.Overlay2, &p.Overlay1, &p.Overlay0, &p.Surface1, &p.Surface0, &p.Base,
+		&p.Lavender, &p.Rosewater, &p.Text, &p.Subtext0, &p.Overlay2, &p.Overlay1, &p.Overlay0, &p.Surface1, &p.Surface0, &p.Base,
 	}
 }
 

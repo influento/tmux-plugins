@@ -11,6 +11,8 @@ tmux-plugins/
   Makefile             # build, vet, test, dist, dev/undev, release
   internal/tmux/       # shared tmux client (timeouts on every call, batches)
     tmuxtest/          # private-server test harness, self-install of test binaries
+  internal/foreground/ # what runs in the foreground of a terminal: a shell at its prompt, or a program
+  internal/typein/     # types a command into a pane's shell, and runs it once it shows whole
   internal/shell/      # quoting words for a POSIX shell or zsh
   internal/lockfile/   # flock locks: Lock waits until ctx ends, TryLock does not
   internal/layout/     # tmux 3.8 JSON layouts: remove panes, scale, number
@@ -229,6 +231,10 @@ Packages in `tmux-agent/internal/`:
 - `tally`: adds the tallies and subagent records up into `tokens`' rows.
 - `events`: the event log, `events.jsonl` (see below).
 - `theme`: the colours, from the palette in tmux.conf.
+- `draw`: lines of coloured text by the cell (wide characters, cuts,
+  wraps), for `dashboard` and `resume`.
+- `resume`: the resume popup's list, search and drawing, as text (the
+  sessions are `agent/resume.go`'s, the terminal and the keys `cli`'s).
 - `dashboard`: draws `tmux-agent dashboard` as text (its numbers and acts
   are `tally/dash.go`'s).
 - `sidebar`: the panel as a pane that follows its client (see below).
@@ -924,6 +930,20 @@ Rules:
   returns with no ping and after pings, a bar of the share kept and the
   rate from 10 returns, the counts and `few` under that, `–` for none;
   the pings in its head line.
+- The resume popup (`resume --popup CLIENT`, `--json` for scripts): every
+  agent's sessions of the last 7 days that can go on (`Env.PastSessions`),
+  read from the agents' transcripts each time (0.2 s for a week of
+  them), so sessions tmux-agent never ran are there too. The adapter reads
+  a transcript (`Recapper`); the event log and the session's record add
+  what it does not tell: the window, agy's folder, a one-shot agy run
+  (`one_shot`). A session's time is its last prompt or answer, not its
+  file's, which a resume or a ping writes too. Enter runs the launcher in a
+  new window, as `start` does, under the session's old window name; ctrl-o
+  types the command of tmux-revive (`ReviveCommand`) into the pane the
+  popup came from, at a shell prompt only (`internal/typein`, as a restore
+  does, after a ctrl-c). The popup draws itself, as
+  the dashboard does: in fzf a cursor that steps over the day lines needs
+  all the panel's machinery for its labels.
 - The logs for analytics (`store/log.go`), JSON lines that are never trimmed,
   hold what no transcript does: `usage.jsonl` (readings of the account's
   limits, from the status line; a reading the pane told before, in

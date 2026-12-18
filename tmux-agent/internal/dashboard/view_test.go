@@ -27,7 +27,7 @@ var noReturns = spans([2]int{}, [2]int{}, [2]int{}, [2]int{}, [2]int{})
 func text(l line) string {
 	var b strings.Builder
 	for _, x := range l {
-		b.WriteString(x.text)
+		b.WriteString(x.Text)
 	}
 	return b.String()
 }
@@ -65,7 +65,7 @@ func dump(body []line) string {
 func look(t *testing.T, l line, x string) seg {
 	t.Helper()
 	for _, sg := range l {
-		if strings.TrimSpace(sg.text) == x {
+		if strings.TrimSpace(sg.Text) == x {
 			return sg
 		}
 	}
@@ -115,16 +115,16 @@ func TestWorkflowCacheLife(t *testing.T) {
 		bold               bool
 	}{{"5–30m", "90%", "green", false}, {"30–60m", "60%", "yellow", false}, {"1–2h", "40%", "red", true}} {
 		l := row(t, b.body, c.idle)
-		if sg := look(t, l, c.rate); sg.fg != c.colour || sg.bold != c.bold {
-			t.Errorf("%s in %s bold %v, want %s bold %v", c.rate, sg.fg, sg.bold, c.colour, c.bold)
+		if sg := look(t, l, c.rate); sg.Fg != c.colour || sg.Bold != c.bold {
+			t.Errorf("%s in %s bold %v, want %s bold %v", c.rate, sg.Fg, sg.Bold, c.colour, c.bold)
 		}
 		for _, sg := range l {
-			if strings.Contains(sg.text, "█") && sg.fg != c.colour {
-				t.Errorf("%s's bar in %s, want %s", c.idle, sg.fg, c.colour)
+			if strings.Contains(sg.Text, "█") && sg.Fg != c.colour {
+				t.Errorf("%s's bar in %s, want %s", c.idle, sg.Fg, c.colour)
 			}
 		}
 	}
-	if got := look(t, row(t, b.body, "✦"), "80%").fg; got != "green" {
+	if got := look(t, row(t, b.body, "✦"), "80%").Fg; got != "green" {
 		t.Errorf("pings' 80%% in %s, want green", got)
 	}
 	if got := strings.TrimSpace(text(b.note)); got != "hit = ≥50% of prior context from cache · rates need ≥10 returns" {

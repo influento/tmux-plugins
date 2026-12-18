@@ -210,6 +210,27 @@ type Answerer interface {
 	Answers(transcript string, n int) []Answer
 }
 
+// Recapper reads what a session was about from its transcript, for the
+// list of sessions to resume (resume.go).
+type Recapper interface {
+	Recap(transcript string) (Recap, error)
+}
+
+// Recap is what a transcript tells of its session; "" for what it does not.
+// A warm ping and its answer count for nothing in it.
+type Recap struct {
+	Dir     string // the folder the agent resumes the session in
+	Branch  string // the branch of the last line
+	Name    string // the session's name, its window's
+	Role    string // the role the agent ran as (Roler)
+	OneShot bool   // a run of one prompt
+	// First and Last are the first and the last prompt, as typed, and
+	// Answer the text of the last turn's end. At is the time of the later
+	// of Last and Answer.
+	First, Last, Answer string
+	At                  time.Time
+}
+
 // LastCommander reads from the agent's transcript the shell command of the
 // last turn's last tool call: "" when that call ran no shell, or the turn
 // made none.
