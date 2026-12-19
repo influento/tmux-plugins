@@ -199,7 +199,7 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 	sent := func(what, reason string) {
 		a.emit(events.Event{Kind: what, Pane: p.Pane, Window: p.WindowName, Agent: p.Agent, Session: p.Session, From: caller, To: p.WindowName, Reason: reason})
 	}
-	claim, heldID, err := a.env.ClaimForPrompt(ctx, p.Pane, text, caller, channel)
+	claim, heldID, err := a.env.ClaimForPrompt(ctx, p.Pane, agent.Prompt{Text: text, From: caller, Wait: channel})
 	if err == nil && claim == agent.PromptHeld {
 		sent(events.SendHeld, "")
 	}

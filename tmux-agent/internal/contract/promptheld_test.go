@@ -355,6 +355,7 @@ draw() {
   printf '\e[2J\e[H'
   case $s in
     queued) printf '\e[90m▸ a queued question (alt+m to send immediately)\e[39m\n%%s\n\e[94m>\e[39m\n%%s\n  Press up to edit queued messages\n' "$rule" "$rule" ;;
+    new) printf '  Antigravity CLI 1.5.25\n\n\n%%s\n\e[94m>\e[39m\n%%s\n? for shortcuts\n' "$rule" "$rule" ;;
     dialog) printf '  Gemini 4 Neon\n  Gemini 4 Hydrogen\nKeyboard: ↑/↓ Navigate  enter Select  esc Go Back\n' ;;
     *) printf '%%s\n\e[94m>\e[39m\n%%s\n? for shortcuts\n' "$rule" "$rule" ;;
   esac
@@ -417,6 +418,7 @@ while :; do
       continue
     fi
     taken+=("$line")
+    [[ -e $d/$tag.sid ]] && sid=$(cat "$d/$tag.sid") # the chat after a /new
     [[ $started == 1 ]] || { started=1; hook SessionStart; }
     printf '{"step_index":%%d,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"%%s","content":"<USER_REQUEST>\\n%%s\\n</USER_REQUEST>"}\n' "$((step++))" "$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)" "$line" >> "$tr"
     hook PreInvocation ",\"invocationNum\":0,\"lastUserInput\":\"$line\""

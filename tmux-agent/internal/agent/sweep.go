@@ -194,6 +194,7 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		}
 		e.markEnded(e.Registry.Get(p.agent), l, p.session, EndUnknown, "")
 		e.notifyLeftover(e.Registry.Get(p.agent), l, l.box)
+		e.notifySchedules(ctx, e.Registry.Get(p.agent), p.id, p.session, e.now())
 		if err := e.Core.CloseMarked(ctx, p.id); err != nil {
 			return err
 		}

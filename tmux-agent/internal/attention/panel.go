@@ -40,14 +40,16 @@ const defaultGlyph = "◆"
 
 // Panel is what the panel's rows depend on besides the panes.
 type Panel struct {
-	View     View
-	Words    []string // the search query's words
-	Current  string   // the client's session: its line marked ▾, the others ▸
-	Width    int      // the columns of a row
-	Col      Colours
-	Marks    map[string]AgentMark // by agent name or command
-	Detached []DetachedBox        // boxes whose agent has exited, with processes left
-	modelW   int                  // the model column's width, 0 for no column
+	View      View
+	Words     []string // the search query's words
+	Current   string   // the client's session: its line marked ▾, the others ▸
+	Width     int      // the columns of a row
+	Col       Colours
+	Marks     map[string]AgentMark // by agent name or command
+	Detached  []DetachedBox        // boxes whose agent has exited, with processes left
+	Schedules []PanelSchedule      // prompts that wait for their time
+	Now       int64                // when the schedules were read, unix seconds
+	modelW    int                  // the model column's width, 0 for no column
 }
 
 // SubagentGlyph marks a row's count of running subagents.
@@ -611,6 +613,7 @@ func renderTree(rows []Row, sessions []string, p Panel) []PickRow {
 			Text: "\x1b[1m" + ansiFg(p.Col.Session) + mark + highlight(s, p.Words) + "\x1b[0m"})
 		out = append(out, body...)
 	}
+	out = append(out, scheduleRows(rows, p)...)
 	out = append(out, detachedRows(rows, p)...)
 	return out
 }
@@ -1006,6 +1009,7 @@ func renderState(rows []Row, p Panel) []PickRow {
 			}
 		}
 	}
+	out = append(out, scheduleRows(rows, p)...)
 	out = append(out, detachedRows(rows, p)...)
 	if out == nil && len(p.Words) == 0 {
 		out = append(out, PickRow{Label: "none", Text: " " + ansiFg(p.Col.Dim) + "no agents\x1b[0m"})
@@ -1316,16 +1320,26 @@ func (c *Core) PickRowsNext(ctx context.Context, p Panel) ([]PickRow, int64, err
 	if err != nil {
 		return nil, 0, err
 	}
-	next, _ := NextChange(rows, now)
+	next, changes := NextChange(rows, now)
 	out, err := c.Tmux.Output(ctx, "list-sessions", "-F", "#{session_name}")
 	if err != nil {
 		return nil, 0, err
 	}
 	sessions := lines(out)
 	p.Current = c.clientSession(ctx)
-	p.Col, p.Marks = c.colours(ctx), c.Marks
+	p.Col, p.Marks, p.Now = c.colours(ctx), c.Marks, now
 	if c.Boxes != nil {
 		_, p.Detached = c.Boxes(ctx, now)
+	}
+	if c.Schedules != nil {
+		p.Schedules = c.Schedules(ctx, now)
+	}
+	for _, s := range p.Schedules {
+		if s.Due > now {
+			if at := now + timeLeftChange(s.Due-now); !changes || at < next {
+				next, changes = at, true
+			}
+		}
 	}
 	return RenderPickRows(rows, sessions, p), next, nil
 }
@@ -1491,14 +1505,9 @@ func detachedRows(liveRows []Row, p Panel) []PickRow {
 	if len(p.Detached) == 0 {
 		return nil
 	}
-	// Map live window IDs to their switch-client target so Enter on a detached
-	// box jumps to its source window when that window is still open.
-	winTarget := map[string]string{}
-	for _, r := range liveRows {
-		if r.WindowID != "" && winTarget[r.WindowID] == "" {
-			winTarget[r.WindowID] = "=" + strings.SplitN(r.Target, ".", 2)[0]
-		}
-	}
+	// Enter on a detached box jumps to its source window when that window is
+	// still open.
+	winTarget := windowTargets(liveRows)
 	dim := ansiFg(p.Col.Dim)
 	var body []PickRow
 	for _, d := range p.Detached {
@@ -1518,7 +1527,7 @@ func detachedRows(liveRows []Row, p Panel) []PickRow {
 		}
 		lead := "   " + ansiFg(p.Col.Jobs) + ProcGlyph + "\x1b[0m "
 		row := line(lead, leadLen, cmds, "", d.Age, "", Row{}, p)
-		key := "box:" + d.Box
+		key := boxKey + d.Box
 		target := key
 		if wt := winTarget[d.WindowID]; wt != "" {
 			target = wt
@@ -1545,4 +1554,125 @@ func detachedRows(liveRows []Row, p Panel) []PickRow {
 		Text:  "\x1b[1m" + ansiFg(p.Col.Session) + "▾ detached\x1b[0m",
 	}
 	return append([]PickRow{head}, body...)
+}
+
+// The keys of the rows that stand for no window or pane start with one of
+// these; what follows is the box or the schedule.
+const (
+	boxKey      = "box:"
+	ScheduleKey = "schedule:"
+)
+
+// NoPlace reports whether a row's key or target names no place a client
+// can go to.
+func NoPlace(key string) bool {
+	return strings.HasPrefix(key, boxKey) || strings.HasPrefix(key, ScheduleKey)
+}
+
+// windowTargets maps the ids of the rows' windows to what switch-client
+// takes.
+func windowTargets(rows []Row) map[string]string {
+	out := map[string]string{}
+	for _, r := range rows {
+		if r.WindowID != "" && out[r.WindowID] == "" {
+			out[r.WindowID] = "=" + strings.SplitN(r.Target, ".", 2)[0]
+		}
+	}
+	return out
+}
+
+// ScheduleGlyph marks a schedule's row.
+const ScheduleGlyph = "◷"
+
+// maxScheduleLines is how much of a schedule's prompt its open row shows.
+const maxScheduleLines = 6
+
+// scheduleRows renders the "scheduled" group after the sessions: one row
+// per schedule, its agent on line one (a new one with its folder), its
+// time, how it repeats, what holds it and the time left on line two, and where it starts, who set it and its
+// prompt when open. Enter goes to its agent's window; ctrl-x removes the
+// schedule.
+func scheduleRows(liveRows []Row, p Panel) []PickRow {
+	if len(p.Schedules) == 0 {
+		return nil
+	}
+	winTarget := windowTargets(liveRows)
+	home, _ := os.UserHomeDir() // a path stays whole without it
+	dim := ansiFg(p.Col.Dim)
+	var body []PickRow
+	for _, s := range p.Schedules {
+		if !MatchesAll("scheduled "+s.Window+" "+s.Text, p.Words) {
+			continue
+		}
+		glyph, when := ansiFg(p.Col.Jobs)+ScheduleGlyph, LabelText{Text: s.At, Colour: dim}
+		if s.Failed != "" {
+			glyph, when.Colour = ansiFg(p.Col.Failed)+FailedGlyph, ansiFg(p.Col.Failed)
+		}
+		mark, ok := p.Marks[s.Agent]
+		if !ok {
+			mark = AgentMark{Glyph: defaultGlyph, Colour: p.Col.Agent}
+		}
+		lead := " " + glyph + "\x1b[0m " + ansiFg(mark.Colour) + mark.Glyph + "\x1b[0m "
+		right := ""
+		if s.Dir != "" {
+			right = "new in " + filepath.Base(s.Dir)
+		}
+		row := line(lead, leadLen, s.Window, "", right, "", Row{}, p)
+		row.Session, row.Window = "scheduled", s.Window
+		row.Key = ScheduleKey + s.ID
+		row.Kill = row.Key
+		row.Target = cmp.Or(winTarget[s.WindowID], row.Key)
+		row.Labels = []LabelText{when}
+		if s.Repeats != "" {
+			row.Labels = append(row.Labels, LabelText{Text: s.Repeats})
+		}
+		if left := TimeLeft(s.Due - p.Now); left != "" && s.Failed == "" {
+			row.Right = []LabelText{{Text: "in " + left}}
+		}
+		switch {
+		case s.Failed != "":
+			row.Labels = append(row.Labels, LabelText{Text: "failed", Colour: when.Colour})
+		case s.State != "":
+			row.Labels = append(row.Labels, LabelText{Text: s.State})
+		}
+		if s.WindowID == "" && s.Dir == "" && s.Failed == "" {
+			row.Labels = append(row.Labels, LabelText{Text: "closed"})
+		}
+		room := max(p.Width-row.indent, 1)
+		inDim := func(t string) string { return dim + t + "\x1b[0m" }
+		plain := func(t string) string { return t }
+		if s.Failed != "" {
+			row.Details = append(row.Details, wrapped(s.Failed, room, row.indent, nil, func(t string) string { return when.Colour + t + "\x1b[0m" }))
+		}
+		if s.Dir != "" {
+			row.Details = append(row.Details, wrapped("starts in "+shortPath(s.Dir, home), room, row.indent, nil, inDim))
+		}
+		row.Details = append(row.Details, wrapped("set by "+s.By, room, row.indent, nil, inDim))
+		row.Details = append(row.Details, promptLines(s.Text, room, row.indent, plain)...)
+		body = append(body, row)
+	}
+	if len(body) == 0 {
+		return nil
+	}
+	head := PickRow{
+		Label: "scheduled",
+		Text:  "\x1b[1m" + ansiFg(p.Col.Session) + "▾ scheduled\x1b[0m",
+	}
+	return append([]PickRow{head}, body...)
+}
+
+// promptLines are the first maxScheduleLines lines of text, wrapped to
+// room, with … for the rest.
+func promptLines(text string, room, indent int, colour func(string) string) []string {
+	var out []string
+	for l := range strings.Lines(text) {
+		if l = strings.TrimSpace(l); l == "" {
+			continue
+		}
+		out = append(out, strings.Split(wrapped(l, room, indent, nil, colour), "\n"+strings.Repeat(" ", indent))...)
+	}
+	if len(out) > maxScheduleLines {
+		out = append(out[:maxScheduleLines-1], "…")
+	}
+	return out
 }

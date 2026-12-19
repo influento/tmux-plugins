@@ -45,6 +45,10 @@ const (
 	WarmPing      = "warm"           // Step; Reason
 	Renamed       = "rename"         // From, To: names
 	BoxLeftover   = "box.leftover"   // Reason: commands left running at session end
+	ScheduleAdded = "schedule.add"   // From: the window that set it; To: the agent's; Reason: its id and time
+	ScheduleTaken = "schedule.taken" // From, To; Reason: its id
+	ScheduleGone  = "schedule.rm"    // From, To; Reason: its id
+	ScheduleFail  = "schedule.fail"  // From, To; Reason: its id and why
 )
 
 // Event is one line of the log.

@@ -16,11 +16,10 @@ section the entry to take first is first.
   `@agent_handoff off` stops compaction too. If warmed returns keep the cache where unwarmed ones
   did not, keep it. Before v0.8.2, 30-60 min unwarmed returns kept the
   cache 82% of the time, 1-2 h 45%, past 2 h 2%.
-- Automations: repeating schedules that start an agent (feature; waits for
-  `tmux-agent schedule` with one-time prompts, and for a repeating job the
-  user has): a scheduled run of a new agent: a name, a schedule (`--every`),
-  a repo, where it runs (a new worktree through workbench, or the repo
-  root), the agent, model, prompt and timeout; a list shows the last runs.
+- Automations: more for a repeating schedule that starts an agent (feature;
+  waits for a repeating job the user has): where it runs (a new worktree
+  through workbench, or the repo root), the model and a timeout, as fields
+  of `tmux-agent schedule`'s record; a list shows the last runs.
 - Session-window tie (feature; waits for moving a conversation to another
   machine, which needs it): a session's record does not know its window, as
   pane ids change at a restore. Decided: the hook writes the window's

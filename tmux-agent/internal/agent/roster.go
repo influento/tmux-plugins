@@ -209,7 +209,7 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 	}
 	var parts []string
 	sent := ev.Submitted && PromptKey(ev.Prompt) == ar.sent
-	if sent && ar.from != "" {
+	if sent && ar.from != "" && !scheduleMark.MatchString(ev.Prompt) { // a schedule's prompt says it itself
 		parts = append(parts, fromLine+ar.from)
 	}
 	list := rosterText(ar.peers)

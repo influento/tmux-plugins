@@ -31,12 +31,17 @@ type Env struct {
 	// runBox is the box the launcher's agent runs in, "" for none, and
 	// runFrom the cgroup the launcher left for it.
 	runBox, runFrom string
+	// runStart is when the launcher's run began.
+	runStart time.Time
 	// BoxSlice overrides the agents.slice directory for box operations;
 	// discovered from /proc/self/cgroup when empty.
 	BoxSlice string
 	// NotifyLeftover is called when a session ends with non-agent processes
 	// still running in its box; none when nil.
 	NotifyLeftover func(window, box string, procs []BoxProcess)
+	// NotifySchedules is called when an agent ends whose conversation has
+	// schedules, the one due first first.
+	NotifySchedules func(scs []store.Schedule)
 	// LockPath is the lock file; no locking when empty.
 	LockPath string
 	// LockWait bounds the wait for the lock. Past it the event goes ahead
@@ -224,6 +229,7 @@ type live struct {
 	labels     string // attention.OptLabels
 	jobs       string // optJobs
 	box        string // attention.OptBox
+	cleared    string // optCleared
 }
 
 var liveFormat = strings.Join([]string{
@@ -241,13 +247,13 @@ var liveFormat = strings.Join([]string{
 	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}", "#{pane_id}",
 	"#{window_id}", "#{" + OptKeep + "}", "#{" + attention.OptWarm + "}", "#{" + attention.OptClosing + "}",
 	"#{@attention_reason}", "#{@attention_failed}", "#{" + optRest + "}", "#{" + attention.OptLabels + "}",
-	"#{" + optPromptFrom + "}", "#{" + optJobs + "}", "#{" + attention.OptBox + "}",
+	"#{" + optPromptFrom + "}", "#{" + optJobs + "}", "#{" + attention.OptBox + "}", "#{" + optCleared + "}",
 	handoffFormat,
 }, "\x1f")
 
 // liveFields is the fields of liveFormat, the last handoffFields of them
 // handoffFormat's.
-const liveFields = 51 + handoffFields
+const liveFields = 52 + handoffFields
 
 // errPaneGone is a read of a pane that is gone: tmux 3.8 answers
 // display-message for a missing pane with empty fields and exit 0.
@@ -290,7 +296,7 @@ func parseLive(pane, out string) (live, error) {
 		usage: f[34], promptSent: f[35], contextTokens: f[36], asks: f[37], promptsHeld: atoi(f[38]), windowID: f[40],
 		keep: f[41], warm: f[42], closing: f[43] != "",
 		flagReason: f[44], flagFailed: f[45] == "1", rest: f[46] != "", labels: f[47],
-		promptFrom: f[48], jobs: f[49], box: f[50], pane: f[39],
+		promptFrom: f[48], jobs: f[49], box: f[50], cleared: f[51], pane: f[39],
 		handoff: parseHandoffOpts(f[liveFields-handoffFields:]),
 	}, nil
 }
@@ -551,6 +557,15 @@ func (e *Env) apply(ctx context.Context, a Agent, ev Event, l live, err error, o
 	}
 	if e.ownRun(l) && l.oneShot == "1" {
 		return e.oneShot(ctx, a, ev, l)
+	}
+	if l.cleared != "" && ev.By == "" && ev.SessionID != "" && ev.SessionID != l.cleared && ev.Kind != SessionEnd {
+		e.followSchedules(a, l.cleared, ev.SessionID)
+		if err := e.paneOpts(ctx, map[string]string{optCleared: ""}); err != nil {
+			return err
+		}
+	}
+	if ev.Submitted && ev.By == "" {
+		e.scheduleTaken(ctx, a, l, ev.Prompt)
 	}
 	switch ev.Kind {
 	case SessionStart:
@@ -1080,6 +1095,7 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 	}
 	if ev.Clear {
 		delete(opts, attention.OptSubagents)
+		opts[optCleared] = or(ev.SessionID, l.session)
 	}
 	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
@@ -1093,7 +1109,7 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 
 // sessionOpts are the pane options that name the pane's session; they go
 // when the session ends for good.
-var sessionOpts = []string{optAgent, optSession, optTranscript, optCwd, optState, optReason, optWait, optWaitBy, OptRevive, attention.OptSubagents, attention.OptNested, attention.OptNestedRoles, optHeld, optJobs, attention.OptContext, attention.OptContextTokens, attention.OptModel, optWindow, attention.OptRole, optTurnEnded, optAsks}
+var sessionOpts = []string{optAgent, optSession, optTranscript, optCwd, optState, optReason, optWait, optWaitBy, OptRevive, attention.OptSubagents, attention.OptNested, attention.OptNestedRoles, optHeld, optJobs, attention.OptContext, attention.OptContextTokens, attention.OptModel, optWindow, attention.OptRole, optTurnEnded, optAsks, optCleared}
 
 // releaseTitle gives the window of pane back to tmux when its name is
 // still the title the pane's agent set.

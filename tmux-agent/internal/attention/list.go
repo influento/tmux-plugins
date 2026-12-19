@@ -204,6 +204,37 @@ func AgeChange(age int64) int64 {
 	return 86400 - age%86400
 }
 
+// TimeLeft is how long it is until something s seconds ahead, in the two
+// largest units that count: 1d 5h, 5h 45m, 25m; "" for a time that came. A
+// minute under way counts whole, so the last one shows 1m.
+func TimeLeft(s int64) string {
+	if s <= 0 {
+		return ""
+	}
+	m := (s + 59) / 60
+	big, small, units := m/60, m%60, "hm"
+	if m >= 24*60 {
+		big, small, units = m/(24*60), m%(24*60)/60, "dh"
+	}
+	switch {
+	case big == 0:
+		return fmt.Sprintf("%dm", small)
+	case small == 0:
+		return fmt.Sprintf("%d%c", big, units[0])
+	}
+	return fmt.Sprintf("%d%c %d%c", big, units[0], small, units[1])
+}
+
+// timeLeftChange is how many seconds pass until TimeLeft shows another
+// value for s, which is ahead.
+func timeLeftChange(s int64) int64 {
+	m := (s + 59) / 60
+	if m >= 24*60 {
+		m -= m % 60 // the hour shows until its last minute is over
+	}
+	return s - (m-1)*60
+}
+
 // NextChange is when, in unix seconds, what the rows show changes with no
 // event to tell: an age moves on, or a label's time ends. ok is false when
 // nothing will. now is the time the rows were read at.

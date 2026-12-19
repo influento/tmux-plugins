@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // AgentPane is a pane whose agent has a session, and its flag.
@@ -39,13 +40,31 @@ type AgentPane struct {
 	// tells a one-turn run.
 	Run     string
 	OneShot bool
+	// Cleared is the session that an empty new chat replaced (optCleared),
+	// while the chat has none yet.
+	Cleared string
+	// Schedule is the schedule that started the agent (optSchedule).
+	Schedule string
+}
+
+// IsFor reports whether the pane's agent is the one sc goes to: it runs
+// the session, or the empty chat that took its place, or it was started
+// for sc.
+func (p AgentPane) IsFor(sc store.Schedule) bool {
+	switch {
+	case p.Agent != sc.Agent:
+		return false
+	case sc.Session == "":
+		return p.Schedule == sc.ID
+	}
+	return p.Session == sc.Session || p.Session == "" && p.Cleared == sc.Session
 }
 
 // live reports whether the pane holds a live interactive agent: either a
-// session is registered, or an interactive launcher runs an agent whose
-// SessionStart has not fired yet.
+// session is registered, or was until a new chat, or an interactive
+// launcher runs an agent whose SessionStart has not fired yet.
 func (p AgentPane) live() bool {
-	return p.Session != "" || (p.Run != "" && !p.OneShot)
+	return p.Session != "" || p.Cleared != "" || (p.Run != "" && !p.OneShot)
 }
 
 var agentPaneFormat = strings.Join([]string{
@@ -54,9 +73,10 @@ var agentPaneFormat = strings.Join([]string{
 	"#{@attention}", "#{@attention_reason}", "#{" + attention.OptWait + "}", "#{pane_pid}",
 	"#{" + optPromptGot + "}", "#{" + OptMove + "}", "#{" + optState + "}", "#{" + optReason + "}",
 	"#{" + OptKeep + "}", "#{" + optRun + "}", "#{" + optOneShot + "}",
+	"#{" + optCleared + "}", "#{" + optSchedule + "}",
 }, "\x1f")
 
-const agentPaneFields = 18
+const agentPaneFields = 20
 
 func parseAgentPane(line string) AgentPane {
 	f := strings.SplitN(line, "\x1f", agentPaneFields)
@@ -69,7 +89,7 @@ func parseAgentPane(line string) AgentPane {
 		Agent: f[4], Session: f[5], Transcript: f[6],
 		Flag: attention.State(f[7]), Reason: f[8], Wait: f[9], Pid: pid, Moving: movingAt(f[12], time.Now()) || keepingAt(f[15], time.Now()),
 		State: f[13], StateReason: f[14],
-		Run: f[16], OneShot: f[17] == "1",
+		Run: f[16], OneShot: f[17] == "1", Cleared: f[18], Schedule: f[19],
 	}
 	if ms, key, ok := strings.Cut(f[11], " "); ok {
 		if n, err := strconv.ParseInt(ms, 10, 64); err == nil {
@@ -125,16 +145,26 @@ var ErrNoAgentRuns = errors.New("no agent runs in the pane")
 // agent's turn (attention.OptClosing): the agent is done.
 var ErrClosing = errors.New("the window closes at the end of its agent's turn")
 
-// ClaimForPrompt takes the pane for one prompt, text, under the lock, so
+// Prompt is a text for an agent's input box.
+type Prompt struct {
+	Text string
+	From string // names the sender
+	Wait string // the channel of a `send --wait`, or ""
+	// Schedule is the id of the schedule it comes from, or "": held, it
+	// keeps that id, and waits without end.
+	Schedule string
+}
+
+// ClaimForPrompt takes the pane for one prompt, pr, under the lock, so
 // that two prompts never both find it free. It reads the pane again. A
 // prompt to an agent that works (not one whose turn only background tasks
 // hold, while no send --wait waits on it), waits on the user or moves to a new session is held until the
 // agent idles; one to an agent whose input box
 // holds a draft is held, and flags the pane for the user (PromptHeld, and
-// its id; from names the sender, wait is the channel of a `send --wait`).
+// its id).
 // Else it answers a done flag (seen) and flags the pane working, as the
 // agent's prompt hook does, before the text is typed.
-func (e *Env) ClaimForPrompt(ctx context.Context, pane, text, from, wait string) (c PromptClaim, id string, err error) {
+func (e *Env) ClaimForPrompt(ctx context.Context, pane string, pr Prompt) (c PromptClaim, id string, err error) {
 	defer e.lock(ctx)()
 	p, ok, err := e.PaneNow(ctx, pane)
 	if err != nil {
@@ -157,16 +187,16 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane, text, from, wait string)
 		return promptNone, "", err
 	}
 	if ((p.Flag == attention.Working || l.tasksHeld()) && !takes) || l.waits() || p.Moving || l.promptsHeld > 0 {
-		id, err = e.holdPrompt(ctx, pane, a, text, from, wait, "")
+		id, err = e.holdPrompt(ctx, pane, a, pr, "")
 		return PromptHeld, id, err
 	}
 	if by, err := e.holdsPrompt(ctx, pane, a); err != nil || by != "" {
 		if err == nil {
-			id, err = e.holdPrompt(ctx, pane, a, text, from, wait, by)
+			id, err = e.holdPrompt(ctx, pane, a, pr, by)
 		}
 		return PromptHeld, id, err
 	}
-	return PromptClaimed, "", e.claimPrompt(ctx, pane, a, p.Session, p.Flag, p.Reason, text, from, "")
+	return PromptClaimed, "", e.claimPrompt(ctx, pane, a, p.Session, p.Flag, p.Reason, pr.Text, pr.From, "")
 }
 
 // PromptKey names a prompt's text for its receipt: a hash of the text

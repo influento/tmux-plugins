@@ -85,6 +85,7 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 		oneShot = o.OneShot(args)
 	}
 	e.runBox, e.runFrom = e.box()
+	e.runStart = e.now()
 	if name := e.register(a, args, oneShot); name != "" {
 		args = a.(Namer).WithName(args, name)
 	}
@@ -472,6 +473,7 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 		}
 		// Notify even when the tmux server itself died (no server running).
 		e.notifyLeftover(a, live{pane: e.Pane}, e.runBox)
+		e.notifySchedules(ctx, a, e.Pane, "", e.runStart)
 		return
 	}
 	if l.run != strconv.Itoa(os.Getpid()) {
@@ -523,6 +525,7 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	}
 	e.markEnded(a, l, l.session, end, desc)
 	e.notifyLeftover(a, l, e.runBox)
+	e.notifySchedules(ctx, a, e.Pane, l.session, e.runStart)
 }
 
 // runEnd is how a run's session ended: killed by a signal the launcher

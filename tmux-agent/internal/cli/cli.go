@@ -105,6 +105,21 @@ const usage = `usage:
                                        agent (as send names it). Exit 4: no such job or
                                        no agent runs in TARGET
   tmux-agent job cancel [--json] ID    stop a running tmux-agent job. Exit 4: no such job
+  tmux-agent schedule add --at TIME [--every E] [--to TARGET] [--json] [TEXT]
+                                       give TEXT (else stdin) to the agent in TARGET (the
+                                       caller's own by default) at TIME: HH:MM, tomorrow
+                                       HH:MM, YYYY-MM-DD HH:MM, +30m, +24h or +3d. A
+                                       closed agent's session is resumed for it. Use it
+                                       for what must outlive your session; for a short
+                                       wait within it, your own timer. --every repeats
+                                       it from TIME on until rm: 30m, 2h, 1d, 2w or
+                                       weekdays
+                   --start AGENT [--name NAME] [--cwd DIR | --repo NAME]
+                                       instead of --to: a new agent gets TEXT, in a
+                                       window of its own, in your folder by default. It
+                                       knows only TEXT
+  tmux-agent schedule list [--json]    the open schedules
+  tmux-agent schedule rm|run ID        remove a schedule, or give its prompt now
   tmux-agent procs [--all] [--json] [TARGET]
                                        non-agent processes running in agent boxes (live and
                                        detached); in a live box only those that left the
@@ -361,6 +376,8 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return a.runCode(cmd, func() error { return a.jobsCommand(rest) })
 	case "job":
 		return a.runCode(cmd, func() error { return a.jobCommand(rest) })
+	case "schedule":
+		return a.runCode(cmd, func() error { return a.scheduleCommand(rest, stdin, time.Now()) })
 	case "procs":
 		return a.runCode(cmd, func() error { return a.procsCommand(rest) })
 	case "box":
@@ -430,19 +447,20 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 	a.core = &attention.Core{Tmux: a.tmux, Agents: a.reg.CommandNames(), Marks: marks(a.reg), Notify: a.spawnNotify, OwnerRuns: agent.OwnerRuns, Close: a.spawnClosing}
 	a.env = &agent.Env{
 		Tmux: a.tmux, Core: a.core, Registry: a.reg,
-		Store:          &store.Store{Dir: store.StateDir(getenv)},
-		Pane:           getenv("TMUX_PANE"),
-		Run:            agent.RunFromEnv(getenv),
-		LockPath:       filepath.Join(store.RuntimeDir(getenv), "lock"),
-		Fill:           a.spawnFill,
-		Limits:         a.spawnLimits,
-		Watcher:        a.spawnWatch,
-		NotifyLeftover: a.spawnNotifyLeftover,
-		Getenv:         getenv,
-		NotesDir:       filepath.Join(store.RuntimeDir(getenv), "agents"),
-		Tools:          agentTools(usage),
-		MoreTools:      jobgateTools,
-		Emit:           a.emit,
+		Store:           &store.Store{Dir: store.StateDir(getenv)},
+		Pane:            getenv("TMUX_PANE"),
+		Run:             agent.RunFromEnv(getenv),
+		LockPath:        filepath.Join(store.RuntimeDir(getenv), "lock"),
+		Fill:            a.spawnFill,
+		Limits:          a.spawnLimits,
+		Watcher:         a.spawnWatch,
+		NotifyLeftover:  a.spawnNotifyLeftover,
+		NotifySchedules: a.tellClosed,
+		Getenv:          getenv,
+		NotesDir:        filepath.Join(store.RuntimeDir(getenv), "agents"),
+		Tools:           agentTools(usage),
+		MoreTools:       jobgateTools,
+		Emit:            a.emit,
 	}
 	a.core.ChangedGuard = "#{" + sidebar.OptOpen + "}"
 	a.core.EventFormat = agent.EventFormat
@@ -451,6 +469,7 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 	a.core.ModelParts = a.reg.ModelParts
 	a.core.Boxes = a.panelBoxes
 	a.core.Jobs = a.panelJobs
+	a.core.Schedules = a.panelSchedules
 	a.core.Changed = func(ctx context.Context) {
 		if err := a.reloadPanels(ctx); err != nil {
 			a.logf("reload panels: %v", err)
@@ -1092,6 +1111,9 @@ func (a *app) command(ctx context.Context, cmd string, args []string) error {
 		if box, ok := strings.CutPrefix(args[0], "box:"); ok {
 			return a.boxKillCommand([]string{box})
 		}
+		if id, ok := strings.CutPrefix(args[0], attention.ScheduleKey); ok {
+			return a.scheduleRemove(ctx, []string{id})
+		}
 		if err := a.evacuate(ctx, args[0]); err != nil {
 			return err
 		}
@@ -1475,9 +1497,9 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 		if saw = read(); saw == "" || saw == string(g) {
 			return ""
 		}
-		if strings.HasPrefix(saw, "box:") {
-			// A detached box row has no live pane to switch to on cursor
-			// move; mark it done so place keeps the cursor on it.
+		if attention.NoPlace(saw) {
+			// A detached box or a schedule has no live pane to switch to on
+			// cursor move; mark it done so place keeps the cursor on it.
 			_ = writeFileAtomic(gone, []byte(saw))
 			return ""
 		}
@@ -1576,8 +1598,8 @@ func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, client str
 				trace(i+1, "the row in .want, a go on its way")
 				return i + 1, nil
 			}
-			if strings.HasPrefix(want, "box:") {
-				trace(i+1, "the detached box row in .want")
+			if attention.NoPlace(want) {
+				trace(i+1, "the detached box or schedule row in .want")
 				return i + 1, nil
 			}
 			win, err := a.tmux.Output(ctx, "display-message", "-p", "-t", want, "=#{session_name}:#{window_index}")
@@ -1916,7 +1938,7 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 	if inPanel {
 		return a.leavePanel(ctx, client, self, startPane, target)
 	}
-	if target == "" || strings.HasPrefix(target, "box:") { // Esc or detached box with no live window
+	if target == "" || attention.NoPlace(target) { // Esc, or a row with no live window
 		if startPane == "" {
 			return nil
 		}
@@ -1940,7 +1962,7 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 // target, a window or a pane, or for "" (Esc) back on origin. The pane it
 // lands on is marked seen first: closing the panel ends this process.
 func (a *app) leavePanel(ctx context.Context, client, self, origin, target string) error {
-	if target == "" || strings.HasPrefix(target, "box:") {
+	if target == "" || attention.NoPlace(target) {
 		target = origin
 	}
 	if target == "" {
@@ -2240,6 +2262,12 @@ func (a *app) tmuxInit(ctx context.Context) error {
 	}
 	a.spawnScan() // subagents whose end no hook told, such as all from before
 	a.spawnTokenScan()
+	if scs, err := a.env.Store.Schedules(); err != nil || len(scs) > 0 {
+		// The clock went at the last logout, or ran for another server.
+		if err := a.syncClock(ctx); err != nil {
+			a.logf("the schedules' clock: %v", err)
+		}
+	}
 	if err := a.env.WatchAll(ctx); err != nil {
 		return err
 	}

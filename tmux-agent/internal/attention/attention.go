@@ -144,6 +144,8 @@ type Core struct {
 	// Boxes, when set, returns the non-agent processes per live box (keyed
 	// by box name) and the detached boxes whose agent is gone.
 	Boxes func(ctx context.Context, now int64) (live map[string][]BoxProc, detached []DetachedBox)
+	// Schedules, when set, returns the schedules, the one due first first.
+	Schedules func(ctx context.Context, now int64) []PanelSchedule
 	// Jobs, when set, returns active background jobs per pane (keyed by pane ID).
 	Jobs func(ctx context.Context, now int64) map[string][]PaneJob
 	// Now is the clock; time.Now when nil.
@@ -156,6 +158,23 @@ type PaneJob struct {
 	Summary string `json:"summary,omitempty"`
 	Age     string `json:"age,omitempty"`
 	Started int64  `json:"started,omitempty"`
+}
+
+// PanelSchedule is a schedule (a prompt for an agent at a set time) as the
+// panel shows it.
+type PanelSchedule struct {
+	ID       string
+	Agent    string
+	Window   string // its agent's window, now or last
+	WindowID string // "" for an agent that is closed, or not started yet
+	Dir      string // the folder of an agent it starts; "" for a conversation
+	Due      int64  // its time, unix seconds
+	At       string // its time, as written
+	Repeats  string // how it repeats; "" for once
+	State    string // what holds it past its time; "" before it
+	Failed   string // why it did not run
+	By       string // who set it
+	Text     string
 }
 
 // BoxProc is one non-agent process running in an agent's systemd scope.

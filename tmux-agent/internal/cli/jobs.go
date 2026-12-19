@@ -518,7 +518,7 @@ func (a *app) deliverJobText(parent context.Context, pane, from, text string) {
 		return
 	}
 	claimedAt := time.Now()
-	claim, _, err := a.env.ClaimForPrompt(ctx, p.Pane, text, from, "")
+	claim, _, err := a.env.ClaimForPrompt(ctx, p.Pane, agent.Prompt{Text: text, From: from})
 	if err != nil {
 		a.logf("job %s: claim %s: %v", from, pane, err)
 		return

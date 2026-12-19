@@ -64,7 +64,7 @@ func TestHeldPromptDrainsWithoutStatusFile(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("optsOf: %v", err)
 	}
-	if _, err := e.holdPrompt(ctx, pane, a, "hello from peer", "coordinator", "", ""); err != nil {
+	if _, err := e.holdPrompt(ctx, pane, a, Prompt{Text: "hello from peer", From: "coordinator"}, ""); err != nil {
 		t.Fatalf("holdPrompt: %v", err)
 	}
 
@@ -101,7 +101,7 @@ func TestPromptQueuedDoesNotFlagDraft(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("optsOf: %v", err)
 	}
-	if _, err := e.holdPrompt(ctx, pane, a, "first prompt", "coordinator", "", ""); err != nil {
+	if _, err := e.holdPrompt(ctx, pane, a, Prompt{Text: "first prompt", From: "coordinator"}, ""); err != nil {
 		t.Fatalf("holdPrompt: %v", err)
 	}
 
@@ -118,6 +118,51 @@ func TestPromptQueuedDoesNotFlagDraft(t *testing.T) {
 	}
 	if !e.idle(&watchState{a: a, process: os.Getpid()}, l) {
 		t.Errorf("idle = false for Idler with no StatusFile, want true")
+	}
+}
+
+// A schedule's held prompt goes into its own conversation alone: it waits
+// while the pane is between two, and leaves a pane that went to another.
+func TestHeldPromptOfSchedule(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, session string
+		typed, given  bool
+	}{
+		{"its conversation", "sess-1", true, true},
+		{"between two", "", false, true},
+		{"another conversation", "sess-2", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+			pane := s.MustTmux(t, "display-message", "-p", "#{pane_id}")
+			a := apiOnlyIdler{}
+			e := newPromptHeldTestEnv(t, s, pane, a)
+			e.Store = &store.Store{Dir: t.TempDir()}
+			ctx := context.Background()
+			sc := store.Schedule{ID: "s-00000001", Text: "Check it", Agent: a.Name(), Session: "sess-1", Pane: pane, Given: 1}
+			if err := e.Store.SaveSchedule(sc); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.optsOf(ctx, pane, map[string]string{optAgent: a.Name(), optSession: c.session, optState: string(attention.Done)}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.holdPrompt(ctx, pane, a, SchedulePrompt(sc), ""); err != nil {
+				t.Fatal(err)
+			}
+			l, err := e.readLive(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			typed, err := e.heldStep(ctx, &watchState{a: a, process: os.Getpid()}, l)
+			if err != nil || typed != c.typed {
+				t.Errorf("heldStep = (%v, %v), want typed %v", typed, err, c.typed)
+			}
+			if sc, ok, err := e.Store.LoadSchedule(sc.ID); err != nil || !ok || (sc.Given != 0) != c.given {
+				t.Errorf("the schedule after the look: %+v, %v, %v; want given %v", sc, ok, err, c.given)
+			}
+		})
 	}
 }
 
@@ -150,7 +195,7 @@ func TestHeldPromptTypedWhileTasksHeld(t *testing.T) {
 			if err := e.markWorking(ctx, a, "sess-1"); err != nil {
 				t.Fatalf("markWorking: %v", err)
 			}
-			if _, err := e.holdPrompt(ctx, pane, a, "hello from peer", "coordinator", "", ""); err != nil {
+			if _, err := e.holdPrompt(ctx, pane, a, Prompt{Text: "hello from peer", From: "coordinator"}, ""); err != nil {
 				t.Fatalf("holdPrompt: %v", err)
 			}
 			if err := e.Apply(ctx, a, Event{Kind: TurnEnd, SessionID: "sess-1", Awaits: 1}); err != nil {
@@ -194,7 +239,7 @@ func TestHeldPromptFileRemoved(t *testing.T) {
 		if err := e.optsOf(ctx, pane, map[string]string{optAgent: a.Name(), optSession: "sess-1", optState: string(attention.Done)}); err != nil {
 			t.Fatalf("optsOf: %v", err)
 		}
-		if _, err := e.holdPrompt(ctx, pane, a, "hello", "peer-a", "", ""); err != nil {
+		if _, err := e.holdPrompt(ctx, pane, a, Prompt{Text: "hello", From: "peer-a"}, ""); err != nil {
 			t.Fatalf("holdPrompt: %v", err)
 		}
 		path, err := e.heldPath(ctx, pane)
@@ -223,7 +268,7 @@ func TestHeldPromptFileRemoved(t *testing.T) {
 		if err := e.optsOf(ctx, pane, map[string]string{optAgent: a.Name(), optSession: "sess-1", optState: string(attention.Done)}); err != nil {
 			t.Fatalf("optsOf: %v", err)
 		}
-		id, err := e.holdPrompt(ctx, pane, a, "hello", "peer-a", "chan-w", "")
+		id, err := e.holdPrompt(ctx, pane, a, Prompt{Text: "hello", From: "peer-a", Wait: "chan-w"}, "")
 		if err != nil {
 			t.Fatalf("holdPrompt: %v", err)
 		}
@@ -259,7 +304,7 @@ func TestHeldPromptFileRemoved(t *testing.T) {
 		if err := e.optsOf(ctx, pane, map[string]string{optAgent: a.Name(), optSession: "sess-1", optState: string(attention.Done)}); err != nil {
 			t.Fatalf("optsOf: %v", err)
 		}
-		if _, err := e.holdPrompt(ctx, pane, a, "hello", "peer-a", "chan-w", ""); err != nil {
+		if _, err := e.holdPrompt(ctx, pane, a, Prompt{Text: "hello", From: "peer-a", Wait: "chan-w"}, ""); err != nil {
 			t.Fatalf("holdPrompt: %v", err)
 		}
 		path, err := e.heldPath(ctx, pane)

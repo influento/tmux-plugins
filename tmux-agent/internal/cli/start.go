@@ -97,8 +97,12 @@ type startOpts struct {
 	args                     []string
 	name, cwd, repo, session string
 	noOwner, focus           bool
-	task                     store.Task
-	bind                     bool
+	// numbered: a name in use is no error, as the launcher gives the window
+	// the next free one (NAME-2).
+	numbered bool
+	schedule string // the schedule it starts for, or ""
+	task     store.Task
+	bind     bool
 }
 
 // startAgent opens the window of o, and waits up to timeout, ctx's
@@ -115,7 +119,7 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 			return startedJSON{}, err
 		}
 	}
-	if o.name != "" {
+	if o.name != "" && !o.numbered {
 		w, err := a.windowNamed(ctx, o.name)
 		if err != nil {
 			return startedJSON{}, err
@@ -166,6 +170,11 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 		return startedJSON{}, err
 	}
 	opened.Name = o.name
+	if o.schedule != "" {
+		if err := a.env.MarkScheduled(ctx, opened.Pane, o.schedule); err != nil {
+			return startedJSON{}, err
+		}
+	}
 	if owned {
 		if err := a.env.Own(ctx, opened.Pane, owner); err != nil {
 			return startedJSON{}, err

@@ -10,7 +10,7 @@ import (
 
 // agentCommands are the commands an agent runs, which a session's start
 // tells it of; the rest of usage are the user's, tmux's and the hooks'.
-var agentCommands = []string{"send", "read", "list", "start", "close", "adopt", "task", "jobs", "job"}
+var agentCommands = []string{"send", "read", "list", "start", "close", "adopt", "task", "jobs", "job", "schedule"}
 
 // usageStart starts a command's first line in usage; the lines after it,
 // indented further, are its own.
@@ -18,6 +18,10 @@ const usageStart = "  tmux-agent "
 
 const toolsHead = "tmux-agent: the commands an agent runs to reach and start other agents, as `tmux-agent --help` gives them. " +
 	"Reach an agent in tmux only with `tmux-agent send`: SendMessage to one is refused."
+
+// toolsIndent is the indent of a command's description in agentTools: the
+// wide one of --help would be a third of what an agent takes from a hook.
+const toolsIndent = "      "
 
 // agentTools is what a session's start tells the agent: the usage of
 // agentCommands, cut from text, the usage --help prints.
@@ -32,6 +36,9 @@ func agentTools(text string) string {
 			keep = false
 		}
 		if keep {
+			if rest := strings.TrimLeft(line, " "); len(line)-len(rest) > len(toolsIndent) {
+				line = toolsIndent + rest
+			}
 			b.WriteString("\n" + line)
 		}
 	}

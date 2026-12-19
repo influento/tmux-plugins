@@ -468,6 +468,7 @@ func (e *Env) newChat(ctx context.Context, w *watchState, l live) (bool, error) 
 			opts[o] = ""
 		}
 	}
+	opts[optCleared] = or(l.session, l.cleared)
 	if l.name == "" {
 		if err := e.releaseTitle(ctx, e.Pane, l); err != nil {
 			return false, err

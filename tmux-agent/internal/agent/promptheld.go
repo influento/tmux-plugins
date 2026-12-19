@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,8 +29,9 @@ import (
 // after that turn's end. It looks at each event it gets anyway (a turn's
 // end, the user leaving the pane); a draft cleared sends none, so while a
 // prompt is held it also looks heldFirstLook after the hold, then every
-// heldLookEvery. A prompt held longer than @agent_prompt_hold is dropped;
-// so are all when the agent's run ends.
+// heldLookEvery. A prompt held longer than @agent_prompt_hold is dropped,
+// but a schedule's, which waits on until the pane goes to another
+// conversation; so are all when the agent's run ends.
 
 const (
 	// OptPromptHeld is the number of prompts held on the pane.
@@ -47,7 +49,8 @@ const (
 	// "Initializing agent..." shows none for a moment.
 	noBoxGrace = 500 * time.Millisecond
 	// typedKeep is how long a typed prompt stays in the file: its
-	// waiting `prompt --wait` reads when it was typed.
+	// waiting `send --wait`, or the next look of its schedule, reads when
+	// it was typed.
 	typedKeep = time.Minute
 )
 
@@ -60,6 +63,8 @@ type heldPrompt struct {
 	// Wait is the channel of a `prompt --wait` that waits on it.
 	Wait  string `json:"wait,omitempty"`
 	Typed int64  `json:"typed,omitempty"` // unix ms; 0 while it waits
+	// Schedule tells a schedule's prompt, whose id is the schedule's.
+	Schedule bool `json:"schedule,omitempty"`
 }
 
 // PromptClaim is what ClaimForPrompt did with a prompt.
@@ -209,18 +214,26 @@ func (e *Env) boxHolds(ctx context.Context, pane string, a Agent) (string, error
 	return "", nil
 }
 
-// holdPrompt holds text, from from, on pane, flags the pane when by (what
+// holdPrompt holds pr on pane, flags the pane when by (what
 // holdsPrompt says) is the user's draft or keys, and has its watcher look
 // (which flags a screen with no box after noBoxGrace); it returns the
-// prompt's id. wait is the channel of a `send --wait`. The caller holds
-// the lock.
-func (e *Env) holdPrompt(ctx context.Context, pane string, a Agent, text, from, wait, by string) (string, error) {
+// prompt's id. A schedule's prompt that the pane holds already stays the
+// one it is. The caller holds the lock.
+func (e *Env) holdPrompt(ctx context.Context, pane string, a Agent, pr Prompt, by string) (string, error) {
 	path, err := e.heldPath(ctx, pane)
 	if err != nil {
 		return "", err
 	}
 	now := e.now()
-	ps := append(keepTyped(readHeldPrompts(path), now), heldPrompt{ID: NewPromptChannel(), At: now.UnixMilli(), From: from, Text: text, Wait: wait})
+	ps := keepTyped(readHeldPrompts(path), now)
+	if pr.Schedule != "" {
+		if slices.ContainsFunc(ps, func(p heldPrompt) bool { return p.ID == pr.Schedule && p.Typed == 0 }) {
+			return pr.Schedule, nil
+		}
+		// One typed before that got no receipt: this one takes its place.
+		ps = slices.DeleteFunc(ps, func(p heldPrompt) bool { return p.ID == pr.Schedule })
+	}
+	ps = append(ps, heldPrompt{ID: cmp.Or(pr.Schedule, NewPromptChannel()), At: now.UnixMilli(), From: pr.From, Text: pr.Text, Wait: pr.Wait, Schedule: pr.Schedule != ""})
 	if err := e.writeHeld(ctx, pane, path, ps); err != nil {
 		return "", err
 	}
@@ -332,11 +345,19 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	now := e.now()
 	hold := duration(e.globalOpt(ctx, optPromptHold), defaultPromptHold)
 	var ps []heldPrompt
+	between := false // a schedule's prompt waits for the pane's next session
 	for _, p := range keepTyped(readHeldPrompts(path), now) {
-		if p.Typed == 0 && now.Sub(time.UnixMilli(p.At)) >= hold {
+		if p.Typed == 0 && !p.Schedule && now.Sub(time.UnixMilli(p.At)) >= hold {
 			e.logf("prompt %s: dropped a prompt from %s, held %s", e.Pane, p.From, hold)
 			e.emitFor(l, events.Event{Kind: events.SendDropped, From: p.From, To: l.windowName, Reason: "held " + hold.String()})
 			continue
+		}
+		if p.Typed == 0 && p.Schedule {
+			here, away := e.scheduleHere(ctx, l, p.ID)
+			if away {
+				continue
+			}
+			between = between || !here
 		}
 		ps = append(ps, p)
 	}
@@ -351,12 +372,15 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	}
 	first := waiting[0]
 	expires := time.UnixMilli(first.At).Add(hold).Sub(now)
+	if first.Schedule {
+		expires = hold // never: a look then does no harm
+	}
 	takes, err := e.takesPrompt(ctx, e.Pane, l)
 	if err != nil {
 		return false, err
 	}
-	if ((l.inTurn() || l.held) && !takes) || e.busy(l) {
-		w.heldNext = expires // the turn's end looks again
+	if between || ((l.inTurn() || l.held) && !takes) || e.busy(l) {
+		w.heldNext = expires // the turn's end, or the session's start, looks again
 		w.noBoxSince = time.Time{}
 		return false, nil
 	}
@@ -400,7 +424,7 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	if err != nil {
 		return false, err
 	}
-	if first.Wait != "" {
+	if first.Wait != "" || first.Schedule { // who waits on it reads when it was typed
 		for i := range ps {
 			if ps[i].ID == first.ID {
 				ps[i].Typed = now.UnixMilli()

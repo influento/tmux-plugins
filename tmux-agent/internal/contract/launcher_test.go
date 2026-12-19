@@ -84,6 +84,8 @@ var agents = []string{"claude", "fakeagent"}
 //	        Stop lists them, are in jobs.<session>. Its scratchpad is
 //	        $STUB_PAD, else the long layout below $STUB_DIR/tmp.
 //
+//	        With $STUB_PASTE it asks for bracketed pastes, and a paste's
+//	        lines are one prompt.
 //	        A line typed in joins what the box holds and is sent; Ctrl-C
 //	        empties the box. Each goes to $tag.lines.
 //	        "/rename NAME" renames
@@ -609,9 +611,18 @@ case ${STUB_MODE:-exit} in
     }
     status
     box ""
+    [[ -n ${STUB_PASTE:-} ]] && printf '\e[?2004h'
     : > "$d/$tag.drawn"
     while IFS= read -r line || [[ $? -gt 128 ]]; do
       [[ -n $line ]] || continue
+      if [[ $line == *$'\e[200~'* ]]; then
+        while [[ $line != *$'\e[201~'* ]]; do
+          IFS= read -r more
+          line+=$'\n'$more
+        done
+        line=${line//$'\e[200~'/}
+        line=${line//$'\e[201~'/}
+      fi
       line=$in$line
       printf '%s\n' "$line" >> "$d/$tag.lines"
       case $line in

@@ -48,6 +48,18 @@ it. Each agent is told the other agents' names as they change.
 `tmux-agent read [--last N] NAME` prints the last answers. Both work over ssh on
 another machine's agents.
 
+`tmux-agent schedule add --at "tomorrow 10:00" --to NAME "TEXT"` gives the
+agent in window NAME a prompt at a set time: typed as `send` types it,
+or, when the agent was closed meanwhile, into its resumed session. With
+`--start claude --repo REPO` (or `--cwd DIR`) in place of `--to`, a new agent
+starts for it in a window of its own. `--every 1d` (`30m`, `2h`, `2w`,
+`weekdays`) repeats it from that time on, until `rm ID`. Agents schedule both the same way, for
+themselves too. What came
+due while the machine was off goes in after the next login. `schedule list`,
+`rm ID` and `run ID` do the rest, and the panel lists the open ones with the time left. Closing an agent keeps its
+schedules, and a notification says so. It needs
+a systemd user session.
+
 The panel shows how full each agent's context is: the tokens of its last
 call over the point where Claude Code compacts. For each session's exact
 context window, make tmux-agent Claude Code's status line command, in

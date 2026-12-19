@@ -501,7 +501,8 @@ Rules:
   `name` (a `NAME [ref]` counts as `NAME`) and `uds:` with its socket,
   both in the file it keeps for the agent process (`sessions/<pid>.json`),
   of the pane's session only. `list --json` gives no such address.
-- What an agent knows of its commands: each session's start, a resume,
+- What an agent knows of its commands (`ContextMax` bounds it: past
+  that the agent is told nothing): each session's start, a resume,
   a `/clear` and a compaction tell it, as context, the usage of the
   commands an agent runs (`cli/tools.go`: `agentCommands`), cut from
   `--help`'s own text, and after them the adapter's line on how its agent
@@ -615,6 +616,40 @@ Rules:
   `@agent_nested_roles` lists the nested runs that have one, as
   role@start (unix). The git label carries the token `repo`: the main
   checkout's name, for a worktree too.
+- Schedules (`agent/schedule.go`, `cli/schedule.go`, `cli/clock.go`): a
+  prompt at a set time, once or again and again (`--every`), for a
+  conversation (`--to`) or for a new agent (`--start`), one record each in
+  `$XDG_STATE_HOME/tmux-agent/schedules/<id>.json`. No agent's own
+  scheduling is used: its timers end with its process. For a conversation
+  the record names the agent and its session, never a window: it follows the
+  session through a move, its undo, a `/clear` and agy's `/new`
+  (`followSchedules`), but not through a `/resume` of another conversation:
+  a prompt held in that pane goes back (`scheduleHere`), and the next
+  look gives it to its own conversation. An empty chat after a `/clear`
+  cannot be resumed, so the record keeps the session before it (`before`).
+  For a new agent it has no session but a folder; the
+  pane that the look opens gets the schedule's id (`@agent_schedule`)
+  before its agent is ready, so a look that dies meanwhile leaves the pane
+  to the next one, and agy, which has no session before its first prompt,
+  is found too. A systemd user timer, whose units tmux-agent writes to the
+  runtime folder and runs only while a schedule is open, has the tmux server
+  that armed it last run `schedule look` each minute; so with no server
+  nothing happens, and what came due meanwhile goes in after the next start.
+  A look claims the pane as `send` does and types, or holds the prompt
+  without `@agent_prompt_hold`'s end. The record goes only when the agent's
+  prompt hook sees the prompt's mark, so a look that dies loses nothing;
+  after 3 prompts that did not arrive, or a session or folder that is gone,
+  it stays as failed, with a notification. A look opens no window in the
+  server's first 2 min (`@agent_schedule_grace`): tmux-revive may still
+  bring the session back. The prompt's first line says who set it and that
+  it approves nothing, in the text itself: an agent must not give itself a
+  yes for later. An agent that ends while its conversation has a schedule
+  tells the user (`notifySchedules`, from the launcher's end and the sweep);
+  the schedule stays, at the user's word. One that repeats keeps its record, whose due time moves to
+  the next one ahead when the prompt is taken (`NextRun`, counted from the
+  first time): missed times give one prompt, and a `--start` one goes on
+  with the agent it started while that runs. 3 prompts that did not arrive
+  skip to the next time, with a notification.
 - Boxes: the launcher moves itself into a systemd scope of its own,
   `agents.slice/agent-<its pid>.scope` (`internal/agentbox`, through
   systemd's D-Bus `StartTransientUnit`, which can move a running process),
@@ -798,7 +833,11 @@ Rules:
   two and list up to three processes (`▣ command, age, folder`, then `+N
   more`) when open; boxes whose agent exited
   with processes left appear under a `detached` group after the sessions
-  (Enter jumps to the source window if it still exists).
+  (Enter jumps to the source window if it still exists). Open schedules are
+  a `scheduled` group before it: the agent (a new one with its folder), its
+  time, how it repeats, what holds it, and the time left, which counts down
+  by `.tick`;
+  Enter goes to its agent's window, ctrl-x removes it.
 - Labels (C1): what a source says about a pane, in the pane option
   `@labels` (a JSON list, one entry per source in the order they first
   reported). `tmux-agent report --source S --text T --token k=v --ttl D`

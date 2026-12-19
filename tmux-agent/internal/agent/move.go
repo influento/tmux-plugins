@@ -647,6 +647,7 @@ func (e *Env) moveStart(ctx context.Context, a Agent, ev Event, l live) error {
 		if ev.SessionID == done.Old {
 			opts[OptMoved] = ""
 			opts[OptNameGiven] = "" // the agent took the name the session had
+			e.followSchedules(a, done.New, done.Old)
 			e.logHandoff(done.handoff(store.HandoffUndone))
 			e.logf("handoff %s: undone: back in %s", e.Pane, done.Old)
 		}
@@ -685,6 +686,7 @@ func (e *Env) arrived(ctx context.Context, a Agent, m move) error {
 	}
 	e.logHandoff(m.handoff(store.HandoffMoved))
 	e.takeHeld(m.Old, m.New)
+	e.followSchedules(a, m.Old, m.New)
 	opts := map[string]string{OptMove: "", OptMoved: e.movePath(m)}
 	e.restoreUnread(ctx, a, m.New, opts)
 	if err := e.paneOpts(ctx, opts); err != nil {
