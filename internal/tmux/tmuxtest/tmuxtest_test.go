@@ -36,7 +36,7 @@ func TestSandboxStopsLeftovers(t *testing.T) {
 	if pid == 0 {
 		t.Fatal("no process started")
 	}
-	if alive(pid) {
+	if Alive(pid) {
 		t.Errorf("process %d outlived its sandbox", pid)
 	}
 }
@@ -138,14 +138,14 @@ func TestDeadTestsSandboxGoes(t *testing.T) {
 		t.Fatal("the dying test made no sandbox")
 	}
 	t.Cleanup(func() {
-		if alive(pid) {
+		if Alive(pid) {
 			_ = syscall.Kill(pid, syscall.SIGKILL) // the test failed: it may run on
 		}
 	})
 
 	reapDead(base)
 
-	if alive(pid) {
+	if Alive(pid) {
 		t.Errorf("process %d of a dead test's sandbox still runs", pid)
 	}
 	for _, d := range []string{filepath.Dir(dir), rt} {

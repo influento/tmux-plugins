@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -65,7 +64,7 @@ func TestScheduleToldAtClose(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.closeAgent(t)
-			tmuxtest.WaitFor(t, 10*time.Second, "the run's end", func() bool { return syscall.Kill(launcher, 0) != nil })
+			tmuxtest.WaitFor(t, 10*time.Second, "the run's end", func() bool { return !tmuxtest.Alive(launcher) })
 			if notes := e.closedNotes(); len(notes) != 1 {
 				t.Errorf("with no schedule left the close told %q", notes)
 			}

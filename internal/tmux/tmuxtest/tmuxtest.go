@@ -228,7 +228,7 @@ func stopAll(marker string) []int {
 	for clean < cleanScans {
 		var left []int
 		for pid := range killed {
-			if alive(pid) {
+			if Alive(pid) {
 				left = append(left, pid)
 			}
 		}
@@ -251,8 +251,8 @@ func stopAll(marker string) []int {
 	return nil
 }
 
-// alive reports whether process pid still runs: it exists and is no zombie.
-func alive(pid int) bool {
+// Alive reports whether process pid still runs: it exists and is no zombie.
+func Alive(pid int) bool {
 	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
 	if err != nil {
 		return false
