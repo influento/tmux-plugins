@@ -20,14 +20,16 @@ section the entry to take first is first.
   waits for a repeating job the user has): where it runs (a new worktree
   through workbench, or the repo root), the model and a timeout, as fields
   of `tmux-agent schedule`'s record; a list shows the last runs.
-- Event stream (idea; waits for its first user): the event log
-  (`events.jsonl`, version 1, read by `tmux-agent log --json`) already has
-  a line for each flag change and session event, but for debugging: no
-  follow mode, no line for a label's change, and no promise to tools.
-  Left: a stream a tool can follow, with the label changes, as a part of
-  the contract once a tool needs it. Likely first users: the live-sections
-  dashboard, the cross-machine agent list, a GUI. Open: what a line carries,
-  and how a reader catches up after a gap.
+
+## jobgate
+
+- Test removed (bug; flaky): `TestStartedJobShowsNoWait` (jobgate/internal/cli)
+  checked that a heavy job that waited on an exclusive one no longer says
+  it waits once it runs. The heavy job waits only while the exclusive
+  one's `sleep 0.5` runs: at a load of 36 the second jobgate's start and
+  the status polls took longer, the heavy job never waited, and
+  `waiting` timed out after 3 s. A test again needs an exclusive job that
+  ends at the test's word, not after a fixed time.
 
 ## Cross-machine
 

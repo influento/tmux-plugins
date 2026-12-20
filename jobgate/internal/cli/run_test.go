@@ -417,22 +417,6 @@ func TestNestedRunBesideWaitingExclusive(t *testing.T) {
 	}
 }
 
-func TestStartedJobShowsNoWait(t *testing.T) {
-	t.Parallel()
-	sb := sandbox(t)
-	began, ran := filepath.Join(sb.Dir, "began"), filepath.Join(sb.Dir, "ran")
-	start(t, sb, "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 0.5")
-	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
-	start(t, sb, "run", "--", "sh", "-c", "touch "+ran+"; sleep 5")
-	waiting(t, sb, gate.Heavy)
-	tmuxtest.WaitFor(t, 3*time.Second, "the heavy command", exists(ran))
-	for _, j := range status(t, sb) {
-		if j.State == gate.Running && j.Why != "" {
-			t.Errorf("running job %v still says it waits: %q", j.Cmd, j.Why)
-		}
-	}
-}
-
 func TestRepoRoot(t *testing.T) {
 	t.Parallel()
 	d := t.TempDir()

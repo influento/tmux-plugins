@@ -480,10 +480,14 @@ func (r *Row) name(by string) Row {
 }
 
 // Since reads when a report starts: Nd (today and the N-1 days before),
-// Nh (the last N hours), a date (YYYY-MM-DD, its start in loc) or all.
+// Nh (the last N hours), a date (YYYY-MM-DD, its start in loc), a time
+// (RFC 3339, to the nanosecond: a tool's own) or all.
 func Since(s string, now time.Time, loc *time.Location) (time.Time, error) {
 	if s == "all" {
 		return time.Time{}, nil
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, nil
 	}
 	if t, err := time.ParseInLocation(time.DateOnly, s, loc); err == nil {
 		return t, nil
@@ -497,7 +501,7 @@ func Since(s string, now time.Time, loc *time.Location) (time.Time, error) {
 			return now.Add(-time.Duration(n) * time.Hour), nil
 		}
 	}
-	return time.Time{}, errors.New("since: Nd, Nh, YYYY-MM-DD or all, not " + strconv.Quote(s))
+	return time.Time{}, errors.New("since: Nd, Nh, YYYY-MM-DD, an RFC 3339 time or all, not " + strconv.Quote(s))
 }
 
 // Report is what `tokens --json` prints.

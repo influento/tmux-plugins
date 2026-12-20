@@ -138,8 +138,13 @@ type Core struct {
 	// its look (failed, the turn goes on), not its reason alone. It must return at
 	// once.
 	OnFlag func(FlagChange)
+	// OnLabel, when set, is called after Report changed what a pane's
+	// label from a source says: its text or tokens, not its time alone.
+	// It must return at once.
+	OnLabel func(LabelChange)
 	// EventFormat is a tmux format read with a pane's flag, before a
-	// change, for OnFlag: it costs no tmux call of its own.
+	// change, for OnFlag, and with its labels for OnLabel: it costs no
+	// tmux call of its own.
 	EventFormat string
 	// Boxes, when set, returns the non-agent processes per live box (keyed
 	// by box name) and the detached boxes whose agent is gone.

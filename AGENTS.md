@@ -1138,10 +1138,26 @@ Rules:
   part that knows only the pane (a hook or launcher whose pane is gone, a
   watcher's step) writes no window: `log` gives such a line its pane's
   last window, and the pane's session until that session's end
-  (`events.Fill`). A close line is written only for a window that
+  (`events.Filler`). A close line is written only for a window that
   closed, but the caller's own, before it closes. No lock and no fsync: two writers' lines never mix
   (one write each), and a move to `.old` by two at once can lose the older
-  half.
+  half. A label's line (`label`: `source`, `from` and `to` the text
+  shown, `tokens` after) comes from `Core.OnLabel`, when `Report` changes
+  what a source's label says; a label that only gets a new time, or that
+  goes past its time, writes none.
+  `log --follow` is the stream for tools (a dashboard, a GUI, the
+  cross-machine list): after the lines it prints each line as it is
+  written, woken by inotify on the state folder (the watcher's
+  `agent.WatchFolder`), from a log made after it started and across the
+  move to `.old` (`events.Follower`), each line once. A tool that keeps
+  state catches up so: note the time T (RFC 3339, to the nanosecond),
+  take `list --json`, then start `log --follow --json --since T`: each
+  line from T on comes, from the log as it is or as it is written. Not
+  `--tail 0`: the follower's first read ends at a moment the tool cannot
+  know (a rotated log takes a few hundred ms), and drops what came
+  meanwhile. A line can repeat a change the snapshot already shows (a
+  line is written after its change), so a tool applies a line's
+  after-state, not a difference.
 - The log, `$XDG_STATE_HOME/tmux-agent/log` (to `log.old` past 4 MiB),
   gets every error no caller can show: the hook's, the watcher's. It
   always gets the panel's trace: each move of a client or a panel and why,

@@ -36,3 +36,99 @@ func read(t *testing.T, path string) string {
 	}
 	return string(b)
 }
+
+// appendRaw writes text to the file name in dir, as a writer does.
+func appendRaw(t *testing.T, dir, name, text string) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func line(to string) string {
+	return `{"v":1,"at":"2026-01-05T10:00:00Z","event":"flag","pane":"%1","to":"` + to + `"}` + "\n"
+}
+
+// tos is the to of each line, in order.
+func tos(lines []Line) string {
+	var s []string
+	for _, l := range lines {
+		s = append(s, l.To)
+	}
+	return strings.Join(s, " ")
+}
+
+func next(t *testing.T, fl *Follower) string {
+	t.Helper()
+	lines, err := fl.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tos(lines)
+}
+
+// A follower started before the log exists gives its lines once it is
+// made; a line written in two parts comes once it ends.
+func TestFollowFromNoFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	fl, lines, err := Log{Dir: dir}.Follow()
+	if err != nil || len(lines) != 0 {
+		t.Fatalf("Follow = %v, %v; want no lines", lines, err)
+	}
+	defer fl.Close()
+	if got := next(t, fl); got != "" {
+		t.Fatalf("Next with no file = %q", got)
+	}
+	appendRaw(t, dir, File, line("working"))
+	if got := next(t, fl); got != "working" {
+		t.Fatalf("Next = %q, want working", got)
+	}
+	half := line("done")
+	appendRaw(t, dir, File, half[:10])
+	if got := next(t, fl); got != "" {
+		t.Fatalf("Next on half a line = %q, want none", got)
+	}
+	appendRaw(t, dir, File, half[10:])
+	if got := next(t, fl); got != "done" {
+		t.Fatalf("Next = %q, want done", got)
+	}
+}
+
+// Across moves of the log to .old, each line comes once, in order: also
+// one a writer adds to the old file after the move.
+func TestFollowAcrossMoves(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	appendRaw(t, dir, File+".old", line("a"))
+	appendRaw(t, dir, File, line("b"))
+	fl, lines, err := Log{Dir: dir}.Follow()
+	if err != nil || tos(lines) != "a b" {
+		t.Fatalf("Follow = %q, %v; want a b", tos(lines), err)
+	}
+	defer fl.Close()
+	appendRaw(t, dir, File, line("c"))
+	if err := os.Rename(filepath.Join(dir, File), filepath.Join(dir, File+".old")); err != nil {
+		t.Fatal(err)
+	}
+	appendRaw(t, dir, File+".old", line("d")) // a writer that opened it before the move
+	appendRaw(t, dir, File, line("e"))
+	if got := next(t, fl); got != "c d e" {
+		t.Fatalf("Next after a move = %q, want c d e", got)
+	}
+	if err := os.Rename(filepath.Join(dir, File), filepath.Join(dir, File+".old")); err != nil {
+		t.Fatal(err)
+	}
+	if got := next(t, fl); got != "" {
+		t.Fatalf("Next with no new file = %q", got)
+	}
+	appendRaw(t, dir, File, line("f"))
+	if got := next(t, fl); got != "f" {
+		t.Fatalf("Next after a second move = %q, want f", got)
+	}
+}

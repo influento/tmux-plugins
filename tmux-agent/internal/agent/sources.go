@@ -112,6 +112,25 @@ func (w *fileWatch) read() {
 
 func (w *fileWatch) close() { _ = w.f.Close() }
 
+// WatchFolder sends on changes when an entry of dir that keep passes is
+// written, made, renamed into place or removed, until stop; one value can
+// stand for several changes.
+func WatchFolder(dir string, keep func(name string) bool) (changes <-chan string, stop func(), err error) {
+	w, err := newFileWatch()
+	if err != nil {
+		return nil, nil, err
+	}
+	w.set(map[string]func(string) bool{dir: keep})
+	w.mu.Lock()
+	_, ok := w.byPath[dir]
+	w.mu.Unlock()
+	if !ok {
+		w.close()
+		return nil, nil, &os.PathError{Op: "watch", Path: dir, Err: syscall.ENOENT}
+	}
+	return w.changes, w.close, nil
+}
+
 // exitWatch reports when processes end, through pidfds: a pidfd turns
 // readable when its process exits.
 type exitWatch struct {

@@ -194,16 +194,20 @@ const usage = `usage:
                                        works, waits on the user, has a draft or is
                                        changing session; 4: no agent runs in PANE; 6:
                                        the compaction did not end in time
-  tmux-agent log [--window W] [--session ID] [--since 7d|Nh|YYYY-MM-DD|all] [--tail N] [--json]
+  tmux-agent log [--window W] [--session ID] [--since 7d|Nh|YYYY-MM-DD|TIME|all] [--tail N] [--json] [--follow]
                                        what tmux-agent saw and did around the agents,
                                        oldest first: flags, sessions' starts and ends
                                        (with the transcript), sends, starts, closes,
-                                       owners, tasks, moves, compactions, warm pings
-                                       and renames. No prompt or answer text. --session
-                                       takes the start of an id. A line with no window
-                                       takes its pane's last, and one with no session
-                                       the pane's session; --json prints the lines as
-                                       written, each with v, at and event
+                                       owners, tasks, moves, compactions, warm pings,
+                                       renames and labels. No prompt or answer text.
+                                       --session takes the start of an id. A line with
+                                       no window takes its pane's last, and one with no
+                                       session the pane's session; --json prints the
+                                       lines as written, each with v, at and event.
+                                       --since TIME takes RFC 3339, to the nanosecond.
+                                       --tail N: the last N lines (0: none). --follow
+                                       then prints each line as it is written, until
+                                       SIGINT or SIGTERM (exit 0)
   tmux-agent shell-init SHELL [NAME...]  shell functions that start agents through run
   tmux-agent tmux-init                 set tmux-agent's hooks, at index [10]
   tmux-agent subagents scan            fill the records of ended subagents from each
@@ -465,6 +469,7 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 	a.core.ChangedGuard = "#{" + sidebar.OptOpen + "}"
 	a.core.EventFormat = agent.EventFormat
 	a.core.OnFlag = a.flagChanged
+	a.core.OnLabel = a.labelChanged
 	a.core.MoveStep = a.env.MoveStep
 	a.core.ModelParts = a.reg.ModelParts
 	a.core.Boxes = a.panelBoxes
@@ -506,6 +511,14 @@ func (a *app) flagChanged(fc attention.FlagChange) {
 	if fc.Swept {
 		ev.By = "sweep"
 	}
+	a.emit(ev)
+}
+
+// labelChanged writes the line of a change of a pane's label.
+func (a *app) labelChanged(lc attention.LabelChange) {
+	ev := events.Event{Kind: events.LabelChanged, Pane: lc.Pane, Source: lc.To.Source,
+		From: lc.From.Shown(), To: lc.To.Shown(), Tokens: lc.To.Tokens}
+	agent.EventInfo(lc.Info, &ev)
 	a.emit(ev)
 }
 
