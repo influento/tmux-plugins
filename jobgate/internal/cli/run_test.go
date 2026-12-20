@@ -417,6 +417,45 @@ func TestNestedRunBesideWaitingExclusive(t *testing.T) {
 	}
 }
 
+func TestStartedJobShowsNoWait(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	began := filepath.Join(sb.Dir, "began")
+	release := filepath.Join(sb.Dir, "release")
+	ran := filepath.Join(sb.Dir, "ran")
+	done := filepath.Join(sb.Dir, "done")
+
+	ex := start(t, sb, "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; while [ ! -e "+release+" ]; do sleep 0.05; done")
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
+
+	h := start(t, sb, "run", "--", "sh", "-c", "touch "+ran+"; while [ ! -e "+done+" ]; do sleep 0.05; done")
+	waiting(t, sb, gate.Heavy)
+
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tmuxtest.WaitFor(t, 3*time.Second, "the heavy command", exists(ran))
+
+	var running int
+	for _, j := range status(t, sb) {
+		if j.Kind == gate.Heavy && j.State == gate.Running {
+			running++
+			if j.Why != "" {
+				t.Errorf("running job %v still says it waits: %q", j.Cmd, j.Why)
+			}
+		}
+	}
+	if running != 1 {
+		t.Errorf("%d running heavy jobs, want 1", running)
+	}
+
+	if err := os.WriteFile(done, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ex.wait(t, 5*time.Second)
+	h.wait(t, 5*time.Second)
+}
+
 func TestRepoRoot(t *testing.T) {
 	t.Parallel()
 	d := t.TempDir()

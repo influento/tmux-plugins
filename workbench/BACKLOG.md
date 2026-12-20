@@ -21,16 +21,6 @@ section the entry to take first is first.
   through workbench, or the repo root), the model and a timeout, as fields
   of `tmux-agent schedule`'s record; a list shows the last runs.
 
-## jobgate
-
-- Test removed (bug; flaky): `TestStartedJobShowsNoWait` (jobgate/internal/cli)
-  checked that a heavy job that waited on an exclusive one no longer says
-  it waits once it runs. The heavy job waits only while the exclusive
-  one's `sleep 0.5` runs: at a load of 36 the second jobgate's start and
-  the status polls took longer, the heavy job never waited, and
-  `waiting` timed out after 3 s. A test again needs an exclusive job that
-  ends at the test's word, not after a fixed time.
-
 ## Cross-machine
 
 The shared agent list waits for the second workstation to run the new setup
