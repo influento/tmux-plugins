@@ -69,11 +69,11 @@ func TestSidebarEndToEnd(t *testing.T) {
 	if got := s.Display(t, w0, "#{pane-border-status}"); got == "top" {
 		t.Error("the panel turned the window's border line on")
 	}
-	var rows []struct{ Pane string }
-	if err := json.Unmarshal([]byte(tmuxAgent("list", "--json")), &rows); err != nil {
+	var list struct{ Panes []struct{ Pane string } }
+	if err := json.Unmarshal([]byte(tmuxAgent("list", "--json")), &list); err != nil {
 		t.Fatal(err)
 	}
-	for _, r := range rows {
+	for _, r := range list.Panes {
 		if r.Pane == panel {
 			t.Errorf("list has a row for the panel %s", panel)
 		}

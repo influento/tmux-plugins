@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -64,6 +65,9 @@ func (e *codeError) Error() string { return e.msg }
 func exitWith(code int, format string, args ...any) error {
 	return &codeError{code, fmt.Sprintf(format, args...)}
 }
+
+// userSend is the by of the event lines of a send of the user's.
+const userSend = "send-user"
 
 // startWait is how long send --start waits for the agent it starts.
 const startWait = 30 * time.Second
@@ -195,7 +199,13 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 		defer cancelWait()
 	}
 	claimedAt := time.Now()
-	caller := a.callerName(ctx)
+	caller, err := a.callerAgent(ctx, a.getenv("TMUX_PANE"))
+	if err != nil {
+		return err
+	}
+	if caller == "" {
+		a.by = userSend // no count of the agents' work takes the user's
+	}
 	sent := func(what, reason string) {
 		a.emit(events.Event{Kind: what, Pane: p.Pane, Window: p.WindowName, Agent: p.Agent, Session: p.Session, From: caller, To: p.WindowName, Reason: reason})
 	}
@@ -237,7 +247,7 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 			return err
 		}
 	}
-	took, now, err := a.receipt(waitCtx, p, text, claimedAt, channel)
+	took, now, err := a.receipt(waitCtx, p, text, caller, claimedAt, channel)
 	if err != nil {
 		if sigCtx.Err() != nil {
 			return exitWith(exitSignal, "interrupted")
@@ -371,6 +381,23 @@ func (a *app) startFor(ctx context.Context, name, repo string) (p agent.AgentPan
 	return p, true, err
 }
 
+// callerAgent is the window of the agent that runs this command from pane
+// own; "" for the user: no agent process above it, nor its box.
+func (a *app) callerAgent(ctx context.Context, own string) (string, error) {
+	pid := 0
+	if own != "" {
+		out, err := a.tmux.Display(ctx, own, "#{pane_pid}")
+		if err != nil {
+			return "", err
+		}
+		pid, _ = strconv.Atoi(out) // 0 for a pane that is gone
+	}
+	if !a.env.ByAgent(pid) {
+		return "", nil
+	}
+	return a.callerName(ctx), nil
+}
+
 // callerName names the sender of a prompt: the caller's window.
 func (a *app) callerName(ctx context.Context) string {
 	if pane := a.getenv("TMUX_PANE"); pane != "" {
@@ -397,7 +424,7 @@ func (a *app) typePrompt(ctx context.Context, ag agent.Agent, pane, text, channe
 // back; with none, or one of other text (a draft in the input box joined
 // it), it labels the pane, logs, and ends with exitNoTurn. A wait that
 // ends, by ctx or by an error, takes channel off the pane.
-func (a *app) receipt(ctx context.Context, p agent.AgentPane, text string, claimed time.Time, channel string) (time.Time, agent.AgentPane, error) {
+func (a *app) receipt(ctx context.Context, p agent.AgentPane, text, from string, claimed time.Time, channel string) (time.Time, agent.AgentPane, error) {
 	rctx, cancel := context.WithTimeout(ctx, receiptWait)
 	defer cancel()
 	for {
@@ -419,16 +446,16 @@ func (a *app) receipt(ctx context.Context, p agent.AgentPane, text string, claim
 				a.logf("prompt %s: label: %v", p.Pane, err)
 			}
 			a.logf("prompt %s (%s): the agent got other text than was sent", p.Pane, p.WindowName)
-			a.dropped(ctx, p, "the agent got other text")
+			a.dropped(p, from, "the agent got other text")
 			return time.Time{}, agent.AgentPane{}, exitWith(exitNoTurn, "%s got other text than was sent: text in its input box joined it?", p.WindowName)
 		}
 		select {
 		case <-rctx.Done():
 			a.dropWait(ctx, p.Pane, channel)
 			if ctx.Err() != nil { // --timeout or a signal came first: no receipt all the same
-				return time.Time{}, agent.AgentPane{}, a.noReceipt(ctx, p, claimed, time.Since(claimed).Round(time.Second), 1)
+				return time.Time{}, agent.AgentPane{}, a.noReceipt(ctx, p, from, claimed, time.Since(claimed).Round(time.Second), 1)
 			}
-			return time.Time{}, agent.AgentPane{}, a.noReceipt(ctx, p, claimed, receiptWait, exitNoTurn)
+			return time.Time{}, agent.AgentPane{}, a.noReceipt(ctx, p, from, claimed, receiptWait, exitNoTurn)
 		case <-time.After(answerPoll):
 		}
 	}
@@ -437,7 +464,7 @@ func (a *app) receipt(ctx context.Context, p agent.AgentPane, text string, claim
 // noReceipt ends a prompt that got no receipt in waited: the claim goes
 // back, the pane gets a label, and the error, with code, shows the end of
 // the pane's screen. Only a full receiptWait tells that no turn started.
-func (a *app) noReceipt(ctx context.Context, p agent.AgentPane, claimed time.Time, waited time.Duration, code int) error {
+func (a *app) noReceipt(ctx context.Context, p agent.AgentPane, from string, claimed time.Time, waited time.Duration, code int) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readTimeout)
 	defer cancel()
 	released, err := a.env.ReleasePrompt(ctx, p.Pane, claimed, promptLabel("⚠ prompt not submitted"))
@@ -448,7 +475,7 @@ func (a *app) noReceipt(ctx context.Context, p agent.AgentPane, claimed time.Tim
 		return exitWith(code, "%s took the prompt only after %s", p.WindowName, waited)
 	}
 	a.logf("prompt %s (%s): not submitted, no receipt in %s", p.Pane, p.WindowName, waited)
-	a.dropped(ctx, p, "no receipt in "+waited.String())
+	a.dropped(p, from, "no receipt in "+waited.String())
 	screen, _ := a.tmux.Output(ctx, "capture-pane", "-p", "-t", p.Pane)
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	lines = lines[max(0, len(lines)-screenTail):]
@@ -460,9 +487,10 @@ func (a *app) noReceipt(ctx context.Context, p agent.AgentPane, claimed time.Tim
 		p.WindowName, what, waited, strings.Join(lines, "\n"))
 }
 
-// dropped writes the event of a prompt to p that the agent did not take.
-func (a *app) dropped(ctx context.Context, p agent.AgentPane, why string) {
-	a.emit(events.Event{Kind: events.SendDropped, Pane: p.Pane, Window: p.WindowName, Agent: p.Agent, Session: p.Session, From: a.callerName(ctx), To: p.WindowName, Reason: why})
+// dropped writes the event of a prompt from to p that the agent did not
+// take.
+func (a *app) dropped(p agent.AgentPane, from, why string) {
+	a.emit(events.Event{Kind: events.SendDropped, Pane: p.Pane, Window: p.WindowName, Agent: p.Agent, Session: p.Session, From: from, To: p.WindowName, Reason: why})
 }
 
 // promptLabel is the label of a failed delivery that says text.

@@ -84,7 +84,8 @@ const (
 	heldByNoBox      = " waits for the input box"
 )
 
-func heldReason(from, by string) string { return heldReasonPrefix + from + by }
+// heldReason: a prompt from "" is the user's.
+func heldReason(from, by string) string { return heldReasonPrefix + cmp.Or(from, fromUser) + by }
 
 func isHeldReason(reason string) bool {
 	return strings.HasPrefix(reason, heldReasonPrefix) &&

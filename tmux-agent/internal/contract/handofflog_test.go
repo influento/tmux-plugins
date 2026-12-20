@@ -68,10 +68,14 @@ func TestHandoffLog(t *testing.T) {
 		prompt.From, turn.After = from, contextAfter
 		return []handoffLine{movedLine("moved", session, "idle"), prompt, turn}
 	}
-	for _, tc := range []struct{ name, from, turn, say, prompt string }{
+	for _, tc := range []struct {
+		name, from, turn, say, prompt string
+		byAgent                       bool
+	}{
 		{name: "the user", from: "the user", say: "turn"},
 		{name: "another agent", from: byItself, say: "comes " + notice},
-		{name: "tmux-agent send", from: byItself, prompt: "turn"},
+		{name: "an agent's send", from: byItself, prompt: "turn", byAgent: true},
+		{name: "the user's send", from: "the user", prompt: "turn"},
 		{name: "held messages", from: "tmux-agent", turn: "comes " + notice},
 	} {
 		t.Run("moved "+tc.name, func(t *testing.T) {
@@ -91,7 +95,11 @@ func TestHandoffLog(t *testing.T) {
 			if tc.say != "" {
 				h.say(t, tc.say)
 			}
-			if tc.prompt != "" {
+			if tc.prompt != "" && tc.byAgent {
+				if code, stderr := startBoxedAs(t, h.env, "proj-s", sessionC).send(t, h.pane, tc.prompt); code != 0 {
+					t.Fatalf("send: exit %d, %s", code, stderr)
+				}
+			} else if tc.prompt != "" {
 				other := h.MustTmux(t, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", h.pane)
 				if _, stderr, code := h.tmuxAgentIn(t, other, "", "send", h.pane, tc.prompt); code != 0 {
 					t.Fatalf("prompt: exit %d, %s", code, stderr)

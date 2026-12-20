@@ -56,29 +56,43 @@ func (e *env) writeProcessFile(t *testing.T, tag, session, name string) {
 
 const fromLine = "this prompt came from agent "
 
-// The prompt send types reaches the agent with a line that names the
-// sender's window; a prompt the user types gets none, whatever its text.
+// The prompt an agent sends reaches the agent with a line that names the
+// sender's window, also from a process its tool call left behind; a
+// prompt the user sends, or types, gets none, whatever its text, and the
+// user's gets the lines on the names it uses.
 func TestSendTellsSender(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	e.MustTmux(t, "rename-window", "-t", e.pane, "proj-a")
+	sender := startBoxedAs(t, e, "proj-a", sessionC)
 	paneB := e.startChat(t, "proj-b", sessionB)
 
-	t.Run("send", func(t *testing.T) {
-		_, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "proj-b", "hello")
-		if code != 0 {
+	t.Run("an agent sends", func(t *testing.T) {
+		if code, stderr := sender.send(t, "--wait", "--timeout", "8s", "proj-b", "hello"); code != 0 {
 			t.Fatalf("send: exit %d, %s", code, stderr)
 		}
 		if got := e.readReply(t, "proj-b.reply1").Specific.Context; !strings.Contains(got, fromLine+"proj-a") {
 			t.Errorf("context = %q; want %q", got, fromLine+"proj-a")
 		}
 	})
+	t.Run("the user sends", func(t *testing.T) {
+		_, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "proj-b", "delegate the changelog to agent docs")
+		if code != 0 {
+			t.Fatalf("send: exit %d, %s", code, stderr)
+		}
+		got := e.readReply(t, "proj-b.reply2").Specific.Context
+		if strings.Contains(got, fromLine) {
+			t.Errorf("context = %q; want no %q", got, fromLine)
+		}
+		if want := "`tmux-agent send --start docs TEXT` starts it"; !strings.Contains(got, want) {
+			t.Errorf("context = %q; want %q", got, want)
+		}
+	})
 	t.Run("the user types the line", func(t *testing.T) {
 		e.MustTmux(t, "set-buffer", "-b", "typed", fromLine+"proj-a")
 		e.MustTmux(t, "paste-buffer", "-p", "-d", "-b", "typed", "-t", paneB)
 		e.MustTmux(t, "send-keys", "-t", paneB, "Enter")
-		e.waitExists(t, "proj-b.submitted2")
-		if got := e.readReply(t, "proj-b.reply2").Specific.Context; strings.Contains(got, fromLine) {
+		e.waitExists(t, "proj-b.submitted3")
+		if got := e.readReply(t, "proj-b.reply3").Specific.Context; strings.Contains(got, fromLine) {
 			t.Errorf("context = %q; want no %q", got, fromLine)
 		}
 	})
@@ -206,11 +220,11 @@ func TestListNoNative(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("list --json: exit %d, %s", code, stderr)
 	}
-	var rows []map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+	var list struct{ Panes []map[string]json.RawMessage }
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
 		t.Fatalf("list --json: %v\n%s", err, out)
 	}
-	for _, r := range rows {
+	for _, r := range list.Panes {
 		var pane string
 		if err := json.Unmarshal(r["pane"], &pane); err != nil || pane != paneB {
 			continue

@@ -182,7 +182,7 @@ func idleSince(f []string, now int64) (idleOwned, bool) {
 
 // tellAround tells the agent, beside the event, at a session's start its
 // tmux-agent commands (with the adapter's ToolNote), else the list of live agents when it changed for
-// the session; with a prompt that send typed, who sent it, and with one of
+// the session; with a prompt an agent sent, who sent it, and with one of
 // the user's, what its names mean. Nothing when the event's hook told the
 // agent something already (a handoff's held prompts): one text per reply.
 // The caller holds the lock.
@@ -208,8 +208,10 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 		return nil
 	}
 	var parts []string
-	sent := ev.Submitted && PromptKey(ev.Prompt) == ar.sent
-	if sent && ar.from != "" && !scheduleMark.MatchString(ev.Prompt) { // a schedule's prompt says it itself
+	// A prompt the user sent through send names no sender, and is the
+	// user's as one they typed.
+	sent := ev.Submitted && PromptKey(ev.Prompt) == ar.sent && ar.from != ""
+	if sent && !scheduleMark.MatchString(ev.Prompt) { // a schedule's prompt says it itself
 		parts = append(parts, fromLine+ar.from)
 	}
 	list := rosterText(ar.peers)

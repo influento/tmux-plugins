@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/influento/tmux-plugins/internal/agentbox"
 )
 
 // proc is one process as /proc shows it.
@@ -373,6 +375,36 @@ func (e *Env) CallerInAgent(panePid int) bool {
 	}
 	names := e.Registry.ProcessNames()
 	return slices.ContainsFunc(chain, func(p proc) bool { return isAgentProc(p, names) })
+}
+
+// ByAgent reports whether an agent runs the calling process, whose pane's
+// first process is panePid (0 outside tmux): it is below an agent process,
+// or in the box of one of tmux-agent's, where a background job stays once
+// its parent is gone. Any other caller is the user.
+func (e *Env) ByAgent(panePid int) bool {
+	if panePid == 0 && InsideAgent(e.Registry.ProcessNames()) || panePid != 0 && e.CallerInAgent(panePid) {
+		return true
+	}
+	path, err := agentbox.CgroupOf(procRoot, "self")
+	if err != nil {
+		e.logf("caller: %v", err) // the process tree alone, then
+		return false
+	}
+	return e.inAgentBox(path)
+}
+
+// inAgentBox reports whether the cgroup path is in the box of an agent
+// tmux-agent started, or below it.
+func (e *Env) inAgentBox(path string) bool {
+	box := agentbox.InCgroup(path)
+	if box == "" {
+		return false
+	}
+	_, ok, err := e.Store.LoadBox(box)
+	if err != nil {
+		e.logf("caller: %v", err)
+	}
+	return ok
 }
 
 // InsideAgent reports whether the calling process runs under an agent

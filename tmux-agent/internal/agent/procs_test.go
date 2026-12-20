@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // fakeProcs points procRoot at a process table of its own for one test.
@@ -313,4 +315,31 @@ func TestHookOutsideItsPane(t *testing.T) {
 			t.Errorf("a hook outside the pane has agent %d, want none", got)
 		}
 	})
+}
+
+// A process in the box of an agent tmux-agent started is that agent's,
+// in a cgroup below the box's too: a process its tool call left behind,
+// whose parent is gone. A box tmux-agent keeps no record of, and a cgroup
+// outside every box, are no agent's.
+func TestInAgentBox(t *testing.T) {
+	t.Parallel()
+	st := &store.Store{Dir: t.TempDir()}
+	if err := st.SaveBox(store.BoxMeta{Box: "agent-200.scope", Agent: "claude", Window: "proj-b"}); err != nil {
+		t.Fatal(err)
+	}
+	e := &Env{Store: st}
+	const slice = "/user.slice/user-1000.slice/user@1000.service/agents.slice/"
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{slice + "agent-200.scope", true},
+		{slice + "agent-200.scope/leftover", true},
+		{slice + "agent-300.scope", false},
+		{"/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-1.scope", false},
+	} {
+		if got := e.inAgentBox(tc.path); got != tc.want {
+			t.Errorf("inAgentBox(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
 }

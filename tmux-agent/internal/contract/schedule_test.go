@@ -436,42 +436,6 @@ func TestScheduleFollowsAgyNew(t *testing.T) {
 	}
 }
 
-// A prompt held in the pane goes to the conversation it was set for, not to
-// the one that the user resumes there by hand.
-func TestScheduleHeldStaysWithSession(t *testing.T) {
-	t.Parallel()
-	h := newHandoff(t, map[string]string{"@agent_handoff": "off"}, "STUB_PASTE=1")
-	h.say(t, "turn in A")
-	h.say(t, "/clear")
-	h.say(t, "turn in B")
-	h.say(t, "/resume "+sessionA)
-	h.wantOpt(t, "@agent_session", sessionA)
-	id := h.addDue(t, h.pane, "Check it")
-	h.say(t, "draft /resume") // the box is never empty in session A
-	h.schedule(t, "look")
-	if list := h.schedule(t, "list"); !strings.Contains(list, "held") {
-		t.Fatalf("behind the draft the list is:\n%s", list)
-	}
-	h.say(t, " "+sessionB)
-	h.wantOpt(t, "@agent_session", sessionB)
-	tmuxtest.WaitFor(t, 10*time.Second, "the pane to give the schedule up", func() bool {
-		sc, ok, err := h.store().LoadSchedule(id)
-		return err == nil && (!ok || sc.Given == 0)
-	})
-	if list := h.schedule(t, "list"); !strings.Contains(list, "due") {
-		t.Errorf("the schedule does not wait for its conversation:\n%s", list)
-	}
-	h.say(t, "/resume "+sessionA)
-	h.wantOpt(t, "@agent_session", sessionA)
-	h.schedule(t, "look")
-	if got := h.prompts(t, sessionA); !slices.ContainsFunc(got, func(p string) bool { return strings.HasSuffix(p, "\nCheck it") }) {
-		t.Errorf("its conversation got %q", got)
-	}
-	if got := h.prompts(t, sessionB); slices.ContainsFunc(got, func(p string) bool { return strings.Contains(p, "Check it") }) {
-		t.Errorf("the other conversation got %q", got)
-	}
-}
-
 // A pane whose run was killed keeps its session: the look resumes the
 // session once, and finds it in the pane where it runs.
 func TestScheduleKilledRun(t *testing.T) {

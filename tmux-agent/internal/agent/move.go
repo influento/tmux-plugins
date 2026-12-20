@@ -469,10 +469,10 @@ func (e *Env) moveTurn(ctx context.Context, a Agent, ev Event, l live, session s
 	switch m.Step {
 	case moveMoved:
 		line := m.handoff(store.HandoffPrompt)
-		switch PromptKey(ev.Prompt) {
-		case PromptKey(wakeMoved):
+		switch key := PromptKey(ev.Prompt); {
+		case key == PromptKey(wakeMoved):
 			line.From = fromSelf
-		case l.promptSent: // an agent typed it
+		case key == l.promptSent && l.promptFrom != "": // an agent sent it
 			line.From = fromDelivered
 		default:
 			line.From = from(ev, m.Jobs)

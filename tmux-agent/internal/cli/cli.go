@@ -1270,6 +1270,12 @@ func (a *app) sweep(ctx context.Context, args []string) error {
 	return a.env.SweepTitles(ctx)
 }
 
+// panesJSON is what `list --json` prints.
+type panesJSON struct {
+	Version int             `json:"version"`
+	Panes   []attention.Row `json:"panes"`
+}
+
 func (a *app) list(ctx context.Context, args []string) error {
 	asJSON := len(args) == 1 && args[0] == "--json"
 	if len(args) > 0 && !asJSON {
@@ -1288,7 +1294,7 @@ func (a *app) list(ctx context.Context, args []string) error {
 		}
 		enc := json.NewEncoder(a.stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(rows)
+		return enc.Encode(panesJSON{Version: contractVersion, Panes: rows})
 	}
 	for _, r := range rows {
 		fmt.Fprintf(a.stdout, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Rank, r.Pane, r.Glyph, r.Window, r.Target, r.Detail, r.Age)

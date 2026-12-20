@@ -391,8 +391,15 @@ Rules:
   stays working, held (`@agent_held`); the agent's next turn drops the
   hold, and the watcher ends the held turn when the last run ends.
 - `send` and `read`: one agent drives another as the user would; `send`
-  is the one way to reach an agent (it replaced `prompt`). Only agents run
-  `send`, never the user: analytics counts it as cross-agent work.
+  is the one way to reach an agent (it replaced `prompt`). The user's
+  tools run it too (a hotkey, a speech daemon): a caller with no agent
+  process above it in its pane (outside tmux: above it at all), and
+  outside the box of an agent tmux-agent keeps a record of
+  (`Env.ByAgent`, as `schedule add` tells its setter), is the user. A
+  child a tool call left behind in its agent's box stays that agent's.
+  A send of the user's names no sender: its event lines have no `from`
+  and `by` `send-user`, so analytics, which counts a send as
+  cross-agent work, leaves it out.
   `send` finds the agent by pane, window name in any session, or
   SESSION:WINDOW (two panes match: exit 2; a window in two sessions is
   one), refuses the caller's own pane. With `--start` a window name no
@@ -417,7 +424,7 @@ Rules:
   the user queued during agy's turn counts, as agy sends text typed in
   after one with it), or whose pane had a client's key in the last 2 s,
   or whose screen shows no box the adapter reads (a dialog: `prompt from
-  <window> waits for the input box`, flagged only when the watcher's
+  <window> waits for the input box`, `the user` for the user's send, flagged only when the watcher's
   look 0.5 s later still reads none: a start or a redraw shows none for
   a moment), gets nothing typed: the prompt
   is held (`agent/promptheld.go`: a file per pane in the runtime folder,
@@ -489,10 +496,11 @@ Rules:
   Claude Code command renames a running session from outside it. A name
   goes to `rename-window` after `--`, its `#` as `##`. `start --name N`
   exits 3 also when an agent runs under `N`.
-- `send` is the one channel between agents. The hook of a prompt send
-  typed (its `PromptKey` in `@agent_prompt_sent`) tells the agent `this
-  prompt came from agent <window>` (`@agent_prompt_from`, the caller's
-  window); a prompt the user types gets no such line, whatever its text.
+- `send` is the one channel between agents. The hook of a prompt an
+  agent sent (its `PromptKey` in `@agent_prompt_sent`) tells the agent
+  `this prompt came from agent <window>` (`@agent_prompt_from`, the
+  caller's window); a prompt the user types or sends gets no such line,
+  whatever its text, and gets the lines on the names it uses (below).
   An agent's own channel between its sessions (Claude Code's
   `SendMessage`, `Peer`) is refused to an agent in another pane: the
   hook of the tool call (`Event.PeerTo`) denies it, naming `tmux-agent
@@ -530,7 +538,12 @@ Rules:
   skill (workshop) follows these lines.
 - `start` and `close` (step 5) are the contract for tools such as
   workbench, which then call no tmux for agent windows; their JSON has
-  `version` (`contractVersion`). `start` opens a window that runs
+  `version` (`contractVersion`), as `list --json`'s does: `{"version",
+  "panes"}`, each row with `visible` (on screen in a focused client, as
+  `Core.Visible` tells), and an agent's with `agent_state`
+  (`@agent_state`) and `asks` (`@agent_asks`): send holds a prompt when
+  both states are needs-you and `asks` is empty (a permission prompt, a
+  dialog). `start` opens a window that runs
   `tmux-agent run --then-shell SHELL` as its first process, so tmux names
   the pane after the agent; the launcher becomes a login shell once the
   run is over (and leaves `TMUX_AGENT_START` out of it), unless a hangup

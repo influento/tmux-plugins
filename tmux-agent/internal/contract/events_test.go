@@ -12,7 +12,7 @@ import (
 
 // eventLine is a line of events.jsonl, the fields these tests read.
 type eventLine struct {
-	Event, Pane, Window, Agent, Session, From, To, Transcript string
+	Event, Pane, Window, Agent, Session, By, From, To, Transcript string
 }
 
 func (e *env) events(t *testing.T) []eventLine {
@@ -38,10 +38,10 @@ func indexAfter(lines []eventLine, i int, match func(eventLine) bool) int {
 func TestEventsTurn(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	e.MustTmux(t, "rename-window", "-t", e.pane, callerWindow)
+	sender := startBoxedAs(t, e, callerWindow, sessionC)
 	pane := e.startChat(t, "agent-a", sessionA)
 	const text = "the words xyzzy-plugh"
-	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "agent-a", text); code != 0 {
+	if code, stderr := sender.send(t, "--wait", "--timeout", "8s", "agent-a", text); code != 0 {
 		t.Fatalf("send: exit %d, %s", code, stderr)
 	}
 	// The flag that ends the wait is set before its line is written.
@@ -62,7 +62,7 @@ func TestEventsTurn(t *testing.T) {
 		t.Errorf("session start %d, working %d, done %d; want all, in that order:\n%+v", start, working, done, lines)
 	}
 	if indexAfter(lines, 0, func(l eventLine) bool {
-		return l.Event == "send.typed" && l.Pane == pane && l.From == callerWindow && l.To == "agent-a"
+		return l.Event == "send.typed" && l.Pane == pane && l.From == callerWindow && l.To == "agent-a" && l.By == "send"
 	}) < 0 {
 		t.Errorf("no send.typed line from %s to agent-a:\n%+v", callerWindow, lines)
 	}
@@ -83,10 +83,10 @@ func TestEventsTurn(t *testing.T) {
 func TestEventsHeld(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	e.MustTmux(t, "rename-window", "-t", e.pane, callerWindow)
+	sender := startBoxedAs(t, e, callerWindow, sessionC)
 	h := startBoxed(t, e, "agent-a")
 	h.typeLine(t, "draft hello")
-	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi"); code != 0 {
+	if code, stderr := sender.send(t, "agent-a", "peer says hi"); code != 0 {
 		t.Fatalf("send: exit %d, %q", code, stderr)
 	}
 	h.typeLine(t, " world") // the draft, sent
@@ -138,4 +138,29 @@ func TestEventsStartClose(t *testing.T) {
 		t.Fatalf("close: exit %d, %s", code, stderr)
 	}
 	tmuxtest.WaitFor(t, 10*time.Second, "a session.end line in log --window "+name, func() bool { return e.logged(t, name, "session.end") })
+}
+
+// A send of the user's (no agent runs it) gives lines with no sender, by
+// send-user, so that no count of the agents' work takes it.
+func TestEventsUserSend(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.MustTmux(t, "rename-window", "-t", e.pane, callerWindow)
+	pane := e.startChat(t, "agent-a", sessionA)
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "--wait", "--timeout", "20s", "agent-a", "hello"); code != 0 {
+		t.Fatalf("send: exit %d, %s", code, stderr)
+	}
+	var lines []eventLine
+	tmuxtest.WaitFor(t, 10*time.Second, "the send's received line", func() bool {
+		lines = e.events(t)
+		return indexAfter(lines, 0, func(l eventLine) bool { return l.Event == "send.received" && l.Pane == pane }) >= 0
+	})
+	typed := indexAfter(lines, 0, func(l eventLine) bool { return l.Event == "send.typed" && l.Pane == pane })
+	received := indexAfter(lines, 0, func(l eventLine) bool { return l.Event == "send.received" && l.Pane == pane })
+	if typed < 0 || lines[typed].From != "" || lines[typed].By != "send-user" || lines[typed].To != "agent-a" {
+		t.Errorf("want a send.typed line by send-user with no from, to agent-a:\n%+v", lines)
+	}
+	if lines[received].From != "" {
+		t.Errorf("send.received from %q; want none:\n%+v", lines[received].From, lines)
+	}
 }

@@ -46,14 +46,17 @@ whether the server runs agents or is only a target for remote tmux.
   and agents running on other machines every day): a poller merges each
   machine's `tmux-agent list --json` over a shared SSH connection; the status
   line counts per machine, and a flag on another machine shows as
-  `host:session:window`. Needs the version field in `list --json`. The panel,
+  `host:session:window`. The panel,
   a pane, already works over SSH. Size M-L.
-- Version field in `list --json` (feature; comes with the agent list for all
-  machines, its first reader): the JSON of `start`, `close` and `task`
-  carries `version`; `list --json` does not. The integration rules say every
-  JSON of the contract has one. Add it before another tool reads `list` (a
-  dashboard, the cross-machine agent list, workbench).
 - Orchestration skill (idea; waits for the second workstation): `tmux-agent
   send` and `read` exist, and the tmux-peers skill uses them on this machine.
   A skill that teaches agents to use them over ssh on another machine (`ssh
   HOST tmux-agent send --wait NAME`) is not written.
+- TestScheduleHeldStaysWithSession (bug in a test; deleted): it read session
+  A's transcript at once after `schedule look` returned. The look returns at
+  the receipt, which the agent's UserPromptSubmit hook writes, and the stub
+  writes the prompt's transcript row only after that hook exits, so the
+  read can miss the prompt (`its conversation got ["turn in A"]`, while the
+  log says `taken`). Bring it back with a wait for the prompt's row. It
+  checked that a prompt held in a pane goes to the conversation it was set
+  for, not to the one the user resumes there by hand.

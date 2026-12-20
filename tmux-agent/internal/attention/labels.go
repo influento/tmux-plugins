@@ -39,6 +39,17 @@ const OptContextTokens = "@agent_context_tokens"
 // (Core.ModelParts) and the whole after the labels.
 const OptModel = "@agent_model"
 
+// OptAgentState is the pane option that holds the agent's own last
+// state, kept when a flag is seen: a needs-you flag of a turn's question
+// leaves it done.
+const OptAgentState = "@agent_state"
+
+// OptAsks is the pane option that holds the reason of the needs-you flag
+// that the turn's end set from what the turn asks the user (the agent
+// layer's asks.go): the agent idles, as at a done. While the turn is
+// held, the reason its end will set.
+const OptAsks = "@agent_asks"
+
 // OptHandoffAt is the pane option that holds when the pane's armed
 // handoff fires, unix seconds. The agent layer keeps it; the panel shows
 // the time left first on the labels' line.

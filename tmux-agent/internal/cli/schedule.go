@@ -142,7 +142,7 @@ func (a *app) scheduleAdd(ctx context.Context, args []string, stdin io.Reader, n
 	if err != nil {
 		return err
 	}
-	if sc.By, err = a.scheduledBy(ctx, own); err != nil {
+	if sc.By, err = a.callerAgent(ctx, own); err != nil {
 		return err
 	}
 	sc.ID, sc.Due, sc.Text, sc.Created = agent.NewScheduleID(), due.Unix(), text, now.Unix()
@@ -240,23 +240,6 @@ func (a *app) scheduleTarget(sc store.Schedule) string {
 		return what
 	}
 	return sc.Window + " (" + what + ")"
-}
-
-// scheduledBy is the window of the agent that runs this command from pane
-// own; "" for the user.
-func (a *app) scheduledBy(ctx context.Context, own string) (string, error) {
-	pid := 0
-	if own != "" {
-		out, err := a.tmux.Display(ctx, own, "#{pane_pid}")
-		if err != nil {
-			return "", err
-		}
-		pid, _ = strconv.Atoi(out) // 0 for a pane that is gone
-	}
-	if !a.env.ByAgent(pid) {
-		return "", nil
-	}
-	return a.callerName(ctx), nil
 }
 
 // scheduleEvent writes a line about sc to the event log, and has the
@@ -582,7 +565,7 @@ func (a *app) giveSchedule(ctx context.Context, sc store.Schedule, force bool) e
 	if err := a.typePrompt(ctx, a.reg.Get(p.Agent), p.Pane, pr.Text, ""); err != nil {
 		return err
 	}
-	if _, _, err := a.receipt(ctx, p, pr.Text, claimed, ""); err != nil {
+	if _, _, err := a.receipt(ctx, p, pr.Text, pr.From, claimed, ""); err != nil {
 		if now, ok, lerr := a.env.Store.LoadSchedule(sc.ID); lerr == nil && scheduleGiven(now, ok) {
 			return nil // it went in with a draft before it
 		}

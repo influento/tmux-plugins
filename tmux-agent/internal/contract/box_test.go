@@ -63,14 +63,16 @@ func TestListBox(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("list --json: exit %d, %s", code, stderr)
 	}
-	var rows []struct {
-		Pane string `json:"pane"`
-		Box  string `json:"box"`
+	var list struct {
+		Panes []struct {
+			Pane string `json:"pane"`
+			Box  string `json:"box"`
+		}
 	}
-	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
 		t.Fatalf("list --json: %v\n%s", err, out)
 	}
-	for _, r := range rows {
+	for _, r := range list.Panes {
 		if r.Pane == pane {
 			if r.Box != "agent-42.scope" {
 				t.Errorf("proj-a's row has box %q, want agent-42.scope", r.Box)

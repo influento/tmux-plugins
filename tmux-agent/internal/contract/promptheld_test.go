@@ -2,13 +2,16 @@ package contract
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/shell"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 )
 
@@ -23,13 +26,38 @@ type heldPane struct {
 // name, as a user does, and waits for its box.
 func startBoxed(t *testing.T, e *env, name string) *heldPane {
 	t.Helper()
+	return startBoxedAs(t, e, name, sessionA)
+}
+
+// startBoxedAs is startBoxed with the agent's session.
+func startBoxedAs(t *testing.T, e *env, name, session string) *heldPane {
+	t.Helper()
 	pane := e.MustTmux(t, "new-window", "-d", "-t", "proj-a:", "-n", name, "-P", "-F", "#{pane_id}")
 	e.WaitForContent(t, pane, "$")
-	e.MustTmux(t, "send-keys", "-t", pane, "-l", "TMUX_AGENT_DEBUG=1 STUB_MODE=named STUB_TAG="+name+" STUB_SESSION="+sessionA+" tmux-agent run claude")
+	e.MustTmux(t, "send-keys", "-t", pane, "-l", "TMUX_AGENT_DEBUG=1 STUB_MODE=named STUB_TAG="+name+" STUB_SESSION="+session+" tmux-agent run claude")
 	e.MustTmux(t, "send-keys", "-t", pane, "Enter")
 	e.waitExists(t, name+".drawn")
-	tmuxtest.WaitFor(t, 10*time.Second, name+"'s session", func() bool { return e.paneOpt(t, pane, "@agent_session") == sessionA })
+	tmuxtest.WaitFor(t, 10*time.Second, name+"'s session", func() bool { return e.paneOpt(t, pane, "@agent_session") == session })
 	return &heldPane{env: e, pane: pane, tag: name}
+}
+
+// send runs tmux-agent send with args as a tool
+// call of the stub in h, below its agent process, as an agent does, and
+// returns its exit code and error output.
+func (h *heldPane) send(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	for _, f := range []string{".tool.rc", ".tool.err"} {
+		if err := os.Remove(filepath.Join(h.dir, h.tag+f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
+	h.typeLine(t, "tool tmux-agent send "+shell.Join(args))
+	code := h.number(t, h.tag+".tool.rc")
+	stderr, err := os.ReadFile(filepath.Join(h.dir, h.tag+".tool.err")) // written before rc
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code, string(stderr)
 }
 
 // typeLine types a line into the stub, as the user would with send-keys,
@@ -97,7 +125,8 @@ func (h *heldPane) flag(t *testing.T) string {
 }
 
 // callerWindow is the name of the window prompt runs from. A fixed name:
-// the window starts as sh, and tmux renames it bash a moment later.
+// the window starts as sh, and tmux renames it bash a moment later. A
+// send from it is the user's: no agent runs it.
 const callerWindow = "proj-a-caller"
 
 // A prompt to an agent whose input box holds the user's draft, or whose
@@ -126,7 +155,7 @@ func TestPromptHeld(t *testing.T) {
 		if screen := e.MustTmux(t, "capture-pane", "-p", "-t", h.pane); !strings.Contains(screen, "❯ hello") {
 			t.Errorf("the box lost the draft:\n%s", screen)
 		}
-		if got, want := h.flag(t), "needs-you prompt from "+callerWindow+" waits behind your draft"; got != want {
+		if got, want := h.flag(t), "needs-you prompt from the user waits behind your draft"; got != want {
 			t.Errorf("flag = %q, want %q", got, want)
 		}
 	})
@@ -523,7 +552,7 @@ func promptHeldAgy(t *testing.T, screen, shows, reason string, atOnce bool) {
 	if got := a.lines(); got != "" {
 		t.Errorf("the stand-in got %q, want nothing while it shows %s", got, screen)
 	}
-	want := "needs-you prompt from " + callerWindow + " " + reason
+	want := "needs-you prompt from the user " + reason
 	if got := a.flag(t); atOnce && got != want {
 		t.Errorf("flag = %q, want %q", got, want)
 	} else if !atOnce && strings.HasPrefix(got, "needs-you") {
@@ -556,7 +585,7 @@ func TestPromptHeldAgyFresh(t *testing.T) {
 	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agy-a", "peer says hi"); code != 0 {
 		t.Fatalf("send: exit %d, %q; want 0", code, stderr)
 	}
-	want := "needs-you prompt from " + callerWindow + " waits for the input box"
+	want := "needs-you prompt from the user waits for the input box"
 	tmuxtest.WaitFor(t, 3*time.Second, "the flag "+want, func() bool { return a.flag(t) == want })
 	if got := a.lines(); got != "" {
 		t.Errorf("the stand-in got %q while it shows a dialog, want nothing", got)

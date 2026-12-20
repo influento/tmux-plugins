@@ -46,10 +46,11 @@ func (e *env) listRow(t *testing.T, name string) ownedRow {
 	if code != 0 {
 		t.Fatalf("list --json: exit %d, %s", code, stderr)
 	}
-	var rows []ownedRow
-	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+	var list struct{ Panes []ownedRow }
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
 		t.Fatalf("list --json: %v\n%s", err, out)
 	}
+	rows := list.Panes
 	i := slices.IndexFunc(rows, func(r ownedRow) bool { return r.Window == name })
 	if i < 0 {
 		t.Fatalf("no row of %s in\n%s", name, out)

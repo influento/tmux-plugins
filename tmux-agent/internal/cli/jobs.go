@@ -530,7 +530,7 @@ func (a *app) deliverJobText(parent context.Context, pane, from, text string) {
 		a.logf("job %s: type %s: %v", from, pane, err)
 		return
 	}
-	if _, _, err := a.receipt(ctx, p, text, claimedAt, ""); err != nil {
+	if _, _, err := a.receipt(ctx, p, text, from, claimedAt, ""); err != nil {
 		a.logf("job %s: receipt %s: %v", from, pane, err)
 	}
 }

@@ -156,29 +156,42 @@ func (c *Core) Borders(ctx context.Context, window string) error {
 	return c.Status(ctx)
 }
 
+// onScreen is #{window_active}#{pane_active} of the pane its session
+// shows.
+const onScreen = "11"
+
 // Visible reports whether the pane is on screen in a focused client: the
 // active pane of its window, the active window of its session, and a client
-// of that session has focus. tmux 3.8 shows focus in #{client_flags}; it has
-// no client_focused format.
+// of that session has focus.
 func (c *Core) Visible(ctx context.Context, pane string) (bool, error) {
 	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{window_active}#{pane_active}"+sep+"#{session_id}")
 	if err != nil {
 		return false, err
 	}
 	f := split(out, 2)
-	if f[0] != "11" {
+	if f[0] != onScreen {
 		return false, nil
 	}
-	out, err = c.Tmux.Output(ctx, "list-clients", "-t", f[1], "-F", "#{client_flags}")
+	focused, err := c.focusedSessions(ctx)
+	return focused[f[1]], err
+}
+
+// focusedSessions are the ids of the sessions a focused client shows.
+// tmux 3.8 shows focus in #{client_flags}; it has no client_focused
+// format.
+func (c *Core) focusedSessions(ctx context.Context) (map[string]bool, error) {
+	out, err := c.Tmux.Output(ctx, "list-clients", "-F", "#{session_id}"+sep+"#{client_flags}")
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+	focused := map[string]bool{}
 	for _, l := range lines(out) {
-		if slices.Contains(strings.Split(l, ","), "focused") {
-			return true, nil
+		f := split(l, 2)
+		if slices.Contains(strings.Split(f[1], ","), "focused") {
+			focused[f[0]] = true
 		}
 	}
-	return false, nil
+	return focused, nil
 }
 
 // Notification is what to tell the desktop about a flag, after the moment

@@ -161,11 +161,11 @@ func (e *Env) lock(ctx context.Context) func() {
 // The pane options that make up a pane's live record. They go with the
 // server; the store keeps a copy per session for after a restart.
 const (
-	optAgent      = "@agent"             // the agent running in the pane
-	optSession    = "@agent_session"     // its session id
-	optTranscript = "@agent_transcript"  // its transcript
-	optCwd        = "@agent_cwd"         // its folder
-	optState      = "@agent_state"       // its last state, kept when a flag is seen
+	optAgent      = "@agent"            // the agent running in the pane
+	optSession    = "@agent_session"    // its session id
+	optTranscript = "@agent_transcript" // its transcript
+	optCwd        = "@agent_cwd"        // its folder
+	optState      = attention.OptAgentState
 	optReason     = "@agent_reason"      // the state's reason
 	optWait       = "@agent_wait"        // the tool a needs-you waits on
 	optWaitBy     = "@agent_wait_by"     // the subagent it waits on; unset for the agent
@@ -181,10 +181,7 @@ const (
 	OptName       = "@agent_name"        // the name the agent runs under, or will once it is typed
 	OptNameGiven  = "@agent_name_given"  // the name the agent got: at its start, or typed in last
 	optHolds      = "@agent_holds"       // "1": the window's name is this agent's
-	// optAsks is the reason of the needs-you flag that the turn's end
-	// set from what the turn asks the user (asks.go): the agent idles, as
-	// at a done. While the turn is held, the reason its end will set.
-	optAsks = "@agent_asks"
+	optAsks       = attention.OptAsks
 	// OptTitle is the window option that holds the title an agent gave
 	// the window.
 	OptTitle = "@agent_title"

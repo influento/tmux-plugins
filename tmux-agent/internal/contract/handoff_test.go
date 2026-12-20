@@ -2110,11 +2110,11 @@ func unreadFire(t *testing.T, h *handoffEnv) {
 func listMove(t *testing.T, h *handoffEnv) (move string) {
 	t.Helper()
 	out, stderr, code := h.tmuxAgent(t, "list", "--json")
-	var rows []struct{ Pane, Move string }
-	if err := json.Unmarshal([]byte(out), &rows); code != 0 || err != nil {
+	var list struct{ Panes []struct{ Pane, Move string } }
+	if err := json.Unmarshal([]byte(out), &list); code != 0 || err != nil {
 		t.Fatalf("list --json: exit %d, %v, %s", code, err, stderr)
 	}
-	for _, r := range rows {
+	for _, r := range list.Panes {
 		if r.Pane == h.pane {
 			return r.Move
 		}

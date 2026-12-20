@@ -106,6 +106,14 @@ type Row struct {
 	Cold      bool   `json:"cold,omitempty"`
 	ColdWhy   string `json:"cold_why,omitempty"`
 	WarmAge   int64  `json:"-"`
+	// AgentState is the agent's own state (OptAgentState), and Asks the
+	// turn's asks (OptAsks): send holds a prompt to an agent that waits
+	// on the user with no asks, a permission prompt or a dialog.
+	AgentState string `json:"agent_state,omitempty"`
+	Asks       string `json:"asks,omitempty"`
+	// Visible: the pane is on screen in a focused client, as Visible
+	// tells.
+	Visible bool `json:"visible"`
 	// Move is the step of the move that takes the pane's agent to a new
 	// session, in a word; "" for none under way.
 	Move string `json:"move,omitempty"`
@@ -307,7 +315,7 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	format := strings.Join([]string{
+	cols := []string{
 		"#{session_name}", "#{window_index}.#{pane_index}", "#{pane_id}", "#{window_name}",
 		"#{@attention}", "#{@attention_reason}", "#{@attention_at}", "#{pane_current_command}",
 		"#{@attention_gone}", "#{@agent}", "#{pane_title}", "#{@attention_failed}", "#{" + OptIdleAt + "}",
@@ -318,13 +326,18 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		"#{" + OptOwner + "}", "#{" + OptOwnerName + "}", "#{" + OptHandoffAt + "}",
 		"#{" + OptMove + "}", "#{" + OptContextTokens + "}", "#{" + OptWarm + "}",
 		"#{" + OptBox + "}", "#{@agent_cwd}", "#{pane_current_path}",
-	}, sep)
-	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
+		"#{window_active}#{pane_active}", "#{" + OptAgentState + "}", "#{" + OptAsks + "}",
+	}
+	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", strings.Join(cols, sep))
+	if err != nil {
+		return nil, 0, err
+	}
+	focused, err := c.focusedSessions(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
 	now := c.now().Unix()
-	const fields = 36
+	fields := len(cols)
 	windowOf := map[string]string{}
 	panelAt := map[string]int{} // by window id: the panel's pane index
 	paneIndex := func(f []string) int {
@@ -353,7 +366,7 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 			Nested: strings.Fields(f[16]),
 			Role:   f[18], Runs: parseRuns(f[19], now), Task: f[20], TaskTitle: f[21],
 			WindowID: f[22], SessionID: f[23], Linked: f[24] == "1",
-			Model: f[25], Box: f[32], Cwd: cmp.Or(f[34], f[35]),
+			Model: f[25], Box: f[32], Cwd: cmp.Or(f[33], f[34]),
 		}
 		if at, ok := panelAt[f[22]]; ok && at < paneIndex(f) {
 			r.PanelBefore = true
@@ -362,6 +375,10 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		r.Context, _ = strconv.Atoi(f[17])       // unset or garbled: unknown
 		r.ContextTokens, _ = strconv.ParseInt(f[30], 10, 64)
 		r.IsAgent = c.isAgent(r.Command, r.Agent)
+		r.Visible = f[35] == onScreen && focused[r.SessionID]
+		if r.IsAgent {
+			r.AgentState, r.Asks = f[36], f[37]
+		}
 		if r.IsAgent && f[26] != "" { // a pane where no agent runs has none yet, or none now
 			r.OwnerPane, r.Owner = f[26], cmp.Or(windowOf[f[26]], f[27])
 		}

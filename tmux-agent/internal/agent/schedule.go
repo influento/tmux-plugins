@@ -10,7 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -375,28 +374,4 @@ func (e *Env) PastSession(ctx context.Context, a Agent, session string, log even
 	p, ok = e.pastSession(ctx, a, SessionFiles{Session: session, Transcript: rec.Transcript}, places,
 		func() map[string]string { return e.lastWindows(log) })
 	return p, ok, nil
-}
-
-// ByAgent reports whether an agent runs the calling process, whose pane's
-// first process is panePid (0 outside tmux): it is below an agent process,
-// or in the box of one of tmux-agent's, where a background job stays once
-// its parent is gone.
-func (e *Env) ByAgent(panePid int) bool {
-	if panePid == 0 && InsideAgent(e.Registry.ProcessNames()) || panePid != 0 && e.CallerInAgent(panePid) {
-		return true
-	}
-	path, err := agentbox.CgroupOf(procRoot, "self")
-	if err != nil {
-		e.logf("schedule: %v", err) // the process tree alone, then
-		return false
-	}
-	box := agentbox.InCgroup(path)
-	if box == "" {
-		return false
-	}
-	_, ok, err := e.Store.LoadBox(box)
-	if err != nil {
-		e.logf("schedule: %v", err)
-	}
-	return ok
 }

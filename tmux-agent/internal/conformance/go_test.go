@@ -61,11 +61,11 @@ func (d *goDriver) Sweep(t *testing.T, s *tmuxtest.Server) { agentIn(t, s, "", "
 // List reads the JSON list, which F3 and F5 build on.
 func (d *goDriver) List(t *testing.T, s *tmuxtest.Server) []ListRow {
 	t.Helper()
-	var rows []ListRow
-	if err := json.Unmarshal([]byte(agentIn(t, s, "", "list", "--json")), &rows); err != nil {
+	var list struct{ Panes []ListRow }
+	if err := json.Unmarshal([]byte(agentIn(t, s, "", "list", "--json")), &list); err != nil {
 		t.Fatalf("list --json: %v", err)
 	}
-	return rows
+	return list.Panes
 }
 
 func (d *goDriver) SessionRows(t *testing.T, s *tmuxtest.Server) []SessionRow {
