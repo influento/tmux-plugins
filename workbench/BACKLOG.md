@@ -20,13 +20,6 @@ section the entry to take first is first.
   waits for a repeating job the user has): where it runs (a new worktree
   through workbench, or the repo root), the model and a timeout, as fields
   of `tmux-agent schedule`'s record; a list shows the last runs.
-- Session-window tie (feature; waits for moving a conversation to another
-  machine, which needs it): a session's record does not know its window, as
-  pane ids change at a restore. Decided: the hook writes the window's
-  `@revive_id` (which tmux-revive keeps across restarts) into the record; a
-  window's history is every record with that id, newest first. Readers, for
-  scripts and tmux-peers: `tmux-agent which <window>` (the session id),
-  `where <session>` (session:window, pane, flag) and `history <window>`.
 - Event stream (idea; waits for its first user): the event log
   (`events.jsonl`, version 1, read by `tmux-agent log --json`) already has
   a line for each flag change and session event, but for debugging: no
@@ -38,8 +31,8 @@ section the entry to take first is first.
 
 ## Cross-machine
 
-Moving a conversation and the shared agent list wait for the second
-workstation to run the new setup (dotfiles' main pushed, then its cutover).
+The shared agent list waits for the second workstation to run the new setup
+(dotfiles' main pushed, then its cutover).
 tmux-agent and tmux-revive install on the workstation profile only; a server
 that runs agents needs them in the common profile and a CI job for the
 server's older tmux. Open for all of them: which ones, in what order, and
@@ -49,13 +42,6 @@ whether the server runs agents or is only a target for remote tmux.
   window runs `ssh <host> -t tmux attach`; a key (F12) turns the outer prefix
   off so keys reach the remote tmux, and the status line shows that. Dotfiles
   only, minutes of work, no code here.
-- Move a conversation to another machine (feature; waits for the second
-  workstation and the session-window tie): `tmux-agent move <window> <host>`
-  copies the session's transcript and the work tree to the same paths on the
-  other machine, opens a window there and resumes the session through
-  `tmux-agent revive`. Relies on identical paths. Check first whether claude
-  on the other machine resumes a copied transcript cleanly. Open: carry
-  uncommitted work with rsync, or require a WIP commit and push. Size S.
 - One agent list for all machines (feature; waits for the second workstation,
   and agents running on other machines every day): a poller merges each
   machine's `tmux-agent list --json` over a shared SSH connection; the status
