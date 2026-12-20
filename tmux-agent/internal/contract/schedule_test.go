@@ -365,14 +365,46 @@ func (e *env) scheduleSession(t *testing.T) string {
 	return scs[0].Session
 }
 
+// waitScheduledPrompt waits until session's transcript holds a scheduled
+// prompt ending with text: schedule look/run returns at the UserPromptSubmit
+// receipt, before the stub appends the prompt's user row to the transcript.
+func (h *handoffEnv) waitScheduledPrompt(t *testing.T, session, text string) {
+	t.Helper()
+	tmuxtest.WaitFor(t, 10*time.Second, fmt.Sprintf("session %s to record %q", session, text), func() bool {
+		path := h.transcript(session)
+		if path == "" {
+			return false
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
+			if line == "" {
+				continue
+			}
+			var r row
+			if json.Unmarshal([]byte(line), &r) != nil {
+				continue
+			}
+			var s string
+			if r.Type == "user" && json.Unmarshal(r.Message.Content, &s) == nil && strings.HasSuffix(s, "\n"+text) {
+				return true
+			}
+			if r.Attachment.Type == "queued_command" && strings.HasSuffix(r.Attachment.Prompt, "\n"+text) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 // wantScheduled runs the schedule, whose text must reach session in the
 // pane of h.
 func (h *handoffEnv) wantScheduled(t *testing.T, id, session, text string) {
 	t.Helper()
 	h.schedule(t, "run", id)
-	if got := h.prompts(t, session); !slices.ContainsFunc(got, func(p string) bool { return strings.HasSuffix(p, "\n"+text) }) {
-		t.Errorf("session %s got %q, not the schedule's prompt", session, got)
-	}
+	h.waitScheduledPrompt(t, session, text)
 }
 
 func TestScheduleFollowsClear(t *testing.T) {
@@ -403,9 +435,7 @@ func TestScheduleClearedClosed(t *testing.T) {
 	if list := h.schedule(t, "list"); list != "" {
 		t.Errorf("the list after the look:\n%s", list)
 	}
-	if got := h.prompts(t, sessionA); !slices.ContainsFunc(got, func(p string) bool { return strings.HasSuffix(p, "\nCheck it") }) {
-		t.Errorf("the conversation before the /clear got %q", got)
-	}
+	h.waitScheduledPrompt(t, sessionA, "Check it")
 }
 
 // agy's /new sends no hook, and its new session starts at the first prompt:
@@ -433,6 +463,40 @@ func TestScheduleFollowsAgyNew(t *testing.T) {
 	tmuxtest.WaitFor(t, 5*time.Second, "the prompt's text", func() bool { return strings.Contains(a.lines(), "\nCheck it\n") })
 	if list := e.schedule(t, "list"); list != "" {
 		t.Errorf("the list after the prompt:\n%s", list)
+	}
+}
+
+// A prompt held in the pane goes to the conversation it was set for, not to
+// the one that the user resumes there by hand.
+func TestScheduleHeldStaysWithSession(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff": "off"}, "STUB_PASTE=1")
+	h.say(t, "turn in A")
+	h.say(t, "/clear")
+	h.say(t, "turn in B")
+	h.say(t, "/resume "+sessionA)
+	h.wantOpt(t, "@agent_session", sessionA)
+	id := h.addDue(t, h.pane, "Check it")
+	h.say(t, "draft /resume") // the box is never empty in session A
+	h.schedule(t, "look")
+	if list := h.schedule(t, "list"); !strings.Contains(list, "held") {
+		t.Fatalf("behind the draft the list is:\n%s", list)
+	}
+	h.say(t, " "+sessionB)
+	h.wantOpt(t, "@agent_session", sessionB)
+	tmuxtest.WaitFor(t, 10*time.Second, "the pane to give the schedule up", func() bool {
+		sc, ok, err := h.store().LoadSchedule(id)
+		return err == nil && (!ok || sc.Given == 0)
+	})
+	if list := h.schedule(t, "list"); !strings.Contains(list, "due") {
+		t.Errorf("the schedule does not wait for its conversation:\n%s", list)
+	}
+	h.say(t, "/resume "+sessionA)
+	h.wantOpt(t, "@agent_session", sessionA)
+	h.schedule(t, "look")
+	h.waitScheduledPrompt(t, sessionA, "Check it")
+	if got := h.prompts(t, sessionB); slices.ContainsFunc(got, func(p string) bool { return strings.Contains(p, "Check it") }) {
+		t.Errorf("the other conversation got %q", got)
 	}
 }
 
