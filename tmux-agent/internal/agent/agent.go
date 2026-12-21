@@ -126,6 +126,13 @@ type InputCommander interface {
 	InputCommand(text string) bool
 }
 
+// SessionClearer is an agent that clears its conversation in place,
+// starting a fresh session in the same process at a command typed into its
+// input box.
+type SessionClearer interface {
+	ClearSessionInput() string
+}
+
 // PrePasteKeyer gives tmux key names (for send-keys) to send before
 // paste-buffer when typing into the agent's input box.
 type PrePasteKeyer interface {

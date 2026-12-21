@@ -80,6 +80,14 @@ const usage = `usage:
                                        agent runs in TARGET; 5: the turn ended without an
                                        answer; 6: the agent took no prompt, or other
                                        text, or the held text was dropped; 130: interrupted
+  tmux-agent clear [--timeout 10s] [--json] [TARGET]
+                                       clear the conversation of the agent in TARGET (as
+                                       send names it; the caller's by default) using its
+                                       own built-in clear command, and wait until a fresh
+                                       session is ready. Exit 3: the agent works, waits on
+                                       the user, has a draft or is changing session; 4: no
+                                       agent runs in TARGET; 6: the session did not clear
+                                       in time; 130: interrupted
   tmux-agent adopt TARGET              make the caller's pane, where an agent runs, the
                                        owner of the agent in TARGET (as send names
                                        it), and clear its orphaned flag. Exit 4: no
@@ -409,6 +417,8 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return a.handoffCommand(rest)
 	case "compact":
 		return a.runCode(cmd, func() error { return a.compact(rest) })
+	case "clear":
+		return a.runCode(cmd, func() error { return a.clearCommand(rest) })
 	case "watch":
 		return a.watch(rest)
 	case "--version", "version":

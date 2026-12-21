@@ -52,21 +52,22 @@ import (
 type Claude struct{}
 
 var (
-	_ agent.Agent         = Claude{}
-	_ agent.HookReader    = Claude{}
-	_ agent.OneShotter    = Claude{}
-	_ agent.Resumer       = Claude{}
-	_ agent.ProcessNamer  = Claude{}
-	_ agent.Titler        = Claude{}
-	_ agent.Interrupter   = Claude{}
-	_ agent.ContextGauge  = Claude{}
-	_ agent.ModelTeller   = Claude{}
-	_ agent.ModelSplitter = Claude{}
-	_ agent.StatusReader  = Claude{}
-	_ agent.FileWatcher   = Claude{}
-	_ agent.SubagentEnder = Claude{}
-	_ agent.Idler         = Claude{}
-	_ agent.Namer         = Claude{}
+	_ agent.Agent          = Claude{}
+	_ agent.HookReader     = Claude{}
+	_ agent.OneShotter     = Claude{}
+	_ agent.Resumer        = Claude{}
+	_ agent.ProcessNamer   = Claude{}
+	_ agent.Titler         = Claude{}
+	_ agent.Interrupter    = Claude{}
+	_ agent.ContextGauge   = Claude{}
+	_ agent.ModelTeller    = Claude{}
+	_ agent.ModelSplitter  = Claude{}
+	_ agent.StatusReader   = Claude{}
+	_ agent.FileWatcher    = Claude{}
+	_ agent.SubagentEnder  = Claude{}
+	_ agent.Idler          = Claude{}
+	_ agent.Namer          = Claude{}
+	_ agent.SessionClearer = Claude{}
 )
 
 // Name is the registry name.
@@ -102,6 +103,10 @@ var deliveredMarks = []string{"<cross-session-message", "<task-notification", "<
 func (Claude) InputCommand(text string) bool {
 	return strings.HasPrefix(text, "/") || strings.HasPrefix(text, "!")
 }
+
+// ClearSessionInput is Claude Code's /clear command, which ends the
+// current session and starts a fresh one in the same process.
+func (Claude) ClearSessionInput() string { return "/clear" }
 
 // Mark is Claude Code's mark in the panel: its spinner's star, in its colour.
 func (Claude) Mark() (glyph, colour string) { return "✳", "#d97757" }

@@ -456,11 +456,20 @@ func (e *Env) newChat(ctx context.Context, w *watchState, l live) (bool, error) 
 		return false, nil
 	}
 	w.chatChecks = 0
-	if err := e.dropAfterTurn(ctx, e.Pane); err != nil {
+	if err := e.clearEmptyChat(ctx, w.a, l); err != nil {
 		return false, err
 	}
+	return true, nil
+}
+
+// clearEmptyChat ends the pane's session for an EmptyChatReader whose
+// screen shows a fresh empty chat. The caller holds the lock.
+func (e *Env) clearEmptyChat(ctx context.Context, a Agent, l live) error {
+	if err := e.dropAfterTurn(ctx, e.Pane); err != nil {
+		return err
+	}
 	if err := e.Core.Clear(ctx, e.Pane); err != nil {
-		return false, err
+		return err
 	}
 	opts := map[string]string{attention.OptIdleAt: "", attention.OptWarm: "", attention.OptHandoffAt: "", OptArmed: ""}
 	for _, o := range sessionOpts {
@@ -471,19 +480,19 @@ func (e *Env) newChat(ctx context.Context, w *watchState, l live) (bool, error) 
 	opts[optCleared] = or(l.session, l.cleared)
 	if l.name == "" {
 		if err := e.releaseTitle(ctx, e.Pane, l); err != nil {
-			return false, err
+			return err
 		}
 		opts[optNamed] = ""
 	}
 	if err := e.paneOpts(ctx, opts); err != nil {
-		return false, err
+		return err
 	}
 	if err := e.Core.Report(ctx, e.Pane, jobsLabel(e.managedJobCount(e.Pane))); err != nil {
-		return false, err
+		return err
 	}
-	e.markEnded(w.a, l, l.session, EndExited, "")
+	e.markEnded(a, l, l.session, EndExited, "")
 	e.changed(ctx)
-	return true, nil
+	return nil
 }
 
 const (

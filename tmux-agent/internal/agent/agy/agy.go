@@ -48,6 +48,7 @@ var (
 	_ agent.ApprovalReader  = Agy{}
 	_ agent.Idler           = Agy{}
 	_ agent.InputCommander  = Agy{}
+	_ agent.SessionClearer  = Agy{}
 	_ agent.PrePasteKeyer   = Agy{}
 	_ agent.Marker          = Agy{}
 	_ agent.Teller          = Agy{}
@@ -86,6 +87,10 @@ func (Agy) Mark() (glyph, colour string) { return "✦", "#8ab4f8" }
 func (Agy) InputCommand(text string) bool {
 	return strings.HasPrefix(text, "/")
 }
+
+// ClearSessionInput is agy's /clear command, which leaves an empty chat
+// ready for a new conversation.
+func (Agy) ClearSessionInput() string { return "/clear" }
 
 // PrePasteKeys leaves vim INSERT mode before pasting: in agy's vim mode,
 // Enter in INSERT mode inserts a newline instead of submitting, while Escape
