@@ -258,7 +258,8 @@ func (w warmerFor) WarmFor() time.Duration { return w.limit }
 
 // Each agent's sessions are kept warm for its own time: its option, else
 // the option of all agents, else its adapter's. agent-a keeps 12h, agent-b
-// 24h.
+// 24h, agent-c none. off or a zero time turns warming off, over the
+// options and the adapter's time below it.
 func TestWarmForAgent(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Truncate(time.Second)
@@ -267,7 +268,15 @@ func TestWarmForAgent(t *testing.T) {
 		limit       time.Duration
 		opts        []string
 		over        string // the skip's why; "" for a ping
+		cold        string // the session's cold why; "" for none to check
 	}{
+		{name: "a's off over all", agent: "agent-a", limit: 12 * time.Hour, opts: []string{"@agent_warm_for", "10h", ";", "set-option", "-g", "@agent_warm_for_agent-a", "off"}, over: whyWarmOff, cold: coldOff},
+		{name: "a's 0 over all", agent: "agent-a", limit: 12 * time.Hour, opts: []string{"@agent_warm_for", "14h", ";", "set-option", "-g", "@agent_warm_for_agent-a", "0"}, over: whyWarmOff, cold: coldOff},
+		{name: "all agents' 0s", agent: "agent-b", limit: 24 * time.Hour, opts: []string{"@agent_warm_for", "0s"}, over: whyWarmOff, cold: coldOff},
+		{name: "c off by its adapter", agent: "agent-c", over: whyWarmOff, cold: coldOff},
+		{name: "c off under the least context", agent: "agent-c", opts: []string{"@agent_warm_min_tokens", "300000"}, over: whyWarmOff, cold: coldOff},
+		{name: "c's option over its adapter", agent: "agent-c", opts: []string{"@agent_warm_for_agent-c", "14h"}},
+		{name: "c's option over all agents' off", agent: "agent-c", opts: []string{"@agent_warm_for", "off", ";", "set-option", "-g", "@agent_warm_for_agent-c", "14h"}},
 		{name: "a past its 12h", agent: "agent-a", limit: 12 * time.Hour, over: "kept warm for 12h0m0s"},
 		{name: "b under its 24h", agent: "agent-b", limit: 24 * time.Hour},
 		{name: "a's option", agent: "agent-a", limit: 12 * time.Hour, opts: []string{"@agent_warm_for_agent-a", "14h"}},
@@ -283,6 +292,7 @@ func TestWarmForAgent(t *testing.T) {
 			}
 			a := warmerFor{warmer{keeper{Generic: Generic(tc.agent), expiry: now.Add(time.Minute)}}, tc.limit}
 			l := liveNow(t, e, a, "40", now.Add(-13*time.Hour))
+			l.warm = attention.Warm{Since: now.Add(-13 * time.Hour).Unix(), Until: now.Add(time.Minute).Unix()}.String() // cacheStep's, before the look
 			if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
 				t.Fatal(err)
 			}
@@ -293,6 +303,9 @@ func TestWarmForAgent(t *testing.T) {
 			typedNone(t, s, e.Pane, "warm-now")
 			if got := handoffLog(t, e); len(got) != 1 || got[0].Why != tc.over {
 				t.Errorf("logged %+v, want a skip: %s", got, tc.over)
+			}
+			if w := s.Display(t, e.Pane, "#{"+attention.OptWarm+"}"); tc.cold != "" && !strings.HasSuffix(w, " "+tc.cold) {
+				t.Errorf("%s = %q, want why %s", attention.OptWarm, w, tc.cold)
 			}
 		})
 	}

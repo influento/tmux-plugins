@@ -6,6 +6,8 @@ Disable agy idle cache warming by default because 5 days of v0.8.2+ data (2026-1
 
 User: Default agy warming to off and add a clean per-agent off switch (keep the warming code so it can be re-enabled by option later); work as a workbench item and save the math so we can revisit it later (2026-12-21)
 
+User: Merge? yes (2026-12-21)
+
 ## Entries
 
 ### feature: Per-agent warming off switch and agy default off
@@ -23,12 +25,37 @@ Decision:
 
 Checks:
 - `go test -race ./tmux-agent/internal/agent/agy/... -run TestWarmFor` passes: `Agy.WarmFor()` returns `0`.
+  Test: TestWarmFor
 - `go test -race ./tmux-agent/internal/agent/... -run TestWarmForAgent` passes: verifies `@agent_warm_for_<agent> off` and `0` override global `@agent_warm_for` and adapter defaults to disable pings with cold reason `off`, and an adapter with `WarmFor() == 0` sends no ping by default but warms when `@agent_warm_for_<agent>` is set.
+  Test: TestWarmForAgent
 - `go test -race ./tmux-agent/internal/contract/... -run TestWarmAgy` passes: verifies an idle agy pane sends no ping by default, and still pings and rewinds when `@agent_warm_for_agy` is set.
+  Test: TestWarmAgyOffByDefault
+  Test: TestWarmAgy
+
+Failed before:
+- `warm_test.go:17: WarmFor = 12h0m0s, want 0`
+- `keep_test.go:304: logged [{... Agent:agent-c ... Why:kept warm for 0s}], want a skip: warming is off`
+- `agywarm_test.go:88: timed out after 8s waiting for the skip`
+
+### bug: TestScheduleFollowsAgyNew passes and fails on the same code
+
+What was wrong: the merge's checks failed `TestScheduleFollowsAgyNew` with `schedule_test.go:459: after the look the pane is in session "" with "[scheduled prompt ...]\nCheck it\n"`; it passed in two `make test` runs on the same code.
+
+Root cause: the contract tests' agy stand-in kept its `new` screen after it took a prompt, and drew agy's empty-chat banner again after each turn. The watcher's next look read an empty chat and ended the session that the prompt had just started. Real agy draws the conversation once it takes a prompt. A probe showed `@agent_session` `""` 1.5 s after the scheduled prompt's turn, every run.
+
+User: fix the stand-in in this item, not delete the test (2026-12-21)
+
+Failed before:
+- `schedule_test.go:469: the empty chat shows after its first prompt:`
+
+Checks:
+- `go test -race ./tmux-agent/internal/contract/ -run TestScheduleFollowsAgyNew` passes: after the scheduled prompt's turn, the pane shows no empty-chat banner and stays in the new chat's session.
+  Test: TestScheduleFollowsAgyNew
 
 ## Review
 
-<each finding and its fix, or 'Review skipped: <the user's words>, <date>'>
+- Review 1, real, fixed: with warming off, an agy session under 40k tokens showed `cold · under 40k`, not `cold · off`. Cause: `armed` read warm-for only in `keepOrMove`, after its skips for the context floor, busy, the 5h limit and a cold cache. Fix: `armed` reads warm-for first and skips with `off`; `keepOrMove` takes it as a parameter. Reviewer's repro (agy stand-in at 30k tokens) red `@agent_warm = "... under 40k"`, green after; `TestWarmForAgent` got the case `c off under the least context` (red `@agent_warm = "... under 300k", want why off`, green after).
+- Old tests: the reviewer judged the 3 changes right.
 
 ## Notes
 

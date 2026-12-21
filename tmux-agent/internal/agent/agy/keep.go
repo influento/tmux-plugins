@@ -47,8 +47,10 @@ const warmPrompt = "Reply with only: ok"
 
 func (Agy) WarmPrompt() string { return warmPrompt }
 
-// WarmFor: the user's choice for agy, an experiment (Dec 2026).
-func (Agy) WarmFor() time.Duration { return 12 * time.Hour }
+// WarmFor: none, the user's choice (Dec 2026). agy drops about 8% of its
+// caches at any ping interval, so the pings cost more than the cold reads
+// they save; @agent_warm_for_agy turns warming on.
+func (Agy) WarmFor() time.Duration { return 0 }
 
 // RewindInput: /rewind opens agy's chat-only Rewind Conversation picker.
 func (Agy) RewindInput() string { return "/rewind" }

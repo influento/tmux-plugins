@@ -5,16 +5,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
 )
 
-// agy's idle sessions are kept warm for 12 h, the user's choice.
+// agy's idle sessions are not kept warm unless an option says, the
+// user's choice.
 func TestWarmFor(t *testing.T) {
 	t.Parallel()
-	if got := (agy.Agy{}).WarmFor(); got != 12*time.Hour {
-		t.Errorf("WarmFor = %v, want 12h", got)
+	if got := (agy.Agy{}).WarmFor(); got != 0 {
+		t.Errorf("WarmFor = %v, want 0", got)
 	}
 }
 

@@ -20,7 +20,7 @@ import (
 // turn full; one that keeps warm (Warmer) gets a ping before an idle
 // session's cache goes cold, which a rewind then takes back (Rewinder), for
 // up to its warm-for after its last real turn: @agent_warm_for_<agent>, else
-// @agent_warm_for, else the adapter's. An agent that tells no cache's
+// @agent_warm_for, else the adapter's; off or 0 is none. An agent that tells no cache's
 // expiry (no Handoffer) is pinged @agent_warm_every after the session's
 // last real turn or ping, and its cache counts as warm for warmHorizon
 // after it. A ping no rewind takes back stays in the session: its record
@@ -38,6 +38,8 @@ const (
 	// optWarmFor is how long after its last real turn an idle session is
 	// kept warm; with "_<agent>" after it, for that agent's alone.
 	optWarmFor = "@agent_warm_for"
+	// warmOff, the value of optWarmFor, keeps no session warm, as 0 does.
+	warmOff = "off"
 	// optWarmEvery is how long an idle session of an agent that tells no
 	// cache's expiry waits for each ping.
 	optWarmEvery     = "@agent_warm_every"
@@ -171,9 +173,10 @@ func (e *Env) logKeep(k keep, what store.HandoffWhat, why string) {
 }
 
 // keepOrMove keeps the context of an armed pane at its time, the
-// adapter's way, or moves it. why is why nothing started, and cold what
-// the session shows for it once its cache went cold.
-func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live, m move) (why, cold string, err error) {
+// adapter's way, or moves it; warmFor is the pane's, for a ping. why is
+// why nothing started, and cold what the session shows for it once its
+// cache went cold.
+func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live, m move, warmFor time.Duration) (why, cold string, err error) {
 	o := l.handoff
 	g, goals := w.a.(GoalReader)
 	goalOpen := goals && g.GoalOpen(l.transcript)
@@ -198,9 +201,8 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live
 	case goalOpen && (warms || h != nil):
 		return whyGoal, coldGoal, nil
 	case !full && warms:
-		limit := e.warmFor(ctx, w.a, wr, o)
-		if !l.turnEnded.IsZero() && !e.now().Before(l.turnEnded.Add(limit)) {
-			return "kept warm for " + limit.String(), warmForShown(limit) + " over", nil
+		if !l.turnEnded.IsZero() && !e.now().Before(l.turnEnded.Add(warmFor)) {
+			return "kept warm for " + warmFor.String(), warmForShown(warmFor) + " over", nil
 		}
 		why, err = e.startKeep(ctx, w, l, keep{Kind: keepWarm, Before: m.Before}, wr.WarmPrompt())
 	case h != nil:
@@ -212,13 +214,29 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live
 }
 
 // warmFor is how long after its last real turn the pane's idle session
-// is kept warm.
+// is kept warm; 0 for not at all.
 func (e *Env) warmFor(ctx context.Context, a Agent, wr Warmer, o handoffOpts) time.Duration {
 	v, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+optWarmFor+"_"+a.Name()+"}")
-	if d := duration(v, 0); err == nil && d > 0 {
+	if d, ok := warmForOf(v); err == nil && ok {
 		return d
 	}
-	return cmp.Or(o.warmFor, wr.WarmFor())
+	if o.warmForSet {
+		return o.warmFor
+	}
+	return wr.WarmFor()
+}
+
+// warmForOf reads a value of optWarmFor: off and 0 are 0; ok is false when
+// unset or unreadable.
+func warmForOf(v string) (d time.Duration, ok bool) {
+	if v == warmOff {
+		return 0, true
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, false
+	}
+	return d, true
 }
 
 // warmBase is when the pane's idle session last read its cache: its last
@@ -261,6 +279,9 @@ const (
 
 // whyGoal is why a session whose goal is open gets no ping and no move.
 const whyGoal = "a goal is open"
+
+// whyWarmOff is why a session whose agent's warm-for is off gets no ping.
+const whyWarmOff = "warming is off"
 
 // coldOf is what a session shows for why, a reason that typing in gave.
 func coldOf(why string) string {

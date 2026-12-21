@@ -447,6 +447,10 @@ while :; do
       continue
     fi
     taken+=("$line")
+    if [[ $shown == new ]]; then # agy draws the chat once it takes a prompt
+      rm -f "$d/$tag.screen"
+      draw
+    fi
     [[ -e $d/$tag.sid ]] && sid=$(cat "$d/$tag.sid") # the chat after a /new
     [[ $started == 1 ]] || { started=1; hook SessionStart; }
     printf '{"step_index":%%d,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"%%s","content":"<USER_REQUEST>\\n%%s\\n</USER_REQUEST>"}\n' "$((step++))" "$(date -u +%%Y-%%m-%%dT%%H:%%M:%%SZ)" "$line" >> "$tr"

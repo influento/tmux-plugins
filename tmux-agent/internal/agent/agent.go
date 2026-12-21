@@ -382,7 +382,7 @@ type Compactor interface {
 type Warmer interface {
 	WarmPrompt() string
 	// WarmFor is how long after its last real turn the adapter keeps an
-	// idle session warm when no option says.
+	// idle session warm when no option says; 0 keeps none warm.
 	WarmFor() time.Duration
 }
 

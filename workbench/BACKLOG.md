@@ -5,17 +5,6 @@ section the entry to take first is first.
 
 ## tmux-agent: contract
 
-- Judge agy's warming (decision; from 2026-12-19, a few days after v0.8.2;
-  only agy sessions restarted on v0.8.2 or later count): `tmux-agent dashboard --json`'s `cache_life` for agy
-  gives the pings that kept the cache (`pings`), the returns after warming
-  (`warmed`) and without it (`gaps`), by gap; each session's tally keeps
-  them for good. If pings miss often (each miss reads the whole context
-  again), turn agy's warming off or change `@agent_warm_every`. There is
-  no off switch per agent: `@agent_warm_for_agy 0` falls back to the
-  default (12h); a limit under the interval (`1m`) sends no ping, and
-  `@agent_handoff off` stops compaction too. If warmed returns keep the cache where unwarmed ones
-  did not, keep it. Before v0.8.2, 30-60 min unwarmed returns kept the
-  cache 82% of the time, 1-2 h 45%, past 2 h 2%.
 - Automations: more for a repeating schedule that starts an agent (feature;
   waits for a repeating job the user has): where it runs (a new worktree
   through workbench, or the repo root), the model and a timeout, as fields

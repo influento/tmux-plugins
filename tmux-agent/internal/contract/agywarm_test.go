@@ -14,12 +14,13 @@ import (
 const warmEvery = "2s"
 
 // idleAgy is an agy stand-in whose turn ended at 50k tokens, with pings
-// due every warmEvery.
+// due every warmEvery, as agy's warming is turned on.
 func idleAgy(t *testing.T) (*env, *agyPane) {
 	t.Helper()
 	e := newEnv(t)
 	e.MustTmux(t, "rename-window", "-t", e.pane, callerWindow)
-	e.MustTmux(t, "set-option", "-g", "@agent_warm_every", warmEvery, ";", "set-environment", "-g", "TMUX_AGENT_DEBUG", "1")
+	e.MustTmux(t, "set-option", "-g", "@agent_warm_every", warmEvery, ";", "set-option", "-g", "@agent_warm_for_agy", "12h",
+		";", "set-environment", "-g", "TMUX_AGENT_DEBUG", "1")
 	a := startAgy(t, e, "agy-a")
 	if err := os.WriteFile(filepath.Join(e.dir, a.tag+".tokens"), []byte("50000"), 0o600); err != nil {
 		t.Fatal(err)
@@ -74,6 +75,22 @@ func TestWarmAgy(t *testing.T) {
 	rewound, _ := os.ReadFile(filepath.Join(e.dir, a.tag+".rewound"))
 	if got := strings.Count(string(rewound), warmPing+"\n"); got < 2 {
 		t.Errorf("%d pings rewound, want at least 2: %q", got, string(rewound))
+	}
+}
+
+// agy's idle sessions get no ping unless an option turns warming on: the
+// session shows why it is not kept warm.
+func TestWarmAgyOffByDefault(t *testing.T) {
+	t.Parallel()
+	e, a := idleAgy(t)
+	e.MustTmux(t, "set-option", "-gu", "@agent_warm_for_agy")
+	a.prompt(t, "hello")
+	tmuxtest.WaitFor(t, 8*time.Second, "the skip", func() bool { return strings.Contains(e.log(), "handoff "+a.pane+": skipped") })
+	if n := a.pings(); n != 0 {
+		t.Errorf("%d pings with warming off", n)
+	}
+	if w := a.paneOpt(t, a.pane, "@agent_warm"); !strings.HasSuffix(w, " off") {
+		t.Errorf("@agent_warm = %q, want why off", w)
 	}
 }
 

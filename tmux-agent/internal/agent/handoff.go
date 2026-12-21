@@ -119,9 +119,10 @@ type handoffOpts struct {
 	on            bool
 	mode          string // the value of OptHandoff
 	lead, timeout time.Duration
-	// warmFor is @agent_warm_for, 0 when unset; warmEvery the time
+	// warmFor is @agent_warm_for when warmForSet; warmEvery the time
 	// between the pings of an agent that tells no cache's expiry.
 	warmFor, warmEvery time.Duration
+	warmForSet         bool
 	full               int
 	min, warmMin       int64
 	prompt             string
@@ -141,9 +142,10 @@ const handoffFields = 10
 func parseHandoffOpts(f []string) handoffOpts {
 	o := handoffOpts{
 		on: f[0] != handoffOff, mode: f[0], lead: duration(f[1], defaultLead), timeout: duration(f[2], defaultTimeout),
-		full: defaultFull, min: defaultMin, warmMin: defaultWarmMin, prompt: f[5], at: f[6], warmFor: duration(f[7], 0),
+		full: defaultFull, min: defaultMin, warmMin: defaultWarmMin, prompt: f[5], at: f[6],
 		warmEvery: duration(f[9], defaultWarmEvery),
 	}
+	o.warmFor, o.warmForSet = warmForOf(f[7])
 	if n, err := strconv.Atoi(f[3]); err == nil && n > 0 {
 		o.full = n
 	}
@@ -319,6 +321,13 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 			return nil
 		}
 	}
+	var warmFor time.Duration
+	if wr, ok := w.a.(Warmer); pings && ok {
+		// Before the other skips: their reasons would hide that it is off.
+		if warmFor = e.warmFor(ctx, w.a, wr, o); warmFor <= 0 {
+			return skip(whyWarmOff, coldOff)
+		}
+	}
 	if cold {
 		return skip("the cache is cold already", coldLate)
 	}
@@ -352,7 +361,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	if _, ok := w.a.(ContextGauge); ok && m.Before < max(floor, 1) {
 		return skip(fmt.Sprintf("context %d under %d tokens", m.Before, floor), fmt.Sprintf("under %dk", floor/1000))
 	}
-	why, word, err := e.keepOrMove(ctx, w, h, l, m)
+	why, word, err := e.keepOrMove(ctx, w, h, l, m, warmFor)
 	if err != nil || why == "" {
 		return err
 	}

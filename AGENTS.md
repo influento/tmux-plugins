@@ -1017,7 +1017,8 @@ Rules:
   that ended a turn full (Claude Code: `/compact` typed in), and one that
   keeps warm gets a ping before its idle session's cache goes cold, for
   up to its warm-for after its last real turn (`@agent_warm_for_<agent>`,
-  else `@agent_warm_for`, else the adapter's: Claude Code 24h, agy 12h),
+  else `@agent_warm_for`, else the adapter's: Claude Code 24h, agy none;
+  `off` or `0` is none, over the ones after it: `cold · off`),
   from a context
   of `@agent_warm_min_tokens` (40000; a move's is
   `@agent_handoff_min_tokens`, 120000). An agent that tells no cache's

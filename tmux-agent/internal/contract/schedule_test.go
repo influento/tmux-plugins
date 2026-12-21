@@ -464,6 +464,13 @@ func TestScheduleFollowsAgyNew(t *testing.T) {
 	if list := e.schedule(t, "list"); list != "" {
 		t.Errorf("the list after the prompt:\n%s", list)
 	}
+	tmuxtest.WaitFor(t, 5*time.Second, "the prompt's turn end", func() bool { return a.paneOpt(t, a.pane, "@attention") == "done" })
+	if screen := e.MustTmux(t, "capture-pane", "-p", "-t", a.pane); strings.Contains(screen, "Antigravity CLI") {
+		t.Errorf("the empty chat shows after its first prompt:\n%s", screen)
+	}
+	if got := e.paneOpt(t, a.pane, "@agent_session"); got != sessionB {
+		t.Errorf("after the prompt's turn the pane is in session %q", got)
+	}
 }
 
 // A prompt held in the pane goes to the conversation it was set for, not to
