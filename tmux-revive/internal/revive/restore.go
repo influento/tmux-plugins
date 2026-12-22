@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -402,8 +401,8 @@ func refused(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(noServer(err), errNoServer) {
 		return false
 	}
-	_, ok := errors.AsType[*exec.ExitError](err)
-	return ok
+	var exit interface{ ExitCode() int }
+	return errors.As(err, &exit)
 }
 
 // finish lays out, marks and selects what was created, types the

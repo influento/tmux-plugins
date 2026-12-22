@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -545,20 +546,16 @@ func TestClosingSkipsNewTurn(t *testing.T) {
 
 // A close whose look at the caller's own pane fails (a tmux call past its
 // time on a loaded machine) closes nothing: it took the caller's pane for
-// gone, and killed the agent in its turn. A tmux stub fails that look.
+// gone, and killed the agent in its turn. A relay to the server fails that look.
 func TestCloseOwnWindowLookFails(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	tmuxPath, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fails := filepath.Join(e.dir, "look.fails")
-	e.Stub(t, "tmux", fmt.Sprintf("#!/usr/bin/env bash\n"+
-		"if [[ -e %[1]q && \" $* \" == *' #{window_id} #{pane_pid} '* ]]; then echo 'server busy' >&2; exit 1; fi\n"+
-		"exec %[2]q \"$@\"\n", fails, tmuxPath))
+	var fails atomic.Bool
+	e.Relay(t, func(c tmuxtest.Sent) bool {
+		return !fails.Load() || !slices.Contains(c.Args, "#{window_id} #{pane_pid}")
+	})
 	a := startAgy(t, e, "agy-a")
-	e.write(t, "look.fails")
+	fails.Store(true)
 	out, code := e.toolTurn(t, a.pane, a.tag, "tmux-agent close --json agy-a")
 	if code == "0" {
 		t.Errorf("close: exit 0, %q; want an error", out)

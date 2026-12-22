@@ -106,6 +106,15 @@ func (c *Client) run(ctx context.Context, args []string) (string, error) {
 }
 
 func (c *Client) runIn(ctx context.Context, stdin io.Reader, args []string) (string, error) {
+	if stdin == nil {
+		out, stderr, err := c.direct(ctx, escape(args))
+		if err == nil {
+			return out, nil
+		}
+		if !errors.Is(err, errNotDirect) {
+			return out, &Error{Args: args, Stderr: stderr, Err: err}
+		}
+	}
 	cmd := exec.CommandContext(ctx, "tmux", c.argv(args)...)
 	cmd.Env = c.Env
 	cmd.Stdin = stdin
@@ -169,14 +178,11 @@ func isUnsetOption(err error) bool {
 	if !ok {
 		return false
 	}
-	exit, ok := errors.AsType[*exec.ExitError](te.Err)
-	return ok && exit.ExitCode() == 1 && strings.HasPrefix(te.Stderr, "invalid option: ")
+	var exit interface{ ExitCode() int }
+	return errors.As(te.Err, &exit) && exit.ExitCode() == 1 && strings.HasPrefix(te.Stderr, "invalid option: ")
 }
 
-// argv is the tmux command line for args. An argument that is exactly ";"
-// separates commands. tmux also takes a trailing ";" on any other argument as
-// a separator and drops it, so a value such as a flag reason "x;" would lose
-// its semicolon; argv escapes it, and tmux stores it as given.
+// argv is the tmux command line for args.
 func (c *Client) argv(args []string) []string {
 	var argv []string
 	if c.Socket != "" {
@@ -185,11 +191,20 @@ func (c *Client) argv(args []string) []string {
 	if c.Config != "" {
 		argv = append(argv, "-f", c.Config)
 	}
-	for _, a := range args {
+	return append(argv, escape(args)...)
+}
+
+// escape is args as tmux takes them. An argument that is exactly ";"
+// separates commands. tmux also takes a trailing ";" on any other argument as
+// a separator and drops it, so a value such as a flag reason "x;" would lose
+// its semicolon; escape escapes it, and tmux stores it as given.
+func escape(args []string) []string {
+	out := make([]string, len(args))
+	for i, a := range args {
 		if a != ";" && strings.HasSuffix(a, ";") {
 			a = a[:len(a)-1] + `\;`
 		}
-		argv = append(argv, a)
+		out[i] = a
 	}
-	return argv
+	return out
 }

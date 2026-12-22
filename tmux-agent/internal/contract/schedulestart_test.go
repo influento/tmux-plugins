@@ -3,10 +3,11 @@ package contract
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -109,18 +110,18 @@ func TestScheduleStartKilled(t *testing.T) {
 	t.Parallel()
 	e := newStarts(t)
 	e.schedule(t, "add", "--at", "+0m", "--start", "claude", "--name", "proj-b", "--cwd", e.Home, "Check it")
-	tmuxPath, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Fatal(err)
-	}
 	// The look waits for the agent's session with wait-for, which the agent's
 	// hook signals with wait-for -S.
-	e.Stub(t, "tmux", fmt.Sprintf("#!/bin/sh\ncase \" $* \" in *\" wait-for -S \"*) ;; *\" wait-for \"*) kill -9 \"$PPID\"; exit 1 ;; esac\nexec %s \"$@\"\n", tmuxPath))
+	var killed atomic.Bool
+	e.Relay(t, func(c tmuxtest.Sent) bool {
+		if c.Args[0] != "wait-for" || c.Args[1] == "-S" || killed.Swap(true) {
+			return true
+		}
+		_ = syscall.Kill(c.PID, syscall.SIGKILL)
+		return false
+	})
 	if _, _, code := e.tmuxAgent(t, "schedule", "look"); code == 0 {
 		t.Fatal("the look was not killed")
-	}
-	if err := os.Remove(filepath.Join(e.Bin, "tmux")); err != nil {
-		t.Fatal(err)
 	}
 	e.waitExists(t, "proj-b.drawn")
 	e.schedule(t, "look")

@@ -115,6 +115,7 @@ func TestOptionTimeoutIsAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMUX", "") // else the client finds the server the tests run in
 	c := &tmux.Client{Timeout: 200 * time.Millisecond}
 	_, ok, err := c.Option(context.Background(), "-g", "", "@x")
 	if ok || !errors.Is(err, context.DeadlineExceeded) {
@@ -124,6 +125,7 @@ func TestOptionTimeoutIsAnError(t *testing.T) {
 
 func TestOptionWithoutTmuxIsAnError(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
+	t.Setenv("TMUX", "") // else the client finds the server the tests run in
 	if _, ok, err := (&tmux.Client{}).Option(context.Background(), "-g", "", "@x"); ok || err == nil {
 		t.Fatalf("Option without tmux: ok=%v err=%v; want an error", ok, err)
 	}

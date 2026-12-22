@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -1121,25 +1122,24 @@ func TestRunCtrlCKills(t *testing.T) {
 // A Ctrl-Z that stops the launcher while it holds tmux-agent's lock stops
 // it only once it let the lock go: a stopped holder kept it until fg, and
 // every tmux-agent call on the server, other agents' hooks too, waited out
-// its wait for it. A tmux stub holds the launcher's tmux calls while it
-// holds the lock, so the stop comes inside that time.
+// its wait for it. A relay to the server holds the tmux calls while the
+// lock is held, so the stop comes inside that time.
 func TestRunCtrlZHoldsNoLock(t *testing.T) {
 	t.Parallel()
 	tmuxtest.Require(t, "flock")
 	e := newEnv(t)
-	real, err := exec.LookPath("tmux")
-	if err != nil {
-		t.Fatal(err)
-	}
 	lock := filepath.Join(e.RuntimeDir, "tmux-agent", "lock")
-	gate := filepath.Join(e.dir, "tmux.gate")
-	e.Stub(t, "tmux", fmt.Sprintf("#!/usr/bin/env bash\n"+
-		"while [ -e %[1]q ] && [ -e %[2]q ] && ! flock -n %[2]q true; do sleep 0.05; done\n"+
-		"exec %[3]q \"$@\"\n", gate, lock, real))
-	if err := os.WriteFile(gate, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Remove(gate) })
+	var open atomic.Bool
+	t.Cleanup(func() { open.Store(true) })
+	e.Relay(t, func(tmuxtest.Sent) bool {
+		for !open.Load() {
+			if _, err := os.Stat(lock); err != nil || exec.Command("flock", "-n", lock, "true").Run() == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		return true
+	})
 	e.launch(t, "rc1", "STUB_MODE=wait tmux-agent run claude")
 	var holder int
 	tmuxtest.WaitFor(t, 10*time.Second, "the launcher in its time under the lock", func() bool {
@@ -1154,9 +1154,7 @@ func TestRunCtrlZHoldsNoLock(t *testing.T) {
 	if err := syscall.Kill(-pgid, syscall.SIGTSTP); err != nil { // the terminal's Ctrl-Z
 		t.Fatal(err)
 	}
-	if err := os.Remove(gate); err != nil {
-		t.Fatal(err)
-	}
+	open.Store(true)
 	if state := waitState(t, holder, 'T'); state != 'T' {
 		t.Fatalf("the launcher is in state %c, want stopped", state)
 	}

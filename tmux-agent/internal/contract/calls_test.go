@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,7 +16,7 @@ import (
 
 // hookStandIn is an agent that sends one hook for each line typed in, as
 // "EVENT FIELDS", after a SessionStart. Each hook's environment carries
-// its number, STUB_HOOK_NO, for the tmux stub; once it ends, the stand-in
+// its number, STUB_HOOK_NO, for note; once it ends, the stand-in
 // writes sent.NO.
 const hookStandIn = `#!/usr/bin/env bash
 set -uo pipefail
@@ -44,44 +46,48 @@ while IFS= read -r line; do
 done
 `
 
-// countingTmux passes every call to tmux, and notes one made by a hook
-// process with STUB_HOOK_NO in its environment as a file NO.PID.CALL.
-const countingTmux = `#!/bin/sh
-case $(tr '\0' ' ' < /proc/$PPID/cmdline 2> /dev/null) in
-  *" hook "*)
-    no=$(tr '\0' '\n' < /proc/$PPID/environ 2> /dev/null | sed -n 's/^STUB_HOOK_NO=//p')
-    [ -n "$no" ] && printf '%%s\n' "$*" > "%[1]s/$no.$PPID.$$"
-    [ -e "%[1]s/slow" ] && sleep 0.2
-    ;;
-esac
-exec %[2]s "$@"
-`
-
 // hookCalls is an agent in a pane of its own that sends the hooks the
 // test types, and counts the tmux calls each one makes.
 type hookCalls struct {
 	*env
-	pane, calls string
-	sent        int
+	pane string
+	sent int
+
+	mu    sync.Mutex
+	calls map[string][]string // by the hook's number, as sent.N has it
+	slow  bool                // each call takes 200 ms more
+}
+
+// note keeps a call that a hook process made, with STUB_HOOK_NO in its
+// environment.
+func (h *hookCalls) note(c tmuxtest.Sent) bool {
+	argv, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", c.PID)) // a process that is gone: no hook
+	if !strings.Contains(string(argv), "\x00hook\x00") {
+		return true
+	}
+	environ, _ := os.ReadFile(fmt.Sprintf("/proc/%d/environ", c.PID))
+	h.mu.Lock()
+	for kv := range strings.SplitSeq(string(environ), "\x00") {
+		if no, ok := strings.CutPrefix(kv, "STUB_HOOK_NO="); ok {
+			h.calls[no] = append(h.calls[no], strings.Join(c.Args, " "))
+		}
+	}
+	slow := h.slow
+	h.mu.Unlock()
+	if slow {
+		time.Sleep(200 * time.Millisecond)
+	}
+	return true
 }
 
 func newHookCalls(t *testing.T, agent string) *hookCalls {
 	t.Helper()
 	e := newEnv(t)
-	tmuxPath, err := e.LookPath("tmux")
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := &hookCalls{env: e, calls: filepath.Join(e.dir, "tmuxcalls")}
-	if err := os.Mkdir(h.calls, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	h := &hookCalls{env: e, calls: map[string][]string{}}
 	if err := os.WriteFile(filepath.Join(e.Bin, agent), fmt.Appendf(nil, hookStandIn, e.dir, sessionA), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(e.Bin, "tmux"), fmt.Appendf(nil, countingTmux, h.calls, tmuxPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	e.Relay(t, h.note)
 	out, stderr, code := e.start(t, "--name", "proj-b", "--cwd", e.Home, "--timeout", "10s", "--", agent)
 	if code != 0 {
 		t.Fatalf("start: exit %d, %q", code, stderr)
@@ -108,26 +114,13 @@ func (h *hookCalls) send(t *testing.T, line string) []string {
 	h.MustTmux(t, "send-keys", "-t", h.pane, "-l", line)
 	h.MustTmux(t, "send-keys", "-t", h.pane, "Enter")
 	h.waitSent(t, no, line)
-	return h.callsOf(t, no)
+	return h.callsOf(no)
 }
 
-func (h *hookCalls) callsOf(t *testing.T, no string) []string {
-	t.Helper()
-	entries, err := os.ReadDir(h.calls)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var calls []string
-	for _, en := range entries {
-		if strings.HasPrefix(en.Name(), no+".") {
-			b, err := os.ReadFile(filepath.Join(h.calls, en.Name()))
-			if err != nil {
-				t.Fatal(err)
-			}
-			calls = append(calls, strings.TrimSuffix(string(b), "\n"))
-		}
-	}
-	return calls
+func (h *hookCalls) callsOf(no string) []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.calls[no])
 }
 
 // atMost fails when a hook made more than limit tmux calls under the
@@ -148,7 +141,7 @@ func atMost(t *testing.T, what string, calls []string, limit int) {
 func TestHookTmuxCallsClaude(t *testing.T) {
 	t.Parallel()
 	h := newHookCalls(t, "claude")
-	atMost(t, "SessionStart", h.callsOf(t, "0"), 6)
+	atMost(t, "SessionStart", h.callsOf("0"), 6)
 	h.send(t, `UserPromptSubmit ,"prompt_id":"p1","prompt":"go"`)
 	atMost(t, "PreToolUse while working", h.send(t, `PreToolUse ,"tool_name":"Bash","tool_input":{"command":"ls"}`), 1)
 	h.send(t, `PostToolUse ,"tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{}`)
@@ -190,9 +183,9 @@ func TestAgyLimitsHoldNoTurn(t *testing.T) {
 	t.Parallel()
 	h := newHookCalls(t, "agy")
 	h.send(t, `PreInvocation ,"invocationNum":0,"lastUserInput":"go"`)
-	if err := os.WriteFile(filepath.Join(h.calls, "slow"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	h.mu.Lock()
+	h.slow = true
+	h.mu.Unlock()
 	h.send(t, `Stop ,"terminationReason":"STOP","fullyIdle":true`)
 	if got, runs := h.paneOpt(t, h.pane, "@attention"), h.paneOpt(t, h.pane, "@agent_nested"); got != "done" || runs != "" {
 		t.Errorf("after Stop the flag is %q and the runs %q; want done and none", got, runs)

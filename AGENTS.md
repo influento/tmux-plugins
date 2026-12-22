@@ -1460,7 +1460,12 @@ a release has it, run `make test` against it.
 ### Go
 - No external Go dependencies (stdlib only) — keeps builds simple and
   binaries small
-- tmux calls go through `internal/tmux`, which puts a timeout on each. The
+- tmux calls go through `internal/tmux`, which puts a timeout on each. It
+  speaks to the server's socket itself (`direct.go`), as running the tmux
+  program costs about 2.5 ms a call. The program runs only where that cannot
+  work: no server yet, another protocol version, a command that has the
+  client open a file. So a stub `tmux` on PATH sees no calls: a test that
+  watches, holds or refuses them uses `tmuxtest`'s `Relay`. The timeout's
   exceptions are tmux-warp's label `command-prompt`, which holds its client
   until answered and is started without waiting, and tmux-agent's
   `display-popup -E`, which runs through `Client.Interactive` and waits
