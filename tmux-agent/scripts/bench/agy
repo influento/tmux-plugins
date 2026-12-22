@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Stands in for agy in latency.py: runs a hook, as agy does, for each line
+# "EVENT<tab>FIELDS" on its fifo.
+[[ ${1-} == usage ]] && exit 1
+sid=$(cat /proc/sys/kernel/random/uuid)
+tr=$HOME/.gemini/antigravity-cli/brain/$sid/transcript.jsonl
+mkdir -p "$(dirname "$tr")"
+cp "$BENCH/transcript.jsonl" "$tr"
+hook() {
+  printf '{"hookEventName":"%s","conversationId":"%s","transcriptPath":"%s","cwd":"%s"%s}' "$1" "$sid" "$tr" "$PWD" "$2" |
+    /bin/sh -c 'command -v tmux-agent >/dev/null && tmux-agent hook agy || true' >/dev/null
+}
+stty -echo
+f=$BENCH/fifo.$TMUX_PANE
+mkfifo "$f"
+exec 3<>"$f"
+printf '\033[2J\033[HBODY%s\n' "$TMUX_PANE"
+hook SessionStart ''
+: >"$BENCH/ready.$TMUX_PANE"
+while IFS=$'\t' read -r ev extra <&3; do hook "$ev" "$extra"; done
