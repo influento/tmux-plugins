@@ -66,14 +66,13 @@ printf '──────\r\n❯\r\n──────\r\n'
 touch "$1"
 : > "$2"
 while :; do
-  hex=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
-  [ -z "$hex" ] && break
-  printf "\\x$hex" >> "$2"
-  [ "$hex" = "0d" ] && break
-done
+  IFS= read -r -d '' -n 1 key || break
+  printf %s "$key" >> "$2"
+  [ "$key" = $'\r' ] && break
+done < <(cat) # one program, not some for each byte: that is slow on a loaded machine
 tmux set-option -p -t "$TMUX_PANE" @agent_session "sess-2"
 tmux set-option -pu -t "$TMUX_PANE" @attention
-sleep 5
+sleep infinity
 `
 	target, outPath := startStubAgent(t, s, "claude", "win-claude", script)
 	s.WaitForContent(t, target, "──────")
@@ -121,13 +120,12 @@ printf 'Prior conversation turn\r\n──────\r\n>\r\n──────
 touch "$1"
 : > "$2"
 while :; do
-  hex=$(dd bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
-  [ -z "$hex" ] && break
-  printf "\\x$hex" >> "$2"
-  [ "$hex" = "0d" ] && break
-done
+  IFS= read -r -d '' -n 1 key || break
+  printf %s "$key" >> "$2"
+  [ "$key" = $'\r' ] && break
+done < <(cat) # one program, not some for each byte: that is slow on a loaded machine
 printf '\033[2J\033[HAntigravity CLI\r\n\r\n──────\r\n>\r\n──────\r\n'
-sleep 5
+sleep infinity
 `
 	target, outPath := startStubAgent(t, s, "agy", "win-agy", script)
 	s.WaitForContent(t, target, "Prior conversation")
@@ -177,7 +175,7 @@ func TestClearErrors(t *testing.T) {
 printf '\033[?2004h'
 printf '──────\r\n❯\r\n──────\r\n'
 touch "$1"
-sleep 10
+sleep infinity
 `
 	target, _ := startStubAgent(t, s, "claude", "win-claude", script)
 	s.WaitForContent(t, target, "──────")
@@ -211,7 +209,7 @@ sleep 10
 	draftScript := `stty raw -echo
 printf '──────\r\n❯ half typed draft\r\n──────\r\n'
 touch "$1"
-sleep 10
+sleep infinity
 `
 	draftTarget, _ := startStubAgent(t, s, "claude", "win-draft", draftScript)
 	s.WaitForContent(t, draftTarget, "half typed draft")
