@@ -207,9 +207,26 @@ func TestPromptHeld(t *testing.T) {
 		h := startBoxed(t, e, "agent-a")
 		e.MustTmux(t, "select-window", "-t", h.pane)
 		c := e.Attach(t, "proj-a", 120, 40)
-		keyAt := time.Now()
-		c.Type(t, "x\x7f") // a key, and its erase: the box stays empty
+		// The user types until send looked, however long it takes to start:
+		// a key, and its erase, so the box stays empty.
+		var keyAt time.Time
+		sent, typed := make(chan struct{}), make(chan struct{})
+		c.Type(t, "x\x7f")
+		go func() {
+			defer close(typed)
+			for {
+				keyAt = time.Now()
+				c.Type(t, "x\x7f")
+				select {
+				case <-sent:
+					return
+				case <-time.After(300 * time.Millisecond):
+				}
+			}
+		}()
 		out, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "peer says hi")
+		close(sent)
+		<-typed
 		if code != 0 || !strings.Contains(out+stderr, "held") {
 			t.Fatalf("exit %d, %q %q; want 0 and held", code, out, stderr)
 		}
