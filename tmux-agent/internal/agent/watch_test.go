@@ -557,6 +557,10 @@ func TestWatchClearsEmptyChat(t *testing.T) {
 	// The agent is a shell named fakeagent: tmux names the pane after it,
 	// and its screen is what the test prints.
 	pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "exec bash -c 'exec -a fakeagent bash --norc --noprofile -i'")
+	// Under the shell's own name a sweep takes the agent for gone.
+	tmuxtest.WaitFor(t, 5*time.Second, "the agent's name on the pane", func() bool {
+		return s.Display(t, pane, "#{pane_current_command}") == "fakeagent"
+	})
 	dir := filepath.Join(s.Dir, "proj-a")
 	if err := os.MkdirAll(filepath.Join(dir, "subagents"), 0o700); err != nil {
 		t.Fatal(err)
