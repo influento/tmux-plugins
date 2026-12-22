@@ -116,10 +116,9 @@ func (a *app) dashboard(args []string, stdin *os.File) int {
 			fresh <- read{in, err}
 		}()
 	}
-	reread()
 	tick := time.NewTicker(dashRedraw)
 	defer tick.Stop()
-	d, scroll := build(), 0
+	d, scroll, first := build(), 0, true
 	var hits []dashboard.Hit
 	for {
 		view.Width, view.Height = t.size()
@@ -127,6 +126,10 @@ func (a *app) dashboard(args []string, stdin *os.File) int {
 		lines, hits = dashboard.Render(d, view)
 		scroll = max(0, min(scroll, len(lines)-view.Height))
 		t.draw(lines[scroll:min(len(lines), scroll+view.Height)])
+		if first {
+			first = false
+			reread() // after the draw, whose processors it would take
+		}
 		select {
 		case <-stop:
 			return code

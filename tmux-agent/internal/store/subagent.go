@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
 )
 
 // Subagent is what is kept about one subagent: an agent that a session's
@@ -167,16 +169,23 @@ func (s *Store) AllSubagents(agent string) ([]Subagent, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []Subagent
-	for _, d := range dirs {
+	type read struct {
+		subs []Subagent
+		err  error
+	}
+	reads := parallel.Map(dirs, func(d fs.DirEntry) read {
 		if !d.IsDir() || !ValidName(d.Name()) {
-			continue
+			return read{}
 		}
 		subs, err := s.Subagents(agent, d.Name())
-		if err != nil {
-			return nil, err
+		return read{subs, err}
+	})
+	var out []Subagent
+	for _, r := range reads {
+		if r.err != nil {
+			return nil, r.err
 		}
-		out = append(out, subs...)
+		out = append(out, r.subs...)
 	}
 	return out, nil
 }

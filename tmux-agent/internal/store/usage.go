@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
 )
 
 // Usage is a session's token tally: what its main agent's model calls
@@ -237,20 +239,28 @@ func (s *Store) AllUsage(agent string) ([]Usage, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []Usage
-	for _, d := range dirs {
+	type read struct {
+		u   Usage
+		ok  bool
+		err error
+	}
+	reads := parallel.Map(dirs, func(d fs.DirEntry) read {
 		if !d.IsDir() || !ValidName(d.Name()) {
-			continue
+			return read{}
 		}
 		u, ok, err := s.LoadUsage(agent, d.Name())
 		if _, bad := errors.AsType[*json.SyntaxError](err); bad {
-			continue
+			return read{}
 		}
-		if err != nil {
-			return nil, err
+		return read{u, ok, err}
+	})
+	var out []Usage
+	for _, r := range reads {
+		if r.err != nil {
+			return nil, r.err
 		}
-		if ok {
-			out = append(out, u)
+		if r.ok {
+			out = append(out, r.u)
 		}
 	}
 	return out, nil
