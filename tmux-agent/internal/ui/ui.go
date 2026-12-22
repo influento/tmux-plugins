@@ -291,7 +291,7 @@ func panelSelf(self string) string {
 // placeAction puts the cursor on the row of client's window, without a
 // move of the client: the window is where the client is.
 func placeAction(self, client string) string {
-	return fmt.Sprintf("transform(%s pick-key place %s)", self, shell.Quote(client))
+	return fmt.Sprintf("transform(%s pick-key place %s sent)", self, shell.Quote(client))
 }
 
 // Reload tells the panel's fzf listening on socket to read its rows again:

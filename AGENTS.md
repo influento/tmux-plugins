@@ -778,7 +778,8 @@ Rules:
   move or place asked open (`.open`, written before its reload starts)
   when that is another: fzf kills a running reload for a new one, so a
   move's reload can end unread. Place, when it moves the cursor, reads
-  them again. A change of the query
+  them again; one that a process outside fzf sent does not while `.open`
+  names that row, whose reload it would stop. A change of the query
   puts the cursor on the first row once: the change sets fzf's input
   label (shown nowhere), and the result event of the first rows read
   for that query (each row's last field) clears it, unless the user
@@ -792,7 +793,8 @@ Rules:
   them, so fzf's resize reads them again (a panel alone in its window,
   which a closed window leaves for a moment, is as wide as the window); `pick-key` gives Tab's and Enter's actions.
   After a reload, fzf's result event, and the follow hook for a client
-  moved some other way, run `pick-key place`: the cursor goes to the
+  moved some other way (`Follow` names those clients: a go's switch runs
+  the hook too), run `pick-key place`: the cursor goes to the
   client's window, read at that moment, in the rows `pick-rows` noted.
   A window read inside the reload's `pick-rows` could be from before a
   move's switch, and put the cursor back on the old row. So the arrows

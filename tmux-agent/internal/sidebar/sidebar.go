@@ -625,13 +625,12 @@ func (s *Sidebar) Placed(ctx context.Context, pane, window string) error {
 // client there. The window it leaves is laid out from its main area; the
 // window it joins, for the client's size, which the window takes as the
 // client switches to it.
-func (s *Sidebar) move(ctx context.Context, c client, p panel, target string, take bool, why string) error {
+func (s *Sidebar) move(ctx context.Context, c client, p panel, target string, take bool, why string) (closed bool, err error) {
 	to, err := s.window(ctx, target)
 	if err != nil {
-		return err
+		return false, err
 	}
-	_, err = s.moveTo(ctx, c, p, to, take, why)
-	return err
+	return s.moveTo(ctx, c, p, to, take, why)
 }
 
 // moveTo is move, to the window read already. why goes to the trace. A
@@ -834,20 +833,23 @@ func (s *Sidebar) Preset(ctx context.Context, clientName, what string) error {
 
 // Follow moves each panel to its client's window, after a switch that
 // did not go through Go (a click, choose-tree, a key of tmux's own). A
-// panel whose client is gone closes.
-func (s *Sidebar) Follow(ctx context.Context) error {
+// panel whose client is gone closes. place names the clients whose panel
+// needs its cursor placed. A switch runs Follow twice (two hooks), and so
+// does each go, whose panel is where it belongs: fzf moved that cursor
+// itself, and a place would make it read the rows once more.
+func (s *Sidebar) Follow(ctx context.Context) (place []string, err error) {
 	unlock, err := s.lock(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer unlock()
 	ps, err := s.panels(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cs, err := s.clients(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var errs []error
 	left := len(ps)
@@ -862,10 +864,17 @@ func (s *Sidebar) Follow(ctx context.Context) error {
 		case c.window != p.window:
 			// The client is there: a switch to a window read before
 			// its next switch would take it back.
-			errs = append(errs, s.move(ctx, c, p, c.window, false, "follow"))
+			closed, err := s.move(ctx, c, p, c.window, false, "follow")
+			if err == nil && !closed {
+				_, err = s.Tmux.Run(ctx, "set-option", "-p", "-t", p.pane, OptWent, c.window)
+				place = append(place, p.client)
+			}
+			errs = append(errs, err)
+		case p.went != c.window:
+			place = append(place, p.client)
 		}
 	}
-	return errors.Join(errs...)
+	return place, errors.Join(errs...)
 }
 
 // Keep puts each panel back at the left, full height, at its width,
@@ -1055,7 +1064,8 @@ func (s *Sidebar) alone(ctx context.Context, p panel, open int) error {
 	// Alone, the panel is its window's active pane whether or not it had
 	// the focus: the focus stays with the pane the window it goes to had.
 	p.active = false
-	return s.move(ctx, c, p, to, true, "the panel alone in its window")
+	_, err = s.move(ctx, c, p, to, true, "the panel alone in its window")
+	return err
 }
 
 // elsewhere is the window a panel goes to when its window goes: the last
@@ -1149,7 +1159,8 @@ func (s *Sidebar) Evacuate(ctx context.Context, target string) error {
 			left--
 			continue
 		}
-		errs = append(errs, s.move(ctx, c, p, to, true, "evacuate "+target))
+		_, err := s.move(ctx, c, p, to, true, "evacuate "+target)
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }

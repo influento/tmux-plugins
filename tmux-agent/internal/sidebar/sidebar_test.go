@@ -39,6 +39,12 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) ctx() context.Context { return context.Background() }
 
+func (e *env) follow(t *testing.T) {
+	t.Helper()
+	_, err := e.side.Follow(e.ctx())
+	must(t, err)
+}
+
 // panel is the client's panel pane, "" for none.
 func (e *env) panel(t *testing.T) string {
 	t.Helper()
@@ -312,7 +318,7 @@ func TestFollow(t *testing.T) {
 	w1 := e.MustTmux(t, "new-window", "-d", "-t", "=proj-a:1", "-P", "-F", "#{window_id}")
 	must(t, e.side.Toggle(e.ctx(), e.client))
 	e.MustTmux(t, "select-window", "-t", w1)
-	must(t, e.side.Follow(e.ctx()))
+	e.follow(t)
 	e.wantPanel(t, w1)
 
 	e.MustTmux(t, "detach-client", "-t", e.client)
@@ -320,7 +326,7 @@ func TestFollow(t *testing.T) {
 		out, _ := e.Tmux("list-clients")
 		return out == ""
 	})
-	must(t, e.side.Follow(e.ctx()))
+	e.follow(t)
 	if p := e.panel(t); p != "" {
 		t.Errorf("panel %s of a gone client still open", p)
 	}
@@ -359,7 +365,7 @@ func TestFollowLeavesTheNextSwitch(t *testing.T) {
 	e.MustTmux(t, "select-window", "-t", w1)
 	plain := e.side.Tmux
 	e.side.Tmux = &switchFirst{Tmux: plain, t: t, s: e.Server, to: w2}
-	must(t, e.side.Follow(e.ctx()))
+	e.follow(t)
 	e.side.Tmux = plain
 	if got := e.where(t); got != w2 {
 		t.Fatalf("client on %s after the follow, want %s, where it went", got, w2)
@@ -367,7 +373,7 @@ func TestFollowLeavesTheNextSwitch(t *testing.T) {
 	if got := e.Display(t, w1, "#{pane_id}"); got != p {
 		t.Errorf("active pane in %s = %s, want the panel, which had the focus", w1, got)
 	}
-	must(t, e.side.Follow(e.ctx()))
+	e.follow(t)
 	e.wantPanel(t, w2)
 	if got := e.Display(t, w2, "#{pane_id}"); got != p {
 		t.Errorf("active pane in %s = %s, want the panel", w2, got)
@@ -576,11 +582,11 @@ func TestOnePanelForTwoClients(t *testing.T) {
 			switch via {
 			case "follow":
 				e.MustTmux(t, "switch-client", "-c", b, "-t", w0)
-				must(t, e.side.Follow(e.ctx()))
+				e.follow(t)
 			case "go":
 				must(t, e.side.Go(e.ctx(), b, w0))
 			}
-			must(t, e.side.Follow(e.ctx()))
+			e.follow(t)
 			check := func(after string) {
 				t.Helper()
 				e.wantPanel(t, w0)
@@ -655,7 +661,7 @@ func TestPanelFullHeight(t *testing.T) {
 		height(w1)
 	}
 	e.MustTmux(t, "select-window", "-t", w2)
-	must(t, e.side.Follow(e.ctx()))
+	e.follow(t)
 	height(w2)
 
 	// A resize of its own comes after any the moves gave the terminal.

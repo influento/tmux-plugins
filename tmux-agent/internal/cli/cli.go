@@ -1099,7 +1099,13 @@ func (a *app) command(ctx context.Context, cmd string, args []string) error {
 				return err
 			}
 		}
-		return errors.Join(a.env.Renamed(ctx, args[0]), a.env.RenamedOwners(ctx), a.reloadPanels(ctx))
+		err := errors.Join(a.env.Renamed(ctx, args[0]), a.env.RenamedOwners(ctx))
+		if len(args) == 2 {
+			// The user left a pane: no name changed. A name this gives the
+			// window runs the window-renamed hook.
+			return err
+		}
+		return errors.Join(err, a.reloadPanels(ctx))
 	case "list":
 		return a.list(ctx, args)
 	case "rows":
@@ -1727,7 +1733,8 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 		// which fzf shows. Without them the cursor stays. placeRow
 		// reads the window. The move to the row is no move of the user's:
 		// the client is there, or a go takes it there.
-		if len(args) != 2 {
+		// A third argument says that a process outside fzf asked.
+		if len(args) != 2 && len(args) != 3 {
 			return errUsage
 		}
 		noted := a.noted()
@@ -1745,7 +1752,11 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 		actions := fmt.Sprintf("unbind(focus)+pos(%d)+rebind(focus)", pos)
 		// The rows opened the row the cursor was on: the row it goes to
 		// opens in rows read again.
-		if pos <= len(rows) && !noted[pos-1].Open {
+		// A reload that opens that row can be under way, as the row noted in
+		// .open says: a second one would stop it and start again. The place
+		// at its result looks at the rows it read.
+		underWay := len(args) == 3 && pos <= len(rows) && a.askedOpen() == rows[pos-1].Key
+		if pos <= len(rows) && !noted[pos-1].Open && !underWay {
 			a.noteOpen(rows[pos-1].Key)
 			actions += "+reload-sync(" + shell.Quote(a.self) + " pick-rows --fzf --open=" + shell.Quote(rows[pos-1].Key) + ")"
 		}
@@ -2085,16 +2096,17 @@ func (a *app) sidebar(ctx context.Context, args []string) error {
 		if err := a.side.Step(ctx, rest[0], rest[1]); err != nil {
 			return err
 		}
+		if err := a.placePanels(ctx, []string{rest[0]}); err != nil {
+			return err
+		}
 		return a.seenOn(ctx, rest[0])
 	case action == "layout" && len(rest) == 2:
 		return a.side.Preset(ctx, rest[0], rest[1])
 	case action == "close" && len(rest) == 1:
 		return a.side.Close(ctx, rest[0])
 	case action == "follow" && len(rest) == 0:
-		if err := a.side.Follow(ctx); err != nil {
-			return err
-		}
-		return a.placePanels(ctx)
+		moved, err := a.side.Follow(ctx)
+		return errors.Join(err, a.placePanels(ctx, moved))
 	case action == "keep" && len(rest) == 0:
 		return a.side.Keep(ctx)
 	case action == "reload" && len(rest) == 0:
@@ -2103,9 +2115,16 @@ func (a *app) sidebar(ctx context.Context, args []string) error {
 	return errUsage
 }
 
-// placePanels puts the cursor of every open panel on its client's window.
-func (a *app) placePanels(ctx context.Context) error {
+// placePanels puts the cursor of the panel of each of clients on its
+// client's window.
+func (a *app) placePanels(ctx context.Context, clients []string) error {
+	if len(clients) == 0 {
+		return nil
+	}
 	return a.side.Panels(ctx, func(ctx context.Context, client, socket string) error {
+		if !slices.Contains(clients, client) {
+			return nil
+		}
 		return ui.Place(ctx, socket, a.self, client)
 	})
 }
