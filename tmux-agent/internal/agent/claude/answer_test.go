@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -50,16 +51,23 @@ func TestAnswers(t *testing.T) {
 	}
 }
 
-// Past answerTail only the tail is read first: an answer whose first
-// lines lie before the tail's start still comes whole.
+// Past firstTail, and past answerTail, only the tail is read first: an
+// answer whose first lines lie before the tail's start still comes whole.
 func TestAnswersAcrossTheTail(t *testing.T) {
+	for _, tail := range []int{firstTail, answerTail} {
+		t.Run(strconv.Itoa(tail), func(t *testing.T) { answersAcross(t, tail) })
+	}
+}
+
+func answersAcross(t *testing.T, tail int) {
+	t.Helper()
 	m1a := `{"type":"assistant","timestamp":"2026-01-02T10:00:01.000Z","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"part one"}]}}` + "\n"
 	m1b := `{"type":"assistant","timestamp":"2026-01-02T10:00:01.500Z","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"part two"}]}}` + "\n"
 	m2 := `{"type":"assistant","timestamp":"2026-01-02T10:01:01.000Z","message":{"id":"m2","stop_reason":"end_turn","content":[{"type":"text","text":"answer two"}]}}` + "\n"
 	// The tail starts in the middle of m1a.
 	cut := len(m1a) / 2
 	head, end := `{"type":"user","message":{"role":"user","content":"`, `"}}`+"\n"
-	fill := head + strings.Repeat("x", cut+answerTail-len(m1a)-len(m1b)-len(m2)-len(head)-len(end)) + end
+	fill := head + strings.Repeat("x", cut+tail-len(m1a)-len(m1b)-len(m2)-len(head)-len(end)) + end
 	path := filepath.Join(t.TempDir(), "t.jsonl")
 	if err := os.WriteFile(path, []byte(m1a+m1b+fill+m2), 0o600); err != nil {
 		t.Fatal(err)

@@ -12,8 +12,13 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
-// answerTail is how much of a transcript's end Answers reads first.
-const answerTail = 8 << 20
+// firstTail is how much of a transcript's end Answers reads first, then
+// answerTail when that holds no more answers than asked for, and the whole
+// transcript last: a turn's end reads it under tmux-agent's lock.
+const (
+	firstTail  = 256 << 10
+	answerTail = 8 << 20
+)
 
 // Answers returns the last n turn-ending model responses (PLANNER_RESPONSE
 // lines with no tool_calls and non-empty text content), oldest first. A warm
@@ -32,8 +37,12 @@ func (Agy) Answers(transcript string, n int) []agent.Answer {
 	if err != nil {
 		return nil
 	}
-	if off := st.Size() - answerTail; off > 0 {
-		r := bufio.NewReader(io.NewSectionReader(f, off, answerTail))
+	for _, tail := range []int64{firstTail, answerTail} {
+		off := st.Size() - tail
+		if off <= 0 {
+			break
+		}
+		r := bufio.NewReader(io.NewSectionReader(f, off, tail))
 		_, _ = r.ReadBytes('\n') // first line may be partial
 		if as := answers(r, n+1); len(as) == n+1 {
 			return as[1:]

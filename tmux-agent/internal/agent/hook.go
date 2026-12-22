@@ -1027,8 +1027,11 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 	// The agent's own state: a question in prose leaves the agent done, so
 	// a send --wait gets its answer, though the flag asks the user.
 	own, ownReason := state, reason
-	if message := e.turnMessage(ctx, a, ev, l); l.asks != "" && AsksReason(message) == "" && l.asks == QuestionReason(message) {
-		own, ownReason = attention.Done, "turn ended"
+	if l.asks != "" {
+		message := e.turnMessage(ctx, a, ev, l)
+		if AsksReason(message) == "" && l.asks == QuestionReason(message) {
+			own, ownReason = attention.Done, "turn ended"
+		}
 	}
 	// Before the flag, which wakes a prompt that waits: it reads them.
 	opts := map[string]string{optState: string(own), optReason: ownReason, optWait: "", optWaitBy: "", optAsks: l.asks}

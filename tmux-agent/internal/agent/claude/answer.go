@@ -12,9 +12,13 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
-// answerTail is how much of a transcript's end Answers reads first; the
-// whole transcript only when that holds no more answers than asked for.
-const answerTail = 8 << 20
+// firstTail is how much of a transcript's end Answers reads first, then
+// answerTail when that holds no more answers than asked for, and the whole
+// transcript last: a turn's end reads it under tmux-agent's lock.
+const (
+	firstTail  = 256 << 10
+	answerTail = 8 << 20
+)
 
 // Answers are the texts of the last n messages that ended a turn: Claude
 // Code writes each content block of a message as a line of its own, all
@@ -33,8 +37,12 @@ func (Claude) Answers(transcript string, n int) []agent.Answer {
 	if err != nil {
 		return nil
 	}
-	if off := st.Size() - answerTail; off > 0 {
-		r := bufio.NewReader(io.NewSectionReader(f, off, answerTail))
+	for _, tail := range []int64{firstTail, answerTail} {
+		off := st.Size() - tail
+		if off <= 0 {
+			break
+		}
+		r := bufio.NewReader(io.NewSectionReader(f, off, tail))
 		_, _ = r.ReadBytes('\n') // the first line is cut
 		// The oldest answer in the tail can lack blocks before its start.
 		if as := answers(r, n+1); len(as) == n+1 {
