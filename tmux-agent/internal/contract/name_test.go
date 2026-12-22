@@ -12,6 +12,25 @@ import (
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 )
 
+// A window renamed while its agent starts, before the agent drew its input
+// box, renames the agent once the box is there: no event tells of the box.
+func TestRenameBeforeTheBox(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	if _, stderr, code := e.tmuxAgent(t, "tmux-init"); code != 0 {
+		t.Fatalf("tmux-init: exit %d, %s", code, stderr)
+	}
+	pane := e.MustTmux(t, "new-window", "-d", "-t", "proj-a:", "-n", "docs", "-P", "-F", "#{pane_id}")
+	e.WaitForContent(t, pane, "$")
+	e.MustTmux(t, "send-keys", "-t", pane, "STUB_MODE=named STUB_TAG=agent-a STUB_SESSION="+sessionA+" STUB_DRAW_AFTER=1 tmux-agent run claude", "Enter")
+	e.file(t, "agent-a.pid")
+	e.MustTmux(t, "rename-window", "-t", pane, "notes")
+	tmuxtest.WaitFor(t, 5*time.Second, "agent-a renamed to notes", func() bool {
+		b, _ := os.ReadFile(filepath.Join(e.dir, "agent-a.renames")) // none yet: no rename
+		return string(b) == "notes\n"
+	})
+}
+
 // The launcher starts an agent under its window's name. A window tmux
 // names takes `<folder>-<agent>`, a second one there gets a number; a
 // window the user named gives its name. A rename of the window renames

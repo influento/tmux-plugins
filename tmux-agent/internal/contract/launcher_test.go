@@ -610,6 +610,7 @@ case ${STUB_MODE:-exit} in
       box "$in"
     }
     status
+    sleep "${STUB_DRAW_AFTER:-0}"
     box ""
     [[ -n ${STUB_PASTE:-} ]] && printf '\e[?2004h'
     : > "$d/$tag.drawn"

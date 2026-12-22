@@ -242,12 +242,15 @@ func (e *Env) Renamed(ctx context.Context, window string) error {
 const (
 	keyPause   = 2 * time.Second // since the last key of a client that shows the pane
 	pauseRetry = time.Second     // when a look waits out the pause
+	// startTime is how long an agent can take to draw its input box: no
+	// event tells of the box, so a name that waits for it looks again.
+	startTime = 10 * time.Second
 )
 
 // typeName types the pane's new name into its agent, once it takes text.
 // Until then the name waits on the pane: each look tries again, and a look
-// that waits on the pause in the keys alone asks for another. The caller
-// holds the lock.
+// that waits on the pause in the keys alone, or on an agent that starts, asks
+// for another. The caller holds the lock.
 func (e *Env) typeName(ctx context.Context, w *watchState, l live) error {
 	n, ok := w.a.(Namer)
 	if !ok || l.name == "" || l.name == l.nameGiven || w.process <= 0 || e.busy(l) {
@@ -258,7 +261,7 @@ func (e *Env) typeName(ctx context.Context, w *watchState, l live) error {
 	switch {
 	case err != nil:
 		return err
-	case why == whyKeys:
+	case why == whyKeys, why == whyReady && time.Since(w.processAt) < startTime:
 		w.again.Reset(pauseRetry)
 	case why != "":
 		e.debugf("rename %s to %s: %s", e.Pane, l.name, why)

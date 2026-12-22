@@ -104,7 +104,7 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 	heldLook := time.NewTimer(time.Hour)
 	heldLook.Stop()
 	defer heldLook.Stop()
-	w := &watchState{a: a, agentPid: agentPid, process: agentPid, files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff, heldLook: heldLook, prepared: make(chan *prepRun, 1)}
+	w := &watchState{a: a, agentPid: agentPid, process: agentPid, processAt: time.Now(), files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff, heldLook: heldLook, prepared: make(chan *prepRun, 1)}
 	defer func() {
 		w.endPrep()
 		e.closedMove(ctx, w.record)
@@ -128,7 +128,7 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 			return nil
 		case pid := <-started:
 			started = nil
-			w.process = pid
+			w.process, w.processAt = pid, time.Now()
 		case word := <-wakes:
 			scan = scan || word != wakeLook
 			if word == wakeLook {
@@ -179,7 +179,8 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 type watchState struct {
 	a              Agent
 	agentPid       int
-	process        int // the agent's process, once known: its status file
+	process        int       // the agent's process, once known: its status file
+	processAt      time.Time // when the watcher first knew it
 	files          *fileWatch
 	exits          *exitWatch
 	transcript     string // the session's transcript the files follow
