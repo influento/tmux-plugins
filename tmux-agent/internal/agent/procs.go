@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/influento/tmux-plugins/internal/agentbox"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
 )
 
 // proc is one process as /proc shows it.
@@ -252,13 +253,22 @@ func processTree() map[int][]proc {
 	if err != nil {
 		return nil
 	}
-	tree := map[int][]proc{}
-	for _, de := range des {
+	// One after the other took 18 ms for 600 processes, at the end of each
+	// turn, under tmux-agent's lock.
+	procs := parallel.Map(des, func(de os.DirEntry) proc { // pid 0: none read
 		pid, err := strconv.Atoi(de.Name())
 		if err != nil {
-			continue
+			return proc{}
 		}
-		if p, err := readProc(pid); err == nil {
+		p, err := readProc(pid)
+		if err != nil {
+			return proc{}
+		}
+		return p
+	})
+	tree := map[int][]proc{}
+	for _, p := range procs {
+		if p.pid != 0 {
 			tree[p.ppid] = append(tree[p.ppid], p)
 		}
 	}

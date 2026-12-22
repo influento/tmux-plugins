@@ -239,6 +239,7 @@ Packages in `tmux-agent/internal/`:
   are `tally/dash.go`'s).
 - `sidebar`: the panel as a pane that follows its client (see below).
 - `ui`: fzf, notify-send, swaymsg. `cli`: the subcommands, wiring the rest.
+- `parallel`: one function over a list, several items at once, in order.
 - `selftest`: lets a test binary stand in for tmux-agent.
 - `conformance`: one suite, two drivers: the Go code, and dotfiles' bash
   scripts (characterization). `contract`: the launcher in a real pane with
