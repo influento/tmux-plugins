@@ -714,6 +714,12 @@ Rules:
   `@sidebar_mark` says (`KeepNeeded`): a move changes layouts several times.
   A step (prefix n) tells the panel the row to open as soon as the client is
   there, before the sidebar notes where it left things.
+  The wheel over the status line is tmux-init's binding
+  (`sidebar.WheelBinding`), unless the user has one of their own: with the
+  panel open the first tick switches at once, tmux only counts those that
+  follow within 25 ms, and at the end the client goes to the window they add
+  up to (`sidebar wheel`, started at the second tick). The counts are hidden
+  variables of tmux's environment: setting an option redraws every client.
   Keep puts the panel back after a split, a resize, a preset or a swap;
   not while zoomed, nor in a window that looks as it left it
   (`@sidebar_mark`). The README's `|` and `-`, with the focus in the

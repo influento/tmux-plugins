@@ -217,7 +217,8 @@ const usage = `usage:
                                        then prints each line as it is written, until
                                        SIGINT or SIGTERM (exit 0)
   tmux-agent shell-init SHELL [NAME...]  shell functions that start agents through run
-  tmux-agent tmux-init                 set tmux-agent's hooks, at index [10]
+  tmux-agent tmux-init                 set tmux-agent's hooks, at index [10], and the
+                                       wheel over the status line, if not yours
   tmux-agent subagents scan            fill the records of ended subagents from each
                                        agent's own files: those from before tmux-agent
                                        kept records, and any whose end no hook told
@@ -2169,6 +2170,15 @@ func (a *app) sidebar(ctx context.Context, args []string) error {
 			return err
 		}
 		return a.seenOn(ctx, rest[0])
+	case action == "wheel" && len(rest) == 1:
+		end := func(ctx context.Context) error { return a.tmux.WaitFor(ctx, sidebar.WheelEnd) }
+		if err := a.side.Wheel(ctx, rest[0], end, func(pane, window string) func() { return a.openToward(ctx, pane, window) }); err != nil {
+			return err
+		}
+		if err := a.placePanels(ctx, []string{rest[0]}); err != nil {
+			return err
+		}
+		return a.seenOn(ctx, rest[0])
 	case action == "layout" && len(rest) == 2:
 		return a.side.Preset(ctx, rest[0], rest[1])
 	case action == "close" && len(rest) == 1:
@@ -2188,18 +2198,55 @@ func (a *app) sidebar(ctx context.Context, args []string) error {
 // no such row in the rows it shows, or an error, the place that comes once
 // the move is over does it.
 func (a *app) openAt(ctx context.Context, pane, window string) {
+	key := a.rowOf(pane, window)
+	if key == "" {
+		return
+	}
+	a.noteOpenIn(pane, key) // first: a place then leaves this reload alone
+	if err := ui.Open(ctx, a.panelSocket(pane, ".sock"), a.self, key); err != nil {
+		a.logf("open the row of %s: %v", window, err)
+	}
+}
+
+// openToward is openAt while the client is still on its way: as after a key
+// in the panel, .want keeps the cursor on the row until the function it
+// returns notes the client there in .gone.
+func (a *app) openToward(ctx context.Context, pane, window string) (arrived func()) {
+	key := a.rowOf(pane, window)
+	want, gone := a.panelSocket(pane, ".want"), a.panelSocket(pane, ".gone")
+	if key == "" || want == "" {
+		return func() {}
+	}
+	if err := writeFileAtomic(want, []byte(key)); err != nil {
+		a.logf("open the row of %s: %v", window, err)
+		return func() {}
+	}
+	_ = os.Remove(gone)
+	opened := make(chan struct{})
+	go func() {
+		defer close(opened)
+		a.openAt(ctx, pane, window)
+	}()
+	return func() {
+		if err := writeFileAtomic(gone, []byte(key)); err != nil {
+			a.logf("the row of %s: %v", window, err)
+		}
+		<-opened
+	}
+}
+
+// rowOf is the key of window's row in the rows the panel in pane shows; ""
+// for none.
+func (a *app) rowOf(pane, window string) string {
 	rows := a.notedRowsIn(pane).Rows
 	at := slices.IndexFunc(rows, func(r placeRow) bool { return r.Label == "" && r.Key == window })
 	if at < 0 {
 		at = slices.IndexFunc(rows, func(r placeRow) bool { return r.Label == "" && slices.Contains(r.Keys, window) })
 	}
 	if at < 0 {
-		return
+		return ""
 	}
-	a.noteOpenIn(pane, rows[at].Key) // first: a place then leaves this reload alone
-	if err := ui.Open(ctx, a.panelSocket(pane, ".sock"), a.self, rows[at].Key); err != nil {
-		a.logf("open the row of %s: %v", window, err)
-	}
+	return rows[at].Key
 }
 
 // placePanels puts the cursor of the panel of each of clients on its
@@ -2397,6 +2444,9 @@ func (a *app) tmuxInit(ctx context.Context) error {
 	if _, err := a.tmux.Run(ctx, args...); err != nil {
 		return err
 	}
+	if err := a.bindWheel(ctx); err != nil {
+		return err
+	}
 	a.spawnScan() // subagents whose end no hook told, such as all from before
 	a.spawnTokenScan()
 	if scs, err := a.env.Store.Schedules(); err != nil || len(scs) > 0 {
@@ -2413,6 +2463,31 @@ func (a *app) tmuxInit(ctx context.Context) error {
 	}
 	return a.core.Redraw(ctx)
 }
+
+// bindWheel has the wheel over the status line skip the windows a fast turn
+// only passes. A binding of the user's own stays.
+func (a *app) bindWheel(ctx context.Context) error {
+	for _, w := range []struct {
+		key, plain string
+		by         int
+	}{{"WheelDownStatus", "next-window", 1}, {"WheelUpStatus", "previous-window", -1}} {
+		now, err := a.tmux.Output(ctx, "list-keys", "-T", "root", w.key)
+		if err != nil {
+			continue // unbound
+		}
+		if f := strings.Fields(now); f[len(f)-1] != w.plain && !strings.Contains(now, wheelCommand) {
+			continue
+		}
+		job := fmt.Sprintf("tmux-agent %s %s '#{client_name}'", hookjob.Arg, wheelCommand)
+		if _, err := a.tmux.Run(ctx, "bind-key", "-n", w.key, sidebar.WheelBinding(w.by, w.plain, job)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// wheelCommand also tells a binding of tmux-agent's from the user's.
+const wheelCommand = "sidebar wheel"
 
 // TmuxHookEvents lists the events tmux-init sets, for tests.
 func TmuxHookEvents() []string {

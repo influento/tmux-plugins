@@ -75,6 +75,29 @@ func TestTmuxInit(t *testing.T) {
 	}
 }
 
+// tmux-init takes the wheel over the status line only from tmux's own
+// binding, and again from its own.
+func TestTmuxInitWheel(t *testing.T) {
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	s.InPane(t, s.Display(t, "proj-a:0.0", "#{pane_id}"))
+	s.MustTmux(t, "bind-key", "-n", "WheelUpStatus", "display-message mine")
+	key := func(name string) string { return s.MustTmux(t, "list-keys", "-T", "root", name) }
+	mine, was := key("WheelUpStatus"), ""
+	for range 2 {
+		if _, code := run(t, "tmux-init"); code != 0 {
+			t.Fatalf("tmux-init exit = %d", code)
+		}
+		if got := key("WheelUpStatus"); got != mine {
+			t.Errorf("the user's binding is %q now, want %q", got, mine)
+		}
+		got := key("WheelDownStatus")
+		if !strings.Contains(got, "sidebar wheel") || was != "" && got != was {
+			t.Errorf("WheelDownStatus is %q, after %q", got, was)
+		}
+		was = got
+	}
+}
+
 // shell-init defines a function per agent, and per extra name, that goes
 // through the launcher inside tmux and runs the program itself outside.
 func TestShellInit(t *testing.T) {

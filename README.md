@@ -80,7 +80,9 @@ The panel is a tmux pane at the left edge, full height, 40 columns, that
 follows its client to every window and session; the same key closes it.
 `tmux-agent tmux-init` sets its hooks. These keys move the panel and switch
 in one step, so tmux draws once; with no panel open they do what tmux's
-own keys do. With the focus in the panel, `|` and `-` split the main pane
+own keys do. It also binds the wheel over the status line, where that still
+does what tmux's own binding does: with the panel open, a fast turn goes
+straight to the window it ends on. With the focus in the panel, `|` and `-` split the main pane
 you had last, in its folder:
 
 ```tmux
