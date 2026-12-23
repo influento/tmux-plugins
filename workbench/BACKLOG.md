@@ -18,9 +18,7 @@ section the entry to take first is first.
 
 ## Tests
 
-- Four tests fail on an overloaded machine (bug). `TestKilledSampleUncaps`
-  (`jobgate/internal/cli`) waits for the cap to go, then reads the event log
-  once, but `cap_off` is written after the cap is lifted.
+- Three tests fail on an overloaded machine (bug).
   `TestHeadOfAheadBehindDirty` (`tmux-agent/internal/git`) gets no answer
   when a git call takes longer than `git.Timeout`, 1 s. Causes not known:
   `TestPanelKeyBackDuringGo` (`tmux-agent/internal/cli`; the cursor was on

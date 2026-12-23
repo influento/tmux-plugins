@@ -207,16 +207,22 @@ func TestKilledSampleUncaps(t *testing.T) {
 	if err := x.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	tmuxtest.WaitFor(t, 10*time.Second, "agent-2's cap gone", func() bool { return b.cpuMax(t, "agent-2.scope") == uncapped })
-	for _, e := range logged(t, sb) {
-		if e.Event == gate.EventCapOff {
-			if e.OffReason != gate.OffRecovered {
-				t.Errorf("cap_off says %q, want %q", e.OffReason, gate.OffRecovered)
-			}
-			return
+	// The caps are lifted before the line is written.
+	var off gate.Event
+	tmuxtest.WaitFor(t, 10*time.Second, "the cap_off line", func() bool {
+		events := logged(t, sb)
+		i := slices.IndexFunc(events, func(e gate.Event) bool { return e.Event == gate.EventCapOff })
+		if i >= 0 {
+			off = events[i]
 		}
+		return i >= 0
+	})
+	if off.OffReason != gate.OffRecovered {
+		t.Errorf("cap_off says %q, want %q", off.OffReason, gate.OffRecovered)
 	}
-	t.Error("no cap_off line")
+	if v := b.cpuMax(t, "agent-2.scope"); v != uncapped {
+		t.Errorf("agent-2's cpu.max after cap_off: %q, want %q", v, uncapped)
+	}
 }
 
 // stats counts the samples: their lengths, the boxes they capped and how
