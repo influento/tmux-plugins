@@ -1372,14 +1372,17 @@ func (a *app) pickRows(ctx context.Context, args []string) error {
 		// prints the rows. fzf shows a reload that prints none as an
 		// empty panel until the next one.
 		open = a.openNoted()
-		for _, arg := range args[1:] {
-			if key, ok := strings.CutPrefix(arg, "--open="); ok {
-				open = []string{key}
-			}
-		}
 		p = a.panelOf()
 		query = a.getenv("FZF_QUERY")
 		end = "\x00"
+		for _, arg := range args[1:] {
+			if key, ok := strings.CutPrefix(arg, "--open="); ok {
+				open = []string{key}
+				if query == "" && a.showNoted(p, key) {
+					return nil
+				}
+			}
+		}
 	} else {
 		p.Words = attention.QueryWords(query)
 	}
@@ -1394,7 +1397,7 @@ func (a *app) pickRows(ctx context.Context, args []string) error {
 	}
 	if end == "\x00" {
 		a.tellTick(next)
-		a.notePlace(rows)
+		a.notePlace(p, query, rows)
 	}
 	return nil
 }
@@ -1461,18 +1464,47 @@ func (a *app) noteOpen(key string) {
 	}
 }
 
+// showNoted prints the rows notePlace noted last with the row of key open, and
+// reports whether it did: they must be the panel p's, and one be key's own.
+// A move opens another row of those fzf shows, and a read then waits for
+// tmux, which is busy with the move's switch. The place at their result reads
+// the rows again: a reload for a change can have been killed for this one.
+func (a *app) showNoted(p attention.Panel, key string) bool {
+	n := a.notedRows()
+	at := slices.IndexFunc(n.Rows, func(r placeRow) bool { return r.Label == "" && r.Key == key })
+	if at < 0 || n.View != p.View || n.Width != p.Width || n.Query != "" {
+		return false
+	}
+	var out strings.Builder
+	for i := range n.Rows {
+		r := &n.Rows[i]
+		r.Open = i == at
+		line := r.Line
+		if r.Open {
+			line = r.OpenLine
+		}
+		out.WriteString(line + "\x00")
+	}
+	n.Again = true
+	a.writeNoted(n) // first: place reads them once fzf has the rows
+	fmt.Fprint(a.stdout, out.String())
+	return true
+}
+
 // noted are the rows notePlace noted last; none when it noted none.
-func (a *app) noted() []placeRow {
+func (a *app) noted() []placeRow { return a.notedRows().Rows }
+
+func (a *app) notedRows() placeRows {
 	path := a.panelSocket(a.getenv("TMUX_PANE"), ".place")
 	if path == "" {
-		return nil
+		return placeRows{}
 	}
 	data, err := os.ReadFile(path)
-	var rows []placeRow
-	if err != nil || json.Unmarshal(data, &rows) != nil {
-		return nil
+	var n placeRows
+	if err != nil || json.Unmarshal(data, &n) != nil {
+		return placeRows{}
 	}
-	return rows
+	return n
 }
 
 // placeRow is what pick-key place needs of a row fzf shows.
@@ -1480,22 +1512,43 @@ type placeRow struct {
 	Target, Session, Label, Key string
 	Also, Keys                  []string `json:",omitempty"`
 	Open                        bool     `json:",omitempty"`
+	Line, OpenLine              string   // for fzf, closed and open
+}
+
+// placeRows are the rows of the panel's .place file, and what they were
+// read for.
+type placeRows struct {
+	View  attention.View
+	Width int
+	Query string `json:",omitempty"`
+	Again bool   // showNoted printed them: place reads them again
+	Rows  []placeRow
 }
 
 // notePlace keeps the rows fzf is about to show, for pick-key place: rows
 // read again later can differ, and a cursor put on another row takes the
 // client there. The client's window place reads itself: one read now can
 // be from before a move's switch.
-func (a *app) notePlace(rows []attention.PickRow) {
+func (a *app) notePlace(p attention.Panel, query string, rows []attention.PickRow) {
+	n := placeRows{View: p.View, Width: p.Width, Query: query, Rows: make([]placeRow, len(rows))}
+	closed, open := slices.Clone(rows), slices.Clone(rows)
+	for i, r := range rows {
+		closed[i].Open, open[i].Open = false, true
+		n.Rows[i] = placeRow{Target: r.Target, Session: r.Session, Label: r.Label, Key: r.Key, Also: r.Also, Keys: r.Keys, Open: r.Open}
+	}
+	closedLines, openLines := ui.PickLines(closed, ""), ui.PickLines(open, "")
+	for i := range n.Rows {
+		n.Rows[i].Line, n.Rows[i].OpenLine = closedLines[i], openLines[i]
+	}
+	a.writeNoted(n)
+}
+
+func (a *app) writeNoted(n placeRows) {
 	path := a.panelSocket(a.getenv("TMUX_PANE"), ".place")
 	if path == "" {
 		return
 	}
-	noted := make([]placeRow, len(rows))
-	for i, r := range rows {
-		noted[i] = placeRow{Target: r.Target, Session: r.Session, Label: r.Label, Key: r.Key, Also: r.Also, Keys: r.Keys, Open: r.Open}
-	}
-	data, err := json.Marshal(noted)
+	data, err := json.Marshal(n)
 	if err == nil {
 		err = writeFileAtomic(path, data)
 	}
@@ -1723,8 +1776,17 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 	case "resize":
 		// Rows and the header have the width fzf had when they were read:
 		// a panel alone in its window (a closed window leaves it there for
-		// a moment) or zoomed is as wide as the window.
-		fmt.Fprintln(a.stdout, "change-header("+ui.Header(st.View, width)+")+"+list)
+		// a moment) or zoomed is as wide as the window. A resize that keeps
+		// the width reads no rows: a window shown for the first time can
+		// give the panel a line more for a moment, and the reload would stop
+		// the move's. Rows a reload under way reads at an older width,
+		// place reads again.
+		header := "change-header(" + ui.Header(st.View, width) + ")"
+		if a.notedRows().Width == width && a.getenv("FZF_QUERY") == "" {
+			fmt.Fprintln(a.stdout, header)
+			return nil
+		}
+		fmt.Fprintln(a.stdout, header+"+"+list)
 	case "enter":
 		// A panel of the release before folds went binds Enter here.
 		fmt.Fprintln(a.stdout, "accept")
@@ -1737,7 +1799,8 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 		if len(args) != 2 && len(args) != 3 {
 			return errUsage
 		}
-		noted := a.noted()
+		n := a.notedRows()
+		noted := n.Rows
 		if noted == nil {
 			return nil
 		}
@@ -1759,6 +1822,8 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 		if pos <= len(rows) && !noted[pos-1].Open && !underWay {
 			a.noteOpen(rows[pos-1].Key)
 			actions += "+reload-sync(" + shell.Quote(a.self) + " pick-rows --fzf --open=" + shell.Quote(rows[pos-1].Key) + ")"
+		} else if (n.Again || n.Width != width) && len(args) == 2 {
+			actions += "+" + list // see showNoted, and resize above
 		}
 		fmt.Fprintln(a.stdout, actions)
 	default:
@@ -1921,7 +1986,7 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 	if start <= len(rows) {
 		openKey(rows, rows[start-1].Key)
 	}
-	a.notePlace(rows) // not an older panel's in this pane
+	a.notePlace(attention.Panel{View: state.View, Width: width}, "", rows) // not an older panel's in this pane
 	self := a.getenv("TMUX_PANE")
 	inPanel := false
 	if client != "" && self != "" {
@@ -1963,7 +2028,7 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 	// The picker waits on the user; only the tmux calls are bounded.
 	target, err := ui.Pick(context.WithoutCancel(ctx), rows, ui.PickOptions{
 		Self: a.self, Client: client, Start: start, State: state, Width: width,
-		Cursor: theme.Read(ctx, a.tmux).Surface0, Listen: listen, Want: wantIf(listen != "", want), Going: going, Noted: noted, Open: open})
+		Cursor: theme.Read(ctx, a.tmux).Surface0, Listen: listen, Want: wantIf(listen != "", want), Going: going, Noted: noted, Open: open, Env: serverVarsFor(a.getenv)})
 	stopTick()
 	if listen != "" {
 		_ = os.Remove(listen) // fzf is gone; the panel may be too, so no tmux call

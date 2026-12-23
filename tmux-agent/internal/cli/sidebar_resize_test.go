@@ -39,3 +39,32 @@ func TestPanelRowsFollowItsWidth(t *testing.T) {
 		return strings.Contains(text, " 2h") && !strings.Contains(text, "…")
 	})
 }
+
+// A resize that keeps the panel's width reads no rows: a window shown for
+// the first time gives the panel a line more for a moment, and the reload
+// stopped the one that opens the row a move went to. The command runs in
+// the pane the panel opened from: its files are not the panel's.
+func TestPanelResizeKeepsRowsOfItsWidth(t *testing.T) {
+	t.Parallel()
+	s, origin, _ := openPanel(t)
+	run := func(cols string, args ...string) string {
+		t.Helper()
+		cmd := s.Command(t, origin, "tmux-agent", args...)
+		cmd.Env = append(cmd.Env, "FZF_COLUMNS="+cols, "FZF_HEADER_LABEL=tree")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("tmux-agent %v: %v", args, err)
+		}
+		return string(out)
+	}
+	run("40", "pick-rows", "--fzf")
+	for _, tc := range []struct {
+		cols  string
+		reads bool
+	}{{"40", false}, {"80", true}} {
+		out := run(tc.cols, "pick-key", "resize")
+		if got := strings.Contains(out, "reload-sync("); got != tc.reads || !strings.Contains(out, "change-header(") {
+			t.Errorf("a resize to %s columns prints %q; want a header, and a read %v", tc.cols, out, tc.reads)
+		}
+	}
+}

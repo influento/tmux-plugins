@@ -793,8 +793,13 @@ Rules:
   displays: `pick-rows --fzf` builds the rows (NUL-separated, a row can
   have lines) and filters by session and window name, so a session's
   name keeps all its windows; rows have the width fzf had when it read
-  them, so fzf's resize reads them again (a panel alone in its window,
-  which a closed window leaves for a moment, is as wide as the window); `pick-key` gives Tab's and Enter's actions.
+  them, so a resize that changes it reads them again (a panel alone in its
+  window, which a closed window leaves for a moment, is as wide as the
+  window). A move's and place's reload (`--open`) prints the rows of the last
+  read (`.place`) with its own row open, as tmux is busy with the switch
+  then; the place at its result has them read again, so a change whose
+  reload it stopped shows too. `pick` gives fzf's processes the server's
+  folders (`TMUX_AGENT_VARS_OF`), which every other run asks tmux for; `pick-key` gives Tab's and Enter's actions.
   After a reload, fzf's result event, and the follow hook for a client
   moved some other way (`Follow` names those clients: a go's switch runs
   the hook too), run `pick-key place`: the cursor goes to the

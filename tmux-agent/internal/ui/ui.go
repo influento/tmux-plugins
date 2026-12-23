@@ -58,6 +58,8 @@ type PickOptions struct {
 	// before its reload starts: a reload that fzf kills for a newer one
 	// leaves the newer one that key. "" for none.
 	Open string
+	// Env are variables for fzf and what it runs, over the caller's own.
+	Env []string
 }
 
 // moveActions are fzf's actions, as $FZF_ACTION names them, of the
@@ -238,7 +240,7 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 			"--listen="+opts.Listen)
 	}
 	cmd := exec.CommandContext(ctx, "fzf", args...)
-	cmd.Env = append(os.Environ(), selfEnv+"="+opts.Self)
+	cmd.Env = append(append(os.Environ(), opts.Env...), selfEnv+"="+opts.Self)
 	cmd.Stdin = strings.NewReader(in.String())
 	var out bytes.Buffer
 	cmd.Stdout = &out
