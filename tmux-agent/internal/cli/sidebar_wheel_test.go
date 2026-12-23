@@ -211,3 +211,32 @@ func TestPanelResizeAfterPlace(t *testing.T) {
 		t.Errorf("client on %s, want =proj-a:0, where it was", got)
 	}
 }
+
+// A row that leaves its repository's group leaves the client there, as at
+// a /clear, which drops the window's git label until the new session sets
+// it: the panel's cursor falls on the next group's rule line, and its step
+// off that line is no move of the user's.
+func TestPanelRowLeavesGroup(t *testing.T) {
+	var pane string
+	s, _, panel := openPanelAfter(t, func(s *tmuxtest.Server, origin string) {
+		for _, w := range []struct{ name, repo string }{{"w-two", "repo-a"}, {"w-three", "repo-a"}, {"w-four", "repo-b"}, {"w-five", "repo-b"}} {
+			pane := s.MustTmux(t, "new-window", "-d", "-n", w.name, "-P", "-F", "#{pane_id}")
+			for _, args := range [][]string{{"flag", "working"}, {"report", "--source", "git", "--text", "main", "--token", "repo=" + w.repo}} {
+				if out, err := s.Command(t, origin, "tmux-agent", append(args, "--pane", pane)...).CombinedOutput(); err != nil {
+					t.Fatalf("tmux-agent %v: %v: %s", args, err, out)
+				}
+			}
+		}
+		s.MustTmux(t, "select-window", "-t", "=proj-a:w-four")
+		pane = s.Display(t, "=proj-a:w-four", "#{pane_id}")
+	})
+	socket := s.Display(t, panel, "#{"+sidebar.OptListen+"}")
+	waitPanelRows(t, socket, "=proj-a:3", "=proj-a:1", "=proj-a:2", "=proj-a:3", "=proj-a:4", "=proj-a:0")
+	if out, err := s.Command(t, pane, "tmux-agent", "report", "--source", "git", "--clear", "--pane", pane).CombinedOutput(); err != nil {
+		t.Fatalf("report --clear: %v: %s", err, out)
+	}
+	waitPanelRows(t, socket, "=proj-a:3", "=proj-a:3", "=proj-a:1", "=proj-a:2", "=proj-a:4", "=proj-a:0")
+	if got := s.MustTmux(t, "list-clients", "-F", "#{window_name}"); got != "w-four" {
+		t.Errorf("client on %s, want w-four", got)
+	}
+}

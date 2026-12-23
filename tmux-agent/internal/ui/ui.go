@@ -209,15 +209,17 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		"--bind=up:" + skipUp, "--bind=ctrl-k:" + skipUp, "--bind=ctrl-p:" + skipUp, "--bind=scroll-up:" + wheelUp,
 		// A new list: the first rows of a changed query (field 11) start
 		// on its first window, unless the user moved meanwhile; rows read
-		// before the change wait for them. A cursor on a session line
-		// leaves it; otherwise the cursor goes to the client's window, as
+		// before the change wait for them. A cursor that a wheel's tick put
+		// on a label steps off it, as a move of the user's; one that new rows
+		// put there must not, as the client follows that step (a /clear takes
+		// the row out of its group). Otherwise the cursor goes to the client's window, as
 		// place reads it then: the cursor's row may be gone, or the
 		// client moved some other way. Every other reload during a search
 		// (a tick, the panel's join, a move's open row) put the cursor
 		// back on the first window, and the client followed it.
 		`--bind=result:transform:if [ -n {q} ] && [ -n "$FZF_INPUT_LABEL" ]; then case "$FZF_ACTION" in ` + moveActions +
 			`) echo 'change-input-label()' ;; *) [ {s11} != {q} ] || echo 'change-input-label()+pos(2)' ;; esac; ` +
-			`elif [ -n "$FZF_LIST_LABEL" ]; then :; elif [ -n {1} ]; then ` + onLabel + `; else ` + resultGo + place + `; fi`,
+			`elif [ -n "$FZF_LIST_LABEL" ]; then :; elif [ -n {1} ]; then case "$FZF_ACTION" in up|down) ` + onLabel + ` ;; *) ` + place + ` ;; esac; else ` + resultGo + place + `; fi`,
 		"--bind=enter:transform:[ -n {1} ] || echo accept",
 		// Only the user's moves take the client along: the other moves (a
 		// click, a page) through focus. A move of a reload (rows gone or in
