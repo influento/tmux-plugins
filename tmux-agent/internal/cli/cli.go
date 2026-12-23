@@ -1713,12 +1713,30 @@ func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, client str
 		trace(pos, why)
 	}
 	if path != "" && pos <= len(rows) {
-		row := []byte(rows[pos-1].Key)
-		if err := errors.Join(writeFileAtomic(path, row), writeFileAtomic(gonePath, row)); err != nil {
+		now, err := a.notePlaced(ctx, path, gonePath, want, rows[pos-1].Key)
+		if err != nil {
 			a.logf("pick-key place: %v", err)
+		}
+		if i := slices.IndexFunc(rows, func(r attention.PickRow) bool { return !r.IsLabel() && r.Named(now) }); i >= 0 {
+			return i + 1, nil
 		}
 	}
 	return pos, nil
+}
+
+// notePlaced notes key in the files want and gone as the row place put the
+// cursor on, unless openToward noted another in want since place read was
+// there: that one stays, and is returned.
+func (a *app) notePlaced(ctx context.Context, want, gone, was, key string) (now string, err error) {
+	unlock, err := lockfile.Lock(ctx, want+".lock")
+	if err != nil {
+		return key, err
+	}
+	defer unlock()
+	if data, _ := os.ReadFile(want); len(data) > 0 && string(data) != was {
+		return string(data), nil
+	}
+	return key, errors.Join(writeFileAtomic(want, []byte(key)), writeFileAtomic(gone, []byte(key)))
 }
 
 // writeFileAtomic replaces path with data: a reader sees the old file or
@@ -2134,11 +2152,16 @@ func (a *app) openToward(ctx context.Context, pane, window string) (arrived func
 	if key == "" || want == "" {
 		return func() {}
 	}
-	if err := writeFileAtomic(want, []byte(key)); err != nil {
+	unlock, err := lockfile.Lock(ctx, want+".lock") // see notePlaced
+	if err == nil {
+		err = writeFileAtomic(want, []byte(key))
+		_ = os.Remove(gone)
+		unlock()
+	}
+	if err != nil {
 		a.logf("open the row of %s: %v", window, err)
 		return func() {}
 	}
-	_ = os.Remove(gone)
 	opened := make(chan struct{})
 	go func() {
 		defer close(opened)

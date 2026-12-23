@@ -223,10 +223,11 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		// click, a page) through focus. A move of a reload (rows gone or in
 		// another order) or of place fires focus with $FZF_ACTION rebind or
 		// reload: a go then, from rows read before a window switch, took
-		// the client back. After up or down, the key went itself. Each move
+		// the client back. A resize between place's move and its focus event
+		// names change-header. After up or down, the key went itself. Each move
 		// of the user's reads the rows again: fzf shows a row as it read
 		// it, and the cursor's row opens.
-		`--bind=focus:transform:case "$FZF_ACTION" in rebind|reload|reload-sync) ;; up|down) ` + moved + ` ;; *) { ` +
+		`--bind=focus:transform:case "$FZF_ACTION" in rebind|reload|reload-sync|change-header) ;; up|down) ` + moved + ` ;; *) { ` +
 			focusGo + `; } >/dev/null 2>&1; ` + openRow(self, opts.Open) + ` ;; esac`,
 		// The client stays where it is until the cursor is on its row: the
 		// first row fires a focus event before the cursor moves.

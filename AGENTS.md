@@ -834,12 +834,14 @@ Rules:
   `.going`, which a go removes a moment before it takes the next row),
   or its window is the client's; else it goes to the client's window
   and writes that row to `.want` and `.gone`. It reads the client's
-  window after both files: a go can end meanwhile. Outside a panel each key
+  window after both files: a go can end meanwhile. A row that a status-line
+  wheel noted in `.want` since place read it stays (`notePlaced`, under
+  `.want.lock`). Outside a panel each key
   goes itself, then writes its row to `.want` and `.gone`. No `--track` or `track-current`: fzf
   undoes a key pressed during a reload that tracks. The focus event
   starts the go for the user's other moves (a click, a page): a
   reload's or a place's move fires focus with `$FZF_ACTION` `rebind`,
-  `reload` or `reload-sync`, an arrow's with `up` or `down`. A go to the
+  `reload` or `reload-sync` (`change-header` when a resize came between), an arrow's with `up` or `down`. A go to the
   window the panel went to or placed its cursor in last
   (`@sidebar_went`) does nothing.
   The wheel over a panel has no shell per tick: fzf takes hundreds of

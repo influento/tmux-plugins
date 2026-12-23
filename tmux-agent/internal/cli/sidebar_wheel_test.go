@@ -1,12 +1,14 @@
 package cli_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,6 +41,13 @@ func TestWheelSkipsWindows(t *testing.T) {
 	log := filepath.Join(sb.StateHome, "tmux-agent", "log")
 	settled := func(window string) {
 		t.Helper()
+		defer func() {
+			if t.Failed() {
+				l, _ := os.ReadFile(log)
+				t.Logf("client on %s, wheeling %q, panel:\n%s\nlog:\n%s", s.Display(t, "=proj-a:", "#{window_name}"),
+					s.Display(t, "=proj-a:", "#{SIDEBAR_WHEELING}"), s.MustTmux(t, "capture-pane", "-p", "-t", panel), l)
+			}
+		}()
 		tmuxtest.WaitFor(t, 5*time.Second, "the panel's cursor on "+window+" and the burst over", func() bool {
 			return s.Display(t, "=proj-a:", "#{window_name}") == window && s.Display(t, "=proj-a:", "#{SIDEBAR_WHEELING}") == "" &&
 				slices.ContainsFunc(strings.Split(s.MustTmux(t, "capture-pane", "-p", "-t", panel), "\n"), func(l string) bool {
@@ -127,5 +136,75 @@ func TestPanelWheelSpin(t *testing.T) {
 	t.Logf("%d windows shown, settled after %v", moves, took)
 	if most := 10; moves > most {
 		t.Errorf("a spin of 413 ticks took the client to %d windows, want at most %d", moves, most)
+	}
+}
+
+// A place that read the panel's files before the wheel moved the client
+// leaves the row the wheel noted: it wrote the window the client had left
+// over it, and the cursor waited there for a go that was over.
+func TestPanelPlaceDuringWheel(t *testing.T) {
+	s, panel, client, two, files := openQuietPanel(t)
+	if err := os.Remove(files + ".want"); err != nil {
+		t.Fatal(err)
+	}
+	// Place notes the client's window on the panel just before it writes.
+	held, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	s.Relay(t, func(c tmuxtest.Sent) bool {
+		if slices.Contains(c.Args, sidebar.OptWent) && slices.Contains(c.Args, "set-option") {
+			first := false
+			once.Do(func() { first = true })
+			if first {
+				close(held)
+				<-release
+			}
+		}
+		return true
+	})
+	place := s.Command(t, panel, "tmux-agent", "pick-key", "place", client)
+	var out strings.Builder
+	place.Stdout, place.Stderr = &out, &out
+	if err := place.Start(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-held:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("place noted no window")
+	}
+	// The end of a burst one window on, as WheelBinding leaves it.
+	s.MustTmux(t, "set-environment", "-gh", "SIDEBAR_WHEEL", "1", ";", "set-environment", "-gh", "SIDEBAR_WHEELING", "2", ";",
+		"wait-for", "-S", sidebar.WheelEnd)
+	wheel, werr := s.Command(t, panel, "tmux-agent", "sidebar", "wheel", client).CombinedOutput()
+	close(release)
+	if err := errors.Join(werr, place.Wait()); err != nil {
+		t.Fatalf("wheel %s, place %s: %v", wheel, out.String(), err)
+	}
+	if got := s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}"); got != "=proj-a:1" {
+		t.Fatalf("client on %s after the wheel, want =proj-a:1", got)
+	}
+	if data, err := os.ReadFile(files + ".want"); err != nil || string(data) != two {
+		t.Errorf(".want = %q, %v after place, want %s, the wheel's row", data, err, two)
+	}
+	after, err := s.Command(t, panel, "tmux-agent", "pick-key", "place", client).CombinedOutput()
+	if err != nil || !strings.Contains(string(after), "pos(2)") { // the rows: proj-a, w-two, w-one
+		t.Errorf("the next place printed %q, %v, want the cursor on row 2, w-two's", after, err)
+	}
+}
+
+// A resize between a place's move of the cursor and fzf's focus event for
+// it leaves the client where it is: the event named the header the resize
+// changed, and the client went to the cursor's row as at a click.
+func TestPanelResizeAfterPlace(t *testing.T) {
+	_, _, _, two, files := openQuietPanel(t)
+	postPanel(t, files+".sock", "unbind(focus)+pos(2)+rebind(focus)+change-header(x)")
+	tmuxtest.WaitFor(t, 5*time.Second, "the cursor on w-two", func() bool { return panelCursor(t, files+".sock") == "=proj-a:1" })
+	// fzf runs this after the focus event of the move.
+	ran := filepath.Join(t.TempDir(), "ran")
+	postPanel(t, files+".sock", "execute-silent(touch "+ran+")")
+	tmuxtest.WaitFor(t, 5*time.Second, "fzf's next action", func() bool { _, err := os.Stat(ran); return err == nil })
+	if data, _ := os.ReadFile(files + ".want"); string(data) == two {
+		t.Error("the focus event of a place's move asked the client to go to w-two")
 	}
 }
