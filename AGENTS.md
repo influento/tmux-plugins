@@ -843,9 +843,13 @@ Rules:
   window the panel went to or placed its cursor in last
   (`@sidebar_went`) does nothing.
   A change of a flag, reason or label reloads the open panels
-  (`Core.Changed`). What changes with no event (an age's next value, a
-  label's end) `pick-rows` tells the panel's `pick` on its `.tick` socket,
-  which reloads at that second. What fzf waits on (pick-rows, pick-key)
+  (`Core.Changed`): the sender tells the panel's `pick` on its `.ask`
+  socket, and `pick` tells fzf, one reload at a time (`cli/reload.go`), as
+  fzf stops a reload under way for the next one: 8 agents that ended at
+  once showed nothing until the last of 16 changes. `pick-rows` tells
+  `pick` on its `.tick` socket that a read is over, and when the rows
+  change next with no event (an age's next value, a label's end), at which
+  second `pick` reloads. What fzf waits on (pick-rows, pick-key)
   sends no reload.
   The view is fzf's header label, which shows
   nowhere. Labels (session names, group titles) the cursor steps over.

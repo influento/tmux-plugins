@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"net"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -1742,21 +1741,6 @@ func writeFileAtomic(path string, data []byte) error {
 	return err
 }
 
-// tellTick tells the panel's pick, when this runs for its fzf, when the
-// rows it just read change next on their own (0: never).
-func (a *app) tellTick(next int64) {
-	path := a.panelSocket(a.getenv("TMUX_PANE"), ".tick")
-	if path == "" {
-		return
-	}
-	c, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: path, Net: "unixgram"})
-	if err != nil {
-		return // no panel: a picker in a popup, or a look from the shell
-	}
-	defer c.Close()
-	_, _ = c.Write([]byte(strconv.FormatInt(next, 10))) // a pick gone meanwhile: nothing to tell
-}
-
 // pickKey prints the fzf actions of a key in the panel. tab switches the
 // view; place puts the cursor on the row pick-rows
 // --place noted, after a reload. The state is the header's label (see
@@ -1860,54 +1844,6 @@ func clientArgs(client string) []string {
 	return []string{"-c", client}
 }
 
-// tickPanel has the panel's fzf, listening on socket, read its rows
-// again when what they show changes on its own: at next, unix seconds,
-// and then at each time its reads tell on tick. 0 is never.
-func (a *app) tickPanel(ctx context.Context, tick *net.UnixConn, socket string, next int64) {
-	times := make(chan int64, 1)
-	go func() {
-		buf := make([]byte, 32)
-		for {
-			n, err := tick.Read(buf)
-			if err != nil {
-				return // closed
-			}
-			if at, err := strconv.ParseInt(string(buf[:n]), 10, 64); err == nil {
-				select {
-				case <-times: // only the newest counts
-				default:
-				}
-				times <- at
-			}
-		}
-	}()
-	timer := time.NewTimer(0)
-	timer.Stop()
-	set := func(at int64) {
-		timer.Stop()
-		if at > 0 {
-			// A moment past the second, so the read counts it.
-			timer.Reset(time.Until(time.Unix(at, 0)) + 50*time.Millisecond)
-		}
-	}
-	set(next)
-	for {
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case at := <-times:
-			set(at)
-		case <-timer.C:
-			rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			if err := ui.Reload(rctx, socket, a.self); err != nil {
-				a.logf("tick panel: %v", err)
-			}
-			cancel()
-		}
-	}
-}
-
 // wantIf is want for a panel, "" for a picker in a popup: its keys wait
 // for each go.
 func wantIf(panel bool, want string) string {
@@ -1918,7 +1854,7 @@ func wantIf(panel bool, want string) string {
 }
 
 // panelSocket is the path of the panel's socket of kind (".sock" for
-// fzf's, ".tick" for its times) in pane, fixed per server and pane: a
+// fzf's, ".tick" and ".ask" for its reloader's) in pane, fixed per server and pane: a
 // panel that was killed leaves its sockets for the next one to take. ""
 // outside tmux.
 func (a *app) panelSocket(pane, kind string) string {
@@ -1946,15 +1882,6 @@ func (a *app) listen(ctx context.Context, pane string) (string, error) {
 		return "", err
 	}
 	return socket, nil
-}
-
-// listenTick takes the socket the panel's reads tell their times on.
-func (a *app) listenTick(pane string) (*net.UnixConn, error) {
-	path := a.panelSocket(pane, ".tick")
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	return net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
 }
 
 // pick runs the panel's list. In the client's sidebar pane, Enter closes
@@ -2013,21 +1940,8 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 	}
 	stopTick := func() {}
 	if listen != "" {
-		tick, err := a.listenTick(self)
-		if err != nil {
+		if stopTick, err = a.reloader(context.WithoutCancel(ctx), self, listen, next); err != nil {
 			return err
-		}
-		tctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		ticking := make(chan struct{})
-		go func() {
-			defer close(ticking)
-			a.tickPanel(tctx, tick, listen, next)
-		}()
-		stopTick = func() {
-			cancel()
-			tick.Close()
-			<-ticking
-			_ = os.Remove(tick.LocalAddr().String())
 		}
 	}
 	// The picker waits on the user; only the tmux calls are bounded.
@@ -2266,7 +2180,7 @@ func (a *app) placePanels(ctx context.Context, clients []string) error {
 // reloadPanels tells every open panel to read its rows again.
 func (a *app) reloadPanels(ctx context.Context) error {
 	return a.side.Panels(ctx, func(ctx context.Context, client, socket string) error {
-		return ui.Reload(ctx, socket, a.self)
+		return a.askReload(ctx, socket)
 	})
 }
 
