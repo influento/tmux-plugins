@@ -92,7 +92,7 @@ func (a *app) dashboard(args []string, stdin *os.File) int {
 			view.Marks[ag.Name()] = [2]string{glyph, colour}
 		}
 	}
-	keys := make(chan string)
+	keys := make(chan string, keysHeld)
 	go t.keys(keys)
 	resized := make(chan os.Signal, 1)
 	signal.Notify(resized, syscall.SIGWINCH)
@@ -120,6 +120,51 @@ func (a *app) dashboard(args []string, stdin *os.File) int {
 	defer tick.Stop()
 	d, scroll, first := build(), 0, true
 	var hits []dashboard.Hit
+	// press takes the key k, and reports whether it ends the dashboard.
+	press := func(k string) bool {
+		if b, x, y, isMouse := mouse(k); isMouse {
+			switch b {
+			case mouseWheelUp:
+				scroll -= wheelLines
+			case mouseWheelDown:
+				scroll += wheelLines
+			case mouseLeft:
+				pick := ""
+				for _, h := range hits {
+					if h.Line == scroll+y && h.From <= x && x < h.To {
+						pick = h.Pick
+					}
+				}
+				if name, ok := strings.CutPrefix(pick, "period "); ok {
+					pi = slices.IndexFunc(dashPeriods, func(p dashPeriod) bool { return p.name == name })
+				} else if name, ok := strings.CutPrefix(pick, "agent "); ok {
+					ai = slices.Index(agents, name)
+				}
+			}
+		} else {
+			switch {
+			case k == "q" || k == "\x1b" || k == "\x03":
+				return true
+			case k == "a":
+				ai = (ai + 1) % len(agents)
+			case k == "j" || k == "\x1b[B":
+				scroll++
+			case k == "k" || k == "\x1b[A":
+				scroll--
+			case k == " " || k == "\x1b[6~":
+				scroll += view.Height - 1
+			case k == "\x1b[5~":
+				scroll -= view.Height - 1
+			default:
+				for i, p := range dashPeriods {
+					if k == string(p.key) {
+						pi = i
+					}
+				}
+			}
+		}
+		return false
+	}
 	for {
 		view.Width, view.Height = t.size()
 		var lines []string
@@ -147,50 +192,25 @@ func (a *app) dashboard(args []string, stdin *os.File) int {
 			in = r.in
 			d = build()
 		case k, ok := <-keys:
+			// The keys that wait are taken before the next draw: a turn of
+			// the wheel is some 20 of them, and a draw for each lagged
+			// behind. A change of the period or the agent draws first: a
+			// click after it is on what that draws.
 			was := [2]int{pi, ai}
-			if b, x, y, isMouse := mouse(k); isMouse {
-				switch b {
-				case mouseWheelUp:
-					scroll -= wheelLines
-				case mouseWheelDown:
-					scroll += wheelLines
-				case mouseLeft:
-					pick := ""
-					for _, h := range hits {
-						if h.Line == scroll+y && h.From <= x && x < h.To {
-							pick = h.Pick
-						}
-					}
-					if name, ok := strings.CutPrefix(pick, "period "); ok {
-						pi = slices.IndexFunc(dashPeriods, func(p dashPeriod) bool { return p.name == name })
-					} else if name, ok := strings.CutPrefix(pick, "agent "); ok {
-						ai = slices.Index(agents, name)
-					}
-				}
-			} else {
-				switch {
-				case !ok || k == "q" || k == "\x1b" || k == "\x03":
+			for more := true; more; {
+				if !ok || press(k) {
 					return code
-				case k == "a":
-					ai = (ai + 1) % len(agents)
-				case k == "j" || k == "\x1b[B":
-					scroll++
-				case k == "k" || k == "\x1b[A":
-					scroll--
-				case k == " " || k == "\x1b[6~":
-					scroll += view.Height - 1
-				case k == "\x1b[5~":
-					scroll -= view.Height - 1
-				default:
-					for i, p := range dashPeriods {
-						if k == string(p.key) {
-							pi = i
-						}
-					}
 				}
-			}
-			if [2]int{pi, ai} != was { // a scroll draws the same dashboard
-				d = build()
+				scroll = max(0, min(scroll, len(lines)-view.Height))
+				if [2]int{pi, ai} != was {
+					d = build()
+					break
+				}
+				select {
+				case k, ok = <-keys:
+				default:
+					more = false
+				}
 			}
 		}
 	}
@@ -326,6 +346,10 @@ func (t *term) keys(out chan<- string) {
 		}
 	}
 }
+
+// keysHeld is how many keys can wait for a draw: more than a turn of the
+// wheel gives.
+const keysHeld = 64
 
 // The terminal's mouse: the presses and the wheel, as SGR sequences
 // (ESC [ < BUTTON ; COLUMN ; ROW M, a release ending in m).
