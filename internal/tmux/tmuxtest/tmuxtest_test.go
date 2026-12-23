@@ -154,3 +154,53 @@ func TestDeadTestsSandboxGoes(t *testing.T) {
 		}
 	}
 }
+
+// On a throttled machine the first look for a sandbox's processes can take
+// all the time their end has. They ran on for hours: nothing killed them,
+// and the runtime folder that the next run finds them by was gone.
+func TestSandboxOutOfTimeGoes(t *testing.T) {
+	t.Parallel()
+	if _, err := os.Stat("/proc/self/environ"); err != nil {
+		t.Skip("no /proc")
+	}
+	base := t.TempDir()
+	rt := filepath.Join(base, "tt1")
+	dir := filepath.Join(base, "TestDead", "001")
+	calls := filepath.Join(dir, "calls")
+	for _, d := range []string{rt, calls} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(rt, sandboxDirFile), []byte(dir), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sleep", "60")
+	cmd.Env = append(os.Environ(), "TMUXTEST_CALLS="+calls)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		_ = cmd.Wait() // killed: the error says so
+		close(ended)
+	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill() // gone already unless the test failed
+		<-ended
+	})
+
+	endSandbox(rt, calls, 0)
+
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Error("the sandbox's process was not killed")
+	}
+	reapDead(base)
+	for _, d := range []string{filepath.Dir(dir), rt} {
+		if _, err := os.Stat(d); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("folder %s is still there after the next run (stat: %v)", d, err)
+		}
+	}
+}

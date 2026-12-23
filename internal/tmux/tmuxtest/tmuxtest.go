@@ -98,9 +98,13 @@ func NewSandbox(t testing.TB) *Sandbox {
 		os.RemoveAll(rt)
 		t.Fatalf("lock the sandbox (taken: %v): %v", !ok, err)
 	}
+	calls := filepath.Join(dir, "calls")
+	// Runs after the test's own cleanups and before dir goes.
 	t.Cleanup(func() {
-		os.RemoveAll(rt)
-		unlock()
+		defer unlock()
+		if left := endSandbox(rt, calls, stopWithin); len(left) > 0 {
+			t.Errorf("processes %v outlived the sandbox", left)
+		}
 	})
 	if err := os.Chmod(rt, 0o700); err != nil {
 		t.Fatal(err)
@@ -108,9 +112,6 @@ func NewSandbox(t testing.TB) *Sandbox {
 	if err := os.WriteFile(filepath.Join(rt, sandboxDirFile), []byte(dir), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	calls := filepath.Join(dir, "calls")
-	// Runs after the test's own cleanups and before the folders go.
-	t.Cleanup(func() { stopLeftovers(t, "TMUXTEST_CALLS="+calls) })
 	s := &Sandbox{
 		Dir:        dir,
 		Home:       filepath.Join(dir, "home"),
@@ -152,17 +153,23 @@ func NewSandbox(t testing.TB) *Sandbox {
 	return s
 }
 
-// stopLeftovers kills every process still running with the sandbox's
-// environment (marker is one of its variables), such as a notifier a hook
+// stopWithin is how long a sandbox's processes get to be gone once killed.
+const stopWithin = 5 * time.Second
+
+// endSandbox kills every process still running with the sandbox's
+// environment (its calls folder tells it), such as a notifier a hook
 // left in the background, and waits until they are gone: one could write
 // into the sandbox while it is removed. The tmux server goes the same way,
 // never through kill-server: a server that exits on its own runs its
-// session-closed hooks, whose jobs start as it goes.
-func stopLeftovers(t testing.TB, marker string) {
-	t.Helper()
-	if left := stopAll(marker); len(left) > 0 {
-		t.Errorf("processes %v outlived the sandbox", left)
+// session-closed hooks, whose jobs start as it goes. It then removes the
+// runtime folder rt. If processes still run it returns them and keeps rt:
+// reapDead finds the sandbox by it.
+func endSandbox(rt, calls string, within time.Duration) []int {
+	left := stopAll("TMUXTEST_CALLS="+calls, within)
+	if len(left) == 0 {
+		os.RemoveAll(rt)
 	}
+	return left
 }
 
 // Files in a sandbox's runtime folder that tie it to the test process
@@ -177,8 +184,9 @@ const (
 var reapDeadOnce = sync.OnceFunc(func() { reapDead(shortTempBase()) })
 
 // reapDead stops the processes of each sandbox under base whose test
-// process died, and removes its folders: a process that dies (a signal,
-// the panic of -test.timeout) runs no cleanups. A sandbox whose processes
+// process let go of it, and removes its folders: a process that dies (a
+// signal, the panic of -test.timeout) runs no cleanups, and endSandbox can
+// run out of time. A sandbox whose processes
 // do not stop stays for the next try.
 func reapDead(base string) {
 	rts, err := filepath.Glob(filepath.Join(base, "tt*"))
@@ -202,7 +210,7 @@ func reapDead(base string) {
 			unlock()
 			continue
 		}
-		if len(stopAll("TMUXTEST_CALLS="+filepath.Join(string(dir), "calls"))) == 0 {
+		if len(stopAll("TMUXTEST_CALLS="+filepath.Join(string(dir), "calls"), stopWithin)) == 0 {
 			// The test's temporary folder holds the sandbox's (t.TempDir
 			// makes ROOT/001): all of it was the dead test's.
 			os.RemoveAll(filepath.Dir(string(dir)))
@@ -213,8 +221,8 @@ func reapDead(base string) {
 }
 
 // stopAll kills every process with marker in its environment and waits
-// until they are gone. It returns those that still run after 5 s.
-func stopAll(marker string) []int {
+// until they are gone. It returns those that still run past within.
+func stopAll(marker string, within time.Duration) []int {
 	// A killed process lets go of its memory, environment included, before
 	// it exits: it no longer shows the marker, so each one killed is
 	// followed until it is a zombie or gone, and only a scan after that
@@ -224,7 +232,7 @@ func stopAll(marker string) []int {
 	const cleanScans = 2
 	killed := map[int]bool{}
 	clean := 0
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(within)
 	for clean < cleanScans {
 		var left []int
 		for pid := range killed {
@@ -239,12 +247,14 @@ func stopAll(marker string) []int {
 			}
 			clean = 0
 		}
-		if time.Now().After(deadline) {
-			return left
-		}
+		// Before the deadline counts: on a throttled machine the first scan
+		// alone can take longer.
 		for _, pid := range left {
 			_ = syscall.Kill(pid, syscall.SIGKILL) // gone already: nothing to stop
 			killed[pid] = true
+		}
+		if time.Now().After(deadline) {
+			return left
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

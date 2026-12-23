@@ -16,6 +16,18 @@ section the entry to take first is first.
   a load of 60, so the keys themselves were still queued. A new test must not
   depend on how fast the machine takes the keys.
 
+## Tests
+
+- Four tests fail on an overloaded machine (bug). `TestKilledSampleUncaps`
+  (`jobgate/internal/cli`) waits for the cap to go, then reads the event log
+  once, but `cap_off` is written after the cap is lifted.
+  `TestHeadOfAheadBehindDirty` (`tmux-agent/internal/git`) gets no answer
+  when a git call takes longer than `git.Timeout`, 1 s. Causes not known:
+  `TestPanelKeyBackDuringGo` (`tmux-agent/internal/cli`; the cursor was on
+  `=proj-a:2` after the key back and the reloads), and a test of
+  `tmux-agent/internal/contract`, by its dump `TestRunNamesTheAgent`, that
+  failed after its rename to `notes`; 20 runs of it alone passed.
+
 ## Cross-machine
 
 The shared agent list waits for the second workstation to run the new setup
