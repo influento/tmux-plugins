@@ -197,7 +197,7 @@ func TestPanelPlaceDuringWheel(t *testing.T) {
 // it leaves the client where it is: the event named the header the resize
 // changed, and the client went to the cursor's row as at a click.
 func TestPanelResizeAfterPlace(t *testing.T) {
-	_, _, _, two, files := openQuietPanel(t)
+	s, _, _, two, files := openQuietPanel(t)
 	postPanel(t, files+".sock", "unbind(focus)+pos(2)+rebind(focus)+change-header(x)")
 	tmuxtest.WaitFor(t, 5*time.Second, "the cursor on w-two", func() bool { return panelCursor(t, files+".sock") == "=proj-a:1" })
 	// fzf runs this after the focus event of the move.
@@ -206,5 +206,8 @@ func TestPanelResizeAfterPlace(t *testing.T) {
 	tmuxtest.WaitFor(t, 5*time.Second, "fzf's next action", func() bool { _, err := os.Stat(ran); return err == nil })
 	if data, _ := os.ReadFile(files + ".want"); string(data) == two {
 		t.Error("the focus event of a place's move asked the client to go to w-two")
+	}
+	if got := s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}"); got != "=proj-a:0" {
+		t.Errorf("client on %s, want =proj-a:0, where it was", got)
 	}
 }
