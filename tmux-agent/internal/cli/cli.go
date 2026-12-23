@@ -1788,6 +1788,9 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 		if len(args) != 2 && len(args) != 3 {
 			return errUsage
 		}
+		if a.getenv("FZF_LIST_LABEL") != "" {
+			return nil // the wheel turns: its last look places
+		}
 		n := a.notedRows()
 		noted := n.Rows
 		if noted == nil {

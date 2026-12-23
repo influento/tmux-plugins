@@ -814,7 +814,7 @@ Rules:
   client's window, read at that moment, in the rows `pick-rows` noted.
   A window read inside the reload's `pick-rows` could be from before a
   move's switch, and put the cursor back on the old row. So the arrows
-  and the wheel start the go in their own binding, right after the
+  start the go in their own binding, right after the
   move: fzf fires focus only when it draws, and a reload's result can
   come first. Each row carries the moves of up and down past the labels
   next to it, and the key of the row each lands on: one shell per key,
@@ -842,6 +842,15 @@ Rules:
   `reload` or `reload-sync`, an arrow's with `up` or `down`. A go to the
   window the panel went to or placed its cursor in last
   (`@sidebar_went`) does nothing.
+  The wheel over a panel has no shell per tick: fzf takes hundreds of
+  ticks one by one, and a hard spin's went on for seconds after it. A tick
+  is a plain up or down (`newWheel`). The first one's focus event starts
+  the go; then the focus event is unbound and fzf's list label (shown
+  nowhere) holds the way of the turn and the row it went to. A look every
+  60 ms goes to the cursor's row, stepping off a label, once no tick came
+  for 50 ms, and clears the label. While the label is set, a reload's
+  result and place leave the cursor alone. In a picker outside a panel a
+  tick is as an arrow.
   A change of a flag, reason or label reloads the open panels
   (`Core.Changed`): the sender tells the panel's `pick` on its `.ask`
   socket, and `pick` tells fzf, one reload at a time (`cli/reload.go`), as

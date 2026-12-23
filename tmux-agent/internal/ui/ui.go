@@ -173,6 +173,13 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		focusGo = "[ -n {1} ] || " + noteAndGo(opts.Want, opts.Going, self+" sidebar go "+shell.Quote(opts.Client), "{10}")
 	}
 	place := self + " pick-key place " + shell.Quote(opts.Client)
+	wheelUp, wheelDown, moved, onLabel, resultGo := skipUp, skipDown, openRow(self, opts.Open), "echo down", ""
+	var wheel []string
+	if opts.Want != "" {
+		w := newWheel(focusGo, moved, place)
+		wheelUp, wheelDown, moved, onLabel, resultGo = "up", "down", w.moved, w.offLabel, w.result
+		wheel = []string{"--bind=" + wheelLook + ":transform:" + w.look}
+	}
 	args := []string{"--ansi", "--height=100%", "--layout=reverse", "--no-sort",
 		// Rows show the name and the detail. fzf only displays: pick-rows
 		// filters on each change of the query.
@@ -198,8 +205,8 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		"--bind=tab:transform:" + self + " pick-key tab",
 		"--bind=btab:transform:" + self + " pick-key tab",
 		"--bind=resize:transform:" + self + " pick-key resize",
-		"--bind=down:" + skipDown, "--bind=ctrl-j:" + skipDown, "--bind=ctrl-n:" + skipDown, "--bind=scroll-down:" + skipDown,
-		"--bind=up:" + skipUp, "--bind=ctrl-k:" + skipUp, "--bind=ctrl-p:" + skipUp, "--bind=scroll-up:" + skipUp,
+		"--bind=down:" + skipDown, "--bind=ctrl-j:" + skipDown, "--bind=ctrl-n:" + skipDown, "--bind=scroll-down:" + wheelDown,
+		"--bind=up:" + skipUp, "--bind=ctrl-k:" + skipUp, "--bind=ctrl-p:" + skipUp, "--bind=scroll-up:" + wheelUp,
 		// A new list: the first rows of a changed query (field 11) start
 		// on its first window, unless the user moved meanwhile; rows read
 		// before the change wait for them. A cursor on a session line
@@ -210,7 +217,7 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		// back on the first window, and the client followed it.
 		`--bind=result:transform:if [ -n {q} ] && [ -n "$FZF_INPUT_LABEL" ]; then case "$FZF_ACTION" in ` + moveActions +
 			`) echo 'change-input-label()' ;; *) [ {s11} != {q} ] || echo 'change-input-label()+pos(2)' ;; esac; ` +
-			`elif [ -n {1} ]; then echo down; else ` + place + `; fi`,
+			`elif [ -n "$FZF_LIST_LABEL" ]; then :; elif [ -n {1} ]; then ` + onLabel + `; else ` + resultGo + place + `; fi`,
 		"--bind=enter:transform:[ -n {1} ] || echo accept",
 		// Only the user's moves take the client along: the other moves (a
 		// click, a page) through focus. A move of a reload (rows gone or in
@@ -219,8 +226,8 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		// the client back. After up or down, the key went itself. Each move
 		// of the user's reads the rows again: fzf shows a row as it read
 		// it, and the cursor's row opens.
-		`--bind=focus:transform(case "$FZF_ACTION" in rebind|reload|reload-sync) ;; up|down) ` + openRow(self, opts.Open) + ` ;; *) { ` +
-			focusGo + `; } >/dev/null 2>&1; ` + openRow(self, opts.Open) + ` ;; esac)`,
+		`--bind=focus:transform:case "$FZF_ACTION" in rebind|reload|reload-sync) ;; up|down) ` + moved + ` ;; *) { ` +
+			focusGo + `; } >/dev/null 2>&1; ` + openRow(self, opts.Open) + ` ;; esac`,
 		// The client stays where it is until the cursor is on its row: the
 		// first row fires a focus event before the cursor moves.
 		"--bind=start:unbind(focus)",
@@ -230,6 +237,7 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		// so focus leaves the panel for the pane on its right.
 		`--bind=ctrl-l:execute-silent(tmux select-pane -R -t "$TMUX_PANE")`,
 	}
+	args = append(args, wheel...)
 	if opts.Listen != "" {
 		// In the panel the search is hidden until / shows it; / or Esc
 		// hides it again and clears the query, and Esc with it hidden
@@ -256,6 +264,51 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		return "", nil
 	}
 	return f[1], nil
+}
+
+// A hard spin of the wheel sends hundreds of ticks. With a shell for each,
+// as a key has, fzf and the client went on for seconds after the last one.
+// In the panel a tick is therefore a plain up or down. The first one's focus
+// event takes the client along as a key does, and the spin has begun: fzf's
+// list label, which shows nowhere, holds the way it turns and the row it
+// went to, and no focus event comes. A look each wheelPause moves the client
+// again only once the wheel is quiet.
+const (
+	wheelLook  = "ctrl-alt-w" // the event of a look; no key of the panel's
+	wheelPause = "0.06"       // between looks, in seconds
+	wheelQuiet = "50"         // since the last tick, in ms
+	wheelArm   = "bg-transform:sleep " + wheelPause + "; echo trigger\\(" + wheelLook + "\\)"
+)
+
+// wheelCommands are shell commands, in transforms, of the panel's wheel.
+type wheelCommands struct {
+	moved    string // the focus event of a move by one row, a key's too
+	look     string
+	offLabel string // leaves a label the way the cursor came
+	result   string // before a place: a reload's result can come before the tick's focus event
+}
+
+// newWheel makes them of the command that takes the client to the cursor's
+// row, the one that opens that row, and place.
+func newWheel(goRow, open, place string) wheelCommands {
+	off := func(way string) string {
+		return `if [ {n} = 0 ]; then printf down; else case ` + way + ` in up*) printf up ;; *) printf down ;; esac; fi`
+	}
+	quiet := func(cmd string) string { return `{ ` + cmd + `; } >/dev/null 2>&1; ` }
+	arm := `echo ` + shell.Quote(wheelArm)
+	return wheelCommands{
+		// A key took the client along itself.
+		moved: `case "$FZF_KEY" in up|down|ctrl-[jknp]) ` + open + ` ;; *) ` +
+			`if [ -n "$FZF_LIST_LABEL" ]; then echo 'unbind(focus)'; ` + // a reload some other process sent bound it
+			`elif [ -n {1} ]; then ` + off(`"$FZF_ACTION"`) + `; ` +
+			`else ` + quiet(goRow) + open + `; printf '+unbind(focus)+change-list-label(%s %s)+' "$FZF_ACTION" {10}; ` + arm + `; fi ;; esac`,
+		look: `if [ "$FZF_IDLE_TIME_MS" -lt ` + wheelQuiet + ` ]; then ` + arm + `; ` +
+			`elif [ -n {1} ]; then ` + off(`"$FZF_LIST_LABEL"`) + `; printf +; ` + arm + `; ` +
+			`else printf 'change-list-label()+rebind(focus)+'; ` +
+			`if [ "${FZF_LIST_LABEL#* }" = {10} ]; then FZF_LIST_LABEL= ` + place + `; else ` + quiet(goRow) + open + `; fi; fi`,
+		offLabel: off(`"$FZF_ACTION"`),
+		result:   `case "$FZF_ACTION" in up|down) ` + quiet(goRow) + `;; esac; `,
+	}
 }
 
 // toggleSearch is the shell command, in a transform, of a key that runs
