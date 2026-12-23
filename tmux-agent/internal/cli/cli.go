@@ -1454,8 +1454,10 @@ func (a *app) askedOpen() string {
 }
 
 // noteOpen notes key as the row place asks open, before its reload.
-func (a *app) noteOpen(key string) {
-	path := a.panelSocket(a.getenv("TMUX_PANE"), ".open")
+func (a *app) noteOpen(key string) { a.noteOpenIn(a.getenv("TMUX_PANE"), key) }
+
+func (a *app) noteOpenIn(pane, key string) {
+	path := a.panelSocket(pane, ".open")
 	if path == "" {
 		return
 	}
@@ -1494,8 +1496,10 @@ func (a *app) showNoted(p attention.Panel, key string) bool {
 // noted are the rows notePlace noted last; none when it noted none.
 func (a *app) noted() []placeRow { return a.notedRows().Rows }
 
-func (a *app) notedRows() placeRows {
-	path := a.panelSocket(a.getenv("TMUX_PANE"), ".place")
+func (a *app) notedRows() placeRows { return a.notedRowsIn(a.getenv("TMUX_PANE")) }
+
+func (a *app) notedRowsIn(pane string) placeRows {
+	path := a.panelSocket(pane, ".place")
 	if path == "" {
 		return placeRows{}
 	}
@@ -2158,7 +2162,7 @@ func (a *app) sidebar(ctx context.Context, args []string) error {
 		}
 		return a.seenOn(ctx, rest[0])
 	case action == "step" && len(rest) == 2:
-		if err := a.side.Step(ctx, rest[0], rest[1]); err != nil {
+		if err := a.side.Step(ctx, rest[0], rest[1], func(pane, window string) { a.openAt(ctx, pane, window) }); err != nil {
 			return err
 		}
 		if err := a.placePanels(ctx, []string{rest[0]}); err != nil {
@@ -2178,6 +2182,24 @@ func (a *app) sidebar(ctx context.Context, args []string) error {
 		return a.reloadPanels(ctx)
 	}
 	return errUsage
+}
+
+// openAt has the panel in pane open the row of window, its client's now. With
+// no such row in the rows it shows, or an error, the place that comes once
+// the move is over does it.
+func (a *app) openAt(ctx context.Context, pane, window string) {
+	rows := a.notedRowsIn(pane).Rows
+	at := slices.IndexFunc(rows, func(r placeRow) bool { return r.Label == "" && r.Key == window })
+	if at < 0 {
+		at = slices.IndexFunc(rows, func(r placeRow) bool { return r.Label == "" && slices.Contains(r.Keys, window) })
+	}
+	if at < 0 {
+		return
+	}
+	a.noteOpenIn(pane, rows[at].Key) // first: a place then leaves this reload alone
+	if err := ui.Open(ctx, a.panelSocket(pane, ".sock"), a.self, rows[at].Key); err != nil {
+		a.logf("open the row of %s: %v", window, err)
+	}
 }
 
 // placePanels puts the cursor of the panel of each of clients on its

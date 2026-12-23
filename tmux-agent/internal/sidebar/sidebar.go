@@ -75,6 +75,7 @@ type Sidebar struct {
 	// Trace notes each move of a client or a panel, and why, and each
 	// switch the follow hook sees; none when nil.
 	Trace func(format string, args ...any)
+	went  func(pane, window string) // see Step
 }
 
 func (s *Sidebar) trace(format string, args ...any) {
@@ -721,14 +722,19 @@ func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take
 	if _, err := s.Tmux.Run(ctx, args...); err != nil {
 		return false, err
 	}
+	if s.went != nil {
+		s.went(p.pane, to.id)
+	}
 	// Again: a window shown for the first time gets the client's size after
 	// the list.
 	return false, s.setMark(ctx, to.id)
 }
 
 // Step goes to the next (+) or previous (-) window of the client's
-// session, or to the one with index n, panel and all.
-func (s *Sidebar) Step(ctx context.Context, clientName, spec string) error {
+// session, or to the one with index n, panel and all. went, when not nil,
+// gets the panel's pane and the window as soon as the client is there: the
+// rest is for the sidebar's own books.
+func (s *Sidebar) Step(ctx context.Context, clientName, spec string, went func(pane, window string)) error {
 	cs, err := s.clients(ctx)
 	if err != nil {
 		return err
@@ -770,7 +776,9 @@ func (s *Sidebar) Step(ctx context.Context, clientName, spec string) error {
 		_, err := s.Tmux.Run(ctx, "display-message", "-c", clientName, "no window "+spec)
 		return err
 	}
-	_, err = s.goTo(ctx, clientName, target, false, "step "+spec)
+	step := *s
+	step.went = went
+	_, err = step.goTo(ctx, clientName, target, false, "step "+spec)
 	return err
 }
 

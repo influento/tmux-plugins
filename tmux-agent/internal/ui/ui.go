@@ -307,6 +307,13 @@ func Reload(ctx context.Context, socket, self string) error {
 	return send(ctx, socket, "rebind(focus)+reload-sync("+panelSelf(self)+" pick-rows --fzf)")
 }
 
+// Open tells the panel's fzf listening on socket to open the row of key,
+// where its client went some other way than the panel: the result event then
+// puts the cursor there. self is the path of the sender's tmux-agent.
+func Open(ctx context.Context, socket, self, key string) error {
+	return send(ctx, socket, "rebind(focus)+reload-sync("+panelSelf(self)+" pick-rows --fzf --open="+shell.Quote(key)+")")
+}
+
 // Place tells the panel's fzf listening on socket that its client moved
 // some other way than the panel: the cursor goes to the client's window.
 // self is the path of the sender's tmux-agent, client Pick's.

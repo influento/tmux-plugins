@@ -712,6 +712,8 @@ Rules:
   hooks (follow, keep, reload) run only while `@sidebar_open` is set.
   Keep's hooks start a process only when the window's panes are not as
   `@sidebar_mark` says (`KeepNeeded`): a move changes layouts several times.
+  A step (prefix n) tells the panel the row to open as soon as the client is
+  there, before the sidebar notes where it left things.
   Keep puts the panel back after a split, a resize, a preset or a swap;
   not while zoomed, nor in a window that looks as it left it
   (`@sidebar_mark`). The README's `|` and `-`, with the focus in the

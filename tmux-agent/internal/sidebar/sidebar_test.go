@@ -245,13 +245,13 @@ func TestStep(t *testing.T) {
 	w0 := e.Display(t, "=proj-a:", "#{window_id}")
 	w1 := e.MustTmux(t, "new-window", "-d", "-t", "=proj-a:1", "-P", "-F", "#{window_id}")
 	must(t, e.side.Toggle(e.ctx(), e.client))
-	must(t, e.side.Step(e.ctx(), e.client, "+"))
+	must(t, e.side.Step(e.ctx(), e.client, "+", nil))
 	e.wantPanel(t, w1)
-	must(t, e.side.Step(e.ctx(), e.client, "+")) // wraps
+	must(t, e.side.Step(e.ctx(), e.client, "+", nil)) // wraps
 	e.wantPanel(t, w0)
-	must(t, e.side.Step(e.ctx(), e.client, "1"))
+	must(t, e.side.Step(e.ctx(), e.client, "1", nil))
 	e.wantPanel(t, w1)
-	must(t, e.side.Step(e.ctx(), e.client, "-"))
+	must(t, e.side.Step(e.ctx(), e.client, "-", nil))
 	e.wantPanel(t, w0)
 }
 
@@ -724,7 +724,7 @@ func TestKeepNeeded(t *testing.T) {
 	needed("no panel", w0, false)
 	must(t, e.side.Toggle(e.ctx(), e.client))
 	needed("the panel open", w0, false)
-	must(t, e.side.Step(e.ctx(), e.client, "+"))
+	must(t, e.side.Step(e.ctx(), e.client, "+", nil))
 	e.wantPanel(t, w1)
 	needed("the window it left", w0, false)
 	needed("the window it went to", w1, false)
