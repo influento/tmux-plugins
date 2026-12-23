@@ -38,6 +38,14 @@ func (e *env) schedule(t *testing.T, args ...string) string {
 	return out
 }
 
+// waitNoSchedule waits until the agent took the prompt of the last schedule:
+// a look that resumed the agent holds the prompt, and returns, while the
+// agent has not drawn its input box yet.
+func (e *env) waitNoSchedule(t *testing.T) {
+	t.Helper()
+	tmuxtest.WaitFor(t, 5*time.Second, "the schedule to be done", func() bool { return e.schedule(t, "list") == "" })
+}
+
 var scheduleID = regexp.MustCompile(`^s-[0-9a-f]{8}`)
 
 // addDue keeps a schedule that is due now, and returns its id.
@@ -307,6 +315,7 @@ func TestScheduleClosedAgent(t *testing.T) {
 	e.MustTmux(t, "set-option", "-g", "@agent_schedule_grace", "1ms")
 	e.schedule(t, "look")
 	e.schedule(t, "look")
+	e.waitNoSchedule(t)
 	if n := h.times("Check it"); n != 1 {
 		t.Errorf("the agent got the prompt %d times", n)
 	}
@@ -432,9 +441,7 @@ func TestScheduleClearedClosed(t *testing.T) {
 	h.MustTmux(t, "new-window", "-d")
 	h.MustTmux(t, "kill-pane", "-t", h.pane)
 	h.schedule(t, "look")
-	if list := h.schedule(t, "list"); list != "" {
-		t.Errorf("the list after the look:\n%s", list)
-	}
+	h.waitNoSchedule(t)
 	h.waitScheduledPrompt(t, sessionA, "Check it")
 }
 
@@ -532,6 +539,7 @@ func TestScheduleKilledRun(t *testing.T) {
 	for range 2 {
 		e.schedule(t, "look")
 	}
+	e.waitNoSchedule(t)
 	if n := h.times("Check it"); n != 1 {
 		t.Errorf("the agent got the prompt %d times", n)
 	}
