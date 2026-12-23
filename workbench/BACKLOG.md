@@ -10,20 +10,6 @@ section the entry to take first is first.
   through workbench, or the repo root), the model and a timeout, as fields
   of `tmux-agent schedule`'s record; a list shows the last runs.
 
-## Tests
-
-- Test servers of a cut-off suite run stay (bug): 23 private tmux servers,
-  with their stub agents and folders, still ran hours after suite runs that
-  were cut off, though later runs made sandboxes. `tmuxtest` is meant to stop
-  and remove each sandbox whose lock is free when the next one is made. The
-  cause is not known.
-- A session resumed with a warm cache may never be pinged (bug): when the
-  ping is due at the resume, the watcher's one look comes before the agent has
-  drawn its input box, logs `skipped: the agent is not idle at an empty input
-  box` and does not try again. Shown by a stub that draws its box 1 s late.
-  `TestWarmResumed` passed and failed on the same code because of it, and is
-  deleted: bring it back with the fix, with a late box.
-
 ## Cross-machine
 
 The shared agent list waits for the second workstation to run the new setup
