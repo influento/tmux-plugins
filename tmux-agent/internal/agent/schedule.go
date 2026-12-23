@@ -370,8 +370,9 @@ func (e *Env) PastSession(ctx context.Context, a Agent, session string, log even
 	if err != nil || !ok {
 		return p, false, err
 	}
-	places := &places{byDir: map[string]func() place{}, home: e.getenv("HOME")}
-	p, ok = e.pastSession(ctx, a, SessionFiles{Session: session, Transcript: rec.Transcript}, places,
+	places := &places{byDir: map[string]func() place{}, limits: map[[3]string]func() int64{}, home: e.getenv("HOME")}
+	p, ok = e.pastSession(ctx, a, SessionFiles{Session: session, Transcript: rec.Transcript},
+		func() (pastRead, error) { return readPast(a, rec.Transcript) }, places,
 		func() map[string]string { return e.lastWindows(log) })
 	return p, ok, nil
 }

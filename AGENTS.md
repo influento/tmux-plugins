@@ -1002,8 +1002,12 @@ Rules:
   the pings in its head line.
 - The resume popup (`resume --popup CLIENT`, `--json` for scripts): every
   agent's sessions of the last 7 days that can go on (`Env.PastSessions`),
-  read from the agents' transcripts each time (0.2 s for a week of
-  them), so sessions tmux-agent never ran are there too. The adapter reads
+  read from the agents' transcripts, so sessions tmux-agent never ran are
+  there too. What each transcript told is kept for the next list
+  (`agent/pastread.go`: `resume.gob` in the runtime folder, as it holds
+  prompts) and read again only when the file's size or time, or the
+  program, is another: the first list after a restart takes 0.13 s for a
+  week of them, the next ones 0.05 s. The adapter reads
   a transcript (`Recapper`); the event log and the session's record add
   what it does not tell: the window, agy's folder, a one-shot agy run
   (`one_shot`). A session's time is its last prompt or answer, not its

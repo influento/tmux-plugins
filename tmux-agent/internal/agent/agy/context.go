@@ -20,7 +20,24 @@ const defaultContextWindow int64 = 1_000_000
 // response clears the reading until the next model call. The limit is window
 // (default 1M), capped by AGY_CLI_AUTO_COMPACT_OVERRIDE when set (tokens,
 // K/M shorthand, or percentage, matching agy's own auto-compaction override).
-func (Agy) Context(transcript, _, _ string, window int64, getenv func(string) string) (used, limit int64, ok bool) {
+func (a Agy) Context(transcript, cwd, start string, window int64, getenv func(string) string) (used, limit int64, ok bool) {
+	used, model, ok := a.ContextUsed(transcript)
+	if !ok {
+		return 0, 0, false
+	}
+	return used, a.ContextLimit(model, cwd, start, window, getenv), true
+}
+
+// ContextLimit is the same for every model and folder.
+func (Agy) ContextLimit(_, _, _ string, window int64, getenv func(string) string) int64 {
+	if window <= 0 {
+		window = defaultContextWindow
+	}
+	return contextLimit(window, getenv)
+}
+
+// ContextUsed reads the tokens of that response; its model changes no limit.
+func (Agy) ContextUsed(transcript string) (used int64, model string, ok bool) {
 	for _, line := range slices.Backward(tailLines(transcript)) {
 		if bytes.Contains(line, checkpointMark) {
 			var c struct {
@@ -29,7 +46,7 @@ func (Agy) Context(transcript, _, _ string, window int64, getenv func(string) st
 			}
 			if json.Unmarshal(line, &c) == nil && c.Type == "CHECKPOINT" && c.Status == "DONE" {
 				// What was before the compaction no longer counts.
-				return 0, 0, false
+				return 0, "", false
 			}
 		}
 		if !bytes.Contains(line, plannerMark) {
@@ -40,13 +57,10 @@ func (Agy) Context(transcript, _, _ string, window int64, getenv func(string) st
 			continue
 		}
 		if n := l.InputTokens + l.CacheReadTokens; n > 0 {
-			if window <= 0 {
-				window = defaultContextWindow
-			}
-			return n, contextLimit(window, getenv), true
+			return n, "", true
 		}
 	}
-	return 0, 0, false
+	return 0, "", false
 }
 
 // contextLimit applies AGY_CLI_AUTO_COMPACT_OVERRIDE (e.g. "400000", "400K",

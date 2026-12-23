@@ -184,6 +184,34 @@ func TestResumeJSON(t *testing.T) {
 	}
 }
 
+// The list keeps what it read of the transcripts for the next one, which
+// says the same, but for a transcript written since; a damaged file of the
+// reads costs only the reads.
+func TestResumeKeepsReads(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a, _ := e.threePast(t)
+	first := e.resumeJSON(t)
+	kept := filepath.Join(e.RuntimeDir, "tmux-agent", "resume.gob")
+	if fi, err := os.Stat(kept); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("the kept reads: %v (%v), want mode 0600", fi, err)
+	}
+	if again := e.resumeJSON(t); !slices.Equal(again, first) {
+		t.Errorf("the second list =\n%+v\nwant the first's\n%+v", again, first)
+	}
+	e.past(t, pastSession{agent: "agy", id: resumeAgyA, dir: a, ago: time.Minute, window: "w-two", prompts: []string{"paint the fence", "and the gate"}})
+	rows := e.resumeJSON(t)
+	if len(rows) != 3 || rows[0].Session != resumeAgyA || rows[0].Last != "and the gate" || !slices.Equal(rows[1:], []resumeRow{first[0], first[2]}) {
+		t.Errorf("the list after a prompt =\n%+v", rows)
+	}
+	if err := os.WriteFile(kept, []byte("damaged"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if again := e.resumeJSON(t); !slices.Equal(again, rows) {
+		t.Errorf("the list with damaged reads =\n%+v\nwant\n%+v", again, rows)
+	}
+}
+
 // resume leaves out what cannot go on, and what nobody goes on with.
 func TestResumeLeavesOut(t *testing.T) {
 	t.Parallel()

@@ -57,7 +57,8 @@ func (e *Env) PastSessions(ctx context.Context, since time.Time, log events.Log)
 	windows := sync.OnceValue(func() map[string]string { return e.lastWindows(log) })
 	go windows()
 	running := sync.OnceValues(func() (map[string]bool, error) { return e.runningSessions(ctx) })
-	places := &places{byDir: map[string]func() place{}, home: e.getenv("HOME")}
+	kept := e.loadPast()
+	places := &places{byDir: map[string]func() place{}, limits: map[[3]string]func() int64{}, home: e.getenv("HOME")}
 	var (
 		mu   sync.Mutex
 		out  []PastSession
@@ -90,7 +91,7 @@ func (e *Env) PastSessions(ctx context.Context, since time.Time, log events.Log)
 				wg.Go(func() {
 					slot <- struct{}{}
 					defer func() { <-slot }()
-					p, ok := e.pastSession(ctx, a, sf, places, windows)
+					p, ok := e.pastSession(ctx, a, sf, kept.read(a, sf.Transcript, fi), places, windows)
 					if !ok || p.At.Before(since) {
 						return
 					}
@@ -105,6 +106,7 @@ func (e *Env) PastSessions(ctx context.Context, since time.Time, log events.Log)
 	if len(errs) > 0 {
 		return nil, errs[0]
 	}
+	kept.save()
 	slices.SortFunc(out, func(x, y PastSession) int {
 		return cmp.Or(y.At.Compare(x.At), cmp.Compare(x.Session, y.Session))
 	})
@@ -113,12 +115,11 @@ func (e *Env) PastSessions(ctx context.Context, since time.Time, log events.Log)
 
 // pastSession reads one session; ok is false for one that cannot go on,
 // or that nobody would go on with.
-func (e *Env) pastSession(ctx context.Context, a Agent, sf SessionFiles, places *places, windows func() map[string]string) (p PastSession, ok bool) {
-	rc, isRecapper := a.(Recapper)
-	if _, can := ReviveCommand(a, sf.Session); !isRecapper || !can {
+func (e *Env) pastSession(ctx context.Context, a Agent, sf SessionFiles, read func() (pastRead, error), places *places, windows func() map[string]string) (p PastSession, ok bool) {
+	if _, can := ReviveCommand(a, sf.Session); !can {
 		return p, false
 	}
-	r, err := rc.Recap(sf.Transcript)
+	r, err := read()
 	if err != nil {
 		e.logf("resume: %s: %v", sf.Transcript, err)
 		return p, false
@@ -144,13 +145,13 @@ func (e *Env) pastSession(ctx context.Context, a Agent, sf SessionFiles, places 
 		p.Window = cmp.Or(windows()[sf.Session], rec.Title)
 	}
 	p.OwnName = p.Window != "" && p.Window != rec.Title
-	if m, ok := a.(ModelTeller); ok {
-		p.Model = m.Model(sf.Transcript)
+	if r.Model != "" {
+		p.Model = r.Model
 		p.ModelName, p.Effort = e.Registry.ModelParts(a.Name(), p.Model)
 	}
-	if g, ok := a.(ContextGauge); ok {
-		if used, limit, ok := g.Context(sf.Transcript, dir, dir, 0, e.getenv); ok && limit > 0 {
-			p.Context = shareOf(used, limit)
+	if g, ok := a.(ContextParts); ok && r.Used > 0 {
+		if limit := places.limit(g, a.Name(), r.UsedModel, dir, e.getenv); limit > 0 {
+			p.Context = shareOf(r.Used, limit)
 		}
 	}
 	return p, true
@@ -196,6 +197,20 @@ type places struct {
 	mu    sync.Mutex
 	byDir map[string]func() place
 	home  string
+	// limits are the context limits by agent, model and folder.
+	limits map[[3]string]func() int64
+}
+
+func (ps *places) limit(g ContextParts, agent, model, dir string, getenv func(string) string) int64 {
+	key := [3]string{agent, model, dir}
+	ps.mu.Lock()
+	read, ok := ps.limits[key]
+	if !ok {
+		read = sync.OnceValue(func() int64 { return g.ContextLimit(model, dir, dir, 0, getenv) })
+		ps.limits[key] = read
+	}
+	ps.mu.Unlock()
+	return read()
 }
 
 func (ps *places) of(ctx context.Context, dir string) place {

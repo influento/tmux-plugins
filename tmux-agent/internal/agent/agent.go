@@ -271,6 +271,14 @@ type ContextGauge interface {
 	Context(transcript, cwd, start string, window int64, getenv func(string) string) (used, limit int64, ok bool)
 }
 
+// ContextParts gives ContextGauge's two numbers apart: the tokens, with the
+// call's model, change only with the transcript, the limit with the
+// settings.
+type ContextParts interface {
+	ContextUsed(transcript string) (used int64, model string, ok bool)
+	ContextLimit(model, cwd, start string, window int64, getenv func(string) string) int64
+}
+
 // ModelTeller reads the model the agent's last model call ran on, and its
 // effort, as the panel shows them; "" before the first call.
 type ModelTeller interface {
