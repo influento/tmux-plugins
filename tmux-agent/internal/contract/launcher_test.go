@@ -113,7 +113,7 @@ var agents = []string{"claude", "fakeagent"}
 //	        later ones, appends it to $tag.rewound and puts it in the box. Esc,
 //	        Never mind or Enter on (current) close it; with rewind.none it
 //	        draws nothing.
-//	        Any other line is a prompt: its hook, and a turn whose one model
+//	        Any other line is a prompt, taken once submit.hold goes: its hook, and a turn whose one model
 //	        call, at $STUB_CALL_AT (now; the file call_at wins, once), wrote $STUB_TOKENS (200000; the file
 //	        tokens wins) to the
 //	        cache for $STUB_TTL (1h, or 5m), after turn.hold and turnN.hold (of prompt N) go; "turn-draft" leaves a draft, "turn-late" has no
@@ -465,6 +465,7 @@ case ${STUB_MODE:-exit} in
     }
     # turn TEXT TYPED: a prompt and its turn.
     turn() {
+      while [[ -e $d/submit.hold ]]; do read -r -t 0.02 -u "$nap" _ || true; done
       status busy
       if prompt "$1"; then
         local said="done: $1"

@@ -70,6 +70,7 @@ const (
 	keepIsTyped     = "typed"     // the ping or the compaction is typed in
 	keepIsAnswered  = "answered"  // the ping's turn ended
 	keepIsRewinding = "rewinding" // the rewind is typed in
+	keepIsLeaving   = "leaving"   // the rewind was closed again: a prompt came after the ping
 	keepIsClearing  = "clearing"  // the rewind put the ping back in the input box
 	keepIsDone      = "done"      // a compaction that ended
 )
@@ -360,6 +361,9 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 		return nil
 	}
 	rw, rewinds := w.a.(Rewinder)
+	if k.Kept && rewinds && (k.Step == keepIsRewinding || k.Step == keepIsLeaving) {
+		return e.leaveRewind(ctx, w, rw, wr.WarmPrompt(), l, k)
+	}
 	if left <= 0 {
 		if !rewinds {
 			return e.stopWarm(ctx, l, k, "not answered in "+l.handoff.timeout.String())
@@ -369,9 +373,7 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 	w.in(left)
 	ping := wr.WarmPrompt()
 	if k.Kept && (k.Step == keepIsTyped || k.Step == keepIsAnswered) {
-		e.logf("keep %s: a prompt came after the ping, which stays", e.Pane)
-		e.logKeep(k, keptWarm, "a prompt came after the ping, which stays")
-		return e.paneOpts(ctx, map[string]string{OptKeep: ""})
+		return e.pingStays(ctx, k)
 	}
 	if !rewinds {
 		if k.Step != keepIsAnswered {
@@ -424,6 +426,43 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, 
 		w.in(time.Millisecond) // the next ping's time
 	}
 	return e.warmed(ctx, k, h == nil)
+}
+
+// pingStays ends a ping that a prompt came after.
+func (e *Env) pingStays(ctx context.Context, k keep) error {
+	e.logf("keep %s: a prompt came after the ping, which stays", e.Pane)
+	e.logKeep(k, keptWarm, "a prompt came after the ping, which stays")
+	return e.paneOpts(ctx, map[string]string{OptKeep: ""})
+}
+
+// leaveRewind closes the rewind of a ping that a prompt came after, once
+// the rewind was typed: the agent takes that prompt first, and opens the
+// rewind only after its turn, however long that is.
+func (e *Env) leaveRewind(ctx context.Context, w *watchState, rw Rewinder, ping string, l live, k keep) error {
+	if l.inTurn() || !e.idle(w, l) {
+		k.Deadline = e.now().Add(l.handoff.timeout).UnixMilli()
+		w.in(l.handoff.timeout / 2) // before the record's time is over
+		return e.saveKeep(ctx, k)
+	}
+	screen, err := e.screen(ctx, e.Pane)
+	if err != nil {
+		return err
+	}
+	if rw.RewindKey(screen, ping) == "" {
+		if k.Step == keepIsLeaving || !k.underWay(e.now()) {
+			w.in(time.Millisecond)
+			return e.pingStays(ctx, k)
+		}
+		w.in(rewindLook)
+		return nil // not drawn yet
+	}
+	k.Step = keepIsLeaving
+	if err := e.saveKeep(ctx, k); err != nil {
+		return err
+	}
+	w.in(rewindLook)
+	_, err = e.Tmux.Run(ctx, "send-keys", "-t", e.Pane, "Escape")
+	return err
 }
 
 // boxReady reports whether the agent's input box on screen is visible and
@@ -571,7 +610,7 @@ func (e *Env) warmTurn(ctx context.Context, a Agent, ev Event, kept string) (ok,
 		return false, false, nil
 	}
 	if ev.Submitted && !ping {
-		if k.Step != keepIsTyped && k.Step != keepIsAnswered || k.Kept {
+		if k.Step != keepIsTyped && k.Step != keepIsAnswered && k.Step != keepIsRewinding || k.Kept {
 			return false, false, nil
 		}
 		k.Kept = true

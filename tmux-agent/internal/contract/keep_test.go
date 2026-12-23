@@ -157,8 +157,37 @@ func TestUserPromptDuringPing(t *testing.T) {
 	tmuxtest.WaitFor(t, 10*time.Second, "the ping's end", func() bool { return h.opt(t, "@agent_keep") == "" })
 	h.waitOpt(t, "@attention", "done")
 	h.look(t)
-	if slices.Contains(h.lines(), "/rewind") {
-		t.Errorf("rewound after the user's prompt: lines %q", h.lines())
+	h.promptStays(t)
+}
+
+// So does a prompt whose hook runs just after the rewind was typed, which
+// then opens after that prompt's turn: it is closed.
+func TestUserPromptAsPingEnds(t *testing.T) {
+	t.Parallel()
+	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"})
+	h.write(t, "turn2.hold", "")
+	h.pingDue(t)
+	tmuxtest.WaitFor(t, 10*time.Second, "the ping taken", func() bool { return strings.Contains(h.opt(t, "@agent_keep"), `"prompt_id"`) })
+	h.write(t, "submit.hold", "")
+	h.typeLine(t, "my question")
+	h.remove(t, "turn2.hold")
+	tmuxtest.WaitFor(t, 10*time.Second, "the rewind typed", func() bool { return strings.Contains(h.opt(t, "@agent_keep"), `"rewinding"`) })
+	h.remove(t, "submit.hold")
+	h.waitLine(t, "/rewind")
+	tmuxtest.WaitFor(t, 10*time.Second, "the ping's end", func() bool { return h.opt(t, "@agent_keep") == "" })
+	h.promptStays(t)
+}
+
+// promptStays checks that no rewind took the user's prompt back, and that the
+// input box takes the next one.
+func (h *handoffEnv) promptStays(t *testing.T) {
+	t.Helper()
+	h.say(t, "and then")
+	if _, err := os.Stat(filepath.Join(h.dir, "agent.rewound")); err == nil {
+		t.Errorf("rewound to before %q", h.file(t, "agent.rewound"))
+	}
+	if got := h.prompts(t, sessionA); !slices.Contains(got, "my question") || !slices.Contains(got, "and then") {
+		t.Errorf("prompts %q, want the user's two", got)
 	}
 }
 

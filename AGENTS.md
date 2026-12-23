@@ -1070,7 +1070,9 @@ Rules:
   (agy) keeps its record in `@agent_keep`, done, so the next ping counts
   from it. A prompt that comes
   after the ping (the user's, a job's) keeps the ping in the session: a
-  rewind to before it would drop that prompt too. A background job (a
+  rewind to before it would drop that prompt too. One taken as the rewind is
+  typed in runs first, and the rewind then opens after its turn: the watcher
+  closes it (`leaveRewind`). A background job (a
   turn held by it, a shell) keeps a move off, not a ping: the ping stays
   in the session, whose job's end wakes the agent as before.
   A session whose goal is open (`GoalReader`: Claude Code's `/goal`,
