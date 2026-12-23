@@ -218,19 +218,29 @@ func (s *Sidebar) window(ctx context.Context, target string) (window, error) {
 		main: f[6], size: f[7], mark: f[8], active: f[9], last: f[10]}, nil
 }
 
-// mark is where the window's panes are now, to tell the sidebar's own
-// layout from a change.
+// markFormat is where the window's panes are now, to tell the sidebar's own
+// layout from a change. No comma: in a loop over panes it would start the
+// format of the active one.
+const markFormat = "#{P:#{pane_id}:#{pane_left}.#{pane_top}.#{pane_width}.#{pane_height} }"
+
+// KeepNeeded is the tmux condition of the hooks that run Keep: a panel is in
+// the window, whose panes are not as the sidebar left them. Each move changes
+// the layouts of two windows several times, and a process for each change
+// held up the panel's own reads.
+const KeepNeeded = "#{&&:#{" + OptOpen + "},#{&&:#{P:#{" + OptClient + "}},#{!=:#{" + OptMark + "}," + markFormat + "}}}"
+
 func (s *Sidebar) mark(ctx context.Context, w string) (string, error) {
-	out, err := s.Tmux.Output(ctx, "list-panes", "-t", w, "-F", "#{pane_id}:#{pane_left},#{pane_top},#{pane_width},#{pane_height}")
-	return strings.ReplaceAll(out, "\n", " "), err
+	return s.Tmux.Output(ctx, "display-message", "-p", "-t", w, markFormat)
+}
+
+// markNow is the command that notes the window's panes as the sidebar left
+// them.
+func markNow(w string) []string {
+	return []string{"set-option", "-w", "-F", "-t", w, OptMark, markFormat}
 }
 
 func (s *Sidebar) setMark(ctx context.Context, w string) error {
-	m, err := s.mark(ctx, w)
-	if err != nil {
-		return err
-	}
-	_, err = s.Tmux.Run(ctx, "set-option", "-w", "-t", w, OptMark, m)
+	_, err := s.Tmux.Run(ctx, markNow(w)...)
 	return err
 }
 
@@ -706,10 +716,13 @@ func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take
 		"set-option", "-w", "-t", to.id, OptMain, toMain.String(), ";",
 		"set-option", "-w", "-t", to.id, OptSize, size(w, h), ";",
 		"set-option", "-w", "-t", to.id, OptLast, to.active, ";",
-		"select-layout", "-t", to.id, craft(toMain, w, h, p.pane, width, p.active).String())
+		"select-layout", "-t", to.id, craft(toMain, w, h, p.pane, width, p.active).String(), ";")
+	args = append(args, markNow(to.id)...) // in the list: the hooks run after it
 	if _, err := s.Tmux.Run(ctx, args...); err != nil {
 		return false, err
 	}
+	// Again: a window shown for the first time gets the client's size after
+	// the list.
 	return false, s.setMark(ctx, to.id)
 }
 

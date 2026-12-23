@@ -2285,6 +2285,8 @@ func (a *app) tmuxInit(ctx context.Context) error {
 		}
 		cmd := fmt.Sprintf(`run-shell -b "tmux-agent %s %s%s"`, hookjob.Arg, h.command, hookjob.Guard)
 		switch {
+		case h.command == "sidebar keep":
+			cmd = fmt.Sprintf(`if-shell -F "%s" '%s'`, sidebar.KeepNeeded, cmd)
 		case h.sidebar:
 			cmd = fmt.Sprintf(`if-shell -F "#{%s}" '%s'`, sidebar.OptOpen, cmd)
 		case h.event == "window-renamed":

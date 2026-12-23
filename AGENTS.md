@@ -710,6 +710,8 @@ Rules:
   `select-layout` takes JSON, places panes by their `"I"` id, refuses two
   panes with one `"i"`, and does not scale: `internal/layout` scales. The
   hooks (follow, keep, reload) run only while `@sidebar_open` is set.
+  Keep's hooks start a process only when the window's panes are not as
+  `@sidebar_mark` says (`KeepNeeded`): a move changes layouts several times.
   Keep puts the panel back after a split, a resize, a preset or a swap;
   not while zoomed, nor in a window that looks as it left it
   (`@sidebar_mark`). The README's `|` and `-`, with the focus in the

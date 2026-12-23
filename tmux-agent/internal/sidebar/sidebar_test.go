@@ -707,3 +707,34 @@ func TestPanelLabelLines(t *testing.T) {
 	must(t, e.side.Go(e.ctx(), e.client, w1))
 	want(w2, "")
 }
+
+// The hooks of layout changes start Keep only for a window that has a
+// panel and is not as the sidebar left it: neither window of a move, but
+// one split since. Keep's own work ends it.
+func TestKeepNeeded(t *testing.T) {
+	e := newEnv(t)
+	w0 := e.Display(t, "=proj-a:", "#{window_id}")
+	w1 := e.MustTmux(t, "new-window", "-d", "-t", "=proj-a:1", "-P", "-F", "#{window_id}")
+	needed := func(when, w string, want bool) {
+		t.Helper()
+		if got := e.Display(t, w, sidebar.KeepNeeded) == "1"; got != want {
+			t.Errorf("%s: keep needed in %s: %v, want %v", when, w, got, want)
+		}
+	}
+	needed("no panel", w0, false)
+	must(t, e.side.Toggle(e.ctx(), e.client))
+	needed("the panel open", w0, false)
+	must(t, e.side.Step(e.ctx(), e.client, "+"))
+	e.wantPanel(t, w1)
+	needed("the window it left", w0, false)
+	needed("the window it went to", w1, false)
+
+	e.MustTmux(t, "split-window", "-d", "-t", w0)
+	needed("a split where no panel is", w0, false)
+	main := strings.TrimSpace(e.MustTmux(t, "list-panes", "-t", w1, "-F", "#{?#{"+sidebar.OptClient+"},,#{pane_id}}"))
+	e.MustTmux(t, "split-window", "-h", "-t", main)
+	needed("a split beside the panel", w1, true)
+	must(t, e.side.Keep(e.ctx()))
+	e.wantPanel(t, w1)
+	needed("put back", w1, false)
+}
