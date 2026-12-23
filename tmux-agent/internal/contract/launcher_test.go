@@ -85,6 +85,8 @@ var agents = []string{"claude", "fakeagent"}
 //	        Stop lists them, are in jobs.<session>. Its scratchpad is
 //	        $STUB_PAD, else the long layout below $STUB_DIR/tmp.
 //
+//	        It writes its status $STUB_STATUS_AFTER seconds after its start
+//	        hook, and draws its box $STUB_DRAW_AFTER seconds later.
 //	        With $STUB_PASTE it asks for bracketed pastes, and a paste's
 //	        lines are one prompt.
 //	        A line typed in joins what the box holds and is sent; Ctrl-C
@@ -611,6 +613,7 @@ case ${STUB_MODE:-exit} in
       stty "$saved"
       box "$in"
     }
+    sleep "${STUB_STATUS_AFTER:-0}"
     status
     sleep "${STUB_DRAW_AFTER:-0}"
     box ""

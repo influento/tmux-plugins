@@ -9,6 +9,12 @@ section the entry to take first is first.
   waits for a repeating job the user has): where it runs (a new worktree
   through workbench, or the repo root), the model and a timeout, as fields
   of `tmux-agent schedule`'s record; a list shows the last runs.
+- No test holds that a held arrow in the panel leaves no queue of moves
+  (test): `TestPanelHeldKey` passed and failed on the same code and is
+  deleted. It sent 69 keys 30 ms apart and gave the cursor 5 s after them to
+  reach the top row; fzf runs a shell for each key, which took over 130 ms at
+  a load of 60, so the keys themselves were still queued. A new test must not
+  depend on how fast the machine takes the keys.
 
 ## Cross-machine
 

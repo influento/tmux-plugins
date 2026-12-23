@@ -358,8 +358,9 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 
 // follow points the file watch at the session's transcript and the
 // agent's other files for it, and at the git folder of cwd. A transcript
-// not there yet (an agent can write it first at the first prompt) is
-// watched through its folder, for its name alone, until a look finds it.
+// or status file not there yet (an agent can write the first at the first
+// prompt, the second after its start hook) is watched through its folder,
+// for its name alone, until a look finds it.
 func (w *watchState) follow(e *Env, ctx context.Context, transcript, cwd string) {
 	if cwd != w.cwd {
 		w.cwd, w.gitDir = cwd, ""
@@ -371,12 +372,16 @@ func (w *watchState) follow(e *Env, ctx context.Context, transcript, cwd string)
 	}
 	w.transcript = transcript
 	paths := map[string]func(string) bool{}
-	if transcript != "" {
-		paths[transcript] = nil
-		if _, err := os.Lstat(transcript); err != nil {
-			name := filepath.Base(transcript)
-			paths[filepath.Dir(transcript)] = func(n string) bool { return n == name }
+	// file watches path, through its folder while it is not there.
+	file := func(path string) {
+		paths[path] = nil
+		if _, err := os.Lstat(path); err != nil {
+			name := filepath.Base(path)
+			paths[filepath.Dir(path)] = func(n string) bool { return n == name }
 		}
+	}
+	if transcript != "" {
+		file(transcript)
 		if fw, ok := w.a.(FileWatcher); ok {
 			for _, p := range fw.WatchedFiles(transcript) {
 				paths[p] = nil
@@ -384,7 +389,9 @@ func (w *watchState) follow(e *Env, ctx context.Context, transcript, cwd string)
 		}
 	}
 	if id, ok := w.a.(Idler); ok && w.process > 0 {
-		paths[id.StatusFile(w.process, e.getenv)] = nil
+		if status := id.StatusFile(w.process, e.getenv); status != "" {
+			file(status)
+		}
 	}
 	if w.gitDir != "" {
 		paths[w.gitDir] = func(name string) bool { return name == "HEAD" }

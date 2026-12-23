@@ -365,9 +365,22 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	if err != nil || why == "" {
 		return err
 	}
-	// The user at the pane keeps it off for a moment only.
+	// The user at the pane keeps it off for a moment only, and so does an
+	// agent that has not drawn its input box.
 	var wait time.Duration
 	switch {
+	case why == whyReady:
+		by, err := e.boxHolds(ctx, e.Pane, w.a)
+		if err != nil {
+			return err
+		}
+		switch {
+		case by == heldByDraft:
+		case time.Since(w.processAt) < startTime:
+			wait = pauseRetry
+		default:
+			wait = waitLookEvery
+		}
 	case why == whyKeys:
 		wait = pauseRetry
 	case why == whyMode && pings:

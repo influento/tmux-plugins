@@ -1116,9 +1116,11 @@ Rules:
     (an hour from the last call's request),
     or at once at a context share of `@agent_handoff_full` (90). The one
     at once waits while an attached client, focused or not, shows the pane
-    (`shown`), until the lead's time. What the user's keys keep off, and a
+    (`shown`), until the lead's time. What the user's keys keep off, or
+    an input box not on the screen (an agent that starts, a dialog), and a
     ping that a mode of the pane does, tries again until the cache goes
-    cold. `armed`
+    cold (an agy compaction, with no such time, is skipped); a draft ends
+    the wait. `armed`
     and `hindrance` hold the skips;
     one is the pane's last reading of the 5-hour limit (`limitFull`). A
     turn end the watcher sees (a turn held by other Stop hooks or by runs)

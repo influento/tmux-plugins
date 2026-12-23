@@ -242,8 +242,8 @@ func (e *Env) Renamed(ctx context.Context, window string) error {
 const (
 	keyPause   = 2 * time.Second // since the last key of a client that shows the pane
 	pauseRetry = time.Second     // when a look waits out the pause
-	// startTime is how long an agent can take to draw its input box: no
-	// event tells of the box, so a name that waits for it looks again.
+	// startTime is how long an agent mostly takes to draw its input box: no
+	// event tells of the box, so what waits for it looks again.
 	startTime = 10 * time.Second
 )
 
