@@ -52,48 +52,59 @@ const reviewerRoles = "*reviewer"
 // folder is gone. log names the windows of sessions whose transcript does
 // not.
 func (e *Env) PastSessions(ctx context.Context, since time.Time, log events.Log) ([]PastSession, error) {
-	running, err := e.runningSessions(ctx)
-	if err != nil {
-		return nil, err
-	}
+	// All that is slow starts at once: the log, the processes, and each
+	// agent's list of transcripts.
 	windows := sync.OnceValue(func() map[string]string { return e.lastWindows(log) })
+	go windows()
+	running := sync.OnceValues(func() (map[string]bool, error) { return e.runningSessions(ctx) })
 	places := &places{byDir: map[string]func() place{}, home: e.getenv("HOME")}
 	var (
 		mu   sync.Mutex
 		out  []PastSession
+		errs []error
 		wg   sync.WaitGroup
 		slot = make(chan struct{}, runtime.GOMAXPROCS(0))
 	)
+	wg.Go(func() { _, _ = running() })
 	for _, a := range e.Registry.Agents() {
 		ur, ok := a.(UsageReader)
 		if !ok {
 			continue
 		}
-		files, err := ur.Transcripts(e.getenv)
-		if err != nil {
-			return nil, err
-		}
-		for _, sf := range files {
-			// A transcript is written at each prompt and answer, so one
-			// not written since has none.
-			fi, err := os.Stat(sf.Transcript)
-			if err != nil || fi.ModTime().Before(since) || running[sf.Session] {
-				continue
-			}
-			wg.Go(func() {
-				slot <- struct{}{}
-				defer func() { <-slot }()
-				p, ok := e.pastSession(ctx, a, sf, places, windows)
-				if !ok || p.At.Before(since) {
-					return
-				}
+		wg.Go(func() {
+			files, err := ur.Transcripts(e.getenv)
+			runs, rerr := running()
+			if err = cmp.Or(rerr, err); err != nil {
 				mu.Lock()
 				defer mu.Unlock()
-				out = append(out, p)
-			})
-		}
+				errs = append(errs, err)
+				return
+			}
+			for _, sf := range files {
+				// A transcript is written at each prompt and answer, so one
+				// not written since has none.
+				fi, err := os.Stat(sf.Transcript)
+				if err != nil || fi.ModTime().Before(since) || runs[sf.Session] {
+					continue
+				}
+				wg.Go(func() {
+					slot <- struct{}{}
+					defer func() { <-slot }()
+					p, ok := e.pastSession(ctx, a, sf, places, windows)
+					if !ok || p.At.Before(since) {
+						return
+					}
+					mu.Lock()
+					defer mu.Unlock()
+					out = append(out, p)
+				})
+			}
+		})
 	}
 	wg.Wait()
+	if len(errs) > 0 {
+		return nil, errs[0]
+	}
 	slices.SortFunc(out, func(x, y PastSession) int {
 		return cmp.Or(y.At.Compare(x.At), cmp.Compare(x.Session, y.Session))
 	})

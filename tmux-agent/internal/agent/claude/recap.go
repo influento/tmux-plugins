@@ -45,6 +45,14 @@ type recapLine struct {
 // lines again.
 var requestMark = []byte(`{"type":"api-request`)
 
+// toolResultMark is in a line that is no prompt (see userText), and
+// toolStopMark in one that is no turn's end: within a text, the quotes of
+// either would be escaped.
+var (
+	toolResultMark = []byte(`"type":"tool_result"`)
+	toolStopMark   = []byte(`"stop_reason":"tool_use"`)
+)
+
 // Recap reads the folder, the role and the first prompt from the
 // transcript's start, and the rest from its end. Claude Code finds a
 // session by the folder it started in.
@@ -98,6 +106,11 @@ func recapEnd(r *agent.Recap, lines [][]byte) bool {
 		user, assistant := bytes.Contains(line, userMark), bytes.Contains(line, assistantMark)
 		named := r.Name == "" && bytes.Contains(line, nameMark)
 		if bytes.HasPrefix(line, requestMark) || !user && !assistant && !named {
+			continue
+		}
+		// Once a line gave what every line has, the lines of tool calls and
+		// their results tell nothing more, and are most of a long turn.
+		if r.Branch != "" && !r.OneShot && !named && (bytes.Contains(line, toolResultMark) || bytes.Contains(line, toolStopMark)) {
 			continue
 		}
 		var l recapLine

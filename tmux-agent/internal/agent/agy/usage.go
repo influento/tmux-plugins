@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
 )
 
 // recentIDs is how many step indices a read hands to the next.
@@ -39,15 +40,15 @@ func (Agy) Transcripts(getenv func(string) string) ([]agent.SessionFiles, error)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]agent.SessionFiles, 0, len(names))
-	for _, n := range names {
+	files := parallel.Map(names, func(n string) agent.SessionFiles {
 		// .../brain/<session>/.system_generated/logs/transcript.jsonl
 		session := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(n))))
-		if session == "" || session == "." || session == "/" || isSubagentTranscript(n) {
-			continue
+		if session == "." || session == "/" || isSubagentTranscript(n) {
+			return agent.SessionFiles{}
 		}
-		out = append(out, agent.SessionFiles{Session: session, Transcript: n})
-	}
+		return agent.SessionFiles{Session: session, Transcript: n}
+	})
+	out := slices.DeleteFunc(files, func(f agent.SessionFiles) bool { return f.Session == "" })
 	return out, nil
 }
 

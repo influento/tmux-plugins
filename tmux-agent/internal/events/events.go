@@ -11,10 +11,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/applog"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
 )
 
 // Version is the lines' v: a reader of a newer one knows of fields this
@@ -248,14 +250,15 @@ func (t *tailed) read() ([]Line, error) {
 	if end < 0 {
 		return nil, nil
 	}
-	var out []Line
-	for raw := range bytes.SplitSeq(t.partial[:end], []byte("\n")) {
+	read := parallel.Map(bytes.Split(t.partial[:end], []byte("\n")), func(raw []byte) Line {
 		var e Event
 		if json.Unmarshal(raw, &e) != nil {
-			continue
+			return Line{}
 		}
-		out = append(out, Line{Event: e, Raw: string(raw)})
-	}
+		return Line{Event: e, Raw: string(raw)}
+	})
+	// A line that is no JSON has no text.
+	out := slices.DeleteFunc(read, func(l Line) bool { return l.Raw == "" })
 	t.partial = append(t.partial[:0], t.partial[end+1:]...)
 	return out, nil
 }
