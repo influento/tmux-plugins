@@ -1434,6 +1434,8 @@ and tmux-attach. The terminal starts `tmux-revive attach`; tmux.conf runs
   (transcripts, sessions): median, p90, p99 and worst. A change that helps
   only the median is not worth building. For analytics, collect every
   field first (`--json`), then decide with the user what the table shows.
+- Keep a speed-up only when it takes at least 30% off the time of the action
+  it targets. An idea expected to give less is not worth building.
 - A UI change (picker, panel, popup) gets a live demo before any layout
   question: a dev build from `bin/` on a throwaway tmux server
   (`tmux -L <name> -f <demo.conf>`, its own HOME and XDG_STATE_HOME so
