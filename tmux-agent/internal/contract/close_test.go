@@ -82,6 +82,18 @@ func (e *env) waitGone(t *testing.T, name string, d time.Duration) {
 	tmuxtest.WaitFor(t, d, "window "+name+" to close", func() bool { return !e.hasWindow(t, name) })
 }
 
+// waitClosed waits until the turn of the stub in window name, its tag too,
+// ended, then until the window is gone. The close can kill the stub before
+// it notes the end of its Stop hook: a window gone is a turn that ended.
+func (e *env) waitClosed(t *testing.T, name string) {
+	t.Helper()
+	tmuxtest.WaitFor(t, 10*time.Second, "the turn's end in "+name, func() bool {
+		_, err := os.Stat(filepath.Join(e.dir, name+".stopped"))
+		return err == nil || !e.hasWindow(t, name)
+	})
+	e.waitGone(t, name, closeGone)
+}
+
 // stays wants window name open, with the pane's flag and hold, after a
 // moment for what would close it.
 func (e *env) stays(t *testing.T, pane, name, flag, held string) {
@@ -106,8 +118,7 @@ func TestCloseOwnWindowAtTurnEnd(t *testing.T) {
 		h := startBoxed(t, e, "agent-a")
 		e.closeLater(t, h.pane, h.tag, "agent-a", "tmux-agent close --json agent-a")
 		e.remove(t, "turn.hold")
-		e.waitExists(t, "agent-a.stopped")
-		e.waitGone(t, "agent-a", closeGone)
+		e.waitClosed(t, "agent-a")
 	})
 	t.Run("agy", func(t *testing.T) {
 		t.Parallel()
@@ -128,8 +139,7 @@ func TestCloseOwnWindowAtTurnEnd(t *testing.T) {
 		e.waitExists(t, "item-1.drawn")
 		e.closeLater(t, pane, "item-1", "item-1", "tmux-agent task end item-1 --source tool-a --close --json")
 		e.remove(t, "turn.hold")
-		e.waitExists(t, "item-1.stopped")
-		e.waitGone(t, "item-1", closeGone)
+		e.waitClosed(t, "item-1")
 	})
 	t.Run("held by other stop hooks", func(t *testing.T) {
 		t.Parallel()
@@ -169,8 +179,7 @@ func TestCloseOwnWindowAtTurnEnd(t *testing.T) {
 		e.remove(t, "agent-a.stopped")
 		e.MustTmux(t, "send-keys", "-t", h.pane, "-l", "the shell ended")
 		e.MustTmux(t, "send-keys", "-t", h.pane, "Enter")
-		e.waitExists(t, "agent-a.stopped")
-		e.waitGone(t, "agent-a", closeGone)
+		e.waitClosed(t, "agent-a")
 	})
 	t.Run("cut short", func(t *testing.T) {
 		t.Parallel()
@@ -292,8 +301,7 @@ func TestCloseAfterAsks(t *testing.T) {
 		e.MustTmux(t, "select-window", "-t", e.pane)
 		e.stays(t, h.pane, "agent-a", "needs-you", "")
 		e.remove(t, "turn.hold")
-		e.waitExists(t, "agent-a.stopped")
-		e.waitGone(t, "agent-a", closeGone)
+		e.waitClosed(t, "agent-a")
 	})
 }
 
@@ -488,8 +496,7 @@ func TestCloseDeadlineFromTurn(t *testing.T) {
 		})
 		e.stays(t, h.pane, "agent-a", "working", "")
 		e.remove(t, "turn.hold")
-		e.waitExists(t, "agent-a.stopped")
-		e.waitGone(t, "agent-a", closeGone)
+		e.waitClosed(t, "agent-a")
 	})
 	t.Run("next turn after an idle close", func(t *testing.T) {
 		t.Parallel()
@@ -504,8 +511,7 @@ func TestCloseDeadlineFromTurn(t *testing.T) {
 		})
 		e.stays(t, h.pane, "agent-a", "working", "")
 		e.remove(t, "turn.hold")
-		e.waitExists(t, "agent-a.stopped")
-		e.waitGone(t, "agent-a", closeGone)
+		e.waitClosed(t, "agent-a")
 	})
 }
 
