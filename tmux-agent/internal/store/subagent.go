@@ -131,8 +131,9 @@ func (s *Store) UpdateSubagent(agent, session, id string, fn func(*Subagent)) er
 	return writeJSON(p, sub)
 }
 
-// Subagents returns the records of a session's subagents, by id.
-func (s *Store) Subagents(agent, session string) ([]Subagent, error) {
+// numbers returns the records of a session's subagents, by id, without
+// their texts.
+func (s *Store) numbers(agent, session string) ([]Subagent, error) {
 	dir, err := s.subagentDir(agent, session)
 	if err != nil {
 		return nil, err
@@ -144,20 +145,32 @@ func (s *Store) Subagents(agent, session string) ([]Subagent, error) {
 	slices.Sort(names)
 	var out []Subagent
 	for _, n := range names {
-		var sub Subagent
-		ok, err := load(n, &sub)
+		var r numbers
+		ok, err := load(n, &r)
 		if err != nil {
 			return nil, err
 		}
 		if ok {
-			out = append(out, sub)
+			out = append(out, r.Subagent)
 		}
 	}
 	return out, nil
 }
 
+// unread takes a JSON value and keeps nothing of it.
+type unread struct{}
+
+func (*unread) UnmarshalJSON([]byte) error { return nil }
+
+// numbers is a record without its texts: they are most of its bytes.
+type numbers struct {
+	Subagent
+	Prompt unread `json:"prompt"`
+	Result unread `json:"result"`
+}
+
 // AllSubagents returns every subagent record of an agent, session by
-// session.
+// session, without its Prompt and Result.
 func (s *Store) AllSubagents(agent string) ([]Subagent, error) {
 	if !ValidName(agent) {
 		return nil, errors.New("store: invalid agent name " + agent)
@@ -177,7 +190,7 @@ func (s *Store) AllSubagents(agent string) ([]Subagent, error) {
 		if !d.IsDir() || !ValidName(d.Name()) {
 			return read{}
 		}
-		subs, err := s.Subagents(agent, d.Name())
+		subs, err := s.numbers(agent, d.Name())
 		return read{subs, err}
 	})
 	var out []Subagent

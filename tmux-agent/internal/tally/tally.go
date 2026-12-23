@@ -14,9 +14,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -73,9 +75,21 @@ func Entries(st *store.Store, agents []string, at Attribution) ([]Entry, error) 
 func Load(st *store.Store, agents []string, at Attribution) (Data, error) {
 	var out []Entry
 	var calls []Calls
-	for _, ag := range agents {
-		tallies, err := st.AllUsage(ag)
-		if err != nil {
+	type records struct {
+		tallies           []store.Usage
+		subs              []store.Subagent
+		usageErr, subsErr error
+	}
+	reads := parallel.Map(agents, func(ag string) (r records) {
+		var wg sync.WaitGroup
+		wg.Go(func() { r.tallies, r.usageErr = st.AllUsage(ag) })
+		wg.Go(func() { r.subs, r.subsErr = st.AllSubagents(ag) })
+		wg.Wait()
+		return r
+	})
+	for i, ag := range agents {
+		tallies, subs := reads[i].tallies, reads[i].subs
+		if err := errors.Join(reads[i].usageErr, reads[i].subsErr); err != nil {
 			return Data{}, err
 		}
 		r := newResolver(ag, tallies, at)
@@ -91,7 +105,8 @@ func Load(st *store.Store, agents []string, at Attribution) (Data, error) {
 		}
 		for _, u := range tallies {
 			known := u.Version >= store.UsageCalls
-			c := Calls{Session: entry(u.Session), Contexts: map[time.Time][]int64{}, Returns: u.Returns, Gaps: u.Gaps, Known: known}
+			session := entry(u.Session)
+			c := Calls{Session: session, Contexts: map[time.Time][]int64{}, Returns: u.Returns, Gaps: u.Gaps, Known: known}
 			for hour, contexts := range u.Contexts {
 				if t, err := time.Parse(store.HourLayout, hour); err == nil {
 					c.Contexts[t] = contexts
@@ -105,17 +120,13 @@ func Load(st *store.Store, agents []string, at Attribution) (Data, error) {
 				}
 				for model, efforts := range models {
 					for effort, tok := range efforts {
-						e := entry(u.Session)
+						e := session
 						e.Model, e.Effort, e.Type, e.At, e.Tokens = model, effort, Main, t, tok
 						e.Unsplit = !known
 						out = append(out, e)
 					}
 				}
 			}
-		}
-		subs, err := st.AllSubagents(ag)
-		if err != nil {
-			return Data{}, err
 		}
 		for _, s := range subs {
 			if s.Tokens == nil {

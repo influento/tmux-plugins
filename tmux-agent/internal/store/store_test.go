@@ -106,18 +106,18 @@ func TestSubagentRecords(t *testing.T) {
 	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("record %s: %v (%v), want mode 0600", p, fi, err)
 	}
-	subs, err := s.Subagents("agent-a", id)
-	if err != nil || len(subs) != 2 || subs[0].ID != "a0" || subs[1].ID != "a1" {
-		t.Fatalf("Subagents = %+v (%v)", subs, err)
-	}
-	if r := subs[1]; r.Session != id || r.Agent != "agent-a" || r.Type != "Explore" || r.Started != 100 || r.Prompt != "look" || r.Tokens.Total() != 3 {
-		t.Errorf("a1 = %+v", r)
+	r, ok, err := s.LoadSubagent("agent-a", id, "a1")
+	if err != nil || !ok || r.Session != id || r.Agent != "agent-a" || r.Type != "Explore" || r.Started != 100 || r.Prompt != "look" || r.Tokens.Total() != 3 {
+		t.Errorf("a1 = %+v, %v (%v)", r, ok, err)
 	}
 	all, err := s.AllSubagents("agent-a")
-	if err != nil || len(all) != 2 {
-		t.Errorf("AllSubagents = %d (%v), want 2", len(all), err)
+	if err != nil || len(all) != 2 || all[0].ID != "a0" || all[1].ID != "a1" {
+		t.Fatalf("AllSubagents = %+v (%v)", all, err)
 	}
-	if _, err := s.Subagents("agent-a", "../x"); err == nil {
+	if r := all[1]; r.Session != id || r.Type != "Explore" || r.Started != 100 || r.Tokens.Total() != 3 || r.Prompt != "" {
+		t.Errorf("a1 of all = %+v, want its numbers and no prompt", r)
+	}
+	if _, _, err := s.LoadSubagent("agent-a", "../x", "a1"); err == nil {
 		t.Error("a session id with a path in it was taken")
 	}
 }
