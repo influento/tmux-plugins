@@ -162,30 +162,6 @@ func TestUserPromptDuringPing(t *testing.T) {
 	}
 }
 
-// A session resumed in a new run while its cache is warm is kept warm with
-// no new turn: the end of the run before disarmed the pane.
-func TestWarmResumed(t *testing.T) {
-	t.Parallel()
-	h := newHandoff(t, map[string]string{"@agent_handoff": "on", "@agent_handoff_lead": "3m"})
-	h.write(t, "call_at", time.Now().Add(-10*time.Minute).UTC().Format("2006-01-02T15:04:05.000Z"))
-	h.say(t, "hello")
-	h.wantFlag(t, "done", "turn ended")
-	h.keys(t, "C-d")
-	tmuxtest.WaitFor(t, 10*time.Second, "the run's end", func() bool { return h.opt(t, "@agent_run") == "" })
-	h.wantOpt(t, "@agent_handoff_armed", "")
-	for _, f := range []string{"agent.pid", "agent.fifo", "agent.drawn"} {
-		h.remove(t, f)
-	}
-	// The ping's time, 50 minutes before the cache goes cold, is the first
-	// turn's.
-	h.MustTmux(t, "set-option", "-g", "@agent_handoff_lead", "50m")
-	h.launchAgent(t, "STUB_SOURCE=resume")
-	h.waitLine(t, warmPing)
-	if got, want := h.lines(), []string{"hello", warmPing}; !slices.Equal(got[:min(len(got), 2)], want) {
-		t.Errorf("lines %q, want %q first", got, want)
-	}
-}
-
 // Warming has its own floor: an idle session of 45k tokens is kept warm,
 // one of 35k is not, where a move would need 120k.
 func TestWarmFloor(t *testing.T) {

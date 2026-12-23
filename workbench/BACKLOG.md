@@ -17,6 +17,12 @@ section the entry to take first is first.
   were cut off, though later runs made sandboxes. `tmuxtest` is meant to stop
   and remove each sandbox whose lock is free when the next one is made. The
   cause is not known.
+- A session resumed with a warm cache may never be pinged (bug): when the
+  ping is due at the resume, the watcher's one look comes before the agent has
+  drawn its input box, logs `skipped: the agent is not idle at an empty input
+  box` and does not try again. Shown by a stub that draws its box 1 s late.
+  `TestWarmResumed` passed and failed on the same code because of it, and is
+  deleted: bring it back with the fix, with a late box.
 
 ## Cross-machine
 
