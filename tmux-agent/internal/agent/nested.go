@@ -20,14 +20,30 @@ import (
 // nestedRuns are the agent processes that run below the agent of the pane
 // whose shell is pid; none when the process table cannot be read.
 func (e *Env) nestedRuns(pid int) []proc {
+	return e.nestedRunsIn(pid, processTree)
+}
+
+// nestedRunsAt is nestedRuns for ev, whose hook can have read the tree
+// ahead: a run that ended while the hook waited for the lock is none.
+func (e *Env) nestedRunsAt(pid int, ev Event) []proc {
+	if ev.procs == nil {
+		return e.nestedRuns(pid)
+	}
+	return slices.DeleteFunc(e.nestedRunsIn(pid, ev.procs), func(r proc) bool {
+		now, err := readProc(r.pid)
+		return err != nil || now.start != r.start || now.state == 'Z'
+	})
+}
+
+func (e *Env) nestedRunsIn(pid int, tree func() map[int][]proc) []proc {
 	if pid <= 0 {
 		return nil
 	}
-	tree := processTree()
-	if tree == nil {
+	procs := tree()
+	if procs == nil {
 		return nil
 	}
-	return nestedProcs(pid, e.Registry.ProcessNames(), tree)
+	return nestedProcs(pid, e.Registry.ProcessNames(), procs)
 }
 
 // holdFor marks the pane's ended turn as held by runs, and lists them.

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"strconv"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -21,11 +22,36 @@ func (e *Env) headOf(ctx context.Context, dir string) (git.Head, error) {
 	return git.HeadOf(ctx, dir)
 }
 
+// readsHead reports whether ev reads its folder's checkout whether or not
+// the folder changed: the agent may have switched branches.
+func readsHead(ev Event) bool {
+	return ev.Cwd != "" && ev.By == "" && (ev.Kind == SessionStart || ev.Kind == TurnEnd)
+}
+
+// readAhead starts to read the checkout of dir, for a caller that has yet
+// to take the lock: git status takes longer than the rest of a hook's work,
+// and the hooks of agents that end together would each wait for the
+// others'. The function it returns waits for what was read.
+func (e *Env) readAhead(ctx context.Context, dir string) func() (git.Head, error) {
+	read := sync.OnceValues(func() (git.Head, error) { return e.headOf(ctx, dir) })
+	go func() { _, _ = read() }()
+	return read
+}
+
 // checkout reads the checkout of an agent whose folder is cwd: that folder's,
 // or, when git cannot read it, that of the folder the agent process runs in:
 // a shell of the agent's that leaves the checkout does not take it along.
 func (e *Env) checkout(ctx context.Context, cwd string, start func() string) (git.Head, error) {
-	h, err := e.headOf(ctx, cwd)
+	return e.checkoutOf(ctx, Event{Cwd: cwd}, start)
+}
+
+// checkoutOf is checkout for an event's folder, which can be read ahead.
+func (e *Env) checkoutOf(ctx context.Context, ev Event, start func() string) (git.Head, error) {
+	cwd, read := ev.Cwd, ev.head
+	if read == nil {
+		read = func() (git.Head, error) { return e.headOf(ctx, cwd) }
+	}
+	h, err := read()
 	if err == nil {
 		return h, nil
 	}
@@ -89,7 +115,7 @@ func (e *Env) place(ctx context.Context, a Agent, ev Event, l live, session stri
 		e.remember(a, session, func(s *store.Session) { s.Transcript = ev.Transcript })
 	}
 	moved := ev.Cwd != l.cwd
-	if !moved && ev.Kind != SessionStart && ev.Kind != TurnEnd {
+	if !moved && !readsHead(ev) {
 		return nil
 	}
 	if moved {
@@ -98,7 +124,10 @@ func (e *Env) place(ctx context.Context, a Agent, ev Event, l live, session stri
 		}
 		e.remember(a, session, func(s *store.Session) { s.Cwd = ev.Cwd })
 	}
-	label := e.gitLabelOf(ctx, ev.Cwd, func() string { return e.agentFolder(l.panePid) })
+	label := attention.Label{Source: GitSource}
+	if h, err := e.checkoutOf(ctx, ev, func() string { return e.agentFolder(l.panePid) }); err == nil {
+		label = gitLabel(h)
+	}
 	if attention.HasLabel(l.labels, label, e.now().Unix()) {
 		return nil
 	}

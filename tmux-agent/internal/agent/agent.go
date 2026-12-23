@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/tally"
 )
@@ -706,4 +707,8 @@ type Event struct {
 	// SubagentStart or SubagentEnd is about, or on a Working event one that
 	// the agent's tool call started, with its prompt. nil for none.
 	Subagent *Subagent
+	// head is the checkout of Cwd when the hook read it ahead (readAhead).
+	head func() (git.Head, error)
+	// procs is the process tree when the hook read it ahead.
+	procs func() map[int][]proc
 }

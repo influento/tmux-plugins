@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
@@ -356,6 +357,24 @@ func (e *Env) flag(ctx context.Context, a Agent, s attention.State, reason strin
 	return changed, err
 }
 
+// holdChanged keeps the panels' reload (Core.Changed) back until the
+// function it returns runs, which then sends one for all that asked: each
+// waits for a panel's answer, and the other agents' hooks for the lock.
+func (e *Env) holdChanged() func(context.Context) {
+	send := e.Core.Changed
+	if send == nil {
+		return func(context.Context) {}
+	}
+	asked := false
+	e.Core.Changed = func(context.Context) { asked = true }
+	return func(ctx context.Context) {
+		e.Core.Changed = send
+		if asked {
+			send(ctx)
+		}
+	}
+}
+
 // Hook applies one hook payload of agent a to the pane. Outside tmux, for
 // an agent without hooks, or for a hook of an agent nested in another, it
 // does nothing.
@@ -400,7 +419,17 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 		return nil
 	}
 	e.debugf("hook %s %s %s: %s session %s%s", e.Pane, a.Name(), ev.Name, ev.Kind, ev.SessionID, by(ev.By))
+	if readsHead(ev) {
+		ev.head = e.readAhead(ctx, ev.Cwd)
+		defer func() { _, _ = ev.head() }() // no git runs on after the hook
+	}
+	if ev.Kind == TurnEnd {
+		ev.procs = sync.OnceValue(processTree)
+		go ev.procs()
+	}
+	changed := e.holdChanged()
 	err = e.applyLocked(ctx, a, ev)
+	changed(ctx)
 	e.keepWatched(a, ev)
 	return err
 }
@@ -986,7 +1015,7 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 		}
 		return e.markWorking(ctx, a, session)
 	}
-	if runs := e.nestedRuns(l.panePid); len(runs) > 0 {
+	if runs := e.nestedRunsAt(l.panePid, ev); len(runs) > 0 {
 		if err := e.markWorking(ctx, a, session); err != nil {
 			return err
 		}
