@@ -23,6 +23,12 @@ section the entry to take first is first.
   box` and does not try again. Shown by a stub that draws its box 1 s late.
   `TestWarmResumed` passed and failed on the same code because of it, and is
   deleted: bring it back with the fix, with a late box.
+- A prompt typed as a warm ping ends can be rewound with the ping (bug):
+  `keepStep` looks at `Kept`, a prompt that came after the ping, only before it
+  types `/rewind`, and the prompt hook sets it only until then. A prompt taken
+  in between is followed by the rewind, which may drop it from the
+  conversation. Seen on CI: the rewind began 46 ms before the prompt's hook.
+  `TestUserPromptDuringPing` passes and fails on the same code because of it.
 
 ## Cross-machine
 
