@@ -102,6 +102,9 @@ Unit tests use synthetic data. Integration tests use `internal/tmux/tmuxtest`:
   `Type` sends keys to it.
 - `InPane` points plain `tmux` calls in the test process at the private
   server and a pane, for in-process tests of code that runs `tmux`.
+- A package whose tests run code in the test process calls `Main` (or
+  `SelfMain`) from `TestMain`: it takes the user's tmux server and runtime
+  and state folders out of the process's environment.
 - `InstallSelf` puts the test binary on the sandbox PATH under a plugin's
   name, and `SelfMain` in `TestMain` runs the plugin's main when the binary
   starts that way. Each plugin's `selftest` package wraps the two.

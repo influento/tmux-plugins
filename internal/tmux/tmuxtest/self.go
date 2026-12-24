@@ -24,7 +24,32 @@ func SelfMain(m *testing.M, envVar string, main func() int) {
 		fmt.Fprintf(os.Stderr, "%s: not a test run (no -test. flags) and %s is not 1: refusing to run the tests\n", os.Args[0], envVar)
 		os.Exit(2)
 	}
-	os.Exit(m.Run())
+	Main(m)
+}
+
+// Main runs the tests with none of the user's tmux server and folders in
+// the test process's own environment: code under test that reads it would
+// act on them, as a sweep that takes the panes of the prompts held there for
+// closed ones and removes them. Call it from TestMain (SelfMain does).
+func Main(m *testing.M) {
+	os.Exit(runApart(m))
+}
+
+func runApart(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "tmuxtest-main")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	env := map[string]string{"XDG_RUNTIME_DIR": dir, "XDG_STATE_HOME": dir, "TMUX": "", "TMUX_PANE": ""}
+	for k, v := range env {
+		if err := os.Setenv(k, v); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	return m.Run()
 }
 
 func isTestFlag(arg string) bool {
