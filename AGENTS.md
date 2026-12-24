@@ -308,7 +308,8 @@ Rules:
   review runs `claude -p` in one) stays working, held (`@agent_held`
   `hook`): Claude Code ends the turn after its last Stop hook, and one can
   take the turn on, which sends no hook. The watcher ends it when Claude
-  Code's status file goes idle. Hooks of one event start within a second.
+  Code's status file goes idle, or its transcript says that it awaits
+  subagents. Hooks of one event start within a second.
 - A turn that ends while the agent awaits background work it started
   (`Event.Awaits`: Claude Code's running shells in Stop's
   `background_tasks`, not a Monitor; agy's Stop `fullyIdle: false`, which
@@ -325,7 +326,7 @@ Rules:
   `@agent_handoff move` because they target the pane). `tmux-agent jobs
   [--json] [TARGET]` lists all of them in one view. Inside tmux-agent the
   turn stays held (`@agent_held` `tasks`) only for finite native awaited
-  jobs (`Event.Awaits`): its flag carries `@attention_goes_on`
+  jobs (`Event.Awaits`) and running subagents: its flag carries `@attention_goes_on`
   (`Flag.GoesOn`), so a `send --wait` goes on waiting and a window marked
   to close stays open, until a flag without it, a cancel or the session's
   end (`Core.Clear`); the user's look (`Seen`) clears the flag but keeps
@@ -365,10 +366,15 @@ Rules:
   unless the turn is held or subagents run.
 - Subagents run beside their agent, in its session and pane; Claude Code
   2.1.322 runs every one in the background. A turn that ends while one
-  runs (Stop's `background_tasks`) leaves the pane working: its report, or
-  its stop by the user, starts the next turn. A needs-you waits on one
-  agent, the main one or a subagent (`@agent_wait_by`, the hooks'
-  `agent_id`); only that agent's events end it.
+  runs (Stop's `background_tasks`) ends as one that awaits background work
+  does (`@agent_held` `tasks`, above): done or its asks, and `send` types
+  in; a move, a ping and a compaction wait. The subagent's report, or its
+  stop by the user, starts the next turn. Claude Code's status file stays
+  `busy` meanwhile: the transcript's `turn_duration` row, written once the
+  Stop hooks ran, tells that it idles (`SubagentWaiter`). A needs-you waits
+  on one agent, the main one or a subagent (`@agent_wait_by`, the hooks'
+  `agent_id`); only that agent's events end it, and after the main one's
+  turn end they give that end back.
 - Subagents (F6): the pane lists the running ones in `@agent_subagents`
   (SubagentStart adds, SubagentStop removes; a subagent the user stops
   sends no SubagentStop: the watcher sees its meta file say so, and each

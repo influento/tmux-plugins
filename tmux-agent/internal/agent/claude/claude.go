@@ -66,6 +66,7 @@ var (
 	_ agent.FileWatcher    = Claude{}
 	_ agent.SubagentEnder  = Claude{}
 	_ agent.Idler          = Claude{}
+	_ agent.SubagentWaiter = Claude{}
 	_ agent.Namer          = Claude{}
 	_ agent.SessionClearer = Claude{}
 )

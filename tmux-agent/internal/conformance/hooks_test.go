@@ -187,18 +187,17 @@ func fromSubagent(ev Event) Event {
 	return ev
 }
 
-// A turn that ends while a subagent or a background shell still runs
-// leaves the pane working: the subagent's report, or the shell's end,
-// starts the next turn, and that turn's end is done.
-func TestHookStopWithSubagentsKeepsWorking(t *testing.T) {
+// A turn that ends while a subagent or a background shell still runs is
+// done: the agent idles at its prompt until the report starts a turn.
+func TestHookStopWithSubagentsIsDone(t *testing.T) {
 	cases := []struct {
 		name       string
 		tasks      []map[string]any
 		wantState  string
 		wantReason string
 	}{
-		{"subagent running", []map[string]any{subagentTask("running")}, "working", ""},
-		{"subagent and shell", []map[string]any{shellTask, subagentTask("running")}, "working", ""},
+		{"subagent running", []map[string]any{subagentTask("running")}, "done", "turn ended"},
+		{"subagent and shell", []map[string]any{shellTask, subagentTask("running")}, "done", "turn ended"},
 		{"only a shell", []map[string]any{shellTask}, "done", "turn ended"},
 		{"subagent finished", []map[string]any{subagentTask("completed")}, "done", "turn ended"},
 		{"nothing", nil, "done", "turn ended"},
@@ -266,7 +265,7 @@ func TestHookSubagentDecisions(t *testing.T) {
 			other := subagentTask("running")
 			other["id"] = "f0e1d2c3b4a596870"
 			e.d.Hook(t, e.Server, p, stop(e.writeTranscript(t), other))
-			e.wantFlag(t, p, "working", "")
+			e.wantFlag(t, p, "done", "turn ended")
 		})
 	})
 	t.Run("subagent's own next tool", func(t *testing.T) {

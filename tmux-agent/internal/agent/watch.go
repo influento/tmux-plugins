@@ -402,17 +402,19 @@ func (w *watchState) follow(e *Env, ctx context.Context, transcript, cwd string)
 // wentIdle ends the pane's working turn when the agent's process went idle
 // after the flag was set, with no word in the transcript: Esc before the
 // first token. A turn held by the agent's turn-end hooks ends as done. A
-// turn held by nested runs or background tasks stays, and so does one
-// while subagents run: the process is idle while they work, after its own
-// turn ended. The caller holds the lock.
+// turn held by nested runs or background tasks stays, and so does a working
+// one while subagents run. The caller holds the lock.
 func (e *Env) wentIdle(ctx context.Context, w *watchState, l live) error {
 	id, ok := w.a.(Idler)
-	if !ok || w.process <= 0 || l.flag != attention.Working || len(l.subagents) > 0 {
+	if !ok || w.process <= 0 || l.flag != attention.Working {
 		return nil
 	}
-	idle := func() (time.Time, bool) { return id.IdleSince(w.process, l.session, e.getenv) }
+	idle := func() (time.Time, bool) { return e.idleSince(w.a, id, w.process, l) }
 	switch l.heldBy {
 	case "":
+		if len(l.subagents) > 0 {
+			return nil
+		}
 		return e.endTurnAt(ctx, e.Pane, w.a, l.session, idle, attention.Working)
 	case heldHooks:
 		ended, err := e.endedSinceFlag(ctx, e.Pane, idle, []attention.State{attention.Working})
@@ -428,6 +430,25 @@ func (e *Env) wentIdle(ctx context.Context, w *watchState, l live) error {
 		return e.markTurnEnd(ctx, w.a, l.heldEnd(), l, l.session)
 	}
 	return nil
+}
+
+// idleSince is when agent a's process pid went idle in the pane's session,
+// also one that idles while its subagents run.
+func (e *Env) idleSince(a Agent, id Idler, pid int, l live) (time.Time, bool) {
+	if at, ok := awaitsSubagents(a, l); ok {
+		return at, true
+	}
+	return id.IdleSince(pid, l.session, e.getenv)
+}
+
+// awaitsSubagents reports since when the pane's agent idles at its prompt
+// while its subagents run, as its adapter tells (SubagentWaiter).
+func awaitsSubagents(a Agent, l live) (time.Time, bool) {
+	sw, ok := a.(SubagentWaiter)
+	if !ok || len(l.subagents) == 0 {
+		return time.Time{}, false
+	}
+	return sw.AwaitsSubagents(l.transcript)
 }
 
 // After a file change, newChat looks at the screen again chatChecks times,

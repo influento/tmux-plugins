@@ -350,7 +350,8 @@ func (e *Env) readyFor(ctx context.Context, a Agent, pid int, l live) (why strin
 	if l.inMode {
 		return whyMode, nil
 	}
-	if n, ok := a.(Namer); ok {
+	_, waits := awaitsSubagents(a, l)
+	if n, ok := a.(Namer); ok && !waits {
 		screen, err := e.screen(ctx, e.Pane)
 		if err != nil {
 			return "", err
@@ -359,7 +360,7 @@ func (e *Env) readyFor(ctx context.Context, a Agent, pid int, l live) (why strin
 			return whyReady, nil
 		}
 	} else {
-		if id, ok := a.(Idler); ok && id.StatusFile(pid, e.getenv) != "" {
+		if id, ok := a.(Idler); ok && !waits && id.StatusFile(pid, e.getenv) != "" {
 			if _, idle := id.IdleSince(pid, l.session, e.getenv); !idle {
 				return whyReady, nil
 			}

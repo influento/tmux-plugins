@@ -927,6 +927,51 @@ func TestTurnWithJobHeldByOtherHooks(t *testing.T) {
 	})
 }
 
+// An agent whose turn ended while its subagents run idles at its input box,
+// though its status file says busy: a prompt held during the turn goes in
+// at the turn's end, and a send after it is typed in at once.
+func TestSendReachesAgentBesideSubagents(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	h := startBoxed(t, e, "agent-a")
+	e.write(t, "subagents")
+	e.write(t, "turn.hold")
+	e.MustTmux(t, "send-keys", "-t", h.pane, "-l", "search")
+	e.MustTmux(t, "send-keys", "-t", h.pane, "Enter")
+	tmuxtest.WaitFor(t, 5*time.Second, "the turn", func() bool { return e.paneOpt(t, h.pane, "@attention") == "working" })
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "first"); code != 0 || !strings.Contains(stderr, "held") {
+		t.Fatalf("a send during the turn: exit %d, %q; want 0 and held", code, stderr)
+	}
+	e.remove(t, "turn.hold")
+	tmuxtest.WaitFor(t, 10*time.Second, "the held prompt typed in and its turn done", func() bool {
+		return h.got("first") && e.paneOpt(t, h.pane, "@attention") == "done"
+	})
+	if _, stderr, code := e.tmuxAgentIn(t, e.pane, "", "send", "agent-a", "second"); code != 0 || strings.Contains(stderr, "held") {
+		t.Errorf("a send beside subagents: exit %d, %q; want 0, typed in", code, stderr)
+	}
+	if lines := h.lines(); !slices.Equal(lines, []string{"search", "first", "second"}) {
+		t.Errorf("the agent got %q, want search, first, second", lines)
+	}
+}
+
+// Subagents that run on do not end a turn that the agent's other Stop hooks
+// hold: it is done once those are over.
+func TestTurnWithSubagentsHeldByOtherHooks(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	h := startBoxed(t, e, "agent-a")
+	e.write(t, "beside")
+	e.write(t, "subagents")
+	e.MustTmux(t, "send-keys", "-t", h.pane, "-l", "search")
+	e.MustTmux(t, "send-keys", "-t", h.pane, "Enter")
+	e.waitExists(t, "agent-a.stopped")
+	if got := e.paneOpt(t, h.pane, "@attention"); got != "working" {
+		t.Errorf("flag = %q while the other hook runs, want working", got)
+	}
+	e.remove(t, "beside")
+	tmuxtest.WaitFor(t, 5*time.Second, "done", func() bool { return e.paneOpt(t, h.pane, "@attention") == "done" })
+}
+
 // wantAsksDropped fails unless pane is done with no needs-you parked for
 // later: a turn that asks nothing drops the asks of an earlier one. The
 // sweep takes the lock after the turn end's hook let it go.

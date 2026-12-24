@@ -161,7 +161,7 @@ func (e *Env) endHooksHeldIdle(ctx context.Context, pane string, pid int) error 
 	if !ok {
 		return nil
 	}
-	return e.endHooksHeld(ctx, pane, a, l, func() (time.Time, bool) { return id.IdleSince(pid, l.session, e.getenv) })
+	return e.endHooksHeld(ctx, pane, a, l, func() (time.Time, bool) { return e.idleSince(a, id, pid, l) })
 }
 
 // atoi is n, or 0 for no number.

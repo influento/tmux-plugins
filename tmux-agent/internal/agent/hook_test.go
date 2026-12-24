@@ -325,3 +325,33 @@ func TestCanceledTurnNotHeldByTasks(t *testing.T) {
 		})
 	}
 }
+
+// Once the agent's own turn ended, what its subagents do is no turn of its:
+// their tools leave the flag, and a decision one waits on, asked before or
+// after that end, gives way to the turn's end again.
+func TestSubagentEventsAfterTurnEnd(t *testing.T) {
+	ask := Event{Kind: NeedsInput, By: "a1", Tool: "t1", Reason: "Bash(ls)"}
+	end := Event{Kind: TurnEnd, Subagents: []string{"a1"}}
+	granted := Event{Kind: Working, By: "a1", Tool: "t1", ToolEnd: true}
+	for _, c := range []struct {
+		name   string
+		events []Event
+		want   attention.State
+	}{
+		{"a tool", []Event{end, {Kind: Working, By: "a1", Tool: "t1"}}, attention.Done},
+		{"it asks", []Event{end, ask}, attention.NeedsYou},
+		{"it asked, and was answered", []Event{end, ask, granted}, attention.Done},
+		{"it asked before the turn's end", []Event{ask, end}, attention.NeedsYou},
+		{"it asked before the turn's end, and was answered", []Event{ask, end, granted}, attention.Done},
+		{"its report starts a turn", []Event{end, {Kind: Working, Submitted: true, Delivered: true, Prompt: "<task-notification>"}}, attention.Working},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, _, _, apply, _ := tasksEnv(t)
+			apply(Event{Kind: SubagentStart, By: "a1", Subagent: &Subagent{ID: "a1"}})
+			for _, ev := range c.events {
+				apply(ev)
+			}
+			wantFlag(t, e, c.want, "")
+		})
+	}
+}

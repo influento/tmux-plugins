@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -72,6 +73,42 @@ func (c Claude) IdleSince(pid int, session string, getenv func(string) string) (
 		return time.Time{}, false
 	}
 	return time.UnixMilli(f.Since), true
+}
+
+// AwaitsSubagents: while subagents run, the process's status stays busy
+// after the turn's end. Once its Stop hooks ran, Claude Code writes a
+// turn_duration row with how many subagents it waits for; a report, a
+// prompt or an answer after it is another turn's. (Seen in 2.1.357.)
+func (Claude) AwaitsSubagents(transcript string) (time.Time, bool) {
+	for _, line := range slices.Backward(tailLines(transcript, interruptTail)) {
+		var e struct {
+			Type      string    `json:"type"`
+			Subtype   string    `json:"subtype"`
+			Sidechain bool      `json:"isSidechain"`
+			Meta      bool      `json:"isMeta"`
+			Timestamp time.Time `json:"timestamp"`
+			Pending   int       `json:"pendingBackgroundAgentCount"`
+			Message   struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &e) != nil || e.Sidechain || e.Meta {
+			continue
+		}
+		switch {
+		case e.Subtype == "turn_duration":
+			return e.Timestamp, e.Pending > 0 && !e.Timestamp.IsZero()
+		case e.Type == "assistant":
+			return time.Time{}, false
+		case e.Type == "user":
+			// A command of the input box, such as /model, starts no turn.
+			text := firstText(e.Message.Content)
+			if !strings.HasPrefix(text, "<command-name>") && !strings.HasPrefix(text, "<local-command-") {
+				return time.Time{}, false
+			}
+		}
+	}
+	return time.Time{}, false
 }
 
 // sendMessage is Claude Code's tool that sends to another session.

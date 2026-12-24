@@ -854,14 +854,36 @@ func (e *Env) working(ctx context.Context, a Agent, ev Event, l live, session st
 	if l.flag == attention.NeedsYou && !endsWait(ev, l) {
 		return nil
 	}
+	if ev.By != "" && l.tasksHeld() {
+		// The agent's own turn is over: a subagent's work is none of its,
+		// and the end of a decision one waited on gives the turn's end back.
+		if l.flag != attention.NeedsYou {
+			return nil
+		}
+		return e.turnEndAgain(ctx, a, l, session)
+	}
 	if l.flag == attention.Working && l.flagReason == "" && !l.flagFailed {
 		return nil // as markWorking would leave it
 	}
 	return e.markWorking(ctx, a, session)
 }
 
+// turnEndAgain flags the end of the pane's held turn, with its asks, which
+// a subagent's decision had replaced.
+func (e *Env) turnEndAgain(ctx context.Context, a Agent, l live, session string) error {
+	end := l.heldEnd()
+	if an, ok := a.(Answerer); ok {
+		if as := an.Answers(l.transcript, 1); len(as) > 0 {
+			end.Answer = as[0].Text
+		}
+	}
+	l.waitBy = ""
+	l.asks = e.asksOf(ctx, a, end, l)
+	return e.markTurnEnd(ctx, a, end, l, session)
+}
+
 // wakes reports whether ev is the prompt that wakes a turn held by
-// background tasks at their end, which no one typed (Delivered): Claude
+// background tasks or subagents at their end, which no one typed (Delivered): Claude
 // Code's notice, or agy's turn again with the prompt it took last. It is
 // no receipt: a prompt send typed meanwhile waits for its own.
 func wakes(ev Event, l live) bool {
@@ -904,11 +926,8 @@ func (e *Env) needsInput(ctx context.Context, a Agent, ev Event, session string)
 	return nil
 }
 
-// turnEnd flags done.
-//
-// A turn that ends while subagents run is not done: the pane stays working
-// until the turn their reports start ends, and the pending decision of a
-// subagent that still runs stays.
+// turnEnd flags done, or needs-you for the turn's asks. The pending decision
+// of a subagent that still runs stays.
 func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session string) error {
 	if err := e.syncSubagents(ctx, a, ev, l, session); err != nil {
 		return err
@@ -929,7 +948,7 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 		// The handoff turn's end is no news for the user.
 		l.asks = e.asksOf(ctx, a, ev, l)
 	}
-	if !ev.Canceled && len(ev.Subagents) == 0 && e.otherHooks(a) {
+	if !ev.Canceled && !l.subagentWaits(ev) && e.otherHooks(a) {
 		// The agent's other turn-end hooks still run (a review that
 		// runs an agent of its own, say), and one can take the turn on:
 		// the turn ends when the agent goes idle (wentIdle).
@@ -945,7 +964,7 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 const (
 	heldRuns  = "1"     // agents the turn started run on
 	heldHooks = "hook"  // the agent's other turn-end hooks run on
-	heldTasks = "tasks" // background tasks run on, whose end wakes the agent
+	heldTasks = "tasks" // background tasks or subagents run on, whose end wakes the agent
 )
 
 // JobsSource is the label source of the background jobs that run in a
@@ -963,9 +982,15 @@ func (l live) heldEnd() Event {
 				n++
 			}
 		}
-		return Event{Kind: TurnEnd, Awaits: n, ActiveJobs: jobs}
+		return Event{Kind: TurnEnd, Awaits: n, ActiveJobs: jobs, Subagents: l.subagents}
 	}
-	return Event{Kind: TurnEnd}
+	return Event{Kind: TurnEnd, Subagents: l.subagents}
+}
+
+// subagentWaits reports whether the pane is needs-you for a decision of a
+// subagent that still runs at the turn end ev.
+func (l live) subagentWaits(ev Event) bool {
+	return l.flag == attention.NeedsYou && l.waitBy != "" && slices.Contains(ev.Subagents, l.waitBy)
 }
 
 // jobsLabel is the label of n background jobs; an empty one for none.
@@ -1009,11 +1034,8 @@ func (e *Env) dropKeptAsks(ctx context.Context) error {
 
 // markTurnEnd sets the flag a turn end leaves.
 func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, session string) error {
-	if len(ev.Subagents) > 0 {
-		if l.flag == attention.NeedsYou && l.waitBy != "" && slices.Contains(ev.Subagents, l.waitBy) {
-			return nil
-		}
-		return e.markWorking(ctx, a, session)
+	if l.subagentWaits(ev) {
+		return e.paneOpts(ctx, map[string]string{optHeld: heldTasks})
 	}
 	if runs := e.nestedRunsAt(l.panePid, ev); len(runs) > 0 {
 		if err := e.markWorking(ctx, a, session); err != nil {
@@ -1024,11 +1046,11 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 		}
 		return e.holdFor(ctx, e.Pane, l, runs)
 	}
-	// A turn that background tasks hold ends for the user here, as any
-	// turn does; the tasks wake the agent with a turn of its own when they
+	// A turn that background tasks or subagents hold ends for the user here,
+	// as any turn does; they wake the agent with a turn of its own when they
 	// end, and a send --wait waits for that one (attention.Flag.GoesOn).
 	held := ""
-	if !ev.Canceled && ev.Awaits > 0 {
+	if !ev.Canceled && (ev.Awaits > 0 || len(ev.Subagents) > 0) {
 		held = heldTasks
 	}
 	if l.held || len(l.nested) > 0 || held != "" {

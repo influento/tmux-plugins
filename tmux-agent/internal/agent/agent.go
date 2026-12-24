@@ -198,6 +198,13 @@ type Idler interface {
 	StatusFile(pid int, getenv func(string) string) string
 }
 
+// SubagentWaiter tells, from the transcript, that an agent whose process
+// file (Idler) counts it as busy while its subagents run idles at its
+// prompt: its last turn ended at, and it awaits their reports.
+type SubagentWaiter interface {
+	AwaitsSubagents(transcript string) (at time.Time, ok bool)
+}
+
 // Peer is an agent's own channel between two of its sessions: Claude
 // Code's SendMessage. Agents reach one another through tmux-agent send
 // alone, which finds a pane during a move, has a receipt and tells the

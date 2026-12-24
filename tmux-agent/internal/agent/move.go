@@ -522,7 +522,7 @@ func (e *Env) firstTurnOver(a Agent, l live, m move, last bool) error {
 func (l live) inTurn() bool { return l.flag == attention.Working || l.waits() }
 
 // tasksHeld reports whether the pane's turn is held only by background
-// tasks: the agent idles at its input box meanwhile.
+// tasks or subagents: the agent idles at its input box meanwhile.
 func (l live) tasksHeld() bool { return l.heldBy == heldTasks }
 
 // takesPrompt reports whether pane, whose turn background tasks hold

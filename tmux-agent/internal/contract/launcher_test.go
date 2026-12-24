@@ -457,6 +457,7 @@ case ${STUB_MODE:-exit} in
       local jobs=[] beside= tasks=[]
       [[ -s $d/jobs.$session ]] && jobs=$(cat "$d/jobs.$session")
       [[ -e $d/tasks ]] && tasks='[{"id":"b1","type":"shell","status":"running","command":"make gate"}]'
+      [[ -e $d/subagents ]] && tasks='[{"id":"a1","type":"subagent","status":"running","agent_type":"general-purpose"}]'
       if [[ -e $d/beside ]]; then
         bash -c 'while [[ -e $1 ]]; do sleep 0.02; done' beside "$d/beside" &
         beside=$!
@@ -464,6 +465,8 @@ case ${STUB_MODE:-exit} in
       via=$beside hk Stop ",\"prompt_id\":\"${2:-$id}\",\"last_assistant_message\":$(json_str "$1"),\"session_crons\":$jobs,\"background_tasks\":$tasks"
       : > "$d/$tag.stopped"
       [[ -z $beside ]] || wait "$beside"
+      # As Claude Code does, once its turn-end hooks ran.
+      [[ ! -e $d/subagents ]] || row "$session" system '"subtype":"turn_duration","durationMs":5,"pendingBackgroundAgentCount":1,"isMeta":false' >> "$t"
     }
     # turn TEXT TYPED: a prompt and its turn.
     turn() {
@@ -493,7 +496,8 @@ case ${STUB_MODE:-exit} in
         fi
         stop "$said"
         if [[ $1 == turn-draft ]]; then box "a draft"; else box ""; fi
-        status "${STUB_IDLE:-idle}"
+        # Claude Code stays busy at its prompt while subagents run.
+        [[ -e $d/subagents ]] || status "${STUB_IDLE:-idle}"
       else
         status
         if [[ -n ${2-} ]]; then box "$1"; else box "$in"; fi

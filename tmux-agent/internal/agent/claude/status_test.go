@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -85,5 +86,42 @@ func TestPeerAddresses(t *testing.T) {
 	}
 	if got := (Claude{}).PeerAddresses(43, session, getenv); got != nil {
 		t.Errorf("PeerAddresses of a process with no file = %q", got)
+	}
+}
+
+// Claude Code's process stays busy while subagents run after a turn's end;
+// the transcript's last turn_duration row says that the turn is over.
+func TestAwaitsSubagents(t *testing.T) {
+	const (
+		answer  = `{"type":"assistant","timestamp":"2026-01-02T10:00:00Z","message":{"stop_reason":"end_turn"}}`
+		waiting = `{"type":"system","subtype":"turn_duration","pendingBackgroundAgentCount":2,"timestamp":"2026-01-02T10:00:01Z"}`
+		none    = `{"type":"system","subtype":"turn_duration","timestamp":"2026-01-02T10:00:01Z"}`
+		report  = `{"type":"user","timestamp":"2026-01-02T10:00:02Z","message":{"content":"<task-notification>"}}`
+		beside  = `{"type":"assistant","isSidechain":true,"timestamp":"2026-01-02T10:00:02Z","message":{}}`
+		command = `{"type":"user","timestamp":"2026-01-02T10:00:02Z","message":{"content":"<command-name>/model</command-name>"}}`
+		other   = `{"type":"last-prompt"}`
+	)
+	for _, c := range []struct {
+		name string
+		rows []string
+		want bool
+	}{
+		{"the turn ended", []string{answer, waiting}, true},
+		{"rows of no turn after it", []string{answer, waiting, other, beside, command}, true},
+		{"no subagent runs", []string{answer, none}, false},
+		{"its end is not written yet", []string{waiting, report, answer}, false},
+		{"a report started a turn", []string{answer, waiting, report}, false},
+		{"empty", nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			transcript := filepath.Join(t.TempDir(), "t.jsonl")
+			if err := os.WriteFile(transcript, []byte(strings.Join(c.rows, "\n")+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			at, ok := Claude{}.AwaitsSubagents(transcript)
+			if ok != c.want || ok && !at.Equal(time.Date(2026, 1, 2, 10, 0, 1, 0, time.UTC)) {
+				t.Errorf("AwaitsSubagents = %v, %v; want %v at the row's time", at, ok, c.want)
+			}
+		})
 	}
 }
