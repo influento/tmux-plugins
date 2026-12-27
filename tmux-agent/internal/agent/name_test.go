@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 )
@@ -94,4 +95,29 @@ func TestSendTextDeletesBufferOnError(t *testing.T) {
 			t.Errorf("list-buffers after failed SendText = %q, want empty", out)
 		}
 	})
+}
+
+// echoNamer is a Namer whose rename is the name itself.
+type echoNamer struct{ keeper }
+
+func (echoNamer) RenameInput(name string) string { return name }
+
+func TestTypeNameDoesNotRetryControlCharacter(t *testing.T) {
+	t.Parallel()
+	again := time.NewTimer(time.Hour)
+	defer again.Stop()
+	again.Stop()
+	ft := &fakeSendTmux{}
+	env := &Env{Tmux: ft, Pane: "%1"}
+	w := &watchState{a: echoNamer{}, process: 1, processAt: time.Now(), again: again}
+
+	if err := env.typeName(context.Background(), w, live{name: "proj\nb"}); err != nil {
+		t.Fatalf("typeName err = %v, want nil", err)
+	}
+	if again.Stop() {
+		t.Error("typeName asked for another look, want none: the name can never be typed")
+	}
+	if len(ft.loaded) != 0 || len(ft.runCalls) != 0 {
+		t.Errorf("typeName typed the name: buffers %v, runs %v", ft.loaded, ft.runCalls)
+	}
 }

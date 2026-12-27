@@ -312,6 +312,8 @@ const (
 	// whyClosing: the agent asked to close its window, which closes once
 	// its turn ends; text typed in would start work no one sees.
 	whyClosing = "the window closes at the end of the turn"
+	// whyControl: no later look can type the text either.
+	whyControl = "the text has a control character"
 )
 
 // typeIn types text into the input box of the pane's agent, process pid,
@@ -323,7 +325,7 @@ const (
 // before them. The caller holds the lock.
 func (e *Env) typeIn(ctx context.Context, a Agent, pid int, l live, text string, before func() error, first ...string) (why string, err error) {
 	if strings.ContainsFunc(text, unicode.IsControl) {
-		return whyReady, nil
+		return whyControl, nil
 	}
 	if why, err := e.readyFor(ctx, a, pid, l); why != "" || err != nil {
 		return why, err
