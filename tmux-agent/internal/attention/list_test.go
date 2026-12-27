@@ -181,3 +181,67 @@ func TestJumpSkipsBoxesAndJobs(t *testing.T) {
 	}
 	t.Fatalf("pane %s not found in List rows", p2)
 }
+
+func TestPickRowsNextBoxes(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	ctx := context.Background()
+	pane := s.Display(t, "proj-a:0", "#{pane_id}")
+	s.MustTmux(t, "set-option", "-p", "-t", pane, OptBox, "box-live")
+	const now = 10_000
+
+	for _, tc := range []struct {
+		name     string
+		live     map[string][]BoxProc
+		detached []DetachedBox
+		want     int64
+	}{
+		{
+			name: "detached box age",
+			detached: []DetachedBox{{
+				Box: "box-det", Commands: []string{"node"}, Age: "2m", Started: now - 130,
+			}},
+			want: now + 50,
+		},
+		{
+			name: "detached box proc age earlier than box",
+			detached: []DetachedBox{{
+				Box: "box-det", Commands: []string{"node"}, Age: "1h", Started: now - 4000,
+				Procs: []BoxProc{{PID: 10, Command: "node", Age: "5s", Started: now - 5}},
+			}},
+			want: now + 1,
+		},
+		{
+			name: "detached box without start times",
+			detached: []DetachedBox{{
+				Box: "box-det", Commands: []string{"node"},
+				Procs: []BoxProc{{PID: 10, Command: "node"}},
+			}},
+			want: 0,
+		},
+		{
+			name: "live box proc age",
+			live: map[string][]BoxProc{
+				"box-live": {{PID: 20, Command: "esbuild", Age: "2m", Started: now - 130}},
+			},
+			want: now + 50,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &Core{
+				Tmux: s.Client,
+				Now:  func() time.Time { return time.Unix(now, 0) },
+				Boxes: func(context.Context, int64) (map[string][]BoxProc, []DetachedBox) {
+					return tc.live, tc.detached
+				},
+			}
+			_, got, err := c.PickRowsNext(ctx, Panel{View: TreeView, Width: 39})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("PickRowsNext next = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

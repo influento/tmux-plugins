@@ -224,6 +224,9 @@ func TestNextChange(t *testing.T) {
 		{"the first of several", []Row{{State: "done", At: now - 130}, {State: "working", At: now - 4000}}, now + 50},
 		{"a label's time", []Row{{State: "done", At: now - 130, Labels: []Label{{Source: "s", Until: now + 7}}}}, now + 7},
 		{"a label for good", []Row{{Labels: []Label{{Source: "s"}}}}, 0},
+		{"a box process", []Row{{Procs: []BoxProc{{PID: 1, Command: "node", Started: now - 130}}}}, now + 50},
+		{"a box process without start", []Row{{Procs: []BoxProc{{PID: 1, Command: "node"}}}}, 0},
+		{"a box process before a flag", []Row{{State: "done", At: now - 4000, Procs: []BoxProc{{PID: 1, Command: "node", Started: now - 130}}}}, now + 50},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := NextChange(tc.rows, now)

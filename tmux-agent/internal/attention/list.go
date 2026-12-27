@@ -277,6 +277,11 @@ func NextChange(rows []Row, now int64) (at int64, ok bool) {
 				take(now + AgeChange(max(now-j.Started, 0)))
 			}
 		}
+		for _, pr := range r.Procs {
+			if pr.Started > 0 {
+				take(now + AgeChange(max(now-pr.Started, 0)))
+			}
+		}
 	}
 	return at, ok
 }

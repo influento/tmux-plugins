@@ -82,11 +82,24 @@ func (c *Core) PickRowsNext(ctx context.Context, p Panel) ([]PickRow, int64, err
 	if c.Schedules != nil {
 		p.Schedules = c.Schedules(ctx, now)
 	}
+	take := func(t int64) {
+		if t > now && (!changes || t < next) {
+			next, changes = t, true
+		}
+	}
+	for _, d := range p.Detached {
+		if d.Started > 0 {
+			take(now + AgeChange(max(now-d.Started, 0)))
+		}
+		for _, pr := range d.Procs {
+			if pr.Started > 0 {
+				take(now + AgeChange(max(now-pr.Started, 0)))
+			}
+		}
+	}
 	for _, s := range p.Schedules {
 		if s.Due > now {
-			if at := now + timeLeftChange(s.Due-now); !changes || at < next {
-				next, changes = at, true
-			}
+			take(now + timeLeftChange(s.Due-now))
 		}
 	}
 	return RenderPickRows(rows, sessions, p), next, nil
