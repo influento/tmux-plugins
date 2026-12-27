@@ -1,9 +1,7 @@
 package gate
 
 import (
-	"bufio"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -128,7 +126,7 @@ func TestReadRunsStreamingCases(t *testing.T) {
 		}
 	})
 
-	t.Run("line larger than default scanner token fits in 1 MiB buffer", func(t *testing.T) {
+	t.Run("line larger than the read buffer is read whole", func(t *testing.T) {
 		t.Parallel()
 		path := filepath.Join(t.TempDir(), "wide.jsonl")
 		longKey := strings.Repeat("k", 100<<10)
@@ -145,14 +143,20 @@ func TestReadRunsStreamingCases(t *testing.T) {
 		}
 	})
 
-	t.Run("line over 1 MiB returns ErrTooLong", func(t *testing.T) {
+	t.Run("lines over 1 MiB cost no other line", func(t *testing.T) {
 		t.Parallel()
 		path := filepath.Join(t.TempDir(), "toolong.jsonl")
-		if err := os.WriteFile(path, []byte(strings.Repeat("x", (1<<20)+1)+"\n"), 0o600); err != nil {
+		long := strings.Repeat("k", (1<<20)+1)
+		log := "{\"key\":\"a\"}\n" + long + "\n{\"key\":\"" + long + "\"}\n{\"key\":\"b\"}"
+		if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ReadRuns(path); !errors.Is(err, bufio.ErrTooLong) {
-			t.Errorf("ReadRuns(toolong) err = %v, want %v", err, bufio.ErrTooLong)
+		runs, err := ReadRuns(path)
+		if err != nil {
+			t.Fatalf("ReadRuns(toolong): %v", err)
+		}
+		if len(runs) != 3 || runs[0].Key != "a" || runs[1].Key != long || runs[2].Key != "b" {
+			t.Errorf("ReadRuns(toolong) gave %d runs, want a, the long key and b", len(runs))
 		}
 	})
 }

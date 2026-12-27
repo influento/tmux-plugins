@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -76,15 +77,21 @@ func readLines[T any](path string) ([]T, error) {
 	defer func() { _ = f.Close() }()
 
 	var out []T
-	s := bufio.NewScanner(f)
-	s.Buffer(nil, 1<<20)
-	for s.Scan() {
+	// Not a bufio.Scanner: it stops for good at a line over its limit.
+	r := bufio.NewReader(f)
+	for {
+		line, err := r.ReadBytes('\n')
 		var v T
-		if json.Unmarshal(s.Bytes(), &v) == nil {
+		if json.Unmarshal(line, &v) == nil {
 			out = append(out, v)
 		}
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
 	}
-	return out, s.Err()
 }
 
 // unknownExpect is the run time of a key with no passing runs: a new command
