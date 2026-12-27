@@ -100,9 +100,14 @@ func copyRegular(src, dst string, room int64) (int64, error) {
 	case st.Size() > room:
 		return 0, errors.New("over the total")
 	}
-	data, err := io.ReadAll(io.LimitReader(in, copyFileMax+1))
-	if err != nil {
+	// A file that grows after Stat gives more than Stat told.
+	limit := min(copyFileMax, room)
+	data, err := io.ReadAll(io.LimitReader(in, limit+1))
+	switch {
+	case err != nil:
 		return 0, err
+	case int64(len(data)) > limit:
+		return 0, errors.New("grew while it was copied")
 	}
 	return int64(len(data)), writeFile(dst, data)
 }
