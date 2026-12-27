@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -182,4 +183,55 @@ func TestFollowSchedulesLazyLoad(t *testing.T) {
 			t.Errorf("other schedule = %+v, %v, %v; want unchanged", gotOther, ok, err)
 		}
 	})
+}
+
+func TestNilStoreGuards(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	e := &Env{}
+
+	if here, away := e.scheduleHere(ctx, live{}, "s-0123abcd"); here || away {
+		t.Errorf("scheduleHere = %v, %v; want false, false", here, away)
+	}
+
+	called := false
+	if _, ok, err := e.UpdateSchedule(ctx, "s-0123abcd", func(*store.Schedule) { called = true }); err != nil || ok || called {
+		t.Errorf("UpdateSchedule = ok=%v err=%v called=%v; want false, nil, false", ok, err, called)
+	}
+
+	if _, ok, err := e.RemoveSchedule(ctx, "s-0123abcd"); err != nil || ok {
+		t.Errorf("RemoveSchedule = ok=%v err=%v; want false, nil", ok, err)
+	}
+
+	if _, ok, err := e.PastSession(ctx, roleAgent{}, "sess-1", events.Log{}); err != nil || ok {
+		t.Errorf("PastSession = ok=%v err=%v; want false, nil", ok, err)
+	}
+
+	d, err := e.MoveData(roleAgent{})
+	if err != nil {
+		t.Fatalf("MoveData error = %v; want nil", err)
+	}
+	if len(d.Log) != 0 || d.Calls == nil || d.Turns == nil || d.Names == nil {
+		t.Errorf("MoveData = %+v; want empty MoveData with initialized maps", d)
+	}
+}
+
+func TestRunningPanesProcError(t *testing.T) {
+	ctx := context.Background()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	e := &Env{
+		Tmux:     s.Client,
+		Registry: NewRegistry(roleAgent{}),
+	}
+
+	old := procRoot
+	procRoot = filepath.Join(t.TempDir(), "missing")
+	t.Cleanup(func() { procRoot = old })
+
+	if ps, err := e.RunningPanes(ctx); err == nil || ps != nil {
+		t.Errorf("RunningPanes = %+v, %v; want nil, non-nil error", ps, err)
+	}
+	if _, ok, err := e.RunningFor(ctx, store.Schedule{ID: "s-0123abcd", Agent: roleAgent{}.Name(), Session: "sess-1"}); err == nil || ok {
+		t.Errorf("RunningFor = ok=%v, err=%v; want false, non-nil error", ok, err)
+	}
 }

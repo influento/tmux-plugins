@@ -13,6 +13,9 @@ import (
 // has no calls.
 func (e *Env) MoveData(a Agent) (tally.MoveData, error) {
 	d := tally.MoveData{Calls: map[string][]tally.MoveCall{}, Turns: map[string]tally.MoveTurn{}, Names: map[string]string{}}
+	if e.Store == nil {
+		return d, nil
+	}
 	log, err := e.Store.Handoffs()
 	if err != nil {
 		return d, err

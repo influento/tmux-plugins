@@ -209,6 +209,9 @@ func (e *Env) followSchedules(a Agent, from, to string) {
 // next look to find its own. It is neither while the pane is between two
 // conversations, or moves. The caller holds the lock.
 func (e *Env) scheduleHere(ctx context.Context, l live, id string) (here, away bool) {
+	if e.Store == nil {
+		return false, false
+	}
 	sc, ok, err := e.Store.LoadSchedule(id)
 	if err != nil {
 		e.logf("schedule %s: %v", id, err)
@@ -275,6 +278,9 @@ func (e *Env) notifySchedules(ctx context.Context, a Agent, pane, session string
 // UpdateSchedule changes a schedule under the lock; ok is false when it is
 // gone: taken by its agent, or removed.
 func (e *Env) UpdateSchedule(ctx context.Context, id string, fn func(*store.Schedule)) (sc store.Schedule, ok bool, err error) {
+	if e.Store == nil {
+		return sc, false, nil
+	}
 	defer e.lock(ctx)()
 	sc, ok, err = e.Store.LoadSchedule(id)
 	if err != nil || !ok {
@@ -287,6 +293,9 @@ func (e *Env) UpdateSchedule(ctx context.Context, id string, fn func(*store.Sche
 // RemoveSchedule removes a schedule, and its prompt where a pane holds it;
 // ok is false when there was none.
 func (e *Env) RemoveSchedule(ctx context.Context, id string) (sc store.Schedule, ok bool, err error) {
+	if e.Store == nil {
+		return sc, false, nil
+	}
 	defer e.lock(ctx)()
 	sc, ok, err = e.Store.LoadSchedule(id)
 	if err != nil || !ok {
@@ -357,6 +366,9 @@ func (e *Env) RunningPanes(ctx context.Context) ([]AgentPane, error) {
 		return nil, err
 	}
 	names, tree := e.Registry.ProcessNames(), processTree()
+	if tree == nil {
+		return nil, fmt.Errorf("read process table %s", procRoot)
+	}
 	return slices.DeleteFunc(ps, func(p AgentPane) bool { return firstAgentBelow(p.Pid, names, tree) == 0 }), nil
 }
 
@@ -387,6 +399,9 @@ func (e *Env) ScheduleGrace(ctx context.Context) (time.Duration, error) {
 
 // PastSession is one session that can go on, as PastSessions gives it.
 func (e *Env) PastSession(ctx context.Context, a Agent, session string, log events.Log) (p PastSession, ok bool, err error) {
+	if e.Store == nil {
+		return p, false, nil
+	}
 	rec, ok, err := e.Store.Load(a.Name(), session)
 	if err != nil || !ok {
 		return p, false, err
