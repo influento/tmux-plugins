@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/binary"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -326,4 +327,63 @@ func TestListenWakes(t *testing.T) {
 		t.Fatalf("watcher after the first went: %v", err)
 	}
 	release()
+}
+
+// A stopped watcher whose socket queue is full does not block wake.
+func TestWakeFullQueueDoesNotBlock(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("", "tw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	getenv := func(k string) string {
+		return map[string]string{"TMUX": "/s,4242,0", "XDG_RUNTIME_DIR": dir}[k]
+	}
+	e := &Env{Getenv: getenv, Pane: "%7"}
+	path := watchSocket(getenv, "%7")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, release, err := listenWakes(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release)
+
+	// Fill the receiver's datagram queue without reading from it. Use a
+	// fresh sender whenever one fills its own send buffer, stopping once a
+	// fresh sender cannot enqueue even one datagram.
+	addr := &net.UnixAddr{Name: path, Net: "unixgram"}
+	filled := false
+	for range 64 {
+		c, err := net.DialUnix("unixgram", nil, addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent := 0
+		for range 100000 {
+			_ = c.SetWriteDeadline(time.Now().Add(time.Millisecond))
+			if _, err := c.Write([]byte("x")); err != nil {
+				break
+			}
+			sent++
+		}
+		_ = c.Close()
+		if sent == 0 {
+			filled = true
+			break
+		}
+	}
+	if !filled {
+		t.Fatal("could not fill receiver socket queue")
+	}
+
+	start := time.Now()
+	if e.wake("%7", wakeLook) {
+		t.Fatal("wake succeeded on a full socket queue")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("wake took %v on a full queue, want bounded by wakeWriteTimeout", elapsed)
+	}
 }

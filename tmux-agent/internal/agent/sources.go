@@ -328,6 +328,10 @@ func watchSocket(getenv func(string) string, pane string) string {
 	return filepath.Join(store.RuntimeDir(getenv), "watch-"+server[1]+"-"+strings.TrimPrefix(pane, "%")+".sock")
 }
 
+// wakeWriteTimeout bounds a wake datagram write so a stopped watcher
+// whose socket queue is full cannot block a hook or a caller holding the lock.
+const wakeWriteTimeout = 100 * time.Millisecond
+
 // wake sends word to the watcher of pane and reports whether one took it.
 func (e *Env) wake(pane, word string) bool {
 	path := watchSocket(e.getenv, pane)
@@ -339,6 +343,9 @@ func (e *Env) wake(pane, word string) bool {
 		return false
 	}
 	defer c.Close()
+	if err := c.SetWriteDeadline(time.Now().Add(wakeWriteTimeout)); err != nil {
+		return false
+	}
 	_, err = c.Write([]byte(word))
 	return err == nil
 }
