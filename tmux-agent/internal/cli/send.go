@@ -247,7 +247,7 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 		case err == nil:
 			sent(events.SendTyped, "")
 		case sigCtx.Err() == nil:
-			return err
+			return errors.Join(err, a.typingFailed(ctx, p, caller, claimedAt, channel))
 		}
 	}
 	took, now, err := a.receipt(waitCtx, p, text, caller, claimedAt, channel)
@@ -422,6 +422,20 @@ func (a *app) typePrompt(ctx context.Context, ag agent.Agent, pane, text, channe
 	return a.env.SendText(ctx, ag, pane, text, first...)
 }
 
+// typingFailed gives back the claim of a prompt whose typing failed, also
+// after ctx ended, and takes channel off the pane. A receipt that came all
+// the same keeps the claim.
+func (a *app) typingFailed(ctx context.Context, p agent.AgentPane, from string, claimed time.Time, channel string) error {
+	a.dropWait(ctx, p.Pane, channel)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readTimeout)
+	defer cancel()
+	released, err := a.env.ReleasePrompt(ctx, p.Pane, claimed, promptLabel("⚠ prompt not submitted"))
+	if released {
+		a.dropped(p, from, "typing it failed")
+	}
+	return err
+}
+
 // deliverPrompt claims pane, types text (or holds it if the agent is busy),
 // and waits for a receipt when typed. Failures are logged under from and
 // returned so callers can warn.
@@ -443,6 +457,7 @@ func (a *app) deliverPrompt(parent context.Context, pane, from, text string) err
 		return nil
 	}
 	if err := a.typePrompt(ctx, a.reg.Get(p.Agent), p.Pane, text, ""); err != nil {
+		err = errors.Join(err, a.typingFailed(ctx, p, from, claimedAt, ""))
 		a.logf("deliver %s: type %s: %v", from, pane, err)
 		return fmt.Errorf("type %s: %w", pane, err)
 	}

@@ -2,9 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -105,6 +108,75 @@ sleep 5
 			want := tc.wantPrefix + prompt + "\x1b[201~\r"
 			if string(gotBytes) != want {
 				t.Fatalf("pty bytes = %q, want %q", string(gotBytes), want)
+			}
+		})
+	}
+}
+
+// TestTypingFails: a prompt whose typing fails leaves its pane as free as
+// it was, with a label, also when a wait came with it.
+func TestTypingFails(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(a *app, pane string) error{
+		"send --wait": func(a *app, pane string) error {
+			return a.sendCommand([]string{"--wait", pane, "hello"}, strings.NewReader(""))
+		},
+		"a job's text": func(a *app, pane string) error {
+			return a.deliverPrompt(t.Context(), pane, "job:1", "hello")
+		},
+	}
+	for name, deliver := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+			caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+			claude := filepath.Join(t.TempDir(), "claude")
+			if err := os.Symlink("/bin/bash", claude); err != nil {
+				t.Fatal(err)
+			}
+			pane := s.MustTmux(t, "new-window", "-d", "-t", "proj-a:", "-P", "-F", "#{pane_id}",
+				claude, "-c", `printf '──────\r\n❯\r\n──────\r\n'; read -r _`)
+			s.WaitForContent(t, pane, "❯")
+			s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent", "claude")
+			s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent_session", "sess-1")
+
+			env := map[string]string{
+				"TMUX":            s.Socket + "," + s.Display(t, caller, "#{pid}") + ",0",
+				"TMUX_PANE":       caller,
+				"XDG_RUNTIME_DIR": s.RuntimeDir,
+				"XDG_STATE_HOME":  s.StateHome,
+				"HOME":            s.Home,
+			}
+			a := newApp("test", io.Discard, io.Discard, func(k string) string { return env[k] })
+			a.tmux, a.core.Tmux, a.env.Tmux = s.Client, s.Client, s.Client
+
+			var claimed atomic.Value // the pane's flag as the typing starts
+			s.Relay(t, func(c tmuxtest.Sent) bool {
+				if !slices.Contains(c.Args, "paste-buffer") {
+					return true
+				}
+				flag, _ := s.Client.Display(t.Context(), pane, "#{@attention}")
+				claimed.Store(flag)
+				// The wait's channel is on the pane, and the paste fails.
+				if i := slices.Index(c.Args, attention.OptWait); i >= 0 {
+					_, _ = s.Client.Run(t.Context(), "set-option", "-p", "-t", pane, attention.OptWait, c.Args[i+1])
+				}
+				return false
+			})
+			if err := deliver(a, pane); err == nil {
+				t.Fatal("no error, though the typing failed")
+			}
+			if claimed.Load() != string(attention.Working) {
+				t.Fatalf("the pane's flag was %v as the typing started, want working", claimed.Load())
+			}
+			if got := s.Display(t, pane, "#{@attention}"); got != "" {
+				t.Errorf("the pane's flag is %q, want none", got)
+			}
+			if got := s.Display(t, pane, "#{"+attention.OptWait+"}"); got != "" {
+				t.Errorf("the pane still has the wait's channel %q", got)
+			}
+			if got := s.Display(t, pane, "#{@labels}"); !strings.Contains(got, "prompt not submitted") {
+				t.Errorf("the pane's labels are %q, want one of the failed prompt", got)
 			}
 		})
 	}
