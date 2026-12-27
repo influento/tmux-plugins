@@ -358,9 +358,12 @@ func (a *app) windows(ctx context.Context) ([]window, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A linked or grouped window is listed once per session.
 	var ws []window
+	seen := map[string]bool{}
 	for _, l := range strings.Split(out, "\n") {
-		if f := strings.SplitN(l, "\x1f", 3); len(f) == 3 {
+		if f := strings.SplitN(l, "\x1f", 3); len(f) == 3 && !seen[f[0]] {
+			seen[f[0]] = true
 			ws = append(ws, window{id: f[0], session: f[1], name: f[2]})
 		}
 	}
@@ -438,7 +441,12 @@ func (a *app) closeThese(ctx context.Context, ws []window, print func([]window) 
 		panePid, _ = strconv.Atoi(pid) // 0 matches no pane
 	}
 	var others, last []window
+	seen := map[string]bool{}
 	for _, w := range ws {
+		if seen[w.id] {
+			continue
+		}
+		seen[w.id] = true
 		if w.id == own {
 			last = append(last, w)
 		} else {

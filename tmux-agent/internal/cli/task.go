@@ -91,12 +91,15 @@ func (a *app) boundPanes(ctx context.Context, key string) ([]boundPane, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A linked or grouped window's panes are listed once per session.
 	var bound []boundPane
+	seen := map[string]bool{}
 	for _, l := range strings.Split(out, "\n") {
 		f := strings.SplitN(l, "\x1f", 9)
-		if len(f) < 9 || f[1] == "" || (key != "" && f[1] != key) {
+		if len(f) < 9 || f[1] == "" || (key != "" && f[1] != key) || seen[f[0]] {
 			continue
 		}
+		seen[f[0]] = true
 		bound = append(bound, boundPane{pane: f[0], task: f[1], win: window{id: f[2], session: f[3], name: f[4]},
 			agent: f[5], role: f[6], state: f[7], nestedRoles: f[8]})
 	}
@@ -182,7 +185,7 @@ func (a *app) taskEnd(ctx context.Context, args []string) (int, error) {
 	var wins []window
 	for _, b := range bound {
 		panes = append(panes, b.pane)
-		if !slices.Contains(wins, b.win) {
+		if !slices.ContainsFunc(wins, func(w window) bool { return w.id == b.win.id }) {
 			wins = append(wins, b.win)
 		}
 	}

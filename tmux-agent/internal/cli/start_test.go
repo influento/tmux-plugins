@@ -2,9 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -296,4 +298,83 @@ func TestStartAgentPostOpenFailureClosesWindow(t *testing.T) {
 			t.Errorf("LoadTask = (%v, %v), want pre-existing task kept", ok, err)
 		}
 	})
+}
+
+func TestCloseLinkedOrGroupedWindow(t *testing.T) {
+	t.Parallel()
+	for _, share := range []struct {
+		name string
+		cmds [][]string
+	}{
+		{"group", [][]string{{"new-session", "-d", "-t", "proj-a", "-s", "proj-b"}}},
+		{"link", [][]string{{"new-session", "-d", "-s", "proj-b"}, {"link-window", "-s", "=proj-a:win-a", "-t", "=proj-b:"}}},
+	} {
+		t.Run("close/"+share.name, func(t *testing.T) {
+			t.Parallel()
+			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+			caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+			winID := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{window_id}", "-n", "win-a")
+			for _, cmd := range share.cmds {
+				s.MustTmux(t, cmd...)
+			}
+			a := newStartTestApp(t, s, caller)
+			if err := a.closeWindows(t.Context(), []string{"--json", "win-a"}); err != nil {
+				t.Fatalf("closeWindows: %v", err)
+			}
+			var got closedJSON
+			if err := json.Unmarshal(a.stdout.(*bytes.Buffer).Bytes(), &got); err != nil {
+				t.Fatalf("decode closedJSON: %v", err)
+			}
+			if len(got.Closed) != 1 || got.Closed[0].Window != winID || got.Closed[0].Name != "win-a" {
+				t.Fatalf("closed = %+v, want one window %s (win-a)", got.Closed, winID)
+			}
+			ws, err := a.windows(t.Context())
+			if err != nil {
+				t.Fatalf("windows: %v", err)
+			}
+			if slices.ContainsFunc(ws, func(w window) bool { return w.id == winID }) {
+				t.Errorf("window %s still open after closeWindows", winID)
+			}
+		})
+
+		t.Run("task-end/"+share.name, func(t *testing.T) {
+			t.Parallel()
+			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+			caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+			paneID := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "win-a")
+			winID := s.Display(t, paneID, "#{window_id}")
+			for _, cmd := range share.cmds {
+				s.MustTmux(t, cmd...)
+			}
+			a := newStartTestApp(t, s, caller)
+			task := store.Task{Source: "tool-a", ID: "t-1", Title: "one"}
+			if err := a.env.Store.SaveTask(task); err != nil {
+				t.Fatalf("SaveTask: %v", err)
+			}
+			if err := a.env.BindTask(t.Context(), task, []string{paneID}); err != nil {
+				t.Fatalf("BindTask: %v", err)
+			}
+			if bound, err := a.boundPanes(t.Context(), task.Key()); err != nil || len(bound) != 1 {
+				t.Fatalf("boundPanes = (%+v, %v), want 1 pane", bound, err)
+			}
+			code, err := a.taskEnd(t.Context(), []string{"t-1", "--source", "tool-a", "--close", "--json"})
+			if err != nil || code != 0 {
+				t.Fatalf("taskEnd = (%d, %v), want (0, nil)", code, err)
+			}
+			var got endedJSON
+			if err := json.Unmarshal(a.stdout.(*bytes.Buffer).Bytes(), &got); err != nil {
+				t.Fatalf("decode endedJSON: %v", err)
+			}
+			if len(got.Closed) != 1 || got.Closed[0].Window != winID || got.Closed[0].Name != "win-a" {
+				t.Fatalf("closed = %+v, want one window %s (win-a)", got.Closed, winID)
+			}
+			ws, err := a.windows(t.Context())
+			if err != nil {
+				t.Fatalf("windows: %v", err)
+			}
+			if slices.ContainsFunc(ws, func(w window) bool { return w.id == winID }) {
+				t.Errorf("window %s still open after taskEnd", winID)
+			}
+		})
+	}
 }
