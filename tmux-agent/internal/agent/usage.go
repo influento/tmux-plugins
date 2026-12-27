@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"slices"
@@ -269,16 +268,10 @@ func (e *Env) sessionCwd(a Agent, session string) string {
 	return s.Cwd
 }
 
-// isDamaged reports whether err is a record that is no JSON.
-func isDamaged(err error) bool {
-	_, bad := errors.AsType[*json.SyntaxError](err)
-	return bad
-}
-
 // loadUsage reads a session's tally; a damaged one starts again.
 func (e *Env) loadUsage(a Agent, session string) (store.Usage, error) {
 	u, _, err := e.Store.LoadUsage(a.Name(), session)
-	if isDamaged(err) {
+	if store.IsDamagedJSON(err) {
 		u, err = store.Usage{}, nil
 	}
 	if err != nil {

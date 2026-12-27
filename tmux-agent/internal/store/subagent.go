@@ -114,7 +114,7 @@ func (s *Store) LoadSubagent(agent, session, id string) (sub Subagent, ok bool, 
 func (s *Store) UpdateSubagent(agent, session, id string, fn func(*Subagent)) error {
 	sub, _, err := s.LoadSubagent(agent, session, id)
 	if err != nil {
-		if !isDamagedJSON(err) {
+		if !IsDamagedJSON(err) {
 			return err
 		}
 		sub = Subagent{} // a damaged record is replaced

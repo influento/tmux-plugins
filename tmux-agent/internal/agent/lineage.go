@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // A run an agent starts (claude -p from a script the agent ran) knows no
@@ -107,7 +109,7 @@ func (e *Env) noteParent(ctx context.Context, a Agent, session, parent string) {
 		return
 	}
 	u, _, err := e.Store.LoadUsage(a.Name(), session)
-	if err != nil && !isDamaged(err) {
+	if err != nil && !store.IsDamagedJSON(err) {
 		e.logf("parent of %s: %v", session, err)
 		return
 	}

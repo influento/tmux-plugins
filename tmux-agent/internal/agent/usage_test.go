@@ -196,18 +196,28 @@ func TestScanUsageRace(t *testing.T) {
 }
 
 func TestScanUsageDamagedTally(t *testing.T) {
-	e, a, path := usageEnv(t)
-	writeLines(t, path, false, "2026-01-05T10:01:00Z model-a 5")
-	p := filepath.Join(e.Store.Dir, "sessions", "fakeagent", sessionA, "usage.json")
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	scan(t, e, a)
-	if got := output(t, e); got["2026-01-05T10 model-a"] != 5 {
-		t.Errorf("tally = %v", got)
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "syntax error", raw: "{"},
+		{name: "wrong type", raw: "[]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, a, path := usageEnv(t)
+			writeLines(t, path, false, "2026-01-05T10:01:00Z model-a 5")
+			p := filepath.Join(e.Store.Dir, "sessions", "fakeagent", sessionA, "usage.json")
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(tc.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			scan(t, e, a)
+			if got := output(t, e); got["2026-01-05T10 model-a"] != 5 {
+				t.Errorf("tally = %v", got)
+			}
+		})
 	}
 }
 

@@ -117,7 +117,7 @@ func (s *Store) Load(agent, id string) (sess Session, ok bool, err error) {
 func (s *Store) Update(agent, id string, fn func(*Session)) error {
 	sess, _, err := s.Load(agent, id)
 	if err != nil {
-		if !isDamagedJSON(err) {
+		if !IsDamagedJSON(err) {
 			return err
 		}
 		sess = Session{} // a damaged record is replaced
@@ -153,9 +153,9 @@ func load(p string, v any) (ok bool, err error) {
 	return true, nil
 }
 
-// isDamagedJSON reports whether err came from unmarshaling a corrupt JSON
+// IsDamagedJSON reports whether err came from unmarshaling a corrupt JSON
 // record (malformed syntax or an unexpected JSON type).
-func isDamagedJSON(err error) bool {
+func IsDamagedJSON(err error) bool {
 	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
 		return true
 	}
