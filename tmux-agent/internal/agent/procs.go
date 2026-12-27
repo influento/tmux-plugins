@@ -75,7 +75,21 @@ func isAgentProc(p proc, names []string) bool {
 	if slices.Contains(names, p.comm) {
 		return true
 	}
-	return len(p.argv) > 1 && slices.Contains(names, filepath.Base(p.argv[1]))
+	return len(p.argv) > 1 && isInterpreter(p) && slices.Contains(names, filepath.Base(p.argv[1]))
+}
+
+// interpreters are the process names of programs that can run an agent's
+// script, without a version at the end (python3.14).
+var interpreters = []string{"node", "node-MainThread", "nodejs", "bun", "deno", "python", "ruby", "perl", "sh", "bash", "dash", "zsh"}
+
+// isInterpreter reports whether p, which has an argv[0], is an
+// interpreter's process. Either name tells: a program can rename its main
+// thread, whose name is the process's, and whoever starts it can put
+// another name in argv[0].
+func isInterpreter(p proc) bool {
+	return slices.ContainsFunc([]string{p.comm, filepath.Base(p.argv[0])}, func(name string) bool {
+		return slices.Contains(interpreters, strings.TrimRight(name, "0123456789."))
+	})
 }
 
 // agentArgs returns the arguments the agent process p was started with:

@@ -69,6 +69,12 @@ func TestIsAgentProc(t *testing.T) {
 	}{
 		{"native binary", proc{comm: "claude", argv: []string{"claude"}}, true},
 		{"npm script under node", proc{comm: "node", argv: []string{"node", "/opt/bin/claude", "-p"}}, true},
+		{"a script under node, which names its main thread", proc{comm: "node-MainThread", argv: []string{"claude", "/opt/bin/claude"}}, true},
+		{"a script under a shell given the agent's name", proc{comm: "sh", argv: []string{"claude", "/opt/bin/claude"}}, true},
+		{"a script under an interpreter with another process name", proc{comm: "main", argv: []string{"/usr/bin/bun", "/opt/bin/claude"}}, true},
+		{"a script under a versioned interpreter", proc{comm: "python3.14", argv: []string{"python3.14", "/opt/bin/claude"}}, true},
+		{"an editor on a file named after the agent", proc{comm: "vim", argv: []string{"vim", "claude"}}, false},
+		{"a pager on a path named after the agent", proc{comm: "tail", argv: []string{"tail", "/srv/claude"}}, false},
 		{"the launcher, named after the agent", proc{comm: "tmux-agent", argv: []string{"claude", "run", "claude"}}, false},
 		{"a shell", proc{comm: "bash", argv: []string{"bash", "-c", "claude"}}, false},
 		{"no arguments", proc{comm: "node"}, false},
