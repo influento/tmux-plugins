@@ -388,9 +388,6 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 			return nil
 		}
 		fmt.Fprintln(a.stdout, header+"+"+list)
-	case "enter":
-		// A panel of the release before folds went binds Enter here.
-		fmt.Fprintln(a.stdout, "accept")
 	case "place":
 		// The row of CLIENT's window in the rows pick-rows noted last,
 		// which fzf shows. Without them the cursor stays. placeRow

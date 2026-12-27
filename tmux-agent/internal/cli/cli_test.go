@@ -42,6 +42,15 @@ func TestKillUnknownScheduleExitCode(t *testing.T) {
 	}
 }
 
+// fzf runs what pick-key prints: a key it does not know prints nothing.
+func TestPickKeyUnknownKey(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	if out, code := run(t, "pick-key", "enter"); code != 2 || out != "" {
+		t.Errorf("pick-key enter prints %q and exits %d, want nothing and 2", out, code)
+	}
+}
+
 // tmux-init sets one hook per event at [10], and running it again replaces
 // them: no duplicates, and other indexes, such as tmux-revive's [20] and the
 // user's own, stay. It also redraws the marks in the theme's colours, as

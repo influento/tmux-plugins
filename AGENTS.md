@@ -826,7 +826,7 @@ Rules:
   read (`.place`) with its own row open, as tmux is busy with the switch
   then; the place at its result has them read again, so a change whose
   reload it stopped shows too. `pick` gives fzf's processes the server's
-  folders (`TMUX_AGENT_VARS_OF`), which every other run asks tmux for; `pick-key` gives Tab's and Enter's actions.
+  folders (`TMUX_AGENT_VARS_OF`), which every other run asks tmux for; `pick-key` gives Tab's actions.
   After a reload, fzf's result event, and the follow hook for a client
   moved some other way (`Follow` names those clients: a go's switch runs
   the hook too), run `pick-key place`: the cursor goes to the
