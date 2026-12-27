@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -353,5 +355,69 @@ func TestSubagentEventsAfterTurnEnd(t *testing.T) {
 			}
 			wantFlag(t, e, c.want, "")
 		})
+	}
+}
+
+func TestParseLive(t *testing.T) {
+	t.Parallel()
+
+	for _, dropped := range []string{optReason, OptRevive} {
+		if strings.Contains(liveFormat, dropped) {
+			t.Errorf("liveFormat still queries unread option %q", dropped)
+		}
+	}
+	if got, want := len(strings.Split(liveFormat, "\x1f")), len(liveSpec)+handoffFields; got != want {
+		t.Fatalf("liveFormat has %d fields, want %d", got, want)
+	}
+
+	if _, err := parseLive("%1", ""); !errors.Is(err, errPaneGone) {
+		t.Fatalf("parseLive empty = %v, want errPaneGone", err)
+	}
+
+	vals := make([]string, len(liveSpec)+handoffFields)
+	set := func(format, v string) {
+		for i, col := range liveSpec {
+			if col.format == format {
+				vals[i] = v
+				return
+			}
+		}
+		t.Fatalf("format %q not in liveSpec", format)
+	}
+	set("#{"+optAgent+"}", "claude")
+	set("#{"+optSession+"}", "s-1")
+	set("#{"+optState+"}", string(attention.Working))
+	set("#{automatic-rename}", "1")
+	set("#{"+attention.OptSubagents+"}", "a1 a2")
+	set("#{"+optHeld+"}", heldTasks)
+	set("#{pane_pid}", "4242")
+	set("#{"+optTurnEnded+"}", "1700000000123")
+	set("#{pane_id}", "%7")
+	set("#{window_id}", "@3")
+	set("#{@attention_failed}", "1")
+	set("#{"+optCleared+"}", "old-sess")
+	vals[len(liveSpec)] = handoffOff // OptHandoff
+
+	got, err := parseLive("%7", strings.Join(vals, "\x1f"))
+	if err != nil {
+		t.Fatalf("parseLive: %v", err)
+	}
+	if got.agent != "claude" || got.session != "s-1" || got.state != string(attention.Working) {
+		t.Errorf("basic fields = %q %q %q", got.agent, got.session, got.state)
+	}
+	if !got.autoRename || !slices.Equal(got.subagents, []string{"a1", "a2"}) {
+		t.Errorf("autoRename=%v subagents=%v", got.autoRename, got.subagents)
+	}
+	if !got.held || got.heldBy != heldTasks || got.panePid != 4242 {
+		t.Errorf("held=%v heldBy=%q panePid=%d", got.held, got.heldBy, got.panePid)
+	}
+	if !got.turnEnded.Equal(time.UnixMilli(1700000000123)) {
+		t.Errorf("turnEnded = %v, want 1700000000123ms", got.turnEnded)
+	}
+	if got.pane != "%7" || got.windowID != "@3" || !got.flagFailed || got.cleared != "old-sess" {
+		t.Errorf("tail fields: pane=%q windowID=%q flagFailed=%v cleared=%q", got.pane, got.windowID, got.flagFailed, got.cleared)
+	}
+	if got.handoff.on || got.handoff.mode != handoffOff {
+		t.Errorf("handoff = %+v, want on=false mode=%q", got.handoff, handoffOff)
 	}
 }

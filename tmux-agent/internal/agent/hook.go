@@ -193,33 +193,33 @@ const (
 
 // live is a pane's live record and the facts about its window.
 type live struct {
-	agent, session, transcript, cwd, state, reason, wait, waitBy, named string
-	subagents, nested                                                   []string
-	held                                                                bool   // the turn ended, held by heldBy
-	heldBy                                                              string // heldRuns, heldHooks or heldTasks
-	panePid                                                             int
-	run, oneShot, resume, revive, context                               string
-	window, usage                                                       string // optWindow, optUsage
-	model                                                               string // attention.OptModel
-	contextTokens                                                       string // attention.OptContextTokens
-	starting                                                            string // the channel of a start that waits
-	task, role                                                          string // the pane's task binding, its agent's role
-	flag                                                                attention.State
-	autoRename, inMode                                                  bool
-	windowName, title                                                   string
-	name, nameGiven                                                     string
-	move, moved                                                         string      // OptMove, OptMoved
-	armed                                                               bool        // OptArmed
-	handoff                                                             handoffOpts // read with the rest: a look acts on one moment
-	promptSent                                                          string      // optPromptSent
-	promptFrom                                                          string      // optPromptFrom
-	pane                                                                string
-	turnEnded                                                           time.Time // optTurnEnded, zero for none
-	asks                                                                string    // optAsks
-	promptsHeld                                                         int       // OptPromptHeld
-	windowID                                                            string
-	keep, warm                                                          string // OptKeep, attention.OptWarm
-	closing                                                             bool   // attention.OptClosing
+	agent, session, transcript, cwd, state, wait, waitBy, named string
+	subagents, nested                                           []string
+	held                                                        bool   // the turn ended, held by heldBy
+	heldBy                                                      string // heldRuns, heldHooks or heldTasks
+	panePid                                                     int
+	run, oneShot, resume, context                               string
+	window, usage                                               string // optWindow, optUsage
+	model                                                       string // attention.OptModel
+	contextTokens                                               string // attention.OptContextTokens
+	starting                                                    string // the channel of a start that waits
+	task, role                                                  string // the pane's task binding, its agent's role
+	flag                                                        attention.State
+	autoRename, inMode                                          bool
+	windowName, title                                           string
+	name, nameGiven                                             string
+	move, moved                                                 string      // OptMove, OptMoved
+	armed                                                       bool        // OptArmed
+	handoff                                                     handoffOpts // read with the rest: a look acts on one moment
+	promptSent                                                  string      // optPromptSent
+	promptFrom                                                  string      // optPromptFrom
+	pane                                                        string
+	turnEnded                                                   time.Time // optTurnEnded, zero for none
+	asks                                                        string    // optAsks
+	promptsHeld                                                 int       // OptPromptHeld
+	windowID                                                    string
+	keep, warm                                                  string // OptKeep, attention.OptWarm
+	closing                                                     bool   // attention.OptClosing
 	// The flag's reason and look, as attention.Core keeps them.
 	flagReason string
 	flagFailed bool
@@ -230,28 +230,76 @@ type live struct {
 	cleared    string // optCleared
 }
 
-var liveFormat = strings.Join([]string{
-	"#{" + optAgent + "}", "#{" + optSession + "}", "#{" + optTranscript + "}", "#{" + optCwd + "}",
-	"#{" + optState + "}", "#{" + optReason + "}", "#{" + optWait + "}", "#{" + optNamed + "}",
-	"#{" + optRun + "}", "#{" + optOneShot + "}", "#{" + optResume + "}", "#{" + OptRevive + "}",
-	"#{@attention}", "#{automatic-rename}", "#{window_name}", "#{" + OptTitle + "}",
-	"#{" + optWaitBy + "}", "#{" + attention.OptSubagents + "}",
-	"#{" + attention.OptNested + "}", "#{" + optHeld + "}", "#{pane_pid}",
-	"#{" + attention.OptContext + "}", "#{" + OptStarting + "}",
-	"#{" + attention.OptTask + "}", "#{" + attention.OptRole + "}",
-	"#{" + OptName + "}", "#{" + OptNameGiven + "}", "#{pane_in_mode}",
-	"#{" + optWindow + "}", "#{" + attention.OptModel + "}", "#{" + OptMove + "}", "#{" + OptMoved + "}",
-	"#{" + OptArmed + "}", "#{" + optTurnEnded + "}", "#{" + optUsage + "}", "#{" + optPromptSent + "}",
-	"#{" + attention.OptContextTokens + "}", "#{" + optAsks + "}", "#{" + OptPromptHeld + "}", "#{pane_id}",
-	"#{window_id}", "#{" + OptKeep + "}", "#{" + attention.OptWarm + "}", "#{" + attention.OptClosing + "}",
-	"#{@attention_reason}", "#{@attention_failed}", "#{" + optRest + "}", "#{" + attention.OptLabels + "}",
-	"#{" + optPromptFrom + "}", "#{" + optJobs + "}", "#{" + attention.OptBox + "}", "#{" + optCleared + "}",
-	handoffFormat,
-}, "\x1f")
+type liveField struct {
+	format string
+	set    func(*live, string)
+}
 
-// liveFields is the fields of liveFormat, the last handoffFields of them
-// handoffFormat's.
-const liveFields = 52 + handoffFields
+var liveSpec = []liveField{
+	{"#{" + optAgent + "}", func(l *live, v string) { l.agent = v }},
+	{"#{" + optSession + "}", func(l *live, v string) { l.session = v }},
+	{"#{" + optTranscript + "}", func(l *live, v string) { l.transcript = v }},
+	{"#{" + optCwd + "}", func(l *live, v string) { l.cwd = v }},
+	{"#{" + optState + "}", func(l *live, v string) { l.state = v }},
+	{"#{" + optWait + "}", func(l *live, v string) { l.wait = v }},
+	{"#{" + optNamed + "}", func(l *live, v string) { l.named = v }},
+	{"#{" + optRun + "}", func(l *live, v string) { l.run = v }},
+	{"#{" + optOneShot + "}", func(l *live, v string) { l.oneShot = v }},
+	{"#{" + optResume + "}", func(l *live, v string) { l.resume = v }},
+	{"#{@attention}", func(l *live, v string) { l.flag = attention.State(v) }},
+	{"#{automatic-rename}", func(l *live, v string) { l.autoRename = v == "1" }},
+	{"#{window_name}", func(l *live, v string) { l.windowName = v }},
+	{"#{" + OptTitle + "}", func(l *live, v string) { l.title = v }},
+	{"#{" + optWaitBy + "}", func(l *live, v string) { l.waitBy = v }},
+	{"#{" + attention.OptSubagents + "}", func(l *live, v string) { l.subagents = strings.Fields(v) }},
+	{"#{" + attention.OptNested + "}", func(l *live, v string) { l.nested = strings.Fields(v) }},
+	{"#{" + optHeld + "}", func(l *live, v string) { l.held, l.heldBy = v != "", v }},
+	{"#{pane_pid}", func(l *live, v string) { l.panePid = atoi(v) }},
+	{"#{" + attention.OptContext + "}", func(l *live, v string) { l.context = v }},
+	{"#{" + OptStarting + "}", func(l *live, v string) { l.starting = v }},
+	{"#{" + attention.OptTask + "}", func(l *live, v string) { l.task = v }},
+	{"#{" + attention.OptRole + "}", func(l *live, v string) { l.role = v }},
+	{"#{" + OptName + "}", func(l *live, v string) { l.name = v }},
+	{"#{" + OptNameGiven + "}", func(l *live, v string) { l.nameGiven = v }},
+	{"#{pane_in_mode}", func(l *live, v string) { l.inMode = v == "1" }},
+	{"#{" + optWindow + "}", func(l *live, v string) { l.window = v }},
+	{"#{" + attention.OptModel + "}", func(l *live, v string) { l.model = v }},
+	{"#{" + OptMove + "}", func(l *live, v string) { l.move = v }},
+	{"#{" + OptMoved + "}", func(l *live, v string) { l.moved = v }},
+	{"#{" + OptArmed + "}", func(l *live, v string) { l.armed = v != "" }},
+	{"#{" + optTurnEnded + "}", func(l *live, v string) {
+		if ms, err := strconv.ParseInt(v, 10, 64); err == nil {
+			l.turnEnded = time.UnixMilli(ms)
+		}
+	}},
+	{"#{" + optUsage + "}", func(l *live, v string) { l.usage = v }},
+	{"#{" + optPromptSent + "}", func(l *live, v string) { l.promptSent = v }},
+	{"#{" + attention.OptContextTokens + "}", func(l *live, v string) { l.contextTokens = v }},
+	{"#{" + optAsks + "}", func(l *live, v string) { l.asks = v }},
+	{"#{" + OptPromptHeld + "}", func(l *live, v string) { l.promptsHeld = atoi(v) }},
+	{"#{pane_id}", func(l *live, v string) { l.pane = v }},
+	{"#{window_id}", func(l *live, v string) { l.windowID = v }},
+	{"#{" + OptKeep + "}", func(l *live, v string) { l.keep = v }},
+	{"#{" + attention.OptWarm + "}", func(l *live, v string) { l.warm = v }},
+	{"#{" + attention.OptClosing + "}", func(l *live, v string) { l.closing = v != "" }},
+	{"#{@attention_reason}", func(l *live, v string) { l.flagReason = v }},
+	{"#{@attention_failed}", func(l *live, v string) { l.flagFailed = v == "1" }},
+	{"#{" + optRest + "}", func(l *live, v string) { l.rest = v != "" }},
+	{"#{" + attention.OptLabels + "}", func(l *live, v string) { l.labels = v }},
+	{"#{" + optPromptFrom + "}", func(l *live, v string) { l.promptFrom = v }},
+	{"#{" + optJobs + "}", func(l *live, v string) { l.jobs = v }},
+	{"#{" + attention.OptBox + "}", func(l *live, v string) { l.box = v }},
+	{"#{" + optCleared + "}", func(l *live, v string) { l.cleared = v }},
+}
+
+var liveFormat = func() string {
+	parts := make([]string, 0, len(liveSpec)+1)
+	for _, col := range liveSpec {
+		parts = append(parts, col.format)
+	}
+	parts = append(parts, handoffFormat)
+	return strings.Join(parts, "\x1f")
+}()
 
 // errPaneGone is a read of a pane that is gone: tmux 3.8 answers
 // display-message for a missing pane with empty fields and exit 0.
@@ -269,34 +317,20 @@ func (e *Env) liveOf(ctx context.Context, pane string) (live, error) {
 
 // parseLive reads pane's liveFormat line.
 func parseLive(pane, out string) (live, error) {
-	f := strings.SplitN(out, "\x1f", liveFields)
-	for len(f) < liveFields {
+	n := len(liveSpec) + handoffFields
+	f := strings.SplitN(out, "\x1f", n)
+	for len(f) < n {
 		f = append(f, "")
 	}
-	if f[39] == "" {
+	var l live
+	for i, col := range liveSpec {
+		col.set(&l, f[i])
+	}
+	if l.pane == "" {
 		return live{}, fmt.Errorf("%s: %w", pane, errPaneGone)
 	}
-	var turnEnded time.Time
-	if ms, err := strconv.ParseInt(f[33], 10, 64); err == nil {
-		turnEnded = time.UnixMilli(ms)
-	}
-	return live{
-		agent: f[0], session: f[1], transcript: f[2], cwd: f[3],
-		state: f[4], reason: f[5], wait: f[6], named: f[7],
-		run: f[8], oneShot: f[9], resume: f[10], revive: f[11],
-		flag: attention.State(f[12]), autoRename: f[13] == "1", windowName: f[14], title: f[15],
-		waitBy: f[16], subagents: strings.Fields(f[17]),
-		nested: strings.Fields(f[18]), held: f[19] != "", heldBy: f[19], panePid: atoi(f[20]), context: f[21],
-		starting: f[22], task: f[23], role: f[24],
-		name: f[25], nameGiven: f[26], inMode: f[27] == "1",
-		window: f[28], model: f[29], move: f[30], moved: f[31],
-		armed: f[32] != "", turnEnded: turnEnded,
-		usage: f[34], promptSent: f[35], contextTokens: f[36], asks: f[37], promptsHeld: atoi(f[38]), windowID: f[40],
-		keep: f[41], warm: f[42], closing: f[43] != "",
-		flagReason: f[44], flagFailed: f[45] == "1", rest: f[46] != "", labels: f[47],
-		promptFrom: f[48], jobs: f[49], box: f[50], cleared: f[51], pane: f[39],
-		handoff: parseHandoffOpts(f[liveFields-handoffFields:]),
-	}, nil
+	l.handoff = parseHandoffOpts(f[len(liveSpec):])
+	return l, nil
 }
 
 // paneOpts writes options of the hook's pane in one call: a value of ""
