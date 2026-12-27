@@ -420,19 +420,54 @@ type paneRead struct {
 	info                      string // what EventFormat gave
 }
 
+// The fields of read's line of a pane, by their place in it.
+// readInfo stays last: Core.EventFormat can hold sep.
+const (
+	readState = iota
+	readReason
+	readFailed
+	readWait
+	readGoesOn
+	readClosing
+	readAfterTurn
+	readAfterTurnOwner
+	readChangedGuard
+	readTheme
+	readInfo
+	readFields // how many there are
+)
+
 // read returns the pane's flag, and the theme's colours.
 func (c *Core) read(ctx context.Context, pane string) (paneRead, error) {
-	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane,
-		"#{@attention}"+sep+"#{@attention_reason}"+sep+"#{@attention_failed}"+sep+"#{"+OptWait+"}"+sep+"#{"+OptGoesOn+"}"+sep+"#{"+OptClosing+"}"+sep+
-			"#{"+OptAfterTurn+"}"+sep+"#{"+OptAfterTurnOwner+"}"+sep+c.ChangedGuard+sep+theme.Format+sep+c.EventFormat)
+	cols := [readFields]string{
+		readState:          "#{@attention}",
+		readReason:         "#{@attention_reason}",
+		readFailed:         "#{@attention_failed}",
+		readWait:           "#{" + OptWait + "}",
+		readGoesOn:         "#{" + OptGoesOn + "}",
+		readClosing:        "#{" + OptClosing + "}",
+		readAfterTurn:      "#{" + OptAfterTurn + "}",
+		readAfterTurnOwner: "#{" + OptAfterTurnOwner + "}",
+		readChangedGuard:   c.ChangedGuard,
+		readTheme:          theme.Format,
+		readInfo:           c.EventFormat,
+	}
+	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", pane, strings.Join(cols[:], sep))
 	if err != nil {
 		return paneRead{}, err
 	}
-	f := split(out, 11) // the last, EventFormat's, can hold sep
+	f := split(out, readFields)
 	return paneRead{
-		st: State(f[0]), reason: f[1], lk: look{failed: f[2] == "1", goesOn: f[4] == "1"}, wait: f[3], closing: f[5] != "",
-		afterTurn: f[6], afterTurnOwner: f[7], panels: c.ChangedGuard == "" || f[8] != "",
-		col: ColoursOf(theme.Parse(f[9])), info: f[10],
+		st:             State(f[readState]),
+		reason:         f[readReason],
+		lk:             look{failed: f[readFailed] == "1", goesOn: f[readGoesOn] == "1"},
+		wait:           f[readWait],
+		closing:        f[readClosing] != "",
+		afterTurn:      f[readAfterTurn],
+		afterTurnOwner: f[readAfterTurnOwner],
+		panels:         c.ChangedGuard == "" || f[readChangedGuard] != "",
+		col:            ColoursOf(theme.Parse(f[readTheme])),
+		info:           f[readInfo],
 	}, nil
 }
 
@@ -760,15 +795,39 @@ func (c *Core) Sweep(ctx context.Context) (bool, error) {
 	return c.sweep(ctx, rows)
 }
 
-// scanFormat is a pane's line of a scan: what the sweep needs, then its
-// window and its flag's look, for a roll-up, the counts and the event log.
-const scanFormat = "#{pane_id}" + sep + "#{@attention}" + sep + "#{@attention_owner}" + sep + "#{pane_current_command}" + sep +
-	"#{" + OptWait + "}" + sep + "#{pane_pid}" + sep + "#{" + OptClosing + "}" + sep + "#{window_id}" + sep +
-	"#{@attention_failed}" + sep + "#{" + OptGoesOn + "}"
+// The fields of a scan's line of a pane, by their place in it: what the
+// sweep needs, then its window and its flag's look, for a roll-up, the
+// counts and the event log. scanInfo stays last: Core.EventFormat can
+// hold sep.
+const (
+	scanPaneID = iota
+	scanState
+	scanOwner
+	scanCommand
+	scanWait
+	scanPID
+	scanClosing
+	scanWindowID
+	scanFailed
+	scanGoesOn
+	scanInfo
+	scanFields // how many there are
+)
 
-// scanFields is scanFormat's fields; a scan's line has one more, what
-// Core.EventFormat gave, which can hold sep.
-const scanFields = 10
+// scanFormats is the tmux format of each fixed field of a scan's line;
+// paneScanArgs fills scanInfo with Core.EventFormat.
+var scanFormats = [scanFields]string{
+	scanPaneID:   "#{pane_id}",
+	scanState:    "#{@attention}",
+	scanOwner:    "#{@attention_owner}",
+	scanCommand:  "#{pane_current_command}",
+	scanWait:     "#{" + OptWait + "}",
+	scanPID:      "#{pane_pid}",
+	scanClosing:  "#{" + OptClosing + "}",
+	scanWindowID: "#{window_id}",
+	scanFailed:   "#{@attention_failed}",
+	scanGoesOn:   "#{" + OptGoesOn + "}",
+}
 
 // The kinds of a scan's lines, its first field.
 const (
@@ -776,10 +835,12 @@ const (
 	scanClient = "C"
 )
 
-// paneScanArgs read every pane's scanFormat line, then what EventFormat
-// gives, and scanArgs then every client's name.
+// paneScanArgs read every pane's scanFormats line, with EventFormat in
+// scanInfo, and scanArgs then every client's name.
 func (c *Core) paneScanArgs() []string {
-	return []string{"list-panes", "-a", "-F", scanPane + sep + scanFormat + sep + c.EventFormat}
+	cols := scanFormats
+	cols[scanInfo] = c.EventFormat
+	return []string{"list-panes", "-a", "-F", scanPane + sep + strings.Join(cols[:], sep)}
 }
 
 func (c *Core) scanArgs() []string {
@@ -793,7 +854,7 @@ func parseScan(out string) (rows [][]string, clients []string) {
 		kind, rest, _ := strings.Cut(l, sep)
 		switch kind {
 		case scanPane:
-			rows = append(rows, split(rest, scanFields+1))
+			rows = append(rows, split(rest, scanFields))
 		case scanClient:
 			clients = append(clients, rest)
 		}
@@ -809,9 +870,9 @@ func (c *Core) sweep(ctx context.Context, rows [][]string) (bool, error) {
 	// A window in two sessions, grouped or linked, is listed once in each.
 	swept := map[string]bool{}
 	for _, f := range rows {
-		id, st, owner, cmd := f[0], f[1], f[2], f[3]
-		closing := f[6] != ""
-		if closing && !swept[id] && State(st) != NeedsYou && c.pastDeadline(f[6]) {
+		id, st, owner, cmd := f[scanPaneID], f[scanState], f[scanOwner], f[scanCommand]
+		closing := f[scanClosing] != ""
+		if closing && !swept[id] && State(st) != NeedsYou && c.pastDeadline(f[scanClosing]) {
 			swept[id] = true
 			c.closeMarked(id, true)
 			continue
@@ -820,10 +881,10 @@ func (c *Core) sweep(ctx context.Context, rows [][]string) (bool, error) {
 			continue
 		}
 		swept[id] = true
-		if pid, err := strconv.Atoi(f[5]); err == nil && c.OwnerRuns != nil && c.OwnerRuns(pid, owner) {
+		if pid, err := strconv.Atoi(f[scanPID]); err == nil && c.OwnerRuns != nil && c.OwnerRuns(pid, owner) {
 			continue
 		}
-		args := append(unflagArgs(id), signalArgs(id, f[4], Idle, false)...)
+		args := append(unflagArgs(id), signalArgs(id, f[scanWait], Idle, false)...)
 		args = append(args, "set-option", "-p", "-t", id, "@attention_gone", goneNote(st, owner))
 		if _, err := c.Tmux.Run(ctx, args...); err != nil {
 			if IsGone(err) {
@@ -831,7 +892,7 @@ func (c *Core) sweep(ctx context.Context, rows [][]string) (bool, error) {
 			}
 			return dropped, err
 		}
-		was := paneRead{st: State(st), lk: look{failed: f[8] == "1", goesOn: f[9] == "1"}, info: f[scanFields]}
+		was := paneRead{st: State(st), lk: look{failed: f[scanFailed] == "1", goesOn: f[scanGoesOn] == "1"}, info: f[scanInfo]}
 		c.onFlag(id, was, Idle, look{}, goneNote(st, owner), true)
 		c.closeMarked(id, closing) // after the flag went: the close reads it
 		if col == nil {
@@ -999,14 +1060,14 @@ func (c *Core) settle(ctx context.Context, pane string, write []string, r paneRe
 	}
 	win := ""
 	for _, f := range rows {
-		if f[0] == pane {
-			win = f[7]
+		if f[scanPaneID] == pane {
+			win = f[scanWindowID]
 		}
 	}
 	var panes []string
 	for _, f := range rows {
-		if f[7] == win {
-			panes = append(panes, f[1]+sep+f[8])
+		if f[scanWindowID] == win {
+			panes = append(panes, f[scanState]+sep+f[scanFailed])
 		}
 	}
 	return true, c.render(ctx, rows, clients, r.col, rollUpArgs(pane, panes, r.col))
@@ -1019,15 +1080,15 @@ func (c *Core) render(ctx context.Context, rows [][]string, clients []string, co
 	// A window in two sessions, grouped or linked, is listed once in each.
 	counted := map[string]bool{}
 	for _, f := range rows {
-		if counted[f[0]] {
+		if counted[f[scanPaneID]] {
 			continue
 		}
-		counted[f[0]] = true
-		switch State(f[1]) {
+		counted[f[scanPaneID]] = true
+		switch State(f[scanState]) {
 		case NeedsYou:
 			n.NeedsYou++
 		case Done:
-			if f[8] == "1" {
+			if f[scanFailed] == "1" {
 				n.Failed++
 			} else {
 				n.Done++

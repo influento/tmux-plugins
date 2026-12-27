@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -306,5 +307,109 @@ func TestWrittenFlagKeepsItsSideEffects(t *testing.T) {
 				t.Errorf("flag = %q, want %q", st, tc.state)
 			}
 		})
+	}
+}
+
+// Each field Core.read reads holds what tmux keeps for it, and EventFormat
+// keeps sep intact in info.
+func TestReadFields(t *testing.T) {
+	t.Parallel()
+	s, p1, _ := panes(t)
+	ctx := context.Background()
+	s.MustTmux(t, "set-option", "-g", "@color_red", "#112233")
+	for opt, v := range map[string]string{
+		"@attention":        string(Done),
+		"@attention_reason": "reason-a",
+		"@attention_failed": "1",
+		OptWait:             "chan-a",
+		OptGoesOn:           "1",
+		OptClosing:          "1000",
+		OptAfterTurn:        "after-a",
+		OptAfterTurnOwner:   "owner-a",
+		"@guard_test":       "open",
+	} {
+		s.MustTmux(t, "set-option", "-p", "-t", p1, opt, v)
+	}
+	c := &Core{
+		Tmux:         s.Client,
+		ChangedGuard: "#{@guard_test}",
+		EventFormat:  "a" + sep + "b",
+	}
+	got, err := c.read(ctx, p1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.st != Done || got.reason != "reason-a" ||
+		!got.lk.failed || !got.lk.goesOn ||
+		got.wait != "chan-a" || !got.closing ||
+		got.afterTurn != "after-a" || got.afterTurnOwner != "owner-a" ||
+		!got.panels || got.col.NeedsYou != "#112233" || got.info != "a"+sep+"b" {
+		t.Errorf("read = %+v", got)
+	}
+	s.MustTmux(t, "set-option", "-pu", "-t", p1, "@guard_test")
+	got, err = c.read(ctx, p1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.panels {
+		t.Errorf("panels = true with empty ChangedGuard, want false")
+	}
+}
+
+// Each field Core.Sweep reads from a scan row reaches its consumer, and
+// EventFormat keeps sep intact in FlagChange.Info.
+func TestSweepFields(t *testing.T) {
+	t.Parallel()
+	s, p1, _ := panes(t)
+	ctx := context.Background()
+	wantPID, err := strconv.Atoi(s.Display(t, p1, "#{pane_pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for opt, v := range map[string]string{
+		"@attention":        string(Done),
+		"@attention_owner":  "fakeagent",
+		"@attention_failed": "1",
+		OptGoesOn:           "1",
+		OptWait:             "chan-s",
+		OptClosing:          "1000",
+	} {
+		s.MustTmux(t, "set-option", "-p", "-t", p1, opt, v)
+	}
+	sig := &signals{Tmux: s.Client, channel: "chan-s"}
+	var gotPID int
+	var gotOwner string
+	var gotFlag FlagChange
+	var closed string
+	c := &Core{
+		Tmux:        sig,
+		Now:         func() time.Time { return time.UnixMilli(1000) },
+		EventFormat: "x" + sep + "y",
+		OwnerRuns: func(pid int, owner string) bool {
+			gotPID, gotOwner = pid, owner
+			return false
+		},
+		OnFlag: func(fc FlagChange) { gotFlag = fc },
+		Close:  func(pane string) { closed = pane },
+	}
+	dropped, err := c.Sweep(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dropped {
+		t.Fatal("Sweep dropped = false, want true")
+	}
+	if gotPID != wantPID || gotOwner != "fakeagent" {
+		t.Errorf("OwnerRuns(%d, %q), want (%d, %q)", gotPID, gotOwner, wantPID, "fakeagent")
+	}
+	if sig.n != 1 {
+		t.Errorf("signals = %d, want 1", sig.n)
+	}
+	if closed != p1 {
+		t.Errorf("closed = %q, want %q", closed, p1)
+	}
+	if gotFlag.Pane != p1 || gotFlag.From != "failed" || gotFlag.To != "idle" ||
+		!gotFlag.Swept || gotFlag.Info != "x"+sep+"y" {
+		t.Errorf("OnFlag = %+v", gotFlag)
 	}
 }
