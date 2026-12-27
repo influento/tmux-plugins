@@ -41,8 +41,8 @@ var ownerFormat = strings.Join([]string{
 }, "\x1f")
 
 type ownedPane struct {
-	id, window, agent, owner, ownerName, session, ownerSession string
-	pid, run                                                   int // run: the launcher's pid; 0 for none
+	id, window, agent, owner, ownerName, run, session, ownerSession string
+	pid                                                             int
 }
 
 func (e *Env) ownerPanes(ctx context.Context) (map[string]ownedPane, []ownedPane, error) {
@@ -65,8 +65,7 @@ func parseOwners(lines []string) (map[string]ownedPane, []ownedPane) {
 			continue
 		}
 		pid, _ := strconv.Atoi(f[1]) // a dead pane: no process
-		run, _ := strconv.Atoi(f[6]) // none
-		p := ownedPane{id: f[0], pid: pid, window: f[2], agent: f[3], owner: f[4], ownerName: f[5], run: run, session: f[7], ownerSession: f[8]}
+		p := ownedPane{id: f[0], pid: pid, window: f[2], agent: f[3], owner: f[4], ownerName: f[5], run: f[6], session: f[7], ownerSession: f[8]}
 		if _, seen := all[p.id]; seen {
 			continue // a window in two sessions is listed in each
 		}
@@ -82,12 +81,7 @@ func parseOwners(lines []string) (map[string]ownedPane, []ownedPane) {
 // the pane's first process, or the pane's launcher runs: its agent may
 // not have started yet.
 func (e *Env) runsAgent(p ownedPane, tree map[int][]proc) bool {
-	if p.run > 0 {
-		if l, err := readProc(p.run); err == nil && l.comm == launcherName && l.state != 'Z' {
-			return true
-		}
-	}
-	return p.pid > 0 && hasAgentBelow(p.pid, e.Registry.ProcessNames(), tree)
+	return launcherRunning(p.run) || (p.pid > 0 && hasAgentBelow(p.pid, e.Registry.ProcessNames(), tree))
 }
 
 // OwnerFor is what start records as the owner of the agent it opens from
