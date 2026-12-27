@@ -500,7 +500,7 @@ func (a *app) listen(ctx context.Context, pane string) (string, error) {
 // own, it switches the client to the choice, or back on Esc.
 func (a *app) pick(ctx context.Context, client, origin string) error {
 	if err := a.sweepAgents(ctx); err != nil {
-		return err
+		a.logf("pick: %v", err) // the list opens all the same
 	}
 	state := ui.PanelState{View: attention.TreeView}
 	width := ui.RowWidth(a.stdin)

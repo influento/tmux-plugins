@@ -668,7 +668,8 @@ func (a *app) readCommand(args []string) error {
 
 // agentTarget is the one agent pane target names: a pane id, a window name
 // in any session, or SESSION:WINDOW. Panes whose agents are gone are swept
-// first.
+// first; a failed sweep is an error, as job, schedule and box take the
+// target without a look of their own at whether its agent still runs.
 func (a *app) agentTarget(ctx context.Context, target string) (agent.AgentPane, error) {
 	if err := a.sweepAgents(ctx); err != nil {
 		return agent.AgentPane{}, err

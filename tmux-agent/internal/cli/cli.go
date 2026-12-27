@@ -779,21 +779,15 @@ func (a *app) fromAgent(cmd string, args []string, stdin io.Reader, apply func(c
 // sweepAgents ends the sessions of agents gone without a word, clears the
 // flags of turns the user cut short, raises the alarm for moves nobody
 // follows, and counts the agents each agent started: no hook reports any of
-// these.
+// these. One that fails stops none of the others.
 func (a *app) sweepAgents(ctx context.Context) error {
-	if err := a.env.SweepAgents(ctx); err != nil {
-		return err
-	}
-	if err := a.env.SweepOwners(ctx); err != nil {
-		return err
-	}
-	if err := a.env.SweepTurns(ctx); err != nil {
-		return err
-	}
-	if err := a.env.SweepMoves(ctx); err != nil {
-		return err
-	}
-	return a.env.SweepNested(ctx)
+	return errors.Join(
+		a.env.SweepAgents(ctx),
+		a.env.SweepOwners(ctx),
+		a.env.SweepTurns(ctx),
+		a.env.SweepMoves(ctx),
+		a.env.SweepNested(ctx),
+	)
 }
 
 // pane is the pane a command is about: the one given, else the caller's.
@@ -831,15 +825,9 @@ func (a *app) command(ctx context.Context, cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := a.sweepAgents(ctx); err != nil {
-			return err
-		}
-		return a.core.Seen(ctx, p)
+		return errors.Join(a.sweepAgents(ctx), a.core.Seen(ctx, p))
 	case "status":
-		if err := a.sweepAgents(ctx); err != nil {
-			return err
-		}
-		return a.core.Status(ctx)
+		return errors.Join(a.sweepAgents(ctx), a.core.Status(ctx))
 	case "sweep":
 		return a.sweep(ctx, args)
 	case "borders":
@@ -1051,10 +1039,7 @@ func (a *app) sweep(ctx context.Context, args []string) error {
 			}
 		}
 	}
-	if err := a.sweepAgents(ctx); err != nil {
-		return err
-	}
-	return a.env.SweepTitles(ctx)
+	return errors.Join(a.sweepAgents(ctx), a.env.SweepTitles(ctx))
 }
 
 // panesJSON is what `list --json` prints.
@@ -1068,9 +1053,10 @@ func (a *app) list(ctx context.Context, args []string) error {
 	if len(args) > 0 && !asJSON {
 		return errUsage
 	}
-	if err := a.sweepAgents(ctx); err != nil {
-		return err
-	}
+	return errors.Join(a.sweepAgents(ctx), a.printList(ctx, asJSON))
+}
+
+func (a *app) printList(ctx context.Context, asJSON bool) error {
 	rows, err := a.core.List(ctx)
 	if err != nil {
 		return err
@@ -1111,11 +1097,9 @@ func (a *app) jump(ctx context.Context, args []string) error {
 		return errUsage
 	}
 	if *paneArg == "" {
-		if err := a.sweepAgents(ctx); err != nil {
-			return err
-		}
+		swept := a.sweepAgents(ctx)
 		a.tracef("jump: to the next pane that needs you")
-		return a.core.Jump(ctx)
+		return errors.Join(swept, a.core.Jump(ctx))
 	}
 	a.tracef("jump: to %s", *paneArg)
 	if err := a.core.GoTo(ctx, *paneArg); err != nil {
