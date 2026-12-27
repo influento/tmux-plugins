@@ -134,7 +134,7 @@ func (d Dir) Cap(b Boxes, holder Job, own string, now time.Time) (Caps, error) {
 	c := Caps{Holder: holder.ID, Name: holder.Name, Since: now, Slice: b.Slice}
 	names, err := b.List()
 	if err != nil {
-		return c, err
+		return Caps{}, err
 	}
 	var errs []error
 	for _, box := range names {

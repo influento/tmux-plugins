@@ -81,3 +81,27 @@ func TestUncapFromOutsideTheBoxes(t *testing.T) {
 		t.Errorf("agent-2's cpu.max after an uncap from outside the boxes: %q, want max 100000", v)
 	}
 }
+
+// When listing the boxes fails, no record is written, so Cap returns an
+// empty Caps (Holder == "") and callers do not emit cap_on or spawn a guard.
+func TestCapListErrorReturnsEmptyCaps(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	d := Dir{Path: filepath.Join(dir, "jobs")}
+	if err := os.MkdirAll(d.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	missingSlice := filepath.Join(dir, "missing.slice")
+	caps, err := d.Cap(Boxes{Slice: missingSlice}, Job{ID: "x", Name: "x"}, "agent-1.scope", time.Now())
+	if err == nil {
+		t.Fatal("Cap with missing slice: got nil error, want error")
+	}
+	if caps.Holder != "" {
+		t.Errorf("Cap with missing slice: Holder = %q, want empty", caps.Holder)
+	}
+	if _, ok, err := d.ReadCaps(); err != nil {
+		t.Fatalf("ReadCaps: %v", err)
+	} else if ok {
+		t.Error("ReadCaps: got a cap record after List failure, want none")
+	}
+}
