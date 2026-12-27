@@ -2,6 +2,7 @@ package attention
 
 import (
 	"context"
+	"os"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 )
@@ -42,12 +43,14 @@ type Panel struct {
 	Schedules []PanelSchedule      // prompts that wait for their time
 	Now       int64                // when the schedules were read, unix seconds
 	modelW    int                  // the model column's width, 0 for no column
+	home      string               // the user's home folder, "" when unknown: paths stay whole
 }
 
 // RenderPickRows lays out the panel from List's rows (best first) and the
 // sessions in tmux's order.
 func RenderPickRows(rows []Row, sessions []string, p Panel) []PickRow {
 	p.modelW = modelWidth(rows, p)
+	p.home, _ = os.UserHomeDir()
 	if p.View == StateView {
 		return renderState(rows, p)
 	}

@@ -50,7 +50,7 @@ func detachedRows(liveRows []Row, p Panel) []PickRow {
 			label += " · " + strconv.Itoa(len(d.Procs)) + " procs"
 		}
 		row.Labels = []LabelText{{Text: label, Colour: dim}}
-		row.Details = procDetailLines(d.Procs, max(p.Width-row.indent, 1), p.Col)
+		row.Details = procDetailLines(d.Procs, max(p.Width-row.indent, 1), p)
 		body = append(body, row)
 	}
 	if len(body) == 0 {

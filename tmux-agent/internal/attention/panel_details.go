@@ -1,7 +1,6 @@
 package attention
 
 import (
-	"os"
 	"strconv"
 	"strings"
 
@@ -45,8 +44,7 @@ func shownLineTwo(r Row, p Panel) (left, right []LabelText) {
 	if len(gitLabels) > 0 {
 		left = append(left, gitLabels...)
 	} else if r.IsAgent && r.Cwd != "" {
-		home, _ := os.UserHomeDir()
-		if dir := shortPath(r.Cwd, home); dir != "" {
+		if dir := shortPath(r.Cwd, p.home); dir != "" {
 			left = append(left, LabelText{Text: dir, Colour: ansiFg(col.Branch)})
 		}
 	}
@@ -118,7 +116,7 @@ func attachAgentRow(row *PickRow, r Row, p Panel) {
 		details = append(details, jobDetailLine(j, room, p.Col))
 	}
 	if len(r.Procs) > 0 {
-		details = append(details, procDetailLines(r.Procs, room, p.Col)...)
+		details = append(details, procDetailLines(r.Procs, room, p)...)
 	}
 	row.Details = details
 }
@@ -162,11 +160,11 @@ func jobDetailLine(j PaneJob, room int, col Colours) string {
 
 // procDetailLines formats a box's non-agent processes for an open row:
 // "▣ <command> <age> <folder>", capped at maxProcDetails with "+N more".
-func procDetailLines(procs []BoxProc, room int, col Colours) []string {
+func procDetailLines(procs []BoxProc, room int, p Panel) []string {
+	col := p.Col
 	dim := ansiFg(col.Dim)
 	prefix := ansiFg(col.Jobs) + ProcGlyph + "\x1b[0m "
 	bodyRoom := max(room-2, 1)
-	home, _ := os.UserHomeDir()
 	limit := min(len(procs), maxProcDetails)
 	lines := make([]string, 0, limit+1)
 	for _, pr := range procs[:limit] {
@@ -174,7 +172,7 @@ func procDetailLines(procs []BoxProc, room int, col Colours) []string {
 		if pr.Age != "" {
 			meta = append(meta, pr.Age)
 		}
-		if dir := shortPath(pr.Cwd, home); dir != "" {
+		if dir := shortPath(pr.Cwd, p.home); dir != "" {
 			meta = append(meta, dir)
 		}
 		suffix := strings.Join(meta, " ")

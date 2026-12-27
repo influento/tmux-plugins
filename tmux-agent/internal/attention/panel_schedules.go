@@ -2,7 +2,6 @@ package attention
 
 import (
 	"cmp"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -23,7 +22,6 @@ func scheduleRows(liveRows []Row, p Panel) []PickRow {
 		return nil
 	}
 	winTarget := windowTargets(liveRows)
-	home, _ := os.UserHomeDir() // a path stays whole without it
 	dim := ansiFg(p.Col.Dim)
 	var body []PickRow
 	for _, s := range p.Schedules {
@@ -71,7 +69,7 @@ func scheduleRows(liveRows []Row, p Panel) []PickRow {
 			row.Details = append(row.Details, wrapped(s.Failed, room, row.indent, nil, func(t string) string { return when.Colour + t + "\x1b[0m" }))
 		}
 		if s.Dir != "" {
-			row.Details = append(row.Details, wrapped("starts in "+shortPath(s.Dir, home), room, row.indent, nil, inDim))
+			row.Details = append(row.Details, wrapped("starts in "+shortPath(s.Dir, p.home), room, row.indent, nil, inDim))
 		}
 		row.Details = append(row.Details, wrapped("set by "+s.By, room, row.indent, nil, inDim))
 		row.Details = append(row.Details, promptLines(s.Text, room, row.indent, plain)...)

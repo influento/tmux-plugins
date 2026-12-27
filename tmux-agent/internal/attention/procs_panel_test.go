@@ -120,6 +120,41 @@ func TestPanelProcesses(t *testing.T) {
 	}
 }
 
+// Every group of the panel shows a folder below the home folder from ~.
+// It runs alone: it sets HOME for the whole process.
+func TestPanelShortensHome(t *testing.T) {
+	t.Setenv("HOME", "/home/user")
+	rows := []Row{{
+		Rank: 2, Pane: "%1", Window: "alpha", WindowID: "@1",
+		Session: "proj-a", SessionID: "$0", Target: "proj-a:0.0",
+		Agent: "claude", IsAgent: true, State: string(Working), Cwd: "/home/user/agent",
+		Box:   "agent-100.scope",
+		Procs: []BoxProc{{PID: 104, Command: "serve", Cwd: "/home/user/live"}},
+	}}
+	for _, view := range Views {
+		t.Run(string(view), func(t *testing.T) {
+			got := RenderPickRows(rows, []string{"proj-a"}, Panel{
+				View: view, Width: 39,
+				Detached: []DetachedBox{{
+					Box: "agent-200.scope", Commands: []string{"serve"}, Window: "beta",
+					Procs: []BoxProc{{PID: 201, Command: "serve", Cwd: "/home/user/detached"}},
+				}},
+				Schedules: []PanelSchedule{{ID: "s1", Agent: "claude", Window: "gamma", Dir: "/home/user/sched"}},
+			})
+			var shown strings.Builder
+			for _, r := range got {
+				r.Open = true
+				shown.WriteString(stripANSI(r.Display()) + "\n")
+			}
+			for _, want := range []string{"~/agent", "serve ~/live", "serve ~/detached", "starts in ~/sched"} {
+				if !strings.Contains(shown.String(), want) {
+					t.Errorf("the open rows do not show %q:\n%s", want, shown.String())
+				}
+			}
+		})
+	}
+}
+
 func TestPickRowsNextCallsBoxesOnce(t *testing.T) {
 	t.Parallel()
 	tmuxtest.Require(t, "tmux")
