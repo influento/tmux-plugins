@@ -23,6 +23,8 @@ func TestNameLines(t *testing.T) {
 		{"ask proj-a-me", nil}, // the caller
 		{"delegate the changelog to agent docs, then stop", []string{start("tmux-agent send --start docs TEXT")}},
 		{"create agent dotfiles/fonts", []string{start("tmux-agent send --start --repo dotfiles fonts TEXT")}},
+		{"create agent proj.a/fonts", []string{start("tmux-agent send --start --repo proj.a fonts TEXT")}},
+		{"create agent a;b$(id)/fonts", []string{start("tmux-agent send --start --repo 'a;b$(id)' fonts TEXT")}},
 		{"ask rleay what it found", []string{near("rleay", "relay")}},
 		{"rleay agent builds it", []string{near("rleay", "relay")}},
 		{"message proj-tool", []string{near("proj-tool", "proj-tools")}},

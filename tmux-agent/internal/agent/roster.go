@@ -401,7 +401,7 @@ func nameLines(prompt, own string, peers []peer) []string {
 		}
 		cmd := "tmux-agent send --start " + name + " TEXT"
 		if repo != "" {
-			cmd = "tmux-agent send --start --repo " + repo + " " + name + " TEXT"
+			cmd = "tmux-agent send --start --repo " + shell.Quote(repo) + " " + name + " TEXT"
 		}
 		add(fmt.Sprintf(startLine, name, name, cmd))
 	}
