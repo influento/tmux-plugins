@@ -274,9 +274,11 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 		return gate.Verdict{Start: true}, seen{}, nil
 	}
 	s := seen{unread: unreadErr(unread)}
-	if l, err := (gate.Machine{Proc: a.Proc}).Read(); err != nil {
+	l, err := (gate.Machine{Proc: a.Proc}).Read()
+	if err != nil {
 		s.machineErr = err
-	} else {
+	}
+	if err == nil || l != (gate.Load{}) {
 		s.load = &l
 	}
 	for _, j := range jobs {

@@ -361,3 +361,49 @@ func TestRunsOldReadByStatsAndRun(t *testing.T) {
 		t.Errorf("proj-a fast ask = (%s, %dms), want (short, 10000ms)", e.Class, e.ExpectMS)
 	}
 }
+
+// Without /proc/pressure/cpu, low memory in /proc/meminfo still holds a job.
+// Without MemAvailable in /proc/meminfo, a job does not stall on low memory.
+func TestPartialProcRead(t *testing.T) {
+	t.Parallel()
+	t.Run("low memory still holds without PSI", func(t *testing.T) {
+		t.Parallel()
+		sb := sandbox(t)
+		proc := filepath.Join(sb.Dir, "proc-no-psi")
+		if err := os.MkdirAll(proc, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		meminfo := "MemTotal: 60000000 kB\nMemAvailable: 2000000 kB\n"
+		if err := os.WriteFile(filepath.Join(proc, "meminfo"), []byte(meminfo), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sb.Setenv(procEnv, proc)
+		start(t, sb, "run", "--wait-max", "1s", "--", "true").wait(t, 5*time.Second)
+		var waits []gate.Reason
+		for _, e := range logged(t, sb) {
+			if e.Event == gate.EventWait {
+				waits = append(waits, e.Reason)
+			}
+		}
+		if !slices.Equal(waits, []gate.Reason{gate.ReasonMemLow}) {
+			t.Errorf("wait reasons %v, want [mem_low]", waits)
+		}
+	})
+
+	t.Run("missing MemAvailable does not stall on low memory", func(t *testing.T) {
+		t.Parallel()
+		sb := sandbox(t)
+		proc := quietProc(t, sb.Dir)
+		meminfo := "MemTotal: 60000000 kB\nMemFree: 30000000 kB\n"
+		if err := os.WriteFile(filepath.Join(proc, "meminfo"), []byte(meminfo), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sb.Setenv(procEnv, proc)
+		start(t, sb, "run", "--wait-max", "2s", "--", "true").wait(t, 5*time.Second)
+		for _, e := range logged(t, sb) {
+			if e.Event == gate.EventWait {
+				t.Errorf("job waited (%s: %s), want immediate start when MemAvailable is missing", e.Reason, e.Why)
+			}
+		}
+	})
+}

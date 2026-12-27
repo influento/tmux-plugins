@@ -116,3 +116,92 @@ func TestMachineRead(t *testing.T) {
 		t.Error("Read of an empty proc folder gave no error")
 	}
 }
+
+func TestMachineReadPartialAndMissing(t *testing.T) {
+	t.Parallel()
+	write := func(t *testing.T, files map[string]string) string {
+		t.Helper()
+		proc := t.TempDir()
+		for name, body := range files {
+			path := filepath.Join(proc, name)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return proc
+	}
+	const validCPU = "some avg10=60.50 avg60=10.00 avg300=5.00 total=1\n"
+
+	t.Run("missing MemAvailable returns error and drops mem fields", func(t *testing.T) {
+		t.Parallel()
+		proc := write(t, map[string]string{
+			"pressure/cpu": validCPU,
+			"meminfo":      "MemTotal: 61000000 kB\nMemFree: 9000000 kB\n",
+		})
+		l, err := Machine{Proc: proc}.Read()
+		if err == nil {
+			t.Fatal("Read with missing MemAvailable gave no error")
+		}
+		if want := (Load{CPUStall: 60.5}); l != want {
+			t.Errorf("Read = %+v, want %+v", l, want)
+		}
+		if v, ok := l.memLow(DefaultLimits); ok {
+			t.Errorf("memLow = %+v, want false when MemAvailable was missing", v)
+		}
+	})
+
+	t.Run("zero MemAvailable is accepted as real low memory", func(t *testing.T) {
+		t.Parallel()
+		proc := write(t, map[string]string{
+			"pressure/cpu": validCPU,
+			"meminfo":      "MemTotal: 61000000 kB\nMemAvailable: 0 kB\n",
+		})
+		l, err := Machine{Proc: proc}.Read()
+		if err != nil {
+			t.Fatalf("Read with MemAvailable: 0 kB: %v", err)
+		}
+		if want := (Load{CPUStall: 60.5, MemTotal: 61000000 << 10, MemAvailable: 0}); l != want {
+			t.Errorf("Read = %+v, want %+v", l, want)
+		}
+		if _, ok := l.memLow(DefaultLimits); !ok {
+			t.Error("memLow = false, want true when MemAvailable is 0")
+		}
+	})
+
+	t.Run("missing pressure/cpu still reads meminfo", func(t *testing.T) {
+		t.Parallel()
+		proc := write(t, map[string]string{
+			"meminfo": "MemTotal: 60000000 kB\nMemAvailable: 2000000 kB\n",
+		})
+		l, err := Machine{Proc: proc}.Read()
+		if err == nil {
+			t.Fatal("Read without pressure/cpu gave no error")
+		}
+		if want := (Load{MemTotal: 60000000 << 10, MemAvailable: 2000000 << 10}); l != want {
+			t.Errorf("Read = %+v, want %+v", l, want)
+		}
+		if _, ok := l.memLow(DefaultLimits); !ok {
+			t.Error("memLow = false, want true when memory is under the floor without PSI")
+		}
+	})
+
+	t.Run("missing meminfo still reads pressure/cpu", func(t *testing.T) {
+		t.Parallel()
+		proc := write(t, map[string]string{
+			"pressure/cpu": validCPU,
+		})
+		l, err := Machine{Proc: proc}.Read()
+		if err == nil {
+			t.Fatal("Read without meminfo gave no error")
+		}
+		if want := (Load{CPUStall: 60.5}); l != want {
+			t.Errorf("Read = %+v, want %+v", l, want)
+		}
+		if _, ok := l.cpuFull(DefaultLimits); !ok {
+			t.Error("cpuFull = false, want true when CPU stall is over the limit without meminfo")
+		}
+	})
+}

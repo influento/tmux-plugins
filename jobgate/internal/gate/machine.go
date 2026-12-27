@@ -3,6 +3,7 @@ package gate
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,20 +14,38 @@ import (
 // Machine reads the load from a proc folder: /proc, or a test's.
 type Machine struct{ Proc string }
 
-// Read reads the CPU stall and the memory.
+// Read reads the CPU stall and the memory. Either half that succeeds is
+// kept in the returned Load even when the other fails, so a missing
+// /proc/pressure/cpu does not drop memory protection and a broken meminfo
+// does not drop CPU protection.
 func (m Machine) Read() (Load, error) {
 	var l Load
+	cpuStall, cpuErr := m.readCPU()
+	if cpuErr == nil {
+		l.CPUStall = cpuStall
+	}
+	memTotal, memAvail, memErr := m.readMem()
+	if memErr == nil {
+		l.MemTotal = memTotal
+		l.MemAvailable = memAvail
+	}
+	return l, errors.Join(cpuErr, memErr)
+}
+
+func (m Machine) readCPU() (float64, error) {
 	b, err := os.ReadFile(filepath.Join(m.Proc, "pressure", "cpu"))
 	if err != nil {
-		return l, err
+		return 0, err
 	}
-	if l.CPUStall, err = someAvg10(b); err != nil {
-		return l, err
-	}
-	b, err = os.ReadFile(filepath.Join(m.Proc, "meminfo"))
+	return someAvg10(b)
+}
+
+func (m Machine) readMem() (total, avail uint64, err error) {
+	b, err := os.ReadFile(filepath.Join(m.Proc, "meminfo"))
 	if err != nil {
-		return l, err
+		return 0, 0, err
 	}
+	var hasAvail bool
 	s := bufio.NewScanner(bytes.NewReader(b))
 	for s.Scan() {
 		f := strings.Fields(s.Text())
@@ -39,15 +58,22 @@ func (m Machine) Read() (Load, error) {
 		}
 		switch f[0] {
 		case "MemTotal:":
-			l.MemTotal = kb << 10
+			total = kb << 10
 		case "MemAvailable:":
-			l.MemAvailable = kb << 10
+			avail = kb << 10
+			hasAvail = true
 		}
 	}
-	if l.MemTotal == 0 {
-		return l, fmt.Errorf("meminfo: no MemTotal")
+	if err := s.Err(); err != nil {
+		return 0, 0, err
 	}
-	return l, nil
+	if total == 0 {
+		return 0, 0, fmt.Errorf("meminfo: no MemTotal")
+	}
+	if !hasAvail {
+		return 0, 0, fmt.Errorf("meminfo: no MemAvailable")
+	}
+	return total, avail, nil
 }
 
 // someAvg10 reads avg10 of the "some" line of a pressure file.
