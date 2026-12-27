@@ -207,6 +207,32 @@ func TestBoxRecordAndWindowRename(t *testing.T) {
 	}
 }
 
+func TestRenamedRecordsFreeNameInBox(t *testing.T) {
+	st := &store.Store{Dir: t.TempDir()}
+	if err := st.SaveBox(store.BoxMeta{Box: "agent-55.scope", WindowID: "@1", Window: "proj-a"}); err != nil {
+		t.Fatal(err)
+	}
+	// Window @1, with two agents, was renamed to the name window @2 has.
+	env := &Env{
+		Tmux: fakeBoxTmux{listPanesOut: strings.Join([]string{
+			"@1\x1fproj-b\x1f%1\x1fproj-a\x1f0\x1fproj-a\x1f1",
+			"@1\x1fproj-b\x1f%2\x1fproj-a-2\x1f0\x1fproj-a-2\x1f",
+			"@2\x1fproj-b\x1f%3\x1fproj-b\x1f0\x1fproj-b\x1f1",
+		}, "\n")},
+		Store: st,
+	}
+	if err := env.Renamed(context.Background(), "@1"); err != nil {
+		t.Fatal(err)
+	}
+	m, ok, err := st.LoadBox("agent-55.scope")
+	if err != nil || !ok {
+		t.Fatalf("LoadBox = (%+v, %v, %v)", m, ok, err)
+	}
+	if m.Window != "proj-b-2" {
+		t.Errorf("BoxMeta.Window = %q, want proj-b-2", m.Window)
+	}
+}
+
 func TestBoxOtherServerNotDetached(t *testing.T) {
 	fakeProcs(t, map[int][]string{
 		100: {"1", "S", "tmux-agent", "claude", "run", "claude"},

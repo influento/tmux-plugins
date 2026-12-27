@@ -200,7 +200,6 @@ func (e *Env) Renamed(ctx context.Context, window string) error {
 		if r.auto || r.windowName == "" {
 			return nil // names no agent
 		}
-		e.updateBoxWindow(window, r.windowName)
 		if r.holds {
 			agents = append([]int{i}, agents...)
 		} else {
@@ -217,6 +216,7 @@ func (e *Env) Renamed(ctx context.Context, window string) error {
 					return err
 				}
 			}
+			e.updateBoxWindow(window, name)
 			if !r.holds {
 				opts[optHolds] = "1"
 			}
