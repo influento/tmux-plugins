@@ -5,11 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
-
-var _ agent.BlockedReader = Claude{}
 
 const automodeBlocked = "automode-blocked"
 

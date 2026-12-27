@@ -1,11 +1,8 @@
 package claude
 
 import (
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/tally"
 )
-
-var _ agent.Pricer = Claude{}
 
 // The list prices of the Claude API. The reports count the tokens of a model
 // that is not here as unpriced.

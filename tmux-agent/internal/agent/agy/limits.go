@@ -11,11 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
-
-var _ agent.LimitReader = Agy{}
 
 // usageOutput is what `agy usage --json` prints: a group of models shares
 // a weekly limit and a 5-hour one.

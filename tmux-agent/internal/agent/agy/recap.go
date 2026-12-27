@@ -11,8 +11,6 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
-var _ agent.Recapper = Agy{}
-
 // Recap reads the prompts, and the last answer, from the whole transcript:
 // agy's are small. It names no folder, branch, name or role.
 func (Agy) Recap(transcript string) (agent.Recap, error) {

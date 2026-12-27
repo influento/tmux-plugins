@@ -24,13 +24,10 @@ import (
 // the session's, and perTurnEffort, the turn's, which wins. Subagents'
 // calls are in their own files.
 
-var _ agent.UsageReader = Claude{}
-
 // UsageVersion is one past agent.UsageVersion: a tally of that version has
 // no scratchpads, which a read again gives.
 func (Claude) UsageVersion() int { return agent.UsageVersion + 1 }
 
-var _ agent.UsageVersioner = Claude{}
 
 // recentIDs is how many call ids a read hands to the next: enough for the
 // lines of a call that a read's end split.
@@ -213,8 +210,6 @@ func (Claude) RunOwner(cwd string) string {
 	}
 	return m[len(m)-1][1]
 }
-
-var _ agent.RunOwner = Claude{}
 
 // lastLineEnd finds the offset just past the file's last newline at or
 // after from; from when there is none.

@@ -22,8 +22,6 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
-var _ agent.Handoffer = Claude{}
-
 // Claude Code caches a prompt for 5 minutes or for an hour, as the
 // request asks; each call's usage tells how many tokens it wrote at each
 // (cache_creation). A read renews an entry for its own time.

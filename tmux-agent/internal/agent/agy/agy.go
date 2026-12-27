@@ -36,36 +36,45 @@ import (
 type Agy struct{}
 
 var (
-	_ agent.Agent           = Agy{}
-	_ agent.HookReader      = Agy{}
-	_ agent.OneShotter      = Agy{}
-	_ agent.Resumer         = Agy{}
-	_ agent.ResumeInputer   = Agy{}
-	_ agent.Roler           = Agy{}
-	_ agent.ProcessNamer    = Agy{}
-	_ agent.DraftReader     = Agy{}
-	_ agent.ApprovalReader  = Agy{}
-	_ agent.Idler           = Agy{}
-	_ agent.InputCommander  = Agy{}
-	_ agent.SessionClearer  = Agy{}
-	_ agent.PrePasteKeyer   = Agy{}
-	_ agent.Marker          = Agy{}
-	_ agent.Teller          = Agy{}
-	_ agent.EmptyReplyer    = Agy{}
-	_ agent.LazyStarter     = Agy{}
-	_ agent.EmptyChatReader = Agy{}
-	_ agent.FileWatcher     = Agy{}
-	_ agent.SessionRenamer  = Agy{}
-	_ agent.Titler          = Agy{}
-	_ agent.Answerer        = Agy{}
-	_ agent.LastCommander   = Agy{}
-	_ agent.ContextGauge    = Agy{}
-	_ agent.ModelTeller     = Agy{}
-	_ agent.ModelSplitter   = Agy{}
-	_ agent.UsageReader     = Agy{}
-	_ agent.Pricer          = Agy{}
-	_ agent.Compactor       = Agy{}
-	_ agent.SubagentReader  = Agy{}
+	_ agent.Agent            = Agy{}
+	_ agent.HookReader       = Agy{}
+	_ agent.OneShotter       = Agy{}
+	_ agent.Resumer          = Agy{}
+	_ agent.ResumeInputer    = Agy{}
+	_ agent.Roler            = Agy{}
+	_ agent.ProcessNamer     = Agy{}
+	_ agent.Titler           = Agy{}
+	_ agent.SessionRenamer   = Agy{}
+	_ agent.DraftReader      = Agy{}
+	_ agent.ApprovalReader   = Agy{}
+	_ agent.InputCommander   = Agy{}
+	_ agent.SessionClearer   = Agy{}
+	_ agent.PrePasteKeyer    = Agy{}
+	_ agent.Teller           = Agy{}
+	_ agent.ToolNoter        = Agy{}
+	_ agent.EmptyReplyer     = Agy{}
+	_ agent.LazyStarter      = Agy{}
+	_ agent.EmptyChatReader  = Agy{}
+	_ agent.Idler            = Agy{}
+	_ agent.Answerer         = Agy{}
+	_ agent.Recapper         = Agy{}
+	_ agent.LastCommander    = Agy{}
+	_ agent.ContextGauge     = Agy{}
+	_ agent.ModelTeller      = Agy{}
+	_ agent.ModelSplitter    = Agy{}
+	_ agent.FileWatcher      = Agy{}
+	_ agent.SubagentReader   = Agy{}
+	_ agent.UsageReader      = Agy{}
+	_ agent.UsageVersioner   = Agy{}
+	_ agent.CacheLifeUnknown = Agy{}
+	_ agent.Pricer           = Agy{}
+	_ agent.Compactor        = Agy{}
+	_ agent.Warmer           = Agy{}
+	_ agent.InputClearer     = Agy{}
+	_ agent.Rewinder         = Agy{}
+	_ agent.Marker           = Agy{}
+	_ agent.LimitReader      = Agy{}
+	_ agent.ContextAdviser   = Agy{}
 )
 
 // Name is the registry name.

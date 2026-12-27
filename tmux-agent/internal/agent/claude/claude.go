@@ -57,18 +57,41 @@ var (
 	_ agent.HookReader     = Claude{}
 	_ agent.OneShotter     = Claude{}
 	_ agent.Resumer        = Claude{}
+	_ agent.ResumeInputer  = Claude{}
+	_ agent.Roler          = Claude{}
 	_ agent.ProcessNamer   = Claude{}
 	_ agent.Titler         = Claude{}
+	_ agent.Namer          = Claude{}
+	_ agent.DraftReader    = Claude{}
+	_ agent.InputCommander = Claude{}
+	_ agent.SessionClearer = Claude{}
+	_ agent.Teller         = Claude{}
 	_ agent.Interrupter    = Claude{}
+	_ agent.Idler          = Claude{}
+	_ agent.SubagentWaiter = Claude{}
+	_ agent.Peer           = Claude{}
+	_ agent.Answerer       = Claude{}
+	_ agent.Recapper       = Claude{}
+	_ agent.LastCommander  = Claude{}
+	_ agent.BlockedReader  = Claude{}
 	_ agent.ContextGauge   = Claude{}
 	_ agent.ModelTeller    = Claude{}
 	_ agent.ModelSplitter  = Claude{}
 	_ agent.StatusReader   = Claude{}
 	_ agent.FileWatcher    = Claude{}
-	_ agent.Idler          = Claude{}
-	_ agent.SubagentWaiter = Claude{}
-	_ agent.Namer          = Claude{}
-	_ agent.SessionClearer = Claude{}
+	_ agent.SubagentReader = Claude{}
+	_ agent.UsageReader    = Claude{}
+	_ agent.UsageVersioner = Claude{}
+	_ agent.RunOwner       = Claude{}
+	_ agent.Pricer         = Claude{}
+	_ agent.Compactor      = Claude{}
+	_ agent.Warmer         = Claude{}
+	_ agent.GoalReader     = Claude{}
+	_ agent.InputClearer   = Claude{}
+	_ agent.Rewinder       = Claude{}
+	_ agent.Handoffer      = Claude{}
+	_ agent.Marker         = Claude{}
+	_ agent.ContextAdviser = Claude{}
 )
 
 // Name is the registry name.

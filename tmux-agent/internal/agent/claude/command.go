@@ -4,11 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
-
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
-
-var _ agent.LastCommander = Claude{}
 
 // LastCommand is the command of the last tool call the main agent made
 // since the user's last prompt, when that call is Bash. A tool's result

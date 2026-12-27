@@ -147,5 +147,3 @@ func (Agy) InputHolds(screen, text string) bool {
 func (Agy) ClearInput(string) []string {
 	return []string{"A", "C-u"}
 }
-
-var _ agent.Rewinder = Agy{}

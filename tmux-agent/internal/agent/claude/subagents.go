@@ -25,8 +25,6 @@ import (
 // gigabytes (it holds every request), so it is read a line at a time, and
 // only the lines that matter are parsed.
 
-var _ agent.SubagentReader = Claude{}
-
 const (
 	// maxText bounds the prompt and the result a record keeps.
 	maxText = 64 << 10

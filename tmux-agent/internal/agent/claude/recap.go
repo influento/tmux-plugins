@@ -14,8 +14,6 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
-var _ agent.Recapper = Claude{}
-
 // recapTails are how much of a transcript's end Recap reads, the next one
 // when the last prompt is not in the one before.
 var recapTails = []int64{contextTail, maxTranscript}

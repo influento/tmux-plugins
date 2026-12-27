@@ -10,8 +10,6 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
-var _ agent.GoalReader = Claude{}
-
 // ReadGoal: Claude Code keeps a session's /goal in its transcript, a
 // goal_status row at its start, at each check and at /goal clear (met),
 // and a resume of the session takes it from there (2.1.352). The last row
