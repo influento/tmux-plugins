@@ -45,6 +45,16 @@ func TestAppendWithNoLimit(t *testing.T) {
 	}
 }
 
+// Each line written says its version, whatever the caller set.
+func TestAppendSetsVersion(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	Log{Dir: dir}.Append(Event{V: 7, Kind: FlagChanged, Pane: "%1"})
+	if got := read(t, filepath.Join(dir, File)); !strings.HasPrefix(got, `{"v":1,`) {
+		t.Errorf("%s = %q, want a line with v 1", File, got)
+	}
+}
+
 func read(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)

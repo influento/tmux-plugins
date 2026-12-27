@@ -19,9 +19,9 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
 )
 
-// Version is the lines' v: a reader of a newer one knows of fields this
+// version is the lines' v: a reader of a newer one knows of fields this
 // one does not.
-const Version = 1
+const version = 1
 
 // File is the log's name in tmux-agent's state folder.
 const File = "events.jsonl"
@@ -93,7 +93,7 @@ func (l Log) Append(e Event) {
 	if l.Dir == "" {
 		return
 	}
-	e.V = Version
+	e.V = version
 	b, err := json.Marshal(e)
 	if err != nil {
 		return
