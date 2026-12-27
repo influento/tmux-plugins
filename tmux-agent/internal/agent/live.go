@@ -82,6 +82,7 @@ type live struct {
 	jobs       string // optJobs
 	box        string // attention.OptBox
 	cleared    string // optCleared
+	promptWait string // attention.OptWait
 }
 
 // isLive reports whether the pane holds a live interactive agent.
@@ -149,6 +150,7 @@ var liveSpec = []liveField{
 	{"#{" + optJobs + "}", func(l *live, v string) { l.jobs = v }},
 	{"#{" + attention.OptBox + "}", func(l *live, v string) { l.box = v }},
 	{"#{" + optCleared + "}", func(l *live, v string) { l.cleared = v }},
+	{"#{" + attention.OptWait + "}", func(l *live, v string) { l.promptWait = v }},
 }
 
 var liveFormat = func() string {

@@ -167,27 +167,22 @@ type Prompt struct {
 // agent's prompt hook does, before the text is typed.
 func (e *Env) ClaimForPrompt(ctx context.Context, pane string, pr Prompt) (c PromptClaim, id string, err error) {
 	defer e.lock(ctx)()
-	p, ok, err := e.PaneNow(ctx, pane)
+	l, err := e.liveOf(ctx, pane)
 	if err != nil {
+		if isGone(err) {
+			return promptNone, "", ErrNoAgentRuns
+		}
 		return promptNone, "", err
 	}
 	tree := processTree()
-	if !ok || !p.live() || p.Pid == 0 || tree == nil || !runsAgentBelow(p.Pid, e.Registry.ProcessNames(), tree) {
+	if !l.isLive() || l.panePid == 0 || tree == nil || !runsAgentBelow(l.panePid, e.Registry.ProcessNames(), tree) {
 		return promptNone, "", ErrNoAgentRuns
-	}
-	l, err := e.liveOf(ctx, pane)
-	if err != nil {
-		return promptNone, "", err
 	}
 	if l.closing {
 		return promptNone, "", ErrClosing
 	}
-	a := e.Registry.Get(p.Agent)
-	takes, err := e.takesPrompt(ctx, pane, l)
-	if err != nil {
-		return promptNone, "", err
-	}
-	if ((p.Flag == attention.Working || l.tasksHeld()) && !takes) || l.waits() || p.Moving || l.promptsHeld > 0 {
+	a := e.Registry.Get(l.agent)
+	if ((l.flag == attention.Working || l.tasksHeld()) && !l.takesPrompt()) || l.waits() || e.busy(l) || l.promptsHeld > 0 {
 		id, err = e.holdPrompt(ctx, pane, a, pr, "")
 		return PromptHeld, id, err
 	}
@@ -197,7 +192,7 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane string, pr Prompt) (c Pro
 		}
 		return PromptHeld, id, err
 	}
-	return PromptClaimed, "", e.claimPrompt(ctx, pane, a, p.Session, p.Flag, p.Reason, pr.Text, pr.From, "")
+	return PromptClaimed, "", e.claimPrompt(ctx, pane, a, l.session, l.flag, l.flagReason, pr.Text, pr.From, "")
 }
 
 // PromptKey names a prompt's text for its receipt: a hash of the text

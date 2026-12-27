@@ -525,17 +525,13 @@ func (l live) inTurn() bool { return l.flag == attention.Working || l.waits() }
 // tasks or subagents: the agent idles at its input box meanwhile.
 func (l live) tasksHeld() bool { return l.heldBy == heldTasks }
 
-// takesPrompt reports whether pane, whose turn background tasks hold
-// (l), takes a prompt now: not while a prompt typed in waits for the agent
-// to take it (its turn has begun), nor while a send --wait waits on the
+// takesPrompt reports whether the pane, whose turn background tasks hold,
+// takes a prompt now: not while a prompt typed in waits for the agent to
+// take it (its turn has begun), nor while a send --wait waits on the
 // turn, whose channel a prompt's claim would take, and whose answer comes
 // when the tasks wake the agent.
-func (e *Env) takesPrompt(ctx context.Context, pane string, l live) (bool, error) {
-	if !l.tasksHeld() || l.promptSent != "" {
-		return false, nil
-	}
-	wait, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+attention.OptWait+"}")
-	return err == nil && wait == "", err
+func (l live) takesPrompt() bool {
+	return l.tasksHeld() && l.promptSent == "" && l.promptWait == ""
 }
 
 // waits reports whether the pane's agent waits in a turn on the user. A

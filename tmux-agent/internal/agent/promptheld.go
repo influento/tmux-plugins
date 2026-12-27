@@ -373,11 +373,7 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	if first.Schedule {
 		expires = hold // never: a look then does no harm
 	}
-	takes, err := e.takesPrompt(ctx, e.Pane, l)
-	if err != nil {
-		return false, err
-	}
-	if between || ((l.inTurn() || l.held) && !takes) || e.busy(l) {
+	if between || ((l.inTurn() || l.held) && !l.takesPrompt()) || e.busy(l) {
 		w.heldNext = expires // the turn's end, or the session's start, looks again
 		w.noBoxSince = time.Time{}
 		return false, nil
