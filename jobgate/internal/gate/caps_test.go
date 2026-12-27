@@ -127,3 +127,143 @@ func TestBoxesListFiltersInvalidNames(t *testing.T) {
 		t.Errorf("List = %v, want %v", got, want)
 	}
 }
+
+// When Uncap fails to restore a box's cpu.max, it keeps that box in
+// gate.caps (and drops the boxes that succeeded) so a later Uncap can
+// retry it, and a later Cap preserves its original Prev instead of
+// saving CapValue.
+func TestUncapKeepsFailedBoxesAndRetries(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	slice := filepath.Join(dir, "agents.slice")
+	box2 := fakeBox(t, slice, "agent-2.scope")
+	box3 := fakeBox(t, slice, "agent-3.scope")
+	if err := os.WriteFile(filepath.Join(box3, "cpu.max"), []byte("200000 100000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := Dir{Path: filepath.Join(dir, "jobs")}
+	if err := os.MkdirAll(d.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	caps, err := d.Cap(Boxes{Slice: slice}, Job{ID: "j1", Name: "bench"}, "agent-1.scope", time.Now())
+	if err != nil {
+		t.Fatalf("Cap: %v", err)
+	}
+
+	// Make agent-3's cpu.max unwritable so Uncap fails on it.
+	cpuMax3 := filepath.Join(box3, "cpu.max")
+	if err := os.Chmod(cpuMax3, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cpuMax3, 0o600) })
+
+	if _, err := d.Uncap(caps, time.Now()); err == nil {
+		t.Fatal("Uncap with unwritable cpu.max: got nil error, want error")
+	}
+
+	// agent-2 was restored; agent-3 is still capped and still in gate.caps.
+	got2, err := os.ReadFile(filepath.Join(box2, "cpu.max"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := strings.TrimSpace(string(got2)); v != "max 100000" {
+		t.Errorf("agent-2 cpu.max = %q, want max 100000", v)
+	}
+	kept, ok, err := d.ReadCaps()
+	if err != nil {
+		t.Fatalf("ReadCaps: %v", err)
+	}
+	if !ok {
+		t.Fatal("ReadCaps: gate.caps was removed despite failed uncap")
+	}
+	if len(kept.Boxes) != 1 || kept.Boxes[0].Box != "agent-3.scope" || kept.Boxes[0].Prev != "200000 100000" {
+		t.Fatalf("kept boxes = %+v, want only agent-3.scope with prev 200000 100000", kept.Boxes)
+	}
+
+	// A new Cap while agent-3 is still at CapValue keeps its original Prev.
+	caps2, _ := d.Cap(Boxes{Slice: slice}, Job{ID: "j2", Name: "bench2"}, "agent-1.scope", time.Now())
+	var prev3 string
+	for _, cb := range caps2.Boxes {
+		if cb.Box == "agent-3.scope" {
+			prev3 = cb.Prev
+		}
+	}
+	if prev3 != "200000 100000" {
+		t.Errorf("second Cap saved agent-3 prev = %q, want 200000 100000", prev3)
+	}
+
+	// A new Cap whose own box is agent-3 also keeps agent-3's un-restored Prev.
+	caps3, _ := d.Cap(Boxes{Slice: slice}, Job{ID: "j3", Name: "bench3"}, "agent-3.scope", time.Now())
+	prev3 = ""
+	for _, cb := range caps3.Boxes {
+		if cb.Box == "agent-3.scope" {
+			prev3 = cb.Prev
+		}
+	}
+	if prev3 != "200000 100000" {
+		t.Errorf("Cap from agent-3 saved agent-3 prev = %q, want 200000 100000", prev3)
+	}
+
+	// Once agent-3's cpu.max is writable again, Uncap restores it and removes gate.caps.
+	if err := os.Chmod(cpuMax3, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stored, ok, err := d.ReadCaps()
+	if err != nil || !ok {
+		t.Fatalf("ReadCaps before retry: ok=%v err=%v", ok, err)
+	}
+	if _, err := d.Uncap(stored, time.Now()); err != nil {
+		t.Fatalf("retry Uncap: %v", err)
+	}
+	got3, err := os.ReadFile(cpuMax3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := strings.TrimSpace(string(got3)); v != "200000 100000" {
+		t.Errorf("agent-3 cpu.max after retry = %q, want 200000 100000", v)
+	}
+	if _, ok, err := d.ReadCaps(); err != nil {
+		t.Fatalf("ReadCaps after retry: %v", err)
+	} else if ok {
+		t.Error("ReadCaps: gate.caps still exists after successful retry")
+	}
+}
+
+// Cap never records CapValue as a box's Prev, even if no prior gate.caps exists.
+func TestCapNeverSavesCapValueAsPrev(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	slice := filepath.Join(dir, "agents.slice")
+	box2 := fakeBox(t, slice, "agent-2.scope")
+	fakeBox(t, slice, "agent-3.scope")
+	if err := os.WriteFile(filepath.Join(box2, "cpu.max"), []byte(CapValue+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := Dir{Path: filepath.Join(dir, "jobs")}
+	if err := os.MkdirAll(d.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	caps, err := d.Cap(Boxes{Slice: slice}, Job{ID: "j1", Name: "bench"}, "agent-1.scope", time.Now())
+	if err != nil {
+		t.Fatalf("Cap: %v", err)
+	}
+	for _, cb := range caps.Boxes {
+		if cb.Prev == CapValue {
+			t.Errorf("Cap saved CapValue as Prev for %s", cb.Box)
+		}
+	}
+	if len(caps.Boxes) != 1 || caps.Boxes[0].Box != "agent-3.scope" || caps.Boxes[0].Prev != "max 100000" {
+		t.Errorf("caps.Boxes = %+v, want only agent-3.scope", caps.Boxes)
+	}
+	stored, ok, err := d.ReadCaps()
+	if err != nil || !ok {
+		t.Fatalf("ReadCaps: ok=%v err=%v", ok, err)
+	}
+	for _, cb := range stored.Boxes {
+		if cb.Prev == CapValue {
+			t.Errorf("gate.caps saved CapValue as Prev for %s", cb.Box)
+		}
+	}
+}

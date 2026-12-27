@@ -124,27 +124,56 @@ func (d Dir) Cap(b Boxes, holder Job, own string, now time.Time) (Caps, error) {
 		return Caps{}, err
 	}
 	var errs []error
+	var oldBoxes []Capped
+	prior := make(map[string]string)
+	if old, ok, err := d.ReadCaps(); err != nil {
+		errs = append(errs, err)
+	} else if ok && old.Slice == b.Slice {
+		for _, cb := range old.Boxes {
+			if cb.Prev != "" && cb.Prev != CapValue {
+				prior[cb.Box] = cb.Prev
+				oldBoxes = append(oldBoxes, cb)
+			}
+		}
+	}
+	seen := make(map[string]bool, len(names))
+	var toCap []string
 	for _, box := range names {
 		if box == own {
 			continue
 		}
-		prev, err := os.ReadFile(b.cpuMax(box))
+		raw, err := os.ReadFile(b.cpuMax(box))
 		if err != nil {
 			errs = append(errs, err)
 			continue
+		}
+		prev := strings.TrimSpace(string(raw))
+		if prev == CapValue {
+			saved, ok := prior[box]
+			if !ok {
+				continue
+			}
+			prev = saved
 		}
 		thr, err := b.throttled(box)
 		if err != nil {
 			errs = append(errs, err)
 		}
-		c.Boxes = append(c.Boxes, Capped{Box: box, Prev: strings.TrimSpace(string(prev)), Throttled: thr})
+		c.Boxes = append(c.Boxes, Capped{Box: box, Prev: prev, Throttled: thr})
+		seen[box] = true
+		toCap = append(toCap, box)
+	}
+	for _, cb := range oldBoxes {
+		if !seen[cb.Box] {
+			c.Boxes = append(c.Boxes, cb)
+		}
 	}
 	if err := d.writeJSON(capsName, c); err != nil {
 		return Caps{}, errors.Join(err, errors.Join(errs...))
 	}
-	for _, cb := range c.Boxes {
-		if err := os.WriteFile(b.cpuMax(cb.Box), []byte(CapValue+"\n"), 0); err != nil {
-			errs = append(errs, fmt.Errorf("cap %s: %w", cb.Box, err))
+	for _, box := range toCap {
+		if err := os.WriteFile(b.cpuMax(box), []byte(CapValue+"\n"), 0); err != nil {
+			errs = append(errs, fmt.Errorf("cap %s: %w", box, err))
 		}
 	}
 	return c, errors.Join(errs...)
@@ -168,7 +197,9 @@ func (d Dir) MarkHeld(holder string) error {
 
 // Uncap lifts the sample's caps, gives each box its cpu.max back, and
 // records the sample's end for the gap. Run it under the decision lock.
-// A box gone meanwhile (its agent ended) costs nothing.
+// A box gone meanwhile (its agent ended) costs nothing. Any box whose
+// cpu.max could not be restored stays in the record so a later uncap
+// can retry it.
 func (d Dir) Uncap(c Caps, now time.Time) (Sample, error) {
 	s := Sample{Name: c.Name, Ended: now, Length: now.Sub(c.Since), Held: c.Held}
 	b := Boxes{Slice: c.Slice}
@@ -177,6 +208,7 @@ func (d Dir) Uncap(c Caps, now time.Time) (Sample, error) {
 		errs = append(errs, errors.New("uncap: the caps name no slice"))
 		c.Boxes = nil // a relative path would write nothing of theirs
 	}
+	var failed []Capped
 	for _, cb := range c.Boxes {
 		if thr, err := b.throttled(cb.Box); err == nil && thr > cb.Throttled {
 			s.Throttled += thr - cb.Throttled
@@ -184,10 +216,14 @@ func (d Dir) Uncap(c Caps, now time.Time) (Sample, error) {
 		err := os.WriteFile(b.cpuMax(cb.Box), []byte(cb.Prev+"\n"), 0)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("uncap %s: %w", cb.Box, err))
+			failed = append(failed, cb)
 		}
 	}
 	errs = append(errs, d.writeJSON(sampleName, s))
-	if err := os.Remove(filepath.Join(d.Path, capsName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if len(failed) > 0 {
+		c.Boxes = failed
+		errs = append(errs, d.writeJSON(capsName, c))
+	} else if err := os.Remove(filepath.Join(d.Path, capsName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		errs = append(errs, err)
 	}
 	return s, errors.Join(errs...)
