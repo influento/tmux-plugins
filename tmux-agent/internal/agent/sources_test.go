@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -98,6 +100,55 @@ func TestFileWatch(t *testing.T) {
 	drain(w)
 	write(t, file, "five")
 	quiet(t, w)
+}
+
+// inotifyEvent is an event as the kernel writes it, with no name after it.
+func inotifyEvent(ev syscall.InotifyEvent) []byte {
+	var b []byte
+	for _, field := range []uint32{uint32(ev.Wd), ev.Mask, ev.Cookie, ev.Len} {
+		b = binary.NativeEndian.AppendUint32(b, field)
+	}
+	return b
+}
+
+// Events lost to a full kernel queue, or cut short in a read, could be of
+// any watched path: the file watch reports every one, also when the
+// watcher is behind on its changes.
+func TestFileWatchLostEvents(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ev   syscall.InotifyEvent
+	}{
+		{"queue overflow", syscall.InotifyEvent{Wd: -1, Mask: syscall.IN_Q_OVERFLOW}},
+		{"name past the read", syscall.InotifyEvent{Wd: 1, Mask: syscall.IN_CREATE, Len: 16}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			file, folder := filepath.Join(dir, "t.jsonl"), filepath.Join(dir, "git")
+			write(t, file, "one")
+			if err := os.Mkdir(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			w, err := newFileWatch()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.close()
+			w.set(map[string]func(string) bool{file: nil, folder: func(string) bool { return false }})
+			for range cap(w.changes) {
+				w.changes <- "earlier"
+			}
+
+			w.handle(inotifyEvent(tc.ev))
+			got := map[string]bool{}
+			for len(w.changes) > 0 {
+				got[<-w.changes] = true
+			}
+			if !got[file] || !got[folder] {
+				t.Errorf("reported %v, want %q and %q", got, file, folder)
+			}
+		})
+	}
 }
 
 // An exit watch reports a process that ends, and one gone already; one

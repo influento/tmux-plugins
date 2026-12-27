@@ -2,10 +2,13 @@ package agent
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -87,24 +90,60 @@ func (w *fileWatch) read() {
 		if err != nil {
 			return // closed
 		}
-		for off := 0; off+syscall.SizeofInotifyEvent <= n; {
-			ev := (*syscall.InotifyEvent)(unsafe.Pointer(&buf[off]))
-			name := strings.TrimRight(string(buf[off+syscall.SizeofInotifyEvent:off+syscall.SizeofInotifyEvent+int(ev.Len)]), "\x00")
-			off += syscall.SizeofInotifyEvent + int(ev.Len)
-			w.mu.Lock()
-			wt, ok := w.byWd[int(ev.Wd)]
-			if ok && ev.Mask&syscall.IN_IGNORED != 0 {
-				// The file went: a later set watches what takes its place.
-				delete(w.byWd, int(ev.Wd))
-				delete(w.byPath, wt.path)
-			}
-			w.mu.Unlock()
-			if !ok || (name != "" && wt.keep != nil && !wt.keep(name)) {
-				continue
-			}
+		w.handle(buf[:n])
+	}
+}
+
+// handle reports the changes in buf, the events of one read.
+func (w *fileWatch) handle(buf []byte) {
+	for off := 0; off+syscall.SizeofInotifyEvent <= len(buf); {
+		// Field by field: Go pads syscall.InotifyEvent past the header's
+		// size, so a cast would reach over the end of buf.
+		wd := int(int32(binary.NativeEndian.Uint32(buf[off:])))
+		mask := binary.NativeEndian.Uint32(buf[off+4:])
+		size := int(binary.NativeEndian.Uint32(buf[off+12:]))
+		start := off + syscall.SizeofInotifyEvent
+		off = start + size
+		if mask&syscall.IN_Q_OVERFLOW != 0 || off > len(buf) {
+			w.reportAll()
+			continue
+		}
+		name := strings.TrimRight(string(buf[start:off]), "\x00")
+		w.mu.Lock()
+		wt, ok := w.byWd[wd]
+		if ok && mask&syscall.IN_IGNORED != 0 {
+			// The file went: a later set watches what takes its place.
+			delete(w.byWd, wd)
+			delete(w.byPath, wt.path)
+		}
+		w.mu.Unlock()
+		if !ok || (name != "" && wt.keep != nil && !wt.keep(name)) {
+			continue
+		}
+		select {
+		case w.changes <- wt.path:
+		default: // the watcher has changes to look at already
+		}
+	}
+}
+
+// reportAll reports every watched path, for events that were lost. On a
+// full channel it takes the place of older changes: the watcher acts on
+// which path changed, so none may be left out.
+func (w *fileWatch) reportAll() {
+	w.mu.Lock()
+	paths := slices.Collect(maps.Keys(w.byPath))
+	w.mu.Unlock()
+	for _, path := range paths {
+		for sent := false; !sent; {
 			select {
-			case w.changes <- wt.path:
-			default: // the watcher has changes to look at already
+			case w.changes <- path:
+				sent = true
+			default:
+				select {
+				case <-w.changes:
+				default: // the watcher took one meanwhile
+				}
 			}
 		}
 	}
