@@ -841,3 +841,100 @@ func TestWatchKeepsTasksHold(t *testing.T) {
 		t.Errorf("held = %q, want %q", got, heldTasks)
 	}
 }
+
+// look unlocks on every exit path (no agent, agent without transcript, and
+// readLive error), updates watched paths, and resets held-prompt state when
+// another agent or none owns the pane.
+func TestLookPaths(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
+	dir := t.TempDir()
+	a := fileAgent{}
+	files, err := newFileWatch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.close()
+	exits := newExitWatch()
+	defer exits.close()
+	newTimer := func() *time.Timer {
+		tm := time.NewTimer(time.Hour)
+		tm.Stop()
+		t.Cleanup(func() { tm.Stop() })
+		return tm
+	}
+	w := &watchState{
+		a:        a,
+		files:    files,
+		exits:    exits,
+		again:    newTimer(),
+		handoff:  newTimer(),
+		heldLook: newTimer(),
+		gitAgain: newTimer(),
+	}
+	e := &Env{
+		Tmux:     s.Client,
+		Core:     &attention.Core{Tmux: s.Client},
+		Registry: NewRegistry(a),
+		Pane:     pane,
+		LockPath: filepath.Join(s.RuntimeDir, "lock"),
+		Git: func(_ context.Context, d string) (git.Head, error) {
+			if d != dir {
+				return git.Head{}, git.ErrNotARepo
+			}
+			return git.Head{Branch: "main", Repo: "proj-a"}, nil
+		},
+	}
+	assertUnlocked := func(where string) {
+		t.Helper()
+		lctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		unlock := e.lock(lctx)
+		if lctx.Err() != nil {
+			t.Fatalf("%s: lock was not released", where)
+		}
+		unlock()
+	}
+
+	// No agent on pane: clears watches and held-prompt state.
+	w.transcript, w.cwd = "/old.jsonl", "/old"
+	w.heldTyped = true
+	w.noBoxSince = time.Now()
+	if err := e.look(ctx, w, true, true); err != nil {
+		t.Fatalf("look without agent: %v", err)
+	}
+	assertUnlocked("no agent")
+	if w.transcript != "" || w.cwd != "" {
+		t.Errorf("watched = (%q, %q), want empty", w.transcript, w.cwd)
+	}
+	if w.heldTyped || !w.noBoxSince.IsZero() {
+		t.Errorf("held state not reset: heldTyped=%v noBoxSince=%v", w.heldTyped, w.noBoxSince)
+	}
+
+	// Agent present without transcript: follows cwd and reports git label.
+	s.MustTmux(t, "set-option", "-p", "-t", pane, optAgent, a.Name())
+	s.MustTmux(t, "set-option", "-p", "-t", pane, optCwd, dir)
+	if err := e.look(ctx, w, true, true); err != nil {
+		t.Fatalf("look without transcript: %v", err)
+	}
+	assertUnlocked("no transcript")
+	if w.transcript != "" || w.cwd != dir {
+		t.Errorf("watched = (%q, %q), want (%q, %q)", w.transcript, w.cwd, "", dir)
+	}
+	if got := s.Display(t, pane, "#{@labels}"); !strings.Contains(got, `"branch":"main"`) {
+		t.Errorf("labels = %q, want main branch", got)
+	}
+
+	// readLive error: keeps existing watches and releases lock.
+	w.transcript, w.cwd = filepath.Join(dir, "keep.jsonl"), dir
+	e.Pane = "%999999"
+	if err := e.look(ctx, w, true, false); err == nil {
+		t.Fatal("look on missing pane: got nil error, want non-nil")
+	}
+	assertUnlocked("readLive error")
+	if w.transcript != filepath.Join(dir, "keep.jsonl") || w.cwd != dir {
+		t.Errorf("watched after error = (%q, %q), want kept", w.transcript, w.cwd)
+	}
+}

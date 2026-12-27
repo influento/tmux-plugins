@@ -260,6 +260,19 @@ func (e *Env) heldLookStep(ctx context.Context, w *watchState, l live) (typed bo
 	return typed, err
 }
 
+// moveLookStep runs moveStep, and sets the timer of its next look.
+func (e *Env) moveLookStep(ctx context.Context, w *watchState, l live) error {
+	err := e.moveStep(ctx, w, l)
+	if w.next > 0 {
+		w.handoff.Reset(w.next)
+	}
+	return err
+}
+
+func (e *Env) reportGit(ctx context.Context, w *watchState, cwd string) error {
+	return e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, cwd, func() string { return w.start }))
+}
+
 // look brings the pane up to date with its agent's files: a turn cut
 // short, the context share, subagents that ended, a new name to type in,
 // and the prompts held behind a draft; with
@@ -269,56 +282,76 @@ func (e *Env) heldLookStep(ctx context.Context, w *watchState, l live) (typed bo
 // next change is the next try. A pane it cannot read keeps what it
 // followed.
 func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
-	unlock := e.lock(ctx)
-	l, err := e.readLive(ctx)
-	if err != nil {
-		unlock()
-		w.follow(e, ctx, w.transcript, w.cwd) // a file put in place of one is watched again
+	l, hasSession, err := e.lookLocked(ctx, w, git)
+	if err != nil || !hasSession || !scan {
 		return err
 	}
-	if l.agent != w.a.Name() || l.transcript == "" {
-		// No session of this agent yet, or no more: or the pane is on its
-		// way to a new one, which only the process's file tells when the
-		// start hook fails.
-		cwd := ""
-		if l.agent == w.a.Name() {
-			cwd = l.cwd
-		}
-		w.follow(e, ctx, "", cwd)
-		var err error
-		if l.agent == w.a.Name() && l.starting != "" {
-			err = e.checkStartup(ctx, w, l)
-		}
-		if l.agent == w.a.Name() && git && cwd != "" {
-			err = errors.Join(err, e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, cwd, func() string { return w.start })))
-		}
-		if l.agent == w.a.Name() {
-			// agy sends its first hook only at its first prompt: a
-			// prompt held behind its trust dialog waits for none.
-			_, herr := e.heldLookStep(ctx, w, l)
-			err = errors.Join(err, herr)
-		} else {
-			w.heldLook.Stop()
-			w.heldTyped = false
-			w.noBoxSince = time.Time{}
-		}
-		if l.move != "" {
-			err = errors.Join(err, e.moveStep(ctx, w, l))
-			if w.next > 0 {
-				w.handoff.Reset(w.next)
-			}
-		}
-		unlock()
+	runs, ended, err := e.nestedFor(ctx, e.Pane, l)
+	if err != nil {
 		return err
+	}
+	w.exits.set(w.pids(runs))
+	if ended {
+		w.again.Reset(time.Millisecond) // a move goes on from the turn's end
+	}
+	return nil
+}
+
+// lookLocked runs the locked half of look and reports whether the pane has
+// an active session whose nested runs may be scanned after unlocking.
+func (e *Env) lookLocked(ctx context.Context, w *watchState, git bool) (live, bool, error) {
+	defer e.lock(ctx)()
+	l, err := e.readLive(ctx)
+	if err != nil {
+		w.follow(e, ctx, w.transcript, w.cwd) // a file put in place of one is watched again
+		return live{}, false, err
+	}
+	if l.agent != w.a.Name() || l.transcript == "" {
+		return live{}, false, e.lookNoSession(ctx, w, l, git)
 	}
 	w.record = l.move
 	if ended, err := e.newChat(ctx, w, l); err != nil || ended {
-		unlock()
 		w.follow(e, ctx, "", l.cwd)
-		return err
+		return live{}, false, err
 	}
+	l, err = e.lookSession(ctx, w, l, git)
+	return l, true, err
+}
+
+// lookNoSession handles a pane with no session of this agent yet, or no more,
+// or on its way to a new one (which only the process's file tells when the
+// start hook fails). The caller holds the lock.
+func (e *Env) lookNoSession(ctx context.Context, w *watchState, l live, git bool) error {
+	var err error
+	if l.agent == w.a.Name() {
+		w.follow(e, ctx, "", l.cwd)
+		if l.starting != "" {
+			err = e.checkStartup(ctx, w, l)
+		}
+		if git && l.cwd != "" {
+			err = errors.Join(err, e.reportGit(ctx, w, l.cwd))
+		}
+		// agy sends its first hook only at its first prompt: a
+		// prompt held behind its trust dialog waits for none.
+		_, herr := e.heldLookStep(ctx, w, l)
+		err = errors.Join(err, herr)
+	} else {
+		w.follow(e, ctx, "", "")
+		w.heldLook.Stop()
+		w.heldTyped = false
+		w.noBoxSince = time.Time{}
+	}
+	if l.move != "" {
+		err = errors.Join(err, e.moveLookStep(ctx, w, l))
+	}
+	return err
+}
+
+// lookSession brings a pane with an active transcript up to date. The caller
+// holds the lock.
+func (e *Env) lookSession(ctx context.Context, w *watchState, l live, git bool) (live, error) {
 	w.follow(e, ctx, l.transcript, l.cwd)
-	err = errors.Join(
+	err := errors.Join(
 		e.checkStartup(ctx, w, l), // a resume's launcher gave the pane its transcript
 		e.cutShort(ctx, e.Pane, w.a, l.session, l.transcript),
 		e.wentIdle(ctx, w, l),
@@ -327,46 +360,28 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 		e.setShare(ctx, w.a, l.transcript, l.cwd, w.start, l),
 		e.endedSubagents(ctx, w.a, l),
 	)
-	// A step above can end the turn, which a move goes on from, or type
-	// in a name, which a held prompt waits for.
-	if now, rerr := e.readLive(ctx); rerr != nil {
-		err = errors.Join(err, rerr)
-	} else {
-		l = now
-	}
-	typed, herr := e.heldLookStep(ctx, w, l)
-	err = errors.Join(err, herr)
-	if typed {
+	refresh := func() {
 		if now, rerr := e.readLive(ctx); rerr != nil {
 			err = errors.Join(err, rerr)
 		} else {
 			l = now
 		}
 	}
+	// A step above can end the turn, which a move goes on from, or type
+	// in a name, which a held prompt waits for.
+	refresh()
+	typed, herr := e.heldLookStep(ctx, w, l)
+	err = errors.Join(err, herr)
+	if typed {
+		refresh()
+	}
 	warm, cerr := e.cacheStep(ctx, w, l)
 	l.warm = warm
-	err = errors.Join(err, cerr, e.moveStep(ctx, w, l))
-	if w.next > 0 {
-		w.handoff.Reset(w.next)
-	}
+	err = errors.Join(err, cerr, e.moveLookStep(ctx, w, l))
 	if git && l.cwd != "" {
-		err = errors.Join(err, e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, l.cwd, func() string { return w.start })))
+		err = errors.Join(err, e.reportGit(ctx, w, l.cwd))
 	}
-	unlock()
-	if err != nil {
-		return err
-	}
-	if scan {
-		runs, ended, err := e.nestedFor(ctx, e.Pane, l)
-		if err != nil {
-			return err
-		}
-		w.exits.set(w.pids(runs))
-		if ended {
-			w.again.Reset(time.Millisecond) // a move goes on from the turn's end
-		}
-	}
-	return nil
+	return l, err
 }
 
 // follow points the file watch at the session's transcript and the
