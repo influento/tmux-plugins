@@ -31,6 +31,7 @@ func (f *fakeSendTmux) Run(ctx context.Context, args ...string) (string, error) 
 }
 
 func (f *fakeSendTmux) Output(ctx context.Context, args ...string) (string, error) { return "", nil }
+
 func (f *fakeSendTmux) Option(ctx context.Context, scope, target, name string) (string, bool, error) {
 	return "", false, nil
 }
