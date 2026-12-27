@@ -11,9 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
-	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/shell"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
@@ -111,7 +109,7 @@ func (a *app) openNoted() []string {
 	noted := a.noted()
 	open := slices.IndexFunc(noted, func(r placeRow) bool { return r.Open })
 	keys := func(i int) []string { return append([]string{noted[i].Key}, noted[i].Keys...) }
-	if asked := a.askedOpen(); asked != "" && (open < 0 || !slices.Contains(keys(open), asked)) {
+	if asked := a.panelCursor(a.getenv("TMUX_PANE")).askedOpen(); asked != "" && (open < 0 || !slices.Contains(keys(open), asked)) {
 		if i := slices.IndexFunc(noted, func(r placeRow) bool { return r.Label == "" && r.Key == asked }); i >= 0 {
 			return keys(i)
 		}
@@ -122,26 +120,9 @@ func (a *app) openNoted() []string {
 	return keys(open)
 }
 
-// askedOpen is the key of the row a move or place asked open last, from
-// the panel's .open file; "" for none.
-func (a *app) askedOpen() string {
-	path := a.panelSocket(a.getenv("TMUX_PANE"), ".open")
-	if path == "" {
-		return ""
-	}
-	data, _ := os.ReadFile(path) // none, or a move's write under way: the open row then
-	return string(data)
-}
-
-// noteOpen notes key as the row place asks open, before its reload.
-func (a *app) noteOpen(key string) { a.noteOpenIn(a.getenv("TMUX_PANE"), key) }
-
-func (a *app) noteOpenIn(pane, key string) {
-	path := a.panelSocket(pane, ".open")
-	if path == "" {
-		return
-	}
-	if err := writeFileAtomic(path, []byte(key)); err != nil {
+// noteOpen notes key as the row the panel in pane is asked to open.
+func (a *app) noteOpen(pane, key string) {
+	if err := a.panelCursor(pane).askOpen(key); err != nil {
 		a.logf("pick-key place: %v", err)
 	}
 }
@@ -242,75 +223,25 @@ func (a *app) writeNoted(n placeRows) {
 	}
 }
 
-// giveUpTimeout bounds a go's wait for the lock once its own time is over:
-// the lock is held for a few file calls only.
-const giveUpTimeout = time.Second
-
 // goWanted is the panel's go in the background, which its keys start
-// when none runs (the .going folder is there while one runs): it takes
-// the client to the row the keys noted last in .want, and again while
-// they note another. It notes in .gone each row it is done with, taken
-// or given up on an error: a row in .want that is not in .gone is on its
-// way. Before it ends it removes .going, then looks once more: a key
-// that found the folder there noted its row before, and started no go.
+// when none runs: it takes the client to the row the keys noted last, and
+// again while they note another, and notes each row it is done with, taken
+// or given up on an error.
 func (a *app) goWanted(ctx context.Context, client string) error {
-	pane := a.getenv("TMUX_PANE")
-	want, gone, going := a.panelSocket(pane, ".want"), a.panelSocket(pane, ".gone"), a.panelSocket(pane, ".going")
-	if want == "" {
+	c := a.panelCursor(a.getenv("TMUX_PANE"))
+	if c.none() {
 		return nil
 	}
-	read := func() string {
-		data, _ := os.ReadFile(want) // none, or a key's write under way: the next look sees it
-		return string(data)
-	}
-	// A row in .gone is done: place notes the client's own row in both
-	// files, and a client moved on since must stay where it went. A go
-	// that takes a row first removes .gone: a key back to the row in it,
-	// pressed during the go, is a move on its way, not one done.
-	saw := "" // what pending read in .want
+	saw := "" // what the last take read in .want
 	var lockErr error
-	pending := func() string {
-		unlock, err := lockfile.Lock(ctx, want+".lock") // see notePlaced
-		if err != nil {
-			lockErr = err
-			return ""
-		}
-		defer unlock()
-		g, _ := os.ReadFile(gone) // none: no go took a row yet
-		if saw = read(); saw == "" || saw == string(g) {
-			return ""
-		}
-		if attention.NoPlace(saw) {
-			// A detached box or a schedule has no live pane to switch to on
-			// cursor move; mark it done so place keeps the cursor on it.
-			_ = writeFileAtomic(gone, []byte(saw))
-			return ""
-		}
-		_ = os.Remove(gone)
-		saw = read()
-		if saw == "" || saw == string(g) { // a key meanwhile, back to the row done
-			if err := writeFileAtomic(gone, g); err != nil {
-				a.logf("sidebar go: %v", err)
-			}
-			return ""
-		}
-		return saw
+	pending := func() (key string) {
+		key, saw, lockErr = c.take(ctx)
+		return key
 	}
-	// giveUp notes the row in .want as done, also once ctx has ended.
-	giveUp := func() error {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), giveUpTimeout)
-		defer cancel()
-		unlock, err := lockfile.Lock(ctx, want+".lock")
-		if err != nil {
-			return err
-		}
-		defer unlock()
-		return writeFileAtomic(gone, []byte(read()))
-	}
-	owned := going // .going while this go holds it
+	owned := true // while this go holds .going
 	defer func() {
-		if owned != "" {
-			_ = os.Remove(owned)
+		if owned {
+			_ = c.stop()
 		}
 	}()
 	for ctx.Err() == nil {
@@ -321,7 +252,7 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 		noted := true
 		switch {
 		case err != nil:
-			if gerr := giveUp(); gerr != nil {
+			if gerr := c.giveUp(ctx); gerr != nil {
 				a.logf("sidebar go: %v", gerr)
 			}
 		case target == "":
@@ -329,7 +260,7 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 			// is under way, whose row the next read sees.
 			target = saw
 		default:
-			noted, err = noteArrived(ctx, want, gone, target)
+			noted, err = c.arrived(ctx, target)
 		}
 		a.debugf("sidebar go %s to %q, moved %v, FZF_ACTION %q", client, target, moved, a.getenv("FZF_ACTION"))
 		if err == nil && moved {
@@ -338,22 +269,22 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 		if err != nil {
 			return err
 		}
-		if !noted || read() != target { // not noted: also when a key is back on target since
+		if !noted || c.wanted() != target { // not noted: also when a key is back on target since
 			continue
 		}
-		if err := os.Remove(going); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := c.stop(); err != nil {
 			return err
 		}
-		owned = ""
-		if read() == target {
+		owned = false
+		if c.wanted() == target {
 			return nil
 		}
-		if os.Mkdir(going, 0o700) != nil {
+		if !c.start() {
 			return nil // a key started another go, which takes the row
 		}
-		owned = going
+		owned = true
 	}
-	_ = giveUp() // ctx's error tells
+	_ = c.giveUp(ctx) // ctx's error tells
 	return ctx.Err()
 }
 
@@ -363,17 +294,13 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 // the client's window, which the client went to some other way.
 // The keys then note that row.
 //
-// It reads .want, then .gone, then the window: fzf runs no key during
-// place, but a go can end. One noted in .gone has switched the client.
+// It reads the window after the noted rows: fzf runs no key during place,
+// but a go can end.
 func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, client string) (int, error) {
 	pane := a.getenv("TMUX_PANE")
-	path, gonePath := a.panelSocket(pane, ".want"), a.panelSocket(pane, ".gone")
-	want, gone, going := "", "", false
-	if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
-		want = string(data)
-		data, _ := os.ReadFile(gonePath) // none: no go took a row yet
-		gone = string(data)
-	}
+	c := a.panelCursor(pane)
+	want, gone := c.noted()
+	going := false
 	_, here, err := a.where(ctx, client)
 	if err != nil {
 		return 0, err
@@ -387,10 +314,7 @@ func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, client str
 	}
 	if want != "" {
 		if i := slices.IndexFunc(rows, func(r attention.PickRow) bool { return !r.IsLabel() && r.Named(want) }); i >= 0 {
-			_, err := os.Stat(a.panelSocket(pane, ".going"))
-			going = err == nil
-			// Not .going, which a go removes a moment before it looks
-			// at .want once more and takes it again.
+			going = c.running() // for the trace alone
 			if gone != want {
 				trace(i+1, "the row in .want, a go on its way")
 				return i + 1, nil
@@ -417,8 +341,8 @@ func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, client str
 		}
 		trace(pos, why)
 	}
-	if path != "" && pos <= len(rows) {
-		now, err := a.notePlaced(ctx, path, gonePath, want, rows[pos-1].Key)
+	if !c.none() && pos <= len(rows) {
+		now, err := c.placed(ctx, want, rows[pos-1].Key)
 		if err != nil {
 			a.logf("pick-key place: %v", err)
 		}
@@ -427,39 +351,6 @@ func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, client str
 		}
 	}
 	return pos, nil
-}
-
-// notePlaced notes key in the files want and gone as the row place put the
-// cursor on, unless openToward noted another in want since place read was
-// there: that one stays, and is returned.
-//
-// The lock keeps the two files a pair for all but the keys, which write want
-// from fzf's shell without it.
-func (a *app) notePlaced(ctx context.Context, want, gone, was, key string) (now string, err error) {
-	unlock, err := lockfile.Lock(ctx, want+".lock")
-	if err != nil {
-		return key, err
-	}
-	defer unlock()
-	if data, _ := os.ReadFile(want); len(data) > 0 && string(data) != was {
-		return string(data), nil
-	}
-	return key, errors.Join(writeFileAtomic(want, []byte(key)), writeFileAtomic(gone, []byte(key)))
-}
-
-// noteArrived notes in the file gone that the client is at the row key,
-// unless want names another row by now: a key's is still on its way, and one
-// place noted is in gone already.
-func noteArrived(ctx context.Context, want, gone, key string) (noted bool, err error) {
-	unlock, err := lockfile.Lock(ctx, want+".lock")
-	if err != nil {
-		return false, err
-	}
-	defer unlock()
-	if data, _ := os.ReadFile(want); string(data) != key {
-		return false, nil
-	}
-	return true, writeFileAtomic(gone, []byte(key))
 }
 
 // pickKey prints the fzf actions of a key in the panel. tab switches the
@@ -531,9 +422,9 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 		// A reload that opens that row can be under way, as the row noted in
 		// .open says: a second one would stop it and start again. The place
 		// at its result looks at the rows it read.
-		underWay := len(args) == 3 && pos <= len(rows) && a.askedOpen() == rows[pos-1].Key
+		underWay := len(args) == 3 && pos <= len(rows) && a.panelCursor(a.getenv("TMUX_PANE")).askedOpen() == rows[pos-1].Key
 		if pos <= len(rows) && !noted[pos-1].Open && !underWay {
-			a.noteOpen(rows[pos-1].Key)
+			a.noteOpen(a.getenv("TMUX_PANE"), rows[pos-1].Key)
 			actions += "+reload-sync(" + shell.Quote(a.self) + " pick-rows --fzf --open=" + shell.Quote(rows[pos-1].Key) + ")"
 		} else if (n.Again || n.Width != width) && len(args) == 2 {
 			actions += "+" + list // see showNoted, and resize above
@@ -622,14 +513,9 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 		return err
 	}
 	// The keys' files of an older panel in this pane go.
-	want, going, open := "", "", ""
-	if p := a.panelSocket(a.getenv("TMUX_PANE"), ".want"); p != "" {
-		want, going, open = p, a.panelSocket(a.getenv("TMUX_PANE"), ".going"), a.panelSocket(a.getenv("TMUX_PANE"), ".open")
-		for _, f := range []string{want, going, open, a.panelSocket(a.getenv("TMUX_PANE"), ".gone")} {
-			if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		}
+	files := a.panelCursor(a.getenv("TMUX_PANE"))
+	if err := files.reset(); err != nil {
+		return err
 	}
 	startPane, startWindow, err := a.where(ctx, client)
 	if err != nil {
@@ -659,8 +545,8 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 		}
 	}
 	var noted []string // outside a panel: the keys go themselves, and note the row
-	if listen == "" && want != "" {
-		noted = []string{want, a.panelSocket(self, ".gone")}
+	if listen == "" && !files.none() {
+		noted = []string{files.want, files.gone}
 	}
 	stopTick := func() {}
 	if listen != "" {
@@ -671,7 +557,7 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 	// The picker waits on the user; only the tmux calls are bounded.
 	target, err := ui.Pick(context.WithoutCancel(ctx), rows, ui.PickOptions{
 		Self: a.self, Client: client, Start: start, State: state, Width: width,
-		Cursor: theme.Read(ctx, a.tmux).Surface0, Listen: listen, Want: wantIf(listen != "", want), Going: going, Noted: noted, Open: open, Env: serverVarsFor(a.getenv),
+		Cursor: theme.Read(ctx, a.tmux).Surface0, Listen: listen, Want: wantIf(listen != "", files.want), Going: files.going, Noted: noted, Open: files.open, Env: serverVarsFor(a.getenv),
 	})
 	stopTick()
 	if listen != "" {
@@ -841,28 +727,22 @@ func (a *app) openAt(ctx context.Context, pane, window string) {
 	if key == "" {
 		return
 	}
-	a.noteOpenIn(pane, key) // first: a place then leaves this reload alone
+	a.noteOpen(pane, key) // first: a place then leaves this reload alone
 	if err := ui.Open(ctx, a.panelSocket(pane, ".sock"), a.self, key); err != nil {
 		a.logf("open the row of %s: %v", window, err)
 	}
 }
 
 // openToward is openAt while the client is still on its way: as after a key
-// in the panel, .want keeps the cursor on the row until the function it
-// returns notes the client there in .gone.
+// in the panel, the cursor stays on the row until the function it returns
+// notes the client there.
 func (a *app) openToward(ctx context.Context, pane, window string) (arrived func()) {
 	key := a.rowOf(pane, window)
-	want, gone := a.panelSocket(pane, ".want"), a.panelSocket(pane, ".gone")
-	if key == "" || want == "" {
+	c := a.panelCursor(pane)
+	if key == "" || c.none() {
 		return func() {}
 	}
-	unlock, err := lockfile.Lock(ctx, want+".lock") // see notePlaced
-	if err == nil {
-		err = writeFileAtomic(want, []byte(key))
-		_ = os.Remove(gone)
-		unlock()
-	}
-	if err != nil {
+	if err := c.head(ctx, key); err != nil {
 		a.logf("open the row of %s: %v", window, err)
 		return func() {}
 	}
@@ -872,7 +752,7 @@ func (a *app) openToward(ctx context.Context, pane, window string) (arrived func
 		a.openAt(ctx, pane, window)
 	}()
 	return func() {
-		if _, err := noteArrived(ctx, want, gone, key); err != nil {
+		if _, err := c.arrived(ctx, key); err != nil {
 			a.logf("the row of %s: %v", window, err)
 		}
 		<-opened
