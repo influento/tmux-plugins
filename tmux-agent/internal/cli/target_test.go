@@ -68,14 +68,13 @@ func TestMapAgentErr(t *testing.T) {
 				if !errors.Is(got, tc.wantSame) {
 					t.Fatalf("mapAgentErr(%v) = %v, want %v", tc.err, got, tc.wantSame)
 				}
-				var ce *codeError
-				if errors.As(got, &ce) {
+				if ce, ok := errors.AsType[*codeError](got); ok {
 					t.Fatalf("mapAgentErr(%v) wrapped as codeError %+v", tc.err, ce)
 				}
 				return
 			}
-			var ce *codeError
-			if !errors.As(got, &ce) || ce.code != tc.wantCode || ce.msg != tc.wantMsg {
+			ce, ok := errors.AsType[*codeError](got)
+			if !ok || ce.code != tc.wantCode || ce.msg != tc.wantMsg {
 				t.Fatalf("mapAgentErr(%v) = %v, want exit %d %q", tc.err, got, tc.wantCode, tc.wantMsg)
 			}
 		})
