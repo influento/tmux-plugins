@@ -380,74 +380,61 @@ func (e *Env) warmStep(ctx context.Context, w *watchState, h HandoffTurner, l li
 		}
 		return e.stopWarm(ctx, l, k, "not taken back in "+l.handoff.timeout.String())
 	}
+	w.in(left)
 	if k.Kept && (k.Step == keepIsTyped || k.Step == keepIsAnswered) {
 		return e.pingStays(ctx, k)
 	}
 	if !rewinds {
 		if k.Step != keepIsAnswered {
-			w.in(left)
 			return nil // the ping's turn end
 		}
-		if err := e.warmed(ctx, k, true); err != nil {
-			return err
-		}
 		w.in(time.Millisecond) // the next ping's time
-		return nil
+		return e.warmed(ctx, k, true)
 	}
 	switch k.Step {
 	case keepIsTyped:
-		w.in(left)
 		return nil // the ping's turn end
 	case keepIsAnswered:
 		if !e.idle(ctx, w, l) {
-			w.in(left)
 			return nil // its status file looks again
 		}
 		k.Step = keepIsRewinding
 		if err := e.saveKeep(ctx, k); err != nil {
-			w.in(left)
 			return err
 		}
-		w.in(min(left, rewindLook))
+		w.in(rewindLook)
 		return e.SendText(ctx, w.a, e.Pane, rw.RewindInput())
 	}
 	screen, err := e.screen(ctx, e.Pane)
 	if err != nil {
-		w.in(left)
 		return err
 	}
-	next := min(left, rewindLook)
+	w.in(rewindLook)
 	if k.Step == keepIsRewinding {
 		if key := rw.RewindKey(screen, ping); key != "" {
-			w.in(next)
 			_, err := e.Tmux.Run(ctx, "send-keys", "-t", e.Pane, key)
 			return err
 		}
 		if !rw.InputHolds(screen, ping) {
-			w.in(next)
 			return nil // not drawn yet
 		}
 		k.Step = keepIsClearing
 		if err := e.saveKeep(ctx, k); err != nil {
-			w.in(left)
 			return err
 		}
 	}
 	if rw.InputHolds(screen, ping) {
-		w.in(next)
 		args := append([]string{"send-keys", "-t", e.Pane}, rw.ClearInput(screen)...)
 		_, err := e.Tmux.Run(ctx, args...)
 		return err
 	}
 	if !e.boxReady(w.a, w.process, l.session, screen) {
-		w.in(next)
 		return nil
 	}
-	if err := e.warmed(ctx, k, h == nil); err != nil {
-		return err
+	if h == nil {
+		w.in(time.Millisecond) // the next ping's time
 	}
-	w.in(time.Millisecond) // the next ping's time
-	return nil
+	return e.warmed(ctx, k, h == nil)
 }
 
 // pingStays ends a ping that a prompt came after.

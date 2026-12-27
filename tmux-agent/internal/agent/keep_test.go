@@ -616,21 +616,39 @@ func TestCacheStateOfHeldTurn(t *testing.T) {
 	}
 }
 
+// warmerOnly is a Warmer with no Rewinder or Handoffer.
+type warmerOnly struct{ Generic }
+
+func (warmerOnly) WarmPrompt() string     { return "warm-now" }
+func (warmerOnly) WarmFor() time.Duration { return 12 * time.Hour }
+
 // rewinderOnly is a Warmer + Rewinder + DraftReader with no Handoffer.
 type rewinderOnly struct {
 	Generic
-	holds bool
-	draft bool
-	key   string
+	holds   bool
+	draft   bool
+	key     string
+	onHolds func()
+	onDraft func()
 }
 
-func (*rewinderOnly) WarmPrompt() string                       { return "warm-now" }
-func (*rewinderOnly) WarmFor() time.Duration                   { return 12 * time.Hour }
-func (*rewinderOnly) RewindInput() string                      { return "rewind-now" }
-func (r *rewinderOnly) RewindKey(string, string) string        { return r.key }
-func (r *rewinderOnly) InputHolds(string, string) bool         { return r.holds }
-func (*rewinderOnly) ClearInput(string) []string               { return []string{"C-u"} }
-func (r *rewinderOnly) Draft(string) (draft, ok bool)          { return r.draft, true }
+func (*rewinderOnly) WarmPrompt() string                { return "warm-now" }
+func (*rewinderOnly) WarmFor() time.Duration            { return 12 * time.Hour }
+func (*rewinderOnly) RewindInput() string               { return "rewind-now" }
+func (r *rewinderOnly) RewindKey(string, string) string { return r.key }
+func (r *rewinderOnly) InputHolds(string, string) bool {
+	if r.onHolds != nil {
+		r.onHolds()
+	}
+	return r.holds
+}
+func (*rewinderOnly) ClearInput(string) []string { return []string{"C-u"} }
+func (r *rewinderOnly) Draft(string) (draft, ok bool) {
+	if r.onDraft != nil {
+		r.onDraft()
+	}
+	return r.draft, true
+}
 func (*rewinderOnly) ContextUsed(string) (int64, string, bool) { return 100_000, "", true }
 func (*rewinderOnly) ContextLimit(string, string, string, int64, func(string) string) int64 {
 	return 400_000
@@ -936,12 +954,13 @@ func TestKeepStepScheduling(t *testing.T) {
 		}
 	})
 
-	t.Run("warm kept pingStays leaves next zero", func(t *testing.T) {
+	t.Run("warm kept pingStays schedules left", func(t *testing.T) {
 		t.Parallel()
 		s, e := keepPane(t, now)
 		a := &rewinderOnly{Generic: "fakeagent"}
 		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
-		k := baseKeep(keepWarm, keepIsAnswered, time.Minute)
+		left := time.Minute
+		k := baseKeep(keepWarm, keepIsAnswered, left)
 		k.Kept = true
 		if err := e.saveKeep(context.Background(), k); err != nil {
 			t.Fatal(err)
@@ -950,11 +969,91 @@ func TestKeepStepScheduling(t *testing.T) {
 		if err := e.keepStep(context.Background(), w, nil, l, k); err != nil {
 			t.Fatal(err)
 		}
-		if w.next != 0 {
-			t.Errorf("w.next = %v, want 0", w.next)
+		if w.next != left {
+			t.Errorf("w.next = %v, want %v", w.next, left)
 		}
 		if got := s.Display(t, e.Pane, "#{"+OptKeep+"}"); got != "" {
 			t.Errorf("OptKeep = %q, want empty", got)
+		}
+	})
+
+	t.Run("warm kept pingStays error keeps left retry", func(t *testing.T) {
+		t.Parallel()
+		_, e := keepPane(t, now)
+		a := &rewinderOnly{Generic: "fakeagent"}
+		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
+		left := time.Minute
+		k := baseKeep(keepWarm, keepIsAnswered, left)
+		k.Kept = true
+		e.Pane = "%999"
+		w := &watchState{a: a, process: os.Getpid()}
+		if err := e.keepStep(context.Background(), w, nil, l, k); err == nil {
+			t.Fatal("keepStep = nil, want error for missing pane")
+		}
+		if w.next != left {
+			t.Errorf("w.next = %v, want %v", w.next, left)
+		}
+	})
+
+	t.Run("warm without rewinder warmed error retries in 1ms", func(t *testing.T) {
+		t.Parallel()
+		_, e := keepPane(t, now)
+		a := warmerOnly{Generic: "fakeagent"}
+		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
+		e.Pane = "%999"
+		w := &watchState{a: a, process: os.Getpid()}
+		if err := e.keepStep(context.Background(), w, nil, l, baseKeep(keepWarm, keepIsAnswered, time.Minute)); err == nil {
+			t.Fatal("keepStep = nil, want error for missing pane")
+		}
+		if w.next != time.Millisecond {
+			t.Errorf("w.next = %v, want %v", w.next, time.Millisecond)
+		}
+	})
+
+	t.Run("warm rewinding saveKeep error keeps rewindLook", func(t *testing.T) {
+		t.Parallel()
+		_, e := keepPane(t, now)
+		a := &rewinderOnly{
+			Generic: "fakeagent",
+			holds:   true,
+			onHolds: func() { e.Pane = "%999" },
+		}
+		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
+		w := &watchState{a: a, process: os.Getpid()}
+		if err := e.keepStep(context.Background(), w, nil, l, baseKeep(keepWarm, keepIsRewinding, time.Minute)); err == nil {
+			t.Fatal("keepStep = nil, want error for missing pane")
+		}
+		if w.next != rewindLook {
+			t.Errorf("w.next = %v, want %v", w.next, rewindLook)
+		}
+	})
+
+	t.Run("warm clearing warmed error keeps retry delay", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name string
+			h    HandoffTurner
+			want time.Duration
+		}{
+			{name: "without handoffer", h: nil, want: time.Millisecond},
+			{name: "with handoffer", h: keeper{Generic: "fakeagent"}, want: rewindLook},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				_, e := keepPane(t, now)
+				a := &rewinderOnly{
+					Generic: "fakeagent",
+					onDraft: func() { e.Pane = "%999" },
+				}
+				l := liveNow(t, e, a, "25", now.Add(-time.Hour))
+				w := &watchState{a: a, process: os.Getpid()}
+				if err := e.keepStep(context.Background(), w, tc.h, l, baseKeep(keepWarm, keepIsClearing, time.Minute)); err == nil {
+					t.Fatal("keepStep = nil, want error for missing pane")
+				}
+				if w.next != tc.want {
+					t.Errorf("w.next = %v, want %v", w.next, tc.want)
+				}
+			})
 		}
 	})
 
