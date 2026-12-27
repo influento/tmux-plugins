@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestUpdateMergesAndKeepsMode(t *testing.T) {
@@ -303,5 +304,60 @@ func TestAllSubagentsSkipsDamaged(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("log %q does not mention %s", joined, want)
 		}
+	}
+}
+
+// A process killed in the middle of a write leaves its temp file. An old one
+// goes, in every folder of the store; a write in progress and the records,
+// however old, stay.
+func TestRemoveStaleTemps(t *testing.T) {
+	t.Parallel()
+	s := &Store{Dir: t.TempDir()}
+	old := time.Now().Add(-2 * staleTemp)
+	write := func(rel string, mtime time.Time) string {
+		t.Helper()
+		p := filepath.Join(s.Dir, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stale := []string{
+		write("sessions/agent-a/.tmp-1", old),
+		write("sessions/agent-a/id/.tmp-2", old),
+		write("sessions/agent-a/id/subagents/.tmp-3", old),
+		write("tasks/source-a/.tmp-4", old),
+	}
+	kept := []string{
+		write("sessions/agent-a/.tmp-5", time.Now()),
+		write("sessions/agent-a/id.json", old),
+		write("sessions/agent-a/id/usage.json", old),
+	}
+	if err := s.RemoveStaleTemps(); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range stale {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s is still there (%v)", p, err)
+		}
+	}
+	for _, p := range kept {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+}
+
+func TestRemoveStaleTempsWithoutFolder(t *testing.T) {
+	t.Parallel()
+	s := &Store{Dir: filepath.Join(t.TempDir(), "none")}
+	if err := s.RemoveStaleTemps(); err != nil {
+		t.Error(err)
 	}
 }

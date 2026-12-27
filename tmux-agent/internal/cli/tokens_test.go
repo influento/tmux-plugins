@@ -122,6 +122,29 @@ func TestTokensScanPrintsNothing(t *testing.T) {
 	}
 }
 
+// The scan removes what a write cut short left in the store.
+func TestTokensScanRemovesStaleTemps(t *testing.T) {
+	t.Parallel()
+	a, _, stderr := tokensApp(t)
+	stale := filepath.Join(a.env.Store.Dir, "sessions", "claude", ".tmp-1")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-24 * time.Hour)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if code := a.tokenReport([]string{"scan"}, tokensNow); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("%s is still there (%v)", stale, err)
+	}
+}
+
 // One pass reads at a time: a background scan leaves the work to the pass
 // that runs, a report waits for it.
 func TestTokensOnePassAtATime(t *testing.T) {

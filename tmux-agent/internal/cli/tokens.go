@@ -226,6 +226,9 @@ func (a *app) scanTokens(wait bool) int {
 	if err := agent.PruneNotes(a.env.NotesDir); err != nil {
 		a.logf("prune notes: %v", err)
 	}
+	if err := a.env.Store.RemoveStaleTemps(); err != nil {
+		a.logf("remove stale temp files: %v", err)
+	}
 	for _, ag := range a.reg.Agents() {
 		if wait { // tmux-init starts a subagents scan beside this one
 			if _, err := a.env.ScanAllSubagents(ctx, ag, a.getenv); err != nil {

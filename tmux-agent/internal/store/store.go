@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -164,6 +165,43 @@ func writeJSON(p string, v any) error {
 	return writeFile(p, data)
 }
 
+// tempPrefix starts the name of each temp file writeFile makes.
+const tempPrefix = ".tmp-"
+
+// staleTemp is the age at which a temp file is one a killed process left:
+// a write keeps its own for well under a second.
+const staleTemp = time.Hour
+
+// RemoveStaleTemps removes the temp files that writes cut short left below
+// the store's folder.
+func (s *Store) RemoveStaleTemps() error {
+	var errs []error
+	keep := func(err error) {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	keep(filepath.WalkDir(s.Dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			keep(err)
+			return nil // the other folders are still walked
+		}
+		if !d.Type().IsRegular() || !strings.HasPrefix(d.Name(), tempPrefix) {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			keep(err)
+			return nil
+		}
+		if time.Since(fi.ModTime()) >= staleTemp {
+			keep(os.Remove(p))
+		}
+		return nil
+	}))
+	return errors.Join(errs...)
+}
+
 // writeFile writes data and a newline to p through a synced temp file and a
 // rename, so a reader sees the old file or the new one and a crash leaves no
 // empty record. Folders are made 0700, the file 0600.
@@ -171,7 +209,7 @@ func writeFile(p string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(p), ".tmp-*")
+	f, err := os.CreateTemp(filepath.Dir(p), tempPrefix+"*")
 	if err != nil {
 		return err
 	}
