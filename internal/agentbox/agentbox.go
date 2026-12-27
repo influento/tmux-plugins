@@ -303,7 +303,8 @@ func Move(sliceDir, dstBox string, pids []int) error {
 }
 
 // Kill stops every process in box: SIGTERM first, waiting briefly for them
-// to exit, then cgroup.kill (falling back to SIGKILL).
+// to exit, then cgroup.kill (falling back to SIGKILL), and verifies that no
+// live processes remain.
 func Kill(ctx context.Context, sliceDir, box string) error {
 	if sliceDir == "" || !Valid(box) {
 		return fmt.Errorf("agentbox: invalid box %q", box)
@@ -318,37 +319,112 @@ func Kill(ctx context.Context, sliceDir, box string) error {
 	for _, pid := range pids {
 		_ = syscall.Kill(pid, syscall.SIGTERM)
 	}
-	deadline := time.NewTimer(killGrace)
+	alive, err := waitEmpty(ctx, sliceDir, box, killGrace)
+	if err != nil || len(alive) == 0 {
+		return err
+	}
+	killPath := filepath.Join(sliceDir, box, "cgroup.kill")
+	if err := writeCgroupKill(killPath); err != nil {
+		var killErr error
+		for _, pid := range alive {
+			if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+				if killErr == nil {
+					killErr = err
+				}
+			}
+		}
+		if killErr != nil {
+			pids, err := PIDs(sliceDir, box)
+			if err != nil || len(pids) == 0 {
+				return err
+			}
+			if len(alivePIDs(pids)) == 0 {
+				return nil
+			}
+			return fmt.Errorf("agentbox: kill %s: %w", box, killErr)
+		}
+	}
+	alive, err = waitEmpty(ctx, sliceDir, box, killGrace)
+	if err != nil || len(alive) == 0 {
+		return err
+	}
+	return fmt.Errorf("agentbox: kill %s: processes still alive: %v", box, alive)
+}
+
+// waitEmpty polls until box has no live processes, ctx ends, or wait elapses.
+// When wait elapses with processes still alive, it returns those PIDs and nil.
+func waitEmpty(ctx context.Context, sliceDir, box string, wait time.Duration) ([]int, error) {
+	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	tick := time.NewTicker(killPoll)
 	defer tick.Stop()
 	for {
-		pids, err = PIDs(sliceDir, box)
+		pids, err := PIDs(sliceDir, box)
 		if err != nil || len(pids) == 0 {
-			return err
+			return nil, err
 		}
-		alive := false
-		for _, pid := range pids {
-			if syscall.Kill(pid, 0) == nil {
-				alive = true
-				break
-			}
-		}
-		if !alive {
-			return nil
+		alive := alivePIDs(pids)
+		if len(alive) == 0 {
+			return nil, nil
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return nil, ctx.Err()
 		case <-deadline.C:
-			killPath := filepath.Join(sliceDir, box, "cgroup.kill")
-			if err := os.WriteFile(killPath, []byte("1"), 0); err != nil {
-				for _, pid := range pids {
-					_ = syscall.Kill(pid, syscall.SIGKILL)
-				}
+			pids, err := PIDs(sliceDir, box)
+			if err != nil || len(pids) == 0 {
+				return nil, err
 			}
-			return nil
+			return alivePIDs(pids), nil
 		case <-tick.C:
 		}
 	}
+}
+
+// writeCgroupKill writes "1" to an existing cgroup.kill file without creating
+// one on non-cgroup filesystems.
+func writeCgroupKill(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, writeErr := f.WriteString("1")
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
+}
+
+// pidAlive reports whether pid is a live (non-zombie, non-dead) process.
+// Only ESRCH and zombie/dead states in /proc/<pid>/stat count as dead;
+// EPERM means the process still exists.
+func pidAlive(pid int) bool {
+	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	state, ok := procStatState(b)
+	return !ok || (state != 'Z' && state != 'X' && state != 'x')
+}
+
+func procStatState(b []byte) (byte, bool) {
+	i := bytes.LastIndexByte(b, ')')
+	if i < 0 || i+2 >= len(b) || b[i+1] != ' ' {
+		return 0, false
+	}
+	return b[i+2], true
+}
+
+func alivePIDs(pids []int) []int {
+	var alive []int
+	for _, pid := range pids {
+		if pidAlive(pid) {
+			alive = append(alive, pid)
+		}
+	}
+	return alive
 }

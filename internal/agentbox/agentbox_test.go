@@ -1,6 +1,7 @@
 package agentbox
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -222,6 +223,188 @@ func TestKill(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("child did not exit after Kill")
+	}
+}
+
+func TestProcStatState(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		stat      string
+		wantState byte
+		wantOK    bool
+	}{
+		{"sleeping", "42 (sleep) S 1 2 3", 'S', true},
+		{"zombie", "42 (true) Z 1 2 3", 'Z', true},
+		{"dead", "42 (proc) X 1 2 3", 'X', true},
+		{"comm with parens and spaces", "42 (my ) proc) Z 1 2 3", 'Z', true},
+		{"malformed", "42 no-parens", 0, false},
+		{"truncated", "42 (proc) ", 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			state, ok := procStatState([]byte(tt.stat))
+			if state != tt.wantState || ok != tt.wantOK {
+				t.Errorf("procStatState(%q) = (%q, %v), want (%q, %v)", tt.stat, state, ok, tt.wantState, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestKillZombie(t *testing.T) {
+	t.Parallel()
+	slice := t.TempDir()
+	box := "agent-78.scope"
+	dir := filepath.Join(slice, box)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.CommandContext(t.Context(), "true")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Wait()
+	})
+
+	// Wait until the child has exited and become an un-reaped zombie.
+	statPath := filepath.Join("/proc", strconv.Itoa(cmd.Process.Pid), "stat")
+	deadline := time.Now().Add(time.Second)
+	for {
+		b, err := os.ReadFile(statPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state, ok := procStatState(b); ok && state == 'Z' {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("child did not become zombie: %s", string(b))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := Kill(ctx, slice, box); err != nil {
+		t.Fatalf("Kill(zombie): %v", err)
+	}
+	if elapsed := time.Since(start); elapsed >= killGrace/2 {
+		t.Errorf("Kill(zombie) took %v, want < %v (should not wait full grace period)", elapsed, killGrace/2)
+	}
+}
+
+func TestKillEPERM(t *testing.T) {
+	t.Parallel()
+	if !errors.Is(syscall.Kill(1, 0), syscall.EPERM) {
+		t.Skip("pid 1 is not EPERM in this environment")
+	}
+	slice := t.TempDir()
+	box := "agent-79.scope"
+	dir := filepath.Join(slice, box)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	err := Kill(ctx, slice, box)
+	if !errors.Is(err, syscall.EPERM) {
+		t.Fatalf("Kill(EPERM) = %v, want error wrapping EPERM", err)
+	}
+}
+
+func startIgnoreSIGTERM(t *testing.T) (*exec.Cmd, <-chan struct{}) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", `trap "" TERM; echo ready; exec sleep 60`)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+	})
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != "ready" {
+		t.Fatalf("child readiness = (%q, %v), want ready", line, err)
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	return cmd, done
+}
+
+func TestKillFallbackSIGKILL(t *testing.T) {
+	t.Parallel()
+	slice := t.TempDir()
+	box := "agent-80.scope"
+	dir := filepath.Join(slice, box)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd, done := startIgnoreSIGTERM(t)
+	if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := Kill(ctx, slice, box); err != nil {
+		t.Fatalf("Kill(fallback SIGKILL): %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("child did not exit after fallback SIGKILL")
+	}
+}
+
+func TestKillVerifiesAfterCgroupKill(t *testing.T) {
+	t.Parallel()
+	slice := t.TempDir()
+	box := "agent-81.scope"
+	dir := filepath.Join(slice, box)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd, _ := startIgnoreSIGTERM(t)
+	if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A plain file lets writeCgroupKill succeed without killing the process,
+	// exercising the post-cgroup.kill verification failure path.
+	killPath := filepath.Join(dir, "cgroup.kill")
+	if err := os.WriteFile(killPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	err := Kill(ctx, slice, box)
+	if err == nil {
+		t.Fatal("Kill succeeded with survivor after cgroup.kill, want error")
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Kill returned context.DeadlineExceeded, want survivor error: %v", err)
+	}
+	b, readErr := os.ReadFile(killPath)
+	if readErr != nil || string(b) != "1" {
+		t.Errorf("cgroup.kill = (%q, %v), want %q", string(b), readErr, "1")
 	}
 }
 
