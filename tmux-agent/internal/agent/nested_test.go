@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -98,4 +99,59 @@ func TestHeldTurn(t *testing.T) {
 			t.Errorf("held = %q, want gone", got)
 		}
 	})
+}
+
+func TestSyncNested(t *testing.T) {
+	ctx := context.Background()
+	e, _, _, s := subEnv(t)
+	a := fileAgent{}
+	e.Registry = NewRegistry(a)
+	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+		t.Fatal(err)
+	}
+	names := e.Registry.ProcessNames()
+	const shellPid, agentPid, nestedPid = 100, 200, 300
+	runningTree := map[int][]proc{
+		shellPid: {{pid: agentPid, ppid: shellPid, state: 'S', comm: "fakeagent"}},
+		agentPid: {{pid: nestedPid, ppid: agentPid, state: 'S', comm: "fakeagent"}},
+	}
+
+	pids, changed, ended, err := e.syncNested(ctx, e.Pane, shellPid, nil, "", names, runningTree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(pids, []int{nestedPid}) || !changed || ended {
+		t.Fatalf("first sync = (%v, %v, %v), want ([%d], true, false)", pids, changed, ended, nestedPid)
+	}
+	if got := s.Display(t, e.Pane, "#{"+attention.OptNested+"}"); got != "fakeagent" {
+		t.Fatalf("nested = %q, want fakeagent", got)
+	}
+
+	pids, changed, ended, err = e.syncNested(ctx, e.Pane, shellPid, []string{"fakeagent"}, "", names, runningTree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(pids, []int{nestedPid}) || changed || ended {
+		t.Fatalf("unchanged sync = (%v, %v, %v), want ([%d], false, false)", pids, changed, ended, nestedPid)
+	}
+
+	if err := e.paneOpts(ctx, map[string]string{optHeld: heldRuns}); err != nil {
+		t.Fatal(err)
+	}
+	idleTree := map[int][]proc{
+		shellPid: {{pid: agentPid, ppid: shellPid, state: 'S', comm: "fakeagent"}},
+	}
+	pids, changed, ended, err = e.syncNested(ctx, e.Pane, shellPid, []string{"fakeagent"}, heldRuns, names, idleTree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pids) != 0 || !changed || !ended {
+		t.Fatalf("ended sync = (%v, %v, %v), want ([], true, true)", pids, changed, ended)
+	}
+	if got := s.Display(t, e.Pane, "#{"+optHeld+"}|#{"+attention.OptNested+"}"); got != "|" {
+		t.Errorf("held|nested = %q, want both gone", got)
+	}
+	if st, reason, err := e.Core.FlagOf(ctx, e.Pane); err != nil || st != attention.Done || reason != "turn ended" {
+		t.Errorf("flag = %s %q (err=%v), want done, turn ended", st, reason, err)
+	}
 }

@@ -659,24 +659,11 @@ func (e *Env) nestedFor(ctx context.Context, pane string, l live) (pids []int, e
 	if tree == nil {
 		return nil, false, nil
 	}
-	procs := nestedProcs(l.panePid, e.Registry.ProcessNames(), tree)
-	for _, p := range procs {
-		pids = append(pids, p.pid)
-	}
-	runs, roles := e.runsOf(procs)
-	if !slices.Equal(runs, l.nested) {
-		if err := e.optsOf(ctx, pane, map[string]string{attention.OptNested: strings.Join(runs, " "), attention.OptNestedRoles: roles}); err != nil {
-			return nil, false, err
-		}
+	pids, changed, ended, err := e.syncNested(ctx, pane, l.panePid, l.nested, l.heldBy, e.Registry.ProcessNames(), tree)
+	if changed {
 		e.changed(ctx)
 	}
-	if l.heldBy == heldRuns && len(runs) == 0 {
-		if err := e.endHeld(ctx, pane); err != nil {
-			return nil, false, err
-		}
-		ended = true
-	}
-	return pids, ended, nil
+	return pids, ended, err
 }
 
 // WatchAll starts a watcher for each agent pane that has none: agents

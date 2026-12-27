@@ -70,6 +70,31 @@ func (e *Env) changed(ctx context.Context) {
 	}
 }
 
+// syncNested brings pane's list of nested runs up to date from tree, and
+// ends its held turn when they all ended. It returns the running nested
+// processes' pids, whether the pane's listed runs changed, and whether a
+// held turn was ended.
+func (e *Env) syncNested(ctx context.Context, pane string, panePid int, listed []string, heldBy string, names []string, tree map[int][]proc) (pids []int, changed, ended bool, err error) {
+	procs := nestedProcs(panePid, names, tree)
+	for _, p := range procs {
+		pids = append(pids, p.pid)
+	}
+	runs, roles := e.runsOf(procs)
+	if !slices.Equal(runs, listed) {
+		if err := e.optsOf(ctx, pane, map[string]string{attention.OptNested: strings.Join(runs, " "), attention.OptNestedRoles: roles}); err != nil {
+			return nil, false, false, err
+		}
+		changed = true
+	}
+	if heldBy == heldRuns && len(runs) == 0 {
+		if err := e.endHeld(ctx, pane); err != nil {
+			return nil, changed, false, err
+		}
+		ended = true
+	}
+	return pids, changed, ended, nil
+}
+
 // SweepNested brings each agent pane's list of nested runs up to date,
 // and ends the held turn of a pane whose runs all ended.
 func (e *Env) SweepNested(ctx context.Context) error {
@@ -81,8 +106,9 @@ func (e *Env) SweepNested(ctx context.Context) error {
 		return err
 	}
 	type pane struct {
-		id, nested, heldBy string
-		pid                int
+		id, heldBy string
+		nested     []string
+		pid        int
 	}
 	var panes []pane
 	for _, l := range strings.Split(out, "\n") {
@@ -90,7 +116,7 @@ func (e *Env) SweepNested(ctx context.Context) error {
 		if len(f) < 5 || f[2] == "" {
 			continue
 		}
-		panes = append(panes, pane{id: f[0], pid: atoi(f[1]), nested: f[3], heldBy: f[4]})
+		panes = append(panes, pane{id: f[0], pid: atoi(f[1]), nested: strings.Fields(f[3]), heldBy: f[4]})
 	}
 	if len(panes) == 0 {
 		return nil
@@ -102,19 +128,12 @@ func (e *Env) SweepNested(ctx context.Context) error {
 	names := e.Registry.ProcessNames()
 	listed := false
 	for _, p := range panes {
-		ns, roles := e.runsOf(nestedProcs(p.pid, names, tree))
-		runs := strings.Join(ns, " ")
-		if runs != p.nested {
-			err := e.optsOf(ctx, p.id, map[string]string{attention.OptNested: runs, attention.OptNestedRoles: roles})
-			if err != nil && !isGone(err) {
-				return err
-			}
+		_, ch, _, err := e.syncNested(ctx, p.id, p.pid, p.nested, p.heldBy, names, tree)
+		if ch {
 			listed = true
 		}
-		if p.heldBy == heldRuns && runs == "" {
-			if err := e.endHeld(ctx, p.id); err != nil && !isGone(err) {
-				return err
-			}
+		if err != nil && !isGone(err) {
+			return err
 		}
 		if p.heldBy == heldHooks {
 			// A watcher ends it when the agent goes idle; this is for a
