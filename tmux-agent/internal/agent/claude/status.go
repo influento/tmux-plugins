@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // Claude Code keeps a file for each of its running processes,
@@ -81,7 +83,7 @@ func (c Claude) IdleSince(_ context.Context, pid int, session string, getenv fun
 // turn_duration row with how many subagents it waits for; a report, a
 // prompt or an answer after it is another turn's. (Seen in 2.1.357.)
 func (Claude) AwaitsSubagents(transcript string) (time.Time, bool) {
-	for _, line := range slices.Backward(tailLines(transcript, interruptTail)) {
+	for _, line := range slices.Backward(adapter.TailLines(transcript, interruptTail)) {
 		var e struct {
 			transcriptRow
 			Pending int `json:"pendingBackgroundAgentCount"`

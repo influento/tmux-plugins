@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // An answer is the text of a message that ends a turn, its blocks joined;
@@ -57,7 +58,7 @@ func TestAnswers(t *testing.T) {
 // Past firstTail, and past answerTail, only the tail is read first: an
 // answer whose first lines lie before the tail's start still comes whole.
 func TestAnswersAcrossTheTail(t *testing.T) {
-	for _, tail := range []int{firstTail, answerTail} {
+	for _, tail := range []int{adapter.FirstAnswerTail, adapter.WideAnswerTail} {
 		t.Run(strconv.Itoa(tail), func(t *testing.T) { answersAcross(t, tail) })
 	}
 }

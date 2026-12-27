@@ -5,17 +5,9 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"unicode"
-)
 
-// effortLevels are agy's reasoning effort levels on the panel's 1..5 scale.
-var effortLevels = map[string]int{
-	"low":    1,
-	"medium": 2,
-	"high":   3,
-	"xhigh":  4,
-	"max":    5,
-}
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+)
 
 // splitModelEffort splits a trailing effort suffix ("-low", "-medium",
 // "-high", "-xhigh", "-max") from a model ID. For example,
@@ -26,7 +18,7 @@ func splitModelEffort(id string) (model, effort string) {
 		return id, ""
 	}
 	tail := id[i+1:]
-	if _, ok := effortLevels[tail]; ok {
+	if _, ok := adapter.EffortLevel(tail); ok {
 		return id[:i], tail
 	}
 	return id, ""
@@ -35,7 +27,7 @@ func splitModelEffort(id string) (model, effort string) {
 // Model is the model and effort of the last PLANNER_RESPONSE in transcript,
 // formatted for the panel (e.g. "neon 4 medium"). "" before the first call.
 func (Agy) Model(transcript string) string {
-	for _, line := range slices.Backward(tailLines(transcript)) {
+	for _, line := range slices.Backward(adapter.TailLines(transcript, contextTail)) {
 		if !bytes.Contains(line, plannerMark) {
 			continue
 		}
@@ -44,25 +36,14 @@ func (Agy) Model(transcript string) string {
 			continue
 		}
 		model, effort := splitModelEffort(l.Model)
-		return strings.Map(printable, strings.TrimSpace(shortModel(model)+" "+effort))
+		return adapter.StripControl(strings.TrimSpace(shortModel(model) + " " + effort))
 	}
 	return ""
 }
 
 // ModelParts splits what Model returns: "neon 4 medium" -> ("neon", 2).
 func (Agy) ModelParts(model string) (name string, level int) {
-	f := strings.Fields(model)
-	if len(f) == 0 {
-		return "", 0
-	}
-	return f[0], effortLevels[f[len(f)-1]]
-}
-
-func printable(r rune) rune {
-	if unicode.IsControl(r) {
-		return -1
-	}
-	return r
+	return adapter.ModelParts(model)
 }
 
 // shortModel shortens a Gemini model ID to family + version for the panel:

@@ -4,13 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // LastCommand is the command of the last tool call the main agent made
 // since the user's last prompt, when that call is Bash. A tool's result
 // comes back as a user line too; a prompt is a user line without one.
 func (Claude) LastCommand(transcript string) string {
-	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
+	for _, line := range slices.Backward(adapter.TailLines(transcript, contextTail)) {
 		if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"tool_use"`)) {
 			continue
 		}

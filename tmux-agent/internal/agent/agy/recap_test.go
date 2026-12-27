@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // agy's recap leaves out a warm ping and its answer, a command with no
@@ -27,7 +29,7 @@ func TestRecap(t *testing.T) {
 		user(10, "paint the fence"),
 		row(11, "MODEL", "PLANNER_RESPONSE", "looking", `,"tool_calls":[{"name":"run_command"}]`),
 		row(12, "MODEL", "PLANNER_RESPONSE", "painted", ""),
-		user(13, warmPrompt),
+		user(13, adapter.WarmPrompt),
 		row(14, "MODEL", "PLANNER_RESPONSE", "ok", ""),
 	}
 	path := filepath.Join(t.TempDir(), "transcript.jsonl")

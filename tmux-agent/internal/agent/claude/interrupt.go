@@ -1,13 +1,11 @@
 package claude
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
-	"io"
-	"os"
 	"strings"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // interruptTail is how much of a transcript's end Interrupted reads: the
@@ -22,7 +20,7 @@ const interruptMark = "[Request interrupted by user"
 // Interrupted reports when the transcript's last turn was cut short by the
 // user: the last message, a subagent's left out, is the interrupt mark.
 func (Claude) Interrupted(transcript string) (time.Time, bool) {
-	lines := tailLines(transcript, interruptTail)
+	lines := adapter.TailLines(transcript, interruptTail)
 	for i := len(lines) - 1; i >= 0; i-- {
 		var e transcriptRow
 		if json.Unmarshal(lines[i], &e) != nil || (e.Type != "user" && e.Type != "assistant") || e.Sidechain || e.Meta {
@@ -34,38 +32,6 @@ func (Claude) Interrupted(transcript string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return time.Time{}, false
-}
-
-// tailLines are the whole lines in the last n bytes of a transcript; none
-// when it cannot be read.
-func tailLines(transcript string, n int64) [][]byte {
-	if transcript == "" {
-		return nil
-	}
-	f, err := os.Open(transcript)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	st, err := f.Stat()
-	if err != nil {
-		return nil
-	}
-	return readTailLines(f, st.Size(), n)
-}
-
-func readTailLines(r io.ReaderAt, size, n int64) [][]byte {
-	off := max(0, size-n)
-	buf := make([]byte, size-off)
-	got, err := r.ReadAt(buf, off)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil
-	}
-	buf = buf[:got]
-	if off > 0 { // the first line is cut
-		_, buf, _ = bytes.Cut(buf, []byte("\n"))
-	}
-	return bytes.Split(buf, []byte("\n"))
 }
 
 // firstText is a message's text: the content when it is a string, else its

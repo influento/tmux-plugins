@@ -1,7 +1,6 @@
 package claude
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 func payload(t *testing.T, m map[string]any) []byte {
@@ -25,7 +25,7 @@ func payload(t *testing.T, m map[string]any) []byte {
 func TestReadHook(t *testing.T) {
 	const sid = "11111111-2222-4333-8444-555555555555"
 	agentInput := map[string]any{"description": "probe", "prompt": "look\nhere", "subagent_type": "Explore"}
-	var agentCall fields
+	var agentCall adapter.Fields
 	if err := json.Unmarshal(payload(t, map[string]any{"tool_name": "Agent", "tool_input": agentInput}), &agentCall); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestReadHook(t *testing.T) {
 		{"stop with odd tasks", map[string]any{"hook_event_name": "Stop", "background_tasks": "none"},
 			true, agent.Event{Kind: agent.TurnEnd}},
 		{"subagent tool", map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a1", "tool_name": "Bash"},
-			true, agent.Event{Kind: agent.Working, ToolEnd: true, By: "a1", Tool: toolKey(fields{"tool_name": json.RawMessage(`"Bash"`)})}},
+			true, agent.Event{Kind: agent.Working, ToolEnd: true, By: "a1", Tool: toolKey(adapter.Fields{"tool_name": json.RawMessage(`"Bash"`)})}},
 		{"stop with its turn", map[string]any{"hook_event_name": "Stop", "prompt_id": "p1", "last_assistant_message": "a\nb", "session_crons": []any{
 			map[string]any{"id": "c1", "schedule": "0 9 * * *", "recurring": true, "prompt": "go\non"},
 			map[string]any{"id": "c2", "schedule": "5 9 1 1 *", "recurring": false, "prompt": "yyy… [+500 chars]"},
@@ -184,10 +184,10 @@ func TestReadHookTools(t *testing.T) {
 
 func TestLabel(t *testing.T) {
 	long := strings.Repeat("x", 60)
-	in := func(k, v string) fields { return fields{k: json.RawMessage(`"` + v + `"`)} }
+	in := func(k, v string) adapter.Fields { return adapter.Fields{k: json.RawMessage(`"` + v + `"`)} }
 	cases := []struct {
 		tool  string
-		input fields
+		input adapter.Fields
 		want  string
 	}{
 		{"Bash", in("command", "make test"), "Bash(make test)"},
@@ -197,8 +197,8 @@ func TestLabel(t *testing.T) {
 		{"Write", in("file_path", "notes.md"), "Write(notes.md)"},
 		{"Grep", in("pattern", long), "Grep(" + long[:32] + ")"},
 		{"WebFetch", in("url", "https://example.com"), "WebFetch"},
-		{"Bash", fields{"command": json.RawMessage(`42`)}, "Bash(42)"},
-		{"Bash", fields{"command": json.RawMessage(`{"a":1}`)}, "Bash()"},
+		{"Bash", adapter.Fields{"command": json.RawMessage(`42`)}, "Bash(42)"},
+		{"Bash", adapter.Fields{"command": json.RawMessage(`{"a":1}`)}, "Bash()"},
 	}
 	for _, c := range cases {
 		if got := label(c.tool, c.input); got != c.want {
@@ -370,31 +370,6 @@ func TestInterrupted(t *testing.T) {
 	}
 	if _, ok := (Claude{}).Interrupted(filepath.Join(t.TempDir(), "missing")); ok {
 		t.Error("a missing transcript reads as interrupted")
-	}
-}
-
-func TestReadTailLinesShortRead(t *testing.T) {
-	t.Parallel()
-	const data = "first\nsecond"
-	// Stale size larger than actual reader length simulates truncation between Stat and ReadAt.
-	lines := readTailLines(bytes.NewReader([]byte(data)), int64(len(data)+32), interruptTail)
-	if len(lines) != 2 || string(lines[0]) != "first" || string(lines[1]) != "second" {
-		t.Fatalf("off=0 short read = %q, want [\"first\" \"second\"]", lines)
-	}
-
-	// Partial read with off > 0 drops the cut first line and leaves no trailing zero bytes.
-	const bigger = "head\nkeep1\nkeep2"
-	lines = readTailLines(bytes.NewReader([]byte(bigger)), int64(len(bigger)+10), 24)
-	if len(lines) != 2 || string(lines[0]) != "keep1" || string(lines[1]) != "keep2" {
-		t.Fatalf("off>0 short read = %q, want [\"keep1\" \"keep2\"]", lines)
-	}
-
-	// File truncated before off yields no zero bytes.
-	lines = readTailLines(bytes.NewReader([]byte("x")), 100, 10)
-	for _, l := range lines {
-		if bytes.Contains(l, []byte{0}) {
-			t.Fatalf("truncated past off returned zero bytes: %q", lines)
-		}
 	}
 }
 

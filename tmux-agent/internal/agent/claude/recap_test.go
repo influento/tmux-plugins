@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // recapRow is a transcript line with the fields every line of a session
@@ -76,7 +77,7 @@ func TestRecap(t *testing.T) {
 			with("fix it", "more", "", at3),
 		},
 		"a warm ping at the end": {
-			[]string{user(at1, "fix it"), answer(at2, "done"), user(at3, warmPrompt), answer(at4, "ok")},
+			[]string{user(at1, "fix it"), answer(at2, "done"), user(at3, adapter.WarmPrompt), answer(at4, "ok")},
 			with("fix it", "fix it", "done", at2),
 		},
 		"what Claude Code writes as the user": {

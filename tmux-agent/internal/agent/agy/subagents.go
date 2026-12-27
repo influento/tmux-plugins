@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 const (
@@ -255,8 +256,8 @@ func parseParentSubagents(transcript string) (parentSubagents, error) {
 			Type      string `json:"type"`
 			Content   string `json:"content"`
 			ToolCalls []struct {
-				Name string `json:"name"`
-				Args fields `json:"args"`
+				Name string         `json:"name"`
+				Args adapter.Fields `json:"args"`
 			} `json:"tool_calls"`
 		}
 		if json.Unmarshal(line, &e) != nil {
@@ -269,9 +270,9 @@ func parseParentSubagents(transcript string) (parentSubagents, error) {
 				if tc.Name == "invoke_subagent" {
 					calls = append(calls, callSlot{
 						isInvoke: true,
-						typ:      tc.Args.arg("TypeName"),
-						role:     tc.Args.arg("Role"),
-						prompt:   tc.Args.arg("Prompt"),
+						typ:      toolArg(tc.Args, "TypeName"),
+						role:     toolArg(tc.Args, "Role"),
+						prompt:   toolArg(tc.Args, "Prompt"),
 					})
 				} else {
 					calls = append(calls, callSlot{})
@@ -477,7 +478,7 @@ func (Agy) SubagentEnded(transcript, id string) agent.Outcome {
 	if err != nil {
 		return ""
 	}
-	return outcomeFromLines(readTailLines(f, st.Size(), contextTail), st.ModTime())
+	return outcomeFromLines(adapter.ReadTailLines(f, st.Size(), contextTail), st.ModTime())
 }
 
 // SubagentSize is the child transcript's size in bytes, 0 when missing.
@@ -516,7 +517,7 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 	if err != nil {
 		return agent.Subagent{}, err
 	}
-	tail := readTailLines(f, st.Size(), contextTail)
+	tail := adapter.ReadTailLines(f, st.Size(), contextTail)
 	outcome := outcomeFromLines(tail, st.ModTime())
 	if outcome == "" {
 		return agent.Subagent{ID: id}, nil
@@ -556,8 +557,8 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 			OutputTokens    int64  `json:"output_tokens"`
 			Content         string `json:"content"`
 			ToolCalls       []struct {
-				Name string `json:"name"`
-				Args fields `json:"args"`
+				Name string         `json:"name"`
+				Args adapter.Fields `json:"args"`
 			} `json:"tool_calls"`
 		}
 		if json.Unmarshal(line, &e) != nil {
@@ -607,7 +608,7 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 			}
 			for _, tc := range e.ToolCalls {
 				if tc.Name == "send_message" {
-					if msg := tc.Args.arg("Message"); msg != "" {
+					if msg := toolArg(tc.Args, "Message"); msg != "" {
 						lastMsg = msg
 					}
 				}

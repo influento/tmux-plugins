@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 var checkpointMark = []byte(`"CHECKPOINT"`)
@@ -19,7 +21,7 @@ func (Agy) CompactInput() string { return "/compact" }
 // /compact started), so whole-second timestamps are rounded to the end of
 // that second just like Answers.
 func (Agy) Compacted(transcript string, since time.Time) bool {
-	for _, line := range slices.Backward(tailLines(transcript)) {
+	for _, line := range slices.Backward(adapter.TailLines(transcript, contextTail)) {
 		if !bytes.Contains(line, checkpointMark) {
 			continue
 		}
@@ -40,12 +42,10 @@ func (Agy) Compacted(transcript string, since time.Time) bool {
 	return false
 }
 
-// warmPrompt reads the whole context and writes almost nothing: its answer
-// is one word. Rewind takes each ping back; the readers of answers, titles
-// and usage still skip it in case a ping stays (a user prompt arrived first).
-const warmPrompt = "Reply with only: ok"
-
-func (Agy) WarmPrompt() string { return warmPrompt }
+// WarmPrompt returns the shared warm ping prompt. Rewind takes each ping
+// back; the readers of answers, titles and usage still skip it in case a
+// ping stays (a user prompt arrived first).
+func (Agy) WarmPrompt() string { return adapter.WarmPrompt }
 
 // WarmFor: none, the user's choice (Dec 2026). agy drops about 8% of its
 // caches at any ping interval, so the pings cost more than the cold reads
@@ -65,7 +65,7 @@ func (Agy) RewindKey(screen, prompt string) string {
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	top := -1
 	for i, l := range slices.Backward(lines) {
-		if strings.TrimSpace(sgr.ReplaceAllString(l, "")) == rewindTitle {
+		if strings.TrimSpace(adapter.StripSGR(l)) == rewindTitle {
 			top = i
 			break
 		}
@@ -75,7 +75,7 @@ func (Agy) RewindKey(screen, prompt string) string {
 	}
 	at, ping := -1, -1
 	for i, l := range lines[top+1:] {
-		plain := strings.TrimSpace(sgr.ReplaceAllString(l, ""))
+		plain := strings.TrimSpace(adapter.StripSGR(l))
 		if at < 0 && strings.HasPrefix(plain, promptMark) {
 			at = i
 		}
@@ -95,4 +95,4 @@ func (Agy) RewindKey(screen, prompt string) string {
 }
 
 // isWarm reports whether a USER_INPUT's content is the warm ping.
-func isWarm(content string) bool { return strings.TrimSpace(typed(content)) == warmPrompt }
+func isWarm(content string) bool { return strings.TrimSpace(typed(content)) == adapter.WarmPrompt }

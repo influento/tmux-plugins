@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // A transcript holds each model call of the main agent as one or more
@@ -113,7 +114,7 @@ func (Claude) ReadUsage(transcript string, from int64, recent []string) (agent.U
 		return read, err
 	}
 	defer func() { _ = f.Close() }()
-	end, err := lastLineEnd(f, from)
+	end, err := adapter.LastLineEnd(f, from)
 	if err != nil || end <= from {
 		return read, err
 	}
@@ -200,27 +201,4 @@ func (Claude) RunOwner(cwd string) string {
 		return ""
 	}
 	return m[len(m)-1][1]
-}
-
-// lastLineEnd finds the offset just past the file's last newline at or
-// after from; from when there is none.
-func lastLineEnd(f *os.File, from int64) (int64, error) {
-	fi, err := f.Stat()
-	if err != nil {
-		return from, err
-	}
-	const block = 64 << 10
-	buf := make([]byte, block)
-	for end := fi.Size(); end > from; {
-		start := max(end-block, from)
-		n, err := f.ReadAt(buf[:end-start], start)
-		if err != nil && err != io.EOF {
-			return from, err
-		}
-		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
-			return start + int64(i) + 1, nil
-		}
-		end = start
-	}
-	return from, nil
 }

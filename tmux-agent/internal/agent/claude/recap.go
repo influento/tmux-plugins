@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // recapTails are how much of a transcript's end Recap reads, the next one
@@ -65,7 +66,7 @@ func (Claude) Recap(transcript string) (agent.Recap, error) {
 		if l.Role != "" {
 			r.Role = l.Role
 		}
-		if text := l.prompt(); text != warmPrompt {
+		if text := l.prompt(); text != adapter.WarmPrompt {
 			r.First = text
 		}
 		return r.First == ""
@@ -74,7 +75,7 @@ func (Claude) Recap(transcript string) (agent.Recap, error) {
 		return r, nil // no prompt, or a file that cannot be read on
 	}
 	for _, n := range recapTails {
-		if recapEnd(&r, tailLines(transcript, n)) {
+		if recapEnd(&r, adapter.TailLines(transcript, n)) {
 			break
 		}
 	}
@@ -107,10 +108,10 @@ func recapEnd(r *agent.Recap, lines [][]byte) bool {
 			continue
 		}
 		if named {
-			r.Name = strings.Map(printable, l.AgentName)
+			r.Name = adapter.StripControl(l.AgentName)
 		}
 		if r.Branch == "" {
-			r.Branch = strings.Map(printable, l.Branch)
+			r.Branch = adapter.StripControl(l.Branch)
 		}
 		if l.Entrypoint != "" && l.Entrypoint != headless {
 			r.OneShot = false
@@ -128,7 +129,7 @@ func recapEnd(r *agent.Recap, lines [][]byte) bool {
 			answers = append(answers, answer{l.Message.ID, []string{text}, l.Timestamp})
 		case l.Type == "user":
 			text := l.prompt()
-			if text == warmPrompt {
+			if text == adapter.WarmPrompt {
 				answers = answers[:max(len(answers)-1, 0)] // the ping's own
 				continue
 			}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/influento/tmux-plugins/internal/shell"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // SessionHint: a first turn that a message starts lacks the list of
@@ -104,7 +105,7 @@ func (c Claude) Prepare(ctx context.Context, p agent.Preparation) error {
 // Prepared: the blocked prompt leaves a system line and its synthetic
 // answer, a model an assistant line of its own.
 func (c Claude) Prepared(transcript, text string) bool {
-	for _, line := range tailLines(transcript, handoffTail) {
+	for _, line := range adapter.TailLines(transcript, handoffTail) {
 		var e transcriptRow
 		if bytes.Contains(line, []byte(`"assistant"`)) && json.Unmarshal(line, &e) == nil && e.Type == "assistant" && e.Message.Model != syntheticModel {
 			return false
@@ -122,7 +123,7 @@ func (Claude) TranscriptOf(old, session string) string {
 // HoldsContext looks for text in the attachment Claude Code writes for
 // what it gave the model of a hook's context.
 func (Claude) HoldsContext(transcript, text string) bool {
-	for _, line := range tailLines(transcript, handoffTail) {
+	for _, line := range adapter.TailLines(transcript, handoffTail) {
 		if !bytes.Contains(line, []byte(`"hook_additional_context"`)) {
 			continue
 		}

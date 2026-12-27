@@ -6,25 +6,17 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // A window title is the title Claude Code gives the session (its ai-title
 // line), cut at a word. Until there is one, the first words of the first
 // prompt stand in.
-const (
-	titleWords   = 3
-	titleChars   = 15
-	aiTitleChars = 24
-)
-
-// openers carry no meaning in three words: "can you fix" says less than
-// "fix the waybar".
-var openers = regexp.MustCompile(`(?i)^(?:(?:hey|hi|hello|ok|okay|so|now|please|pls|also|and|can you|could you|would you|will you|let'?s|i want you to|i need you to|i'd like you to)[ ,:]+)+`)
+const aiTitleChars = 24
 
 // maxTranscript bounds how much of a transcript the title reader reads; the
 // first prompt and the ai-title come early.
@@ -52,7 +44,7 @@ func (Claude) Title(transcript string) (title string, sure bool) {
 		}
 		if stand == "" {
 			if text, ok := promptText(line); ok {
-				stand = titleFrom(text)
+				stand = adapter.TitleFrom(text)
 			}
 		}
 		return true
@@ -140,17 +132,4 @@ func userText(content json.RawMessage) (text string, ok bool) {
 		}
 	}
 	return strings.Join(texts, " "), true
-}
-
-// titleFrom cuts a prompt to a window name: openers dropped, three words,
-// a hard cut at 15 characters, trailing punctuation trimmed.
-func titleFrom(text string) string {
-	text = openers.ReplaceAllString(text, "")
-	// A heading's hashes go; the space after them must not start the name.
-	words := strings.Split(strings.TrimLeft(strings.ReplaceAll(text, "#", ""), " "), " ")
-	if len(words) > titleWords {
-		words = words[:titleWords]
-	}
-	t := truncRunes(strings.Join(words, " "), titleChars)
-	return strings.TrimRight(t, " .,;:!?-")
 }

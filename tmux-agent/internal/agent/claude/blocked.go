@@ -2,9 +2,12 @@ package claude
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 const automodeBlocked = "automode-blocked"
@@ -19,7 +22,7 @@ func (Claude) Blocked(transcript string) string {
 		toolID   string
 		category string
 	)
-	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
+	for _, line := range slices.Backward(adapter.TailLines(transcript, contextTail)) {
 		if !found && !bytes.Contains(line, []byte(`"user"`)) {
 			continue
 		}
@@ -72,17 +75,17 @@ func (Claude) Blocked(transcript string) string {
 				continue
 			}
 			var blocks []struct {
-				Type  string `json:"type"`
-				ID    string `json:"id"`
-				Name  string `json:"name"`
-				Input fields `json:"input"`
+				Type  string         `json:"type"`
+				ID    string         `json:"id"`
+				Name  string         `json:"name"`
+				Input adapter.Fields `json:"input"`
 			}
 			if json.Unmarshal(e.Message.Content, &blocks) != nil {
 				continue
 			}
 			for _, b := range slices.Backward(blocks) {
 				if b.Type == "tool_use" && b.ID == toolID {
-					return "blocked: " + label(or(b.Name, "tool"), b.Input)
+					return "blocked: " + label(cmp.Or(b.Name, "tool"), b.Input)
 				}
 			}
 		}

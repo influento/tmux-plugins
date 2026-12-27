@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 var (
@@ -56,49 +57,41 @@ type taskCall struct {
 }
 
 // callOf is the kind and metadata of the task a tool call starts.
-func callOf(name string, args fields) taskCall {
+func callOf(name string, args adapter.Fields) taskCall {
 	switch {
 	case name == "manage_task":
 		return taskCall{kind: killTask}
 	case name != "run_command" && name != "schedule":
 		return taskCall{kind: noTask}
-	case args.str("IsDaemon") == "true":
+	case args.Str("IsDaemon") == "true":
 		return taskCall{kind: daemonTask}
 	case name == "schedule":
-		if cron := args.arg("CronExpression"); cron != "" {
+		if cron := toolArg(args, "CronExpression"); cron != "" {
 			return taskCall{
 				kind:     watcherTask,
-				summary:  truncRunes(firstLineOf(args.arg("Prompt")), 64),
+				summary:  adapter.TruncRunes(adapter.FirstLine(toolArg(args, "Prompt")), 64),
 				schedule: cron,
 			}
 		}
 		sched := ""
-		if d := args.str("DurationSeconds"); d != "" {
+		if d := args.Str("DurationSeconds"); d != "" {
 			sched = d + "s"
 		}
 		var dur time.Duration
-		if secs, ok := args.num("DurationSeconds"); ok && secs > 0 {
+		if secs, ok := args.Num("DurationSeconds"); ok && secs > 0 {
 			dur = time.Duration(secs) * time.Second
 		}
 		return taskCall{
 			kind:     timerTask,
-			summary:  truncRunes(firstLineOf(args.arg("Prompt")), 64),
+			summary:  adapter.TruncRunes(adapter.FirstLine(toolArg(args, "Prompt")), 64),
 			schedule: sched,
 			duration: dur,
 		}
 	}
 	return taskCall{
 		kind:    awaitedTask,
-		summary: truncRunes(firstLineOf(args.arg("CommandLine")), 64),
+		summary: adapter.TruncRunes(adapter.FirstLine(toolArg(args, "CommandLine")), 64),
 	}
-}
-
-func firstLineOf(s string) string {
-	s = strings.TrimSpace(s)
-	if line, _, ok := strings.Cut(s, "\n"); ok {
-		return strings.TrimSpace(line)
-	}
-	return s
 }
 
 // runningTasks counts the background tasks that run across the full
@@ -138,8 +131,8 @@ func runningTasks(transcript string) (awaited, watchers int, jobs []agent.Active
 			Content   string `json:"content"`
 			CreatedAt string `json:"created_at"`
 			ToolCalls []struct {
-				Name string `json:"name"`
-				Args fields `json:"args"`
+				Name string         `json:"name"`
+				Args adapter.Fields `json:"args"`
 			} `json:"tool_calls"`
 		}
 		if json.Unmarshal(line, &s) != nil {
@@ -277,7 +270,7 @@ func parseStepTime(s string) time.Time {
 // lastStepTime is the created_at of the last step in the transcript tail
 // that carries one; zero for none.
 func lastStepTime(transcript string) time.Time {
-	for _, line := range slices.Backward(tailLines(transcript)) {
+	for _, line := range slices.Backward(adapter.TailLines(transcript, contextTail)) {
 		var s struct {
 			CreatedAt string `json:"created_at"`
 		}
@@ -292,7 +285,7 @@ func lastStepTime(transcript string) time.Time {
 
 // lastStep is the type of the transcript's last step; "" for none.
 func lastStep(transcript string) string {
-	for _, line := range slices.Backward(tailLines(transcript)) {
+	for _, line := range slices.Backward(adapter.TailLines(transcript, contextTail)) {
 		var s struct {
 			Type string `json:"type"`
 		}

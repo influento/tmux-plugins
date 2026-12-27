@@ -6,19 +6,13 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
-const (
-	titleWords    = 3
-	titleChars    = 15
-	maxTranscript = 16 << 20
-)
-
-var openers = regexp.MustCompile(`(?i)^(?:(?:hey|hi|hello|ok|okay|so|now|please|pls|also|and|can you|could you|would you|will you|let'?s|i want you to|i need you to|i'd like you to)[ ,:]+)+`)
+const maxTranscript = 16 << 20
 
 // Title derives a stand-in title from the first USER_EXPLICIT USER_INPUT line
 // in transcript. Slash commands, other <tagged> messages and warm pings are
@@ -45,7 +39,7 @@ func (Agy) Title(transcript string) (title string, sure bool) {
 		if json.Unmarshal(line, &e) == nil && e.Type == "USER_INPUT" && e.Source == "USER_EXPLICIT" {
 			text := strings.Join(strings.Fields(typed(e.Content)), " ")
 			if text != "" && text[0] != '<' && text[0] != '/' && !isWarm(e.Content) {
-				title = titleFrom(text)
+				title = adapter.TitleFrom(text)
 				return false
 			}
 		}
@@ -61,14 +55,4 @@ func typed(content string) string {
 		content, _, _ = strings.Cut(rest, "</USER_REQUEST>")
 	}
 	return content
-}
-
-func titleFrom(text string) string {
-	text = openers.ReplaceAllString(text, "")
-	words := strings.Split(strings.TrimLeft(strings.ReplaceAll(text, "#", ""), " "), " ")
-	if len(words) > titleWords {
-		words = words[:titleWords]
-	}
-	t := truncRunes(strings.Join(words, " "), titleChars)
-	return strings.TrimRight(t, " .,;:!?-")
 }

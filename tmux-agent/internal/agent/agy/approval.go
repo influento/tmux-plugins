@@ -3,6 +3,8 @@ package agy
 import (
 	"regexp"
 	"strings"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 var (
@@ -86,15 +88,15 @@ func (a Agy) ApprovalPrompt(screen string) (string, bool) {
 		t := strings.TrimSpace(lines[i])
 		if rest, ok := strings.CutPrefix(t, "Reason:"); ok {
 			if r := strings.TrimSpace(rest); r != "" {
-				return truncRunes(r, 64), true
+				return adapter.TruncRunes(r, 64), true
 			}
 		}
 	}
 
 	// Otherwise use the prompt question right above option 1.
 	for i := oneIdx - 1; i >= max(0, oneIdx-3); i-- {
-		if t := strings.TrimSpace(lines[i]); t != "" && !isRule(t) {
-			return truncRunes(t, 64), true
+		if t := strings.TrimSpace(lines[i]); t != "" && !adapter.IsRule(t) {
+			return adapter.TruncRunes(t, 64), true
 		}
 	}
 	return "approval needed", true

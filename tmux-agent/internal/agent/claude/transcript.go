@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // syntheticModel is the model Claude Code puts on lines it writes itself
@@ -122,7 +123,7 @@ var rowFields = []string{"userType", "entrypoint", "cwd", "sessionId", "version"
 
 // lastRow is the transcript's last row of the main agent's session.
 func lastRow(transcript string) (map[string]any, bool) {
-	for _, line := range slices.Backward(tailLines(transcript, handoffTail)) {
+	for _, line := range slices.Backward(adapter.TailLines(transcript, handoffTail)) {
 		var last map[string]any
 		if json.Unmarshal(line, &last) != nil || last["isSidechain"] == true {
 			continue

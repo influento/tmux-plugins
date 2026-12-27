@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"math"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -51,7 +53,7 @@ var managedSettings = "/etc/claude-code/managed-settings.json"
 // cache written and cache read: what the next call sends again) or, after
 // a compaction, the tokens it left, along with that call's model.
 func (Claude) ContextUsed(transcript string) (used int64, model string, ok bool) {
-	return lastContext(tailLines(transcript, contextTail))
+	return lastContext(adapter.TailLines(transcript, contextTail))
 }
 
 // ContextLimit is where Claude Code compacts a session of model: its
@@ -116,7 +118,7 @@ func (l statusLimit) limit() *store.Limit {
 // process, and the session's cwd, which follows cd and worktrees, stands
 // in only without either.
 func projectOf(cwd, start string, getenv func(string) string) string {
-	return or(getenv("CLAUDE_PROJECT_DIR"), or(start, cwd))
+	return cmp.Or(getenv("CLAUDE_PROJECT_DIR"), start, cwd)
 }
 
 // lastContext finds, from the end, the main agent's last model call or

@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // Named is the name --name (or -n) gives the session; "" for none.
@@ -54,16 +55,12 @@ func (Claude) WithName(args []string, name string) []string {
 // spaces too.
 func (Claude) RenameInput(name string) string { return "/rename " + name }
 
-var (
-	sgr = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
-	// dim is text drawn faint: the placeholder an empty input box shows
-	// (`Try "fix typecheck errors"`).
-	dim = regexp.MustCompile(`\x1b\[2m[^\x1b]*`)
-)
+// dim is text drawn faint: the placeholder an empty input box shows
+// (`Try "fix typecheck errors"`).
+var dim = regexp.MustCompile(`\x1b\[2m[^\x1b]*`)
 
 const (
 	promptMark = "❯"
-	ruleChar   = '─'
 	// vim mode's modes in which typed text is not text: a rename typed in
 	// would run as vim commands.
 	vimNormal = "-- NORMAL --"
@@ -91,14 +88,14 @@ func inputBox(screen string) (raw, text []string, ok bool) {
 	for i, l := range lines {
 		// Only the right: the box starts at column 0, and a draft's
 		// next lines start two columns in, whatever they hold.
-		plain[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace)
+		plain[i] = strings.TrimRightFunc(adapter.StripSGR(l), unicode.IsSpace)
 	}
 	low := len(plain) - 1
-	for low >= 0 && !isRule(plain[low]) {
+	for low >= 0 && !adapter.IsRule(plain[low]) {
 		low--
 	}
 	up := low - 1
-	for up >= 0 && !strings.HasPrefix(plain[up], string(ruleChar)) {
+	for up >= 0 && !strings.HasPrefix(plain[up], string(adapter.RuleChar)) {
 		up--
 	}
 	if up < 0 || low-up < 2 {
@@ -125,7 +122,7 @@ func inputEmpty(raw, text []string) bool {
 	if len(raw) != 1 || len(text) != 1 {
 		return false
 	}
-	return strings.TrimSpace(text[0]) == "" || strings.TrimSpace(sgr.ReplaceAllString(dim.ReplaceAllString(raw[0], ""), "")) == ""
+	return strings.TrimSpace(text[0]) == "" || strings.TrimSpace(adapter.StripSGR(dim.ReplaceAllString(raw[0], ""))) == ""
 }
 
 // Draft: the box holds more than the faint placeholder.
@@ -146,8 +143,3 @@ func (Claude) InputHolds(screen, text string) bool {
 
 // ClearInput: Ctrl-C empties a box with text in it, all its lines.
 func (Claude) ClearInput(string) []string { return []string{"C-c"} }
-
-// isRule is a line of rule characters only.
-func isRule(s string) bool {
-	return s != "" && strings.Trim(s, string(ruleChar)) == ""
-}

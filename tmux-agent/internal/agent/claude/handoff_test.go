@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 func handoffTranscript(t *testing.T, lines ...string) string {
@@ -580,7 +581,7 @@ var preparedRows = []string{
 func switchTo(t *testing.T, transcript string) {
 	t.Helper()
 	var lastType, lastOther string
-	for _, line := range tailLines(transcript, handoffTail) {
+	for _, line := range adapter.TailLines(transcript, handoffTail) {
 		var e struct {
 			UUID string `json:"uuid"`
 			Type string `json:"type"`

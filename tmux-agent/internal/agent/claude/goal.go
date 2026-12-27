@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // ReadGoal: Claude Code keeps a session's /goal in its transcript, a
@@ -25,7 +26,7 @@ func (Claude) ReadGoal(transcript string, last agent.GoalRead) agent.GoalRead {
 	if fi, err := f.Stat(); err != nil || last.Transcript != transcript || fi.Size() < last.To {
 		read = agent.GoalRead{Transcript: transcript} // another transcript, or one written anew
 	}
-	end, err := lastLineEnd(f, read.To)
+	end, err := adapter.LastLineEnd(f, read.To)
 	if err != nil {
 		return read
 	}

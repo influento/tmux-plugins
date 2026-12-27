@@ -37,6 +37,7 @@
 package claude
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -44,9 +45,9 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // Claude is Claude Code.
@@ -151,26 +152,7 @@ func (Claude) OneShot(args []string) bool {
 // Role is the agent type --agent names (claude --agent wb-reviewer): a
 // definition of the user's or a project's. "" for none, or for a name
 // that is no plain word.
-func (Claude) Role(args []string) string {
-	role := ""
-	for i, a := range args {
-		if a == "--" {
-			break
-		}
-		if a == "--agent" && i+1 < len(args) {
-			role = args[i+1]
-		} else if v, ok := strings.CutPrefix(a, "--agent="); ok {
-			role = v
-		}
-	}
-	if !validRole.MatchString(role) {
-		return ""
-	}
-	return role
-}
-
-// validRole is an agent type's name as the panel can show it.
-var validRole = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
+func (Claude) Role(args []string) string { return adapter.RoleFlag(args) }
 
 // ResumeArgs resume a session.
 func (Claude) ResumeArgs(session string) []string { return []string{"--resume", session} }
@@ -194,49 +176,18 @@ func (Claude) ResumedSession(args []string) string {
 	return ""
 }
 
-// fields is a JSON object read leniently: a field of another type than
-// expected reads as empty, never as an error.
-type fields map[string]json.RawMessage
-
-// str returns a field as text: a string as it is, a number or a boolean as
-// written, anything else as "". Newlines become spaces, so a value fits a
-// tmux option and a flag.
-func (f fields) str(key string) string {
-	raw, ok := f[key]
-	if !ok {
-		return ""
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		t := strings.TrimSpace(string(raw))
-		if t == "" || t == "null" || t[0] == '{' || t[0] == '[' || t[0] == '"' {
-			return ""
-		}
-		s = t
-	}
-	return strings.ReplaceAll(s, "\n", " ")
-}
-
-func (f fields) obj(key string) fields {
-	var o fields
-	if raw, ok := f[key]; ok {
-		_ = json.Unmarshal(raw, &o) // not an object: no fields
-	}
-	return o
-}
-
 // ReadHook maps one hook payload to a neutral event.
 func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string) (agent.Event, bool, error) {
-	var f fields
+	var f adapter.Fields
 	if err := json.Unmarshal(payload, &f); err != nil {
 		return agent.Event{}, false, err
 	}
-	name := f.str("hook_event_name")
-	ev := agent.Event{Name: eventName(name, f), SessionID: f.str("session_id"), Transcript: f.str("transcript_path"), Cwd: f.str("cwd"), By: f.str("agent_id")}
+	name := f.Str("hook_event_name")
+	ev := agent.Event{Name: eventName(name, f), SessionID: f.Str("session_id"), Transcript: f.Str("transcript_path"), Cwd: f.Str("cwd"), By: f.Str("agent_id")}
 	dropped := agent.Event{Name: ev.Name}
 	switch name {
 	case "SessionStart":
-		source := f.str("source")
+		source := f.Str("source")
 		if source == "compact" {
 			// Compaction restarts the session, mid-turn or at /compact:
 			// only the context changed.
@@ -245,21 +196,21 @@ func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string)
 		}
 		ev.Kind, ev.Resume, ev.Clear = agent.SessionStart, source == "resume", source == "clear"
 	case "SessionEnd":
-		reason := f.str("reason")
+		reason := f.Str("reason")
 		ev.Kind, ev.End, ev.Clear = agent.SessionEnd, agent.EndExited, reason == "clear"
 		if reason == "other" {
 			ev.End = agent.EndUnknown
 		}
 	case "UserPromptSubmit":
-		ev.Kind, ev.Submitted, ev.Prompt = agent.Working, true, unpasted(f.str("prompt"))
-		ev.PromptID = f.str("prompt_id")
+		ev.Kind, ev.Submitted, ev.Prompt = agent.Working, true, unpasted(f.Str("prompt"))
+		ev.PromptID = f.Str("prompt_id")
 		ev.Delivered = slices.ContainsFunc(deliveredMarks, func(m string) bool { return strings.HasPrefix(ev.Prompt, m) })
 	case "PreToolUse":
 		ev.Tool = toolKey(f)
-		tool := f.str("tool_name")
+		tool := f.Str("tool_name")
 		if tool == "AskUserQuestion" {
-			q := f.obj("tool_input").question()
-			ev.Kind, ev.Reason = agent.NeedsInput, "question: "+or(q, "Claude asks")
+			q := f.Obj("tool_input").Question()
+			ev.Kind, ev.Reason = agent.NeedsInput, "question: "+cmp.Or(q, "Claude asks")
 		} else {
 			ev.Kind = agent.Working
 		}
@@ -267,34 +218,34 @@ func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string)
 			ev.Alters = tool
 		}
 		if tool == sendMessage {
-			ev.PeerTo = peerTo(f.obj("tool_input").str("to"))
+			ev.PeerTo = peerTo(f.Obj("tool_input").Str("to"))
 		}
 	case "PostToolUse":
 		ev.Kind, ev.ToolEnd, ev.Tool = agent.Working, true, toolKey(f)
-		ev.Subagent = f.spawned()
+		ev.Subagent = spawned(f)
 	case "PermissionRequest":
 		ev.Kind, ev.Tool = agent.NeedsInput, toolKey(f)
-		ev.Reason = label(or(f.str("tool_name"), "tool"), f.obj("tool_input"))
+		ev.Reason = label(cmp.Or(f.Str("tool_name"), "tool"), f.Obj("tool_input"))
 	case "Notification":
-		switch f.str("notification_type") {
+		switch f.Str("notification_type") {
 		case "elicitation_dialog", "agent_needs_input":
-			ev.Kind, ev.Reason = agent.NeedsInput, truncRunes(or(f.str("message"), "needs input"), 64)
+			ev.Kind, ev.Reason = agent.NeedsInput, adapter.TruncRunes(cmp.Or(f.Str("message"), "needs input"), 64)
 		default:
 			return dropped, false, nil
 		}
 	case "Stop":
 		ev.Kind = agent.TurnEnd
-		ev.PromptID, ev.Answer = f.str("prompt_id"), f.rawStr("last_assistant_message")
-		ev.Jobs, ev.JobsKnown = f.jobs()
-		ev.Subagents, ev.Awaits, ev.ActiveJobs = f.backgroundTasks(ev.Jobs)
+		ev.PromptID, ev.Answer = f.Str("prompt_id"), f.RawStr("last_assistant_message")
+		ev.Jobs, ev.JobsKnown = sessionJobs(f)
+		ev.Subagents, ev.Awaits, ev.ActiveJobs = backgroundTasks(f, ev.Jobs)
 	case "SubagentStart", "SubagentStop":
-		if f.str("agent_type") == "" || ev.By == "" {
+		if f.Str("agent_type") == "" || ev.By == "" {
 			return dropped, false, nil
 		}
 		ev.Kind = agent.SubagentStart
-		ev.Subagent = &agent.Subagent{ID: ev.By, Type: f.str("agent_type")}
+		ev.Subagent = &agent.Subagent{ID: ev.By, Type: f.Str("agent_type")}
 		if name == "SubagentStop" {
-			ev.Kind, ev.Subagent.Transcript = agent.SubagentEnd, f.str("agent_transcript_path")
+			ev.Kind, ev.Subagent.Transcript = agent.SubagentEnd, f.Str("agent_transcript_path")
 		}
 	default:
 		return dropped, false, nil
@@ -313,22 +264,22 @@ func peerTo(to string) string { return peerRef.ReplaceAllString(to, "") }
 // eventName is a hook's event name for the log, with what tells its kind
 // of that event apart: SessionStart's source, SessionEnd's reason,
 // Notification's type, a tool's name.
-func eventName(name string, f fields) string {
+func eventName(name string, f adapter.Fields) string {
 	detail := ""
 	switch name {
 	case "SessionStart":
-		detail = f.str("source")
+		detail = f.Str("source")
 	case "SessionEnd":
-		detail = f.str("reason")
+		detail = f.Str("reason")
 	case "Notification":
-		detail = f.str("notification_type")
+		detail = f.Str("notification_type")
 	case "PreToolUse", "PostToolUse", "PermissionRequest":
-		detail = f.str("tool_name")
+		detail = f.Str("tool_name")
 	case "SubagentStart", "SubagentStop":
-		detail = f.str("agent_type")
+		detail = f.Str("agent_type")
 	}
 	if detail == "" {
-		return or(name, "?")
+		return cmp.Or(name, "?")
 	}
 	return name + ":" + detail
 }
@@ -341,18 +292,18 @@ func eventName(name string, f fields) string {
 // and the turn that started it ends while it works. A shell's end wakes
 // the agent, as a subagent's report does; a Monitor ("monitor") does not
 // count.
-func (f fields) backgroundTasks(crons []agent.Job) (subagents []string, awaits int, active []agent.ActiveJob) {
-	var tasks []fields
+func backgroundTasks(f adapter.Fields, crons []agent.Job) (subagents []string, awaits int, active []agent.ActiveJob) {
+	var tasks []adapter.Fields
 	if raw, ok := f["background_tasks"]; ok {
 		_ = json.Unmarshal(raw, &tasks) // not a list: none
 	}
 	for _, t := range tasks {
-		if t.str("status") != "running" {
+		if t.Str("status") != "running" {
 			continue
 		}
-		switch t.str("type") {
+		switch t.Str("type") {
 		case "subagent":
-			subagents = append(subagents, t.str("id"))
+			subagents = append(subagents, t.Str("id"))
 		case "shell":
 			awaits++
 			active = append(active, activeTaskJob(t, agent.JobKindShell, true))
@@ -369,17 +320,17 @@ func (f fields) backgroundTasks(crons []agent.Job) (subagents []string, awaits i
 			ID:       c.ID,
 			Kind:     kind,
 			Source:   agent.JobSourceNative,
-			Summary:  truncRunes(firstLineOf(c.Prompt), 64),
+			Summary:  adapter.TruncRunes(adapter.FirstLine(c.Prompt), 64),
 			Schedule: c.Schedule,
 		})
 	}
 	return subagents, awaits, active
 }
 
-func activeTaskJob(t fields, kind string, awaits bool) agent.ActiveJob {
-	summary := truncRunes(firstLineOf(or(t.rawStr("description"), or(t.rawStr("command"), t.rawStr("name")))), 64)
+func activeTaskJob(t adapter.Fields, kind string, awaits bool) agent.ActiveJob {
+	summary := adapter.TruncRunes(adapter.FirstLine(cmp.Or(t.RawStr("description"), t.RawStr("command"), t.RawStr("name"))), 64)
 	return agent.ActiveJob{
-		ID:      t.str("id"),
+		ID:      t.Str("id"),
 		Kind:    kind,
 		Source:  agent.JobSourceNative,
 		Summary: summary,
@@ -390,85 +341,55 @@ func activeTaskJob(t fields, kind string, awaits bool) agent.ActiveJob {
 // cutPrompt ends a job's prompt that a Stop gives only the start of.
 var cutPrompt = regexp.MustCompile(`… \[\+\d+ chars\]$`)
 
-// jobs are the session's crons and wakeups as a Stop's session_crons lists
+// sessionJobs are the session's crons and wakeups as a Stop's session_crons lists
 // them: what will wake this session, live, after fires, deletes, a /clear.
-func (f fields) jobs() (jobs []agent.Job, ok bool) {
+func sessionJobs(f adapter.Fields) (jobs []agent.Job, ok bool) {
 	raw, ok := f["session_crons"]
 	if !ok {
 		return nil, false
 	}
-	var crons []fields
+	var crons []adapter.Fields
 	if json.Unmarshal(raw, &crons) != nil {
 		return nil, false
 	}
 	for _, c := range crons {
-		prompt := c.rawStr("prompt")
+		prompt := c.RawStr("prompt")
 		jobs = append(jobs, agent.Job{
-			ID: c.str("id"), Schedule: c.str("schedule"), Recurring: c.str("recurring") == "true",
+			ID: c.Str("id"), Schedule: c.Str("schedule"), Recurring: c.Str("recurring") == "true",
 			Prompt: prompt, Cut: cutPrompt.MatchString(prompt),
 		})
 	}
 	return jobs, true
 }
 
-func firstLineOf(s string) string {
-	s = strings.TrimSpace(s)
-	if line, _, ok := strings.Cut(s, "\n"); ok {
-		return strings.TrimSpace(line)
-	}
-	return s
-}
-
 // spawned is the subagent an Agent tool call started, from its
 // PostToolUse: the id it got, and what it was asked. nil for another tool.
-func (f fields) spawned() *agent.Subagent {
-	if name := f.str("tool_name"); name != "Agent" && name != "Task" {
+func spawned(f adapter.Fields) *agent.Subagent {
+	if name := f.Str("tool_name"); name != "Agent" && name != "Task" {
 		return nil
 	}
-	resp, in := f.obj("tool_response"), f.obj("tool_input")
-	id := resp.str("agentId")
+	resp, in := f.Obj("tool_response"), f.Obj("tool_input")
+	id := resp.Str("agentId")
 	if id == "" {
 		return nil
 	}
 	return &agent.Subagent{
-		ID: id, Type: in.str("subagent_type"), Description: or(resp.str("description"), in.str("description")),
-		Prompt: or(resp.rawStr("prompt"), in.rawStr("prompt")), Model: resp.str("resolvedModel"),
+		ID: id, Type: in.Str("subagent_type"), Description: cmp.Or(resp.Str("description"), in.Str("description")),
+		Prompt: cmp.Or(resp.RawStr("prompt"), in.RawStr("prompt")), Model: resp.Str("resolvedModel"),
 	}
-}
-
-// rawStr returns a string field as it is, newlines kept; "" for another
-// type.
-func (f fields) rawStr(key string) string {
-	var s string
-	if raw, ok := f[key]; ok {
-		_ = json.Unmarshal(raw, &s) // not a string: ""
-	}
-	return s
-}
-
-// question is the first question an AskUserQuestion input asks.
-func (f fields) question() string {
-	var qs []fields
-	if raw, ok := f["questions"]; ok {
-		_ = json.Unmarshal(raw, &qs) // not a list: no question
-	}
-	if len(qs) == 0 {
-		return ""
-	}
-	return qs[0].str("question")
 }
 
 // label is a short name for what a tool wants: Bash(the command),
 // Edit(the file).
-func label(tool string, input fields) string {
+func label(tool string, input adapter.Fields) string {
 	switch tool {
 	case "Bash":
-		return "Bash(" + truncRunes(input.str("command"), 48) + ")"
+		return "Bash(" + adapter.TruncRunes(input.Str("command"), 48) + ")"
 	case "Edit", "Write", "Read", "NotebookEdit":
-		p := input.str("file_path")
+		p := input.Str("file_path")
 		return tool + "(" + p[strings.LastIndexByte(p, '/')+1:] + ")"
 	case "Grep", "Glob":
-		return tool + "(" + truncRunes(input.str("pattern"), 32) + ")"
+		return tool + "(" + adapter.TruncRunes(input.Str("pattern"), 32) + ")"
 	}
 	return tool
 }
@@ -476,7 +397,7 @@ func label(tool string, input fields) string {
 // toolKey identifies a tool call by its name and input, which a
 // permission request and the tool's end both carry. Keys are compared,
 // never shown, so a hash keeps the pane option short.
-func toolKey(f fields) string {
+func toolKey(f adapter.Fields) string {
 	var input any
 	if raw, ok := f["tool_input"]; ok {
 		dec := json.NewDecoder(strings.NewReader(string(raw)))
@@ -484,22 +405,8 @@ func toolKey(f fields) string {
 		_ = dec.Decode(&input) // no input: the name alone
 	}
 	canon, _ := json.Marshal(input) // maps marshal with sorted keys
-	sum := sha256.Sum256(append([]byte(f.str("tool_name")+"\x00"), canon...))
+	sum := sha256.Sum256(append([]byte(f.Str("tool_name")+"\x00"), canon...))
 	return hex.EncodeToString(sum[:8])
-}
-
-func truncRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n])
-}
-
-func or(v, def string) string {
-	if v == "" {
-		return def
-	}
-	return v
 }
 
 // ContextAdvice is what Claude Code's sessions with huge contexts should do.

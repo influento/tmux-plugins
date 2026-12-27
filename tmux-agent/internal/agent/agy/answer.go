@@ -4,20 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"io"
-	"os"
 	"strings"
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
-)
-
-// firstTail is how much of a transcript's end Answers reads first, then
-// answerTail when that holds no more answers than asked for, and the whole
-// transcript last: a turn's end reads it under tmux-agent's lock.
-const (
-	firstTail  = 256 << 10
-	answerTail = 8 << 20
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // Answers returns the last n turn-ending model responses (PLANNER_RESPONSE
@@ -25,30 +16,7 @@ const (
 // ping's turn, from its USER_INPUT to its own answer, has none: a turn agy
 // starts by itself after it (a task's end) has no USER_INPUT.
 func (Agy) Answers(transcript string, n int) []agent.Answer {
-	if transcript == "" || n < 1 {
-		return nil
-	}
-	f, err := os.Open(transcript)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	st, err := f.Stat()
-	if err != nil {
-		return nil
-	}
-	for _, tail := range []int64{firstTail, answerTail} {
-		off := st.Size() - tail
-		if off <= 0 {
-			break
-		}
-		r := bufio.NewReader(io.NewSectionReader(f, off, tail))
-		agent.DiscardLine(r) // first line may be partial
-		if as := answers(r, n+1); len(as) == n+1 {
-			return as[1:]
-		}
-	}
-	return answers(bufio.NewReader(io.NewSectionReader(f, 0, st.Size())), n)
+	return adapter.TailAnswers(transcript, n, answers)
 }
 
 func answers(r *bufio.Reader, n int) []agent.Answer {

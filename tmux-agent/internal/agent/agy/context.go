@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // contextTail is how much of a transcript's end Context/Model/LastCommand read.
@@ -31,7 +33,7 @@ func (Agy) ContextLimit(_, _, _ string, window int64, getenv func(string) string
 // last response clears the reading until the next model call. Its model
 // changes no limit.
 func (Agy) ContextUsed(transcript string) (used int64, model string, ok bool) {
-	for _, line := range slices.Backward(tailLines(transcript)) {
+	for _, line := range slices.Backward(adapter.TailLines(transcript, contextTail)) {
 		if bytes.Contains(line, checkpointMark) {
 			var c struct {
 				Type   string `json:"type"`

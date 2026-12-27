@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
 )
 
@@ -106,7 +106,7 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 		return read, err
 	}
 	defer func() { _ = f.Close() }()
-	end, err := lastLineEnd(f, from)
+	end, err := adapter.LastLineEnd(f, from)
 	if err != nil || end <= from {
 		return read, err
 	}
@@ -192,59 +192,4 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 // next turn reusing the rewound turn's step_index with a new created_at.
 func stepKey(stepIndex int, createdAt string) string {
 	return strconv.Itoa(stepIndex) + ":" + createdAt
-}
-
-// lastLineEnd finds the offset just past the file's last newline at or after
-// from; from when there is none.
-func lastLineEnd(f *os.File, from int64) (int64, error) {
-	fi, err := f.Stat()
-	if err != nil {
-		return from, err
-	}
-	const block = 64 << 10
-	buf := make([]byte, block)
-	for end := fi.Size(); end > from; {
-		start := max(end-block, from)
-		n, err := f.ReadAt(buf[:end-start], start)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return from, err
-		}
-		if i := bytes.LastIndexByte(buf[:n], '\n'); i >= 0 {
-			return start + int64(i) + 1, nil
-		}
-		end = start
-	}
-	return from, nil
-}
-
-// tailLines are the whole lines in the last contextTail bytes of a transcript;
-// none when it cannot be read.
-func tailLines(transcript string) [][]byte {
-	if transcript == "" {
-		return nil
-	}
-	f, err := os.Open(transcript)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = f.Close() }()
-	st, err := f.Stat()
-	if err != nil {
-		return nil
-	}
-	return readTailLines(f, st.Size(), contextTail)
-}
-
-func readTailLines(r io.ReaderAt, size, n int64) [][]byte {
-	off := max(0, size-n)
-	buf := make([]byte, size-off)
-	got, err := r.ReadAt(buf, off)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil
-	}
-	buf = buf[:got]
-	if off > 0 {
-		_, buf, _ = bytes.Cut(buf, []byte("\n"))
-	}
-	return bytes.Split(buf, []byte("\n"))
 }

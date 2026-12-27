@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // handoffTail is how much of a transcript's end is read for what a handoff
@@ -24,7 +26,7 @@ const stopFeedback = "Stop hook feedback"
 // it does not take on, and /compact writes a back-dated isCompactSummary
 // user row with no assistant call after it.
 func (Claude) LastCallWritten(transcript string, ended time.Time) bool {
-	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
+	for _, line := range slices.Backward(adapter.TailLines(transcript, contextTail)) {
 		var e struct {
 			transcriptRow
 			CompactSummary bool `json:"isCompactSummary"`
@@ -78,7 +80,7 @@ func (Claude) SameProject(transcript, dir string) bool {
 // Joined: a message that a running turn takes is a queued_command. One the
 // hook blocks leaves none.
 func (Claude) Joined(transcript string, since time.Time) bool {
-	for _, line := range tailLines(transcript, handoffTail) {
+	for _, line := range adapter.TailLines(transcript, handoffTail) {
 		if !bytes.Contains(line, []byte(`"queued_command"`)) {
 			continue
 		}
@@ -103,7 +105,7 @@ const rateLimit = "rate_limit"
 // UsageLimited: the main agent's last answer is Claude Code's line of a
 // usage limit.
 func (Claude) UsageLimited(transcript string, since time.Time) bool {
-	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
+	for _, line := range slices.Backward(adapter.TailLines(transcript, contextTail)) {
 		if !bytes.Contains(line, []byte(`"assistant"`)) {
 			continue
 		}

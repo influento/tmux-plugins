@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"slices"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // Claude Code caches a prompt for 5 minutes or for an hour, as the
@@ -22,7 +24,7 @@ const (
 // as its answer ends (median 3 s later, worst seen 11 min); a call without
 // one counts from its line.
 func (Claude) CacheExpiry(transcript string) (last, expiry time.Time, short, ok bool) {
-	lines := tailLines(transcript, contextTail)
+	lines := adapter.TailLines(transcript, contextTail)
 	var since time.Time // when the last call's request went out
 	for i, line := range slices.Backward(lines) {
 		if !bytes.Contains(line, []byte(`"assistant"`)) || !bytes.Contains(line, []byte(`"usage"`)) {

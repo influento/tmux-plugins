@@ -6,18 +6,15 @@ import (
 	"unicode"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
-var (
-	sgr = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
-	// dim matches faint (SGR 2) or muted gray (SGR 90) placeholder text
-	// drawn in an empty input box (e.g. "Auto mode: edits & safe commands...").
-	dim = regexp.MustCompile(`\x1b\[(?:2|90)m[^\x1b]*`)
-)
+// dim matches faint (SGR 2) or muted gray (SGR 90) placeholder text
+// drawn in an empty input box (e.g. "Auto mode: edits & safe commands...").
+var dim = regexp.MustCompile(`\x1b\[(?:2|90)m[^\x1b]*`)
 
 const (
 	promptMark = ">"
-	ruleChar   = '─'
 	// bannerMaxLines is the tallest rule-framed footer banner (e.g. a running
 	// timer or background task) that inputBox steps over to reach the box.
 	bannerMaxLines = 6
@@ -67,15 +64,15 @@ func inputBox(screen string) screenBox {
 	raw := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	plain := make([]string, len(raw))
 	for i, l := range raw {
-		plain[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace)
+		plain[i] = strings.TrimRightFunc(adapter.StripSGR(l), unicode.IsSpace)
 	}
 	low := len(plain) - 1
-	for low >= 0 && !isRule(plain[low]) {
+	for low >= 0 && !adapter.IsRule(plain[low]) {
 		low--
 	}
 	for low > 0 {
 		up := low - 1
-		for up >= 0 && !isRule(plain[up]) {
+		for up >= 0 && !adapter.IsRule(plain[up]) {
 			up--
 		}
 		if up < 0 {
@@ -104,7 +101,7 @@ func (b screenBox) empty() bool {
 	}
 	rawLine := b.raw[b.up+1]
 	rawAfter := rawLine[strings.Index(rawLine, promptMark)+len(promptMark):]
-	return strings.TrimSpace(sgr.ReplaceAllString(dim.ReplaceAllString(rawAfter, ""), "")) == ""
+	return strings.TrimSpace(adapter.StripSGR(dim.ReplaceAllString(rawAfter, ""))) == ""
 }
 
 // queued reports whether a prompt the user queued waits: its line above
@@ -121,10 +118,6 @@ func queued(plain []string, up, low int) bool {
 		}
 	}
 	return false
-}
-
-func isRule(s string) bool {
-	return s != "" && strings.Trim(s, string(ruleChar)) == ""
 }
 
 // InputHolds reports whether agy's input box on screen holds exactly text

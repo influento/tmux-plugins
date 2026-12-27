@@ -20,16 +20,15 @@
 package agy
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"regexp"
-	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // Agy is the Antigravity CLI.
@@ -119,27 +118,8 @@ func (Agy) OneShot(args []string) bool {
 	return false
 }
 
-// validRole is an agent type's name as the panel can show it.
-var validRole = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
-
 // Role is the agent type --agent names; "" for none or an invalid name.
-func (Agy) Role(args []string) string {
-	role := ""
-	for i, a := range args {
-		if a == "--" {
-			break
-		}
-		if a == "--agent" && i+1 < len(args) {
-			role = args[i+1]
-		} else if v, ok := strings.CutPrefix(a, "--agent="); ok {
-			role = v
-		}
-	}
-	if !validRole.MatchString(role) {
-		return ""
-	}
-	return role
-}
+func (Agy) Role(args []string) string { return adapter.RoleFlag(args) }
 
 // ResumeArgs resume a conversation by ID.
 func (Agy) ResumeArgs(session string) []string { return []string{"--resume", session} }
@@ -226,65 +206,6 @@ func (Agy) EmptyReply(ev agent.Event) []byte {
 	return []byte("{}")
 }
 
-// fields is a JSON object read leniently: a field of another type than
-// expected reads as empty, never as an error.
-type fields map[string]json.RawMessage
-
-func (f fields) str(key string) string {
-	raw, ok := f[key]
-	if !ok {
-		return ""
-	}
-	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
-		t := strings.TrimSpace(string(raw))
-		if t == "" || t == "null" || t[0] == '{' || t[0] == '[' || t[0] == '"' {
-			return ""
-		}
-		s = t
-	}
-	return strings.ReplaceAll(s, "\n", " ")
-}
-
-func (f fields) rawStr(key string) string {
-	var s string
-	if raw, ok := f[key]; ok {
-		_ = json.Unmarshal(raw, &s)
-	}
-	return s
-}
-
-func (f fields) num(key string) (int, bool) {
-	s := f.str(key)
-	if s == "" {
-		return 0, false
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return 0, false
-	}
-	return n, true
-}
-
-func (f fields) obj(key string) fields {
-	var o fields
-	if raw, ok := f[key]; ok {
-		_ = json.Unmarshal(raw, &o)
-	}
-	return o
-}
-
-func (f fields) boolean(key string) (val, ok bool) {
-	raw, exists := f[key]
-	if !exists {
-		return false, false
-	}
-	if err := json.Unmarshal(raw, &val); err != nil {
-		return false, false
-	}
-	return val, true
-}
-
 // ReadHook maps one agy hooks.json payload to a neutral event and uses
 // ConversationService (the transcript when a lookup fails) to route child
 // subagent hooks to their root session, and the service to populate
@@ -344,7 +265,7 @@ func rootConversation(ctx context.Context, ev agent.Event, getenv func(string) s
 	}
 	root := ""
 	if conv.Metadata.ParentConversationID != "" {
-		root = or(conv.Metadata.RootConversationID, conv.Metadata.ParentConversationID)
+		root = cmp.Or(conv.Metadata.RootConversationID, conv.Metadata.ParentConversationID)
 	}
 	if conv.ID == ev.SessionID { // an answer without the conversation tells nothing to keep
 		saveRoot(ev.SessionID, root, getenv)
@@ -362,16 +283,16 @@ type stopState struct {
 
 // readHook maps one agy hooks.json payload to a neutral event without API lookups.
 func (Agy) readHook(payload []byte) (agent.Event, stopState, bool, error) {
-	var f fields
+	var f adapter.Fields
 	if err := json.Unmarshal(payload, &f); err != nil {
 		return agent.Event{}, stopState{}, false, err
 	}
-	name := f.str("hookEventName")
+	name := f.Str("hookEventName")
 	ev := agent.Event{
 		Name:       eventName(name, f),
-		SessionID:  f.str("conversationId"),
-		Transcript: f.str("transcriptPath"),
-		Cwd:        f.str("cwd"),
+		SessionID:  f.Str("conversationId"),
+		Transcript: f.Str("transcriptPath"),
+		Cwd:        f.Str("cwd"),
 	}
 	var stop stopState
 	dropped := agent.Event{Name: ev.Name}
@@ -380,9 +301,9 @@ func (Agy) readHook(payload []byte) (agent.Event, stopState, bool, error) {
 		ev.Kind = agent.SessionStart
 	case "PreInvocation":
 		ev.Kind = agent.Working
-		if n, ok := f.num("invocationNum"); (!ok || n == 0) && f.rawStr("lastUserInput") != "" {
+		if n, ok := f.Num("invocationNum"); (!ok || n == 0) && f.RawStr("lastUserInput") != "" {
 			ev.Submitted = true
-			ev.Prompt = f.rawStr("lastUserInput")
+			ev.Prompt = f.RawStr("lastUserInput")
 			// A prompt typed in is the transcript's last step when this hook
 			// runs; the turn a task's end wakes repeats the last prompt, and
 			// its transcript still ends at the answer before.
@@ -390,24 +311,24 @@ func (Agy) readHook(payload []byte) (agent.Event, stopState, bool, error) {
 			ev.Delivered = last != "" && last != "USER_INPUT"
 		}
 	case "PreToolUse":
-		tc := f.obj("toolCall")
+		tc := f.Obj("toolCall")
 		ev.Tool = toolKey(tc)
-		if tc.str("name") == "ask_question" {
-			q := tc.obj("args").question()
-			ev.Kind, ev.Reason = agent.NeedsInput, "question: "+or(q, "agy asks")
+		if tc.Str("name") == "ask_question" {
+			q := tc.Obj("args").Question()
+			ev.Kind, ev.Reason = agent.NeedsInput, "question: "+cmp.Or(q, "agy asks")
 		} else {
 			ev.Kind = agent.Working
 		}
 	case "PostToolUse":
-		tc := f.obj("toolCall")
+		tc := f.Obj("toolCall")
 		ev.Kind, ev.ToolEnd, ev.Tool = agent.Working, true, toolKey(tc)
 	case "Stop":
 		ev.Kind = agent.TurnEnd
-		ev.Canceled = f.str("terminationReason") == "USER_CANCELED"
+		ev.Canceled = f.Str("terminationReason") == "USER_CANCELED"
 		// fullyIdle is false while background tasks that are no daemons,
 		// or subagents, run: agy wakes the agent when they end. A recurring
 		// schedule keeps it false too, but never ends: alone, it is no wait.
-		idle, has := f.boolean("fullyIdle")
+		idle, has := f.Bool("fullyIdle")
 		stop.busy = has && !idle
 		if !has || !idle {
 			awaited, watchers, jobs := runningTasks(ev.Transcript)
@@ -430,35 +351,24 @@ func (Agy) readHook(payload []byte) (agent.Event, stopState, bool, error) {
 	return ev, stop, true, nil
 }
 
-func eventName(name string, f fields) string {
+func eventName(name string, f adapter.Fields) string {
 	detail := ""
 	switch name {
 	case "PreToolUse", "PostToolUse":
-		detail = f.obj("toolCall").str("name")
+		detail = f.Obj("toolCall").Str("name")
 	case "Stop":
-		detail = f.str("terminationReason")
+		detail = f.Str("terminationReason")
 	}
 	if detail == "" {
-		return or(name, "?")
+		return cmp.Or(name, "?")
 	}
 	return name + ":" + detail
 }
 
-func (f fields) question() string {
-	var qs []fields
-	if raw, ok := f["questions"]; ok {
-		_ = json.Unmarshal(raw, &qs)
-	}
-	if len(qs) == 0 {
-		return ""
-	}
-	return qs[0].str("question")
-}
-
 // toolKey identifies a tool call so PreToolUse and PostToolUse match.
 // Prefer toolCall.id when present; otherwise hash name and canonical args.
-func toolKey(tc fields) string {
-	if id := tc.str("id"); id != "" {
+func toolKey(tc adapter.Fields) string {
+	if id := tc.Str("id"); id != "" {
 		sum := sha256.Sum256([]byte(id))
 		return hex.EncodeToString(sum[:8])
 	}
@@ -472,20 +382,6 @@ func toolKey(tc fields) string {
 	if err != nil {
 		canon = nil
 	}
-	sum := sha256.Sum256(append([]byte(tc.str("name")+"\x00"), canon...))
+	sum := sha256.Sum256(append([]byte(tc.Str("name")+"\x00"), canon...))
 	return hex.EncodeToString(sum[:8])
-}
-
-func truncRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n])
-}
-
-func or(v, def string) string {
-	if v == "" {
-		return def
-	}
-	return v
 }

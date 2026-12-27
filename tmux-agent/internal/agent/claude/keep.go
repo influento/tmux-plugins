@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
 )
 
 // CompactInput: Claude Code's own compaction, which writes a compact
@@ -13,7 +15,7 @@ import (
 func (Claude) CompactInput() string { return "/compact" }
 
 func (Claude) Compacted(transcript string, since time.Time) bool {
-	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
+	for _, line := range slices.Backward(adapter.TailLines(transcript, contextTail)) {
 		if !bytes.Contains(line, []byte(`"compact_boundary"`)) {
 			continue
 		}
@@ -25,11 +27,7 @@ func (Claude) Compacted(transcript string, since time.Time) bool {
 	return false
 }
 
-// warmPrompt reads the whole context and writes almost nothing: its answer
-// is one word.
-const warmPrompt = "Reply with only: ok"
-
-func (Claude) WarmPrompt() string { return warmPrompt }
+func (Claude) WarmPrompt() string { return adapter.WarmPrompt }
 
 // WarmFor: the user's choice for Claude Code (Dec 2026).
 func (Claude) WarmFor() time.Duration { return 24 * time.Hour }
@@ -56,7 +54,7 @@ func (Claude) RewindKey(screen, prompt string) string {
 	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	top := -1
 	for i, l := range slices.Backward(lines) {
-		if strings.Trim(sgr.ReplaceAllString(l, ""), " │╭╮─") == rewindTitle {
+		if strings.Trim(adapter.StripSGR(l), " │╭╮─") == rewindTitle {
 			top = i
 			break
 		}
@@ -66,7 +64,7 @@ func (Claude) RewindKey(screen, prompt string) string {
 	}
 	at, restore, ping, onList := -1, -1, -1, false
 	for i, l := range lines[top+1:] {
-		l = strings.Trim(sgr.ReplaceAllString(l, ""), " │")
+		l = strings.Trim(adapter.StripSGR(l), " │")
 		if at < 0 && strings.HasPrefix(l, promptMark) {
 			at = i
 		}
