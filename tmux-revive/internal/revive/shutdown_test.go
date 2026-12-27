@@ -208,12 +208,8 @@ func TestHelpersFollowAnUpgrade(t *testing.T) {
 	guards := strings.Fields(string(data)) // the old guard's lock and its waits
 
 	link := filepath.Join(e.Bin, "tmux-revive")
-	old, err := os.Readlink(link)
-	if err != nil {
-		t.Fatal(err)
-	}
 	upgraded := filepath.Join(e.Dir, "tmux-revive-upgraded")
-	data, err = os.ReadFile(old)
+	data, err = os.ReadFile(link)
 	if err != nil {
 		t.Fatal(err)
 	}
