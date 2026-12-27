@@ -37,12 +37,9 @@ func (a *app) clearCommand(args []string) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *timeout <= 0 {
 		return errUsage
 	}
-	target := a.getenv("TMUX_PANE")
-	if fs.NArg() == 1 {
-		target = fs.Arg(0)
-	}
-	if target == "" {
-		return errors.New("not inside tmux: name the pane")
+	target, err := a.targetArg(fs.Args())
+	if err != nil {
+		return err
 	}
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()

@@ -28,12 +28,9 @@ func (a *app) handoffUndo(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	target := a.getenv("TMUX_PANE")
-	if len(args) == 1 {
-		target = args[0]
-	}
-	if target == "" {
-		return errors.New("not inside tmux: name the pane")
+	target, err := a.targetArg(args)
+	if err != nil {
+		return err
 	}
 	p, err := a.agentTarget(ctx, target)
 	if err != nil {
@@ -60,12 +57,9 @@ func (a *app) compact(args []string) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *timeout <= 0 {
 		return errUsage
 	}
-	target := a.getenv("TMUX_PANE")
-	if fs.NArg() == 1 {
-		target = fs.Arg(0)
-	}
-	if target == "" {
-		return errors.New("not inside tmux: name the pane")
+	target, err := a.targetArg(fs.Args())
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout+*timeout)
 	defer cancel()

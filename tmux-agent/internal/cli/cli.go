@@ -1059,6 +1059,16 @@ func (a *app) pane(given string) (string, error) {
 	return "", errors.New("no pane: pass one, or run inside tmux")
 }
 
+// targetArg is pane for a command's optional TARGET argument. An empty one
+// (a script's unset variable) is an error, as the caller's own session must
+// not be cleared or compacted by mistake.
+func (a *app) targetArg(args []string) (string, error) {
+	if len(args) > 0 && args[0] == "" {
+		return "", errors.New("the target is empty")
+	}
+	return a.pane(first(args))
+}
+
 func (a *app) command(ctx context.Context, cmd string, args []string) error {
 	switch cmd {
 	case "flag":
