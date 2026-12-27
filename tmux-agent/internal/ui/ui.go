@@ -71,6 +71,21 @@ const moveActions = "up|down|click|mouse|page-up|page-down|half-page-up|half-pag
 // rows read for it.
 const queryChanged = "changed"
 
+// The fields of a line of PickLines, as fzf puts them, quoted, in the
+// commands it runs.
+const (
+	fieldLabel   = "{1}"
+	fieldTarget  = "{2}"
+	fieldKill    = "{4}"
+	fieldGive    = "{5}"
+	fieldUp      = "{6}"
+	fieldUpKey   = "{7}"
+	fieldDown    = "{8}"
+	fieldDownKey = "{9}"
+	fieldKey     = "{10}"
+	fieldQuery   = "{s11}" // s: fzf keeps the white space around it, as in {q}
+)
+
 // PickLines are the rows as fzf reads them, tab separated: a label's text
 // ("" on the other rows), the switch-client target, what the row shows,
 // what ctrl-x kills, an empty field (a fold's session id, before folds
@@ -108,20 +123,20 @@ func stepFrom(rows []attention.PickRow, i, dir int, action string) (string, stri
 }
 
 // openRow is the shell command, in a transform, that prints the action
-// that reads the rows again with the cursor's row (its key, field 10)
-// open. Only a move has it: with no row under the cursor (a search that matches
-// none) fzf runs no command that names a field, and the other reloads
-// keep the row that was open, or the one the key in the file open names
-// ("" for none). A move's reload and place's are reload-sync: fzf keeps
-// the old rows until it has read all the new ones. A plain reload shows
-// the rows as they come, and the cursor falls on the first, a session's
-// label, where Enter does nothing.
+// that reads the rows again with the cursor's row open. Only a move has
+// it: with no row under the cursor (a search that matches none) fzf runs
+// no command that names a field, and the other reloads keep the row that
+// was open, or the one the key in the file open names ("" for none). A
+// move's reload and place's are reload-sync: fzf keeps the old rows until
+// it has read all the new ones. A plain reload shows the rows as they
+// come, and the cursor falls on the first, a session's label, where Enter
+// does nothing.
 func openRow(self, open string) string {
 	note := ""
 	if open != "" {
-		note = "printf %s {10} >" + shell.Quote(open) + "; "
+		note = "printf %s " + fieldKey + " >" + shell.Quote(open) + "; "
 	}
-	return note + `printf "reload-sync(%s'%s')" ` + shell.Quote(self+" pick-rows --fzf --open=") + " {10}"
+	return note + `printf "reload-sync(%s'%s')" ` + shell.Quote(self+" pick-rows --fzf --open=") + " " + fieldKey
 }
 
 // Pick lets the user choose a session, a window or a pane with fzf and
@@ -137,48 +152,39 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 	if _, err := exec.LookPath("fzf"); err != nil {
 		return "", errors.New("fzf is not installed")
 	}
-	self := shell.Quote(opts.Self)
 	var in strings.Builder
 	for _, l := range PickLines(rows, "") {
 		in.WriteString(l + "\x00")
 	}
-	show := self + " sidebar go " + shell.Quote(opts.Client)
+	cmd := exec.CommandContext(ctx, "fzf", pickArgs(opts)...)
+	cmd.Env = append(append(os.Environ(), opts.Env...), selfEnv+"="+opts.Self)
+	cmd.Stdin = strings.NewReader(in.String())
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		// 1: no match, 130: left with Esc or Ctrl-C.
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && (exit.ExitCode() == 1 || exit.ExitCode() == 130) {
+			return "", nil
+		}
+		return "", err
+	}
+	f := strings.SplitN(strings.TrimSuffix(out.String(), "\n"), "\t", 3)
+	if len(f) < 2 {
+		return "", nil
+	}
+	return f[1], nil
+}
+
+// pickArgs are fzf's arguments for Pick.
+func pickArgs(opts PickOptions) []string {
+	self := shell.Quote(opts.Self)
 	list := self + " pick-rows --fzf"
-	// A row knows how far up and down go from it, past the labels, in one
-	// step (fields 6 and 8), and the key of the row each lands on (7 and
-	// 9): a target names a pane by its index, which the panel's join
-	// changes. The key
-	// takes the client there itself: fzf fires focus only when it draws,
-	// and a reload's result can come before that, whose place put the
-	// cursor back on the client's row and lost the move. With a Want file
-	// the key, in the same shell, only notes the row and starts the go in
-	// the background: fzf takes the next key at once, and a go takes the
-	// client to the row noted last (see sidebar go), so a held key leaves
-	// no queue of moves behind.
-	goNow := show + " {2}"
-	for _, f := range opts.Noted {
-		goNow += "; printf %s {10} >" + shell.Quote(f)
-	}
-	goNow = "[ -n {1} ] || { " + goNow + "; }"
-	skipUp := "transform(echo {6})+execute-silent(" + goNow + ")"
-	skipDown := "transform(echo {8})+execute-silent(" + goNow + ")"
-	if opts.Want != "" {
-		goCmd := self + " sidebar go " + shell.Quote(opts.Client)
-		skipUp = "transform(" + noteAndGo(opts.Want, opts.Going, goCmd, "{7}") + "; echo {6})"
-		skipDown = "transform(" + noteAndGo(opts.Want, opts.Going, goCmd, "{9}") + "; echo {8})"
-	}
-	change := "change-input-label(" + queryChanged + ")+reload-sync(" + list + ")"
-	focusGo := goNow
-	if opts.Want != "" {
-		focusGo = "[ -n {1} ] || " + noteAndGo(opts.Want, opts.Going, self+" sidebar go "+shell.Quote(opts.Client), "{10}")
-	}
 	place := self + " pick-key place " + shell.Quote(opts.Client)
-	wheelUp, wheelDown, moved, onLabel, resultGo := skipUp, skipDown, openRow(self, opts.Open), "echo down", ""
-	var wheel []string
+	open := openRow(self, opts.Open)
+	nav := newNavigation(opts)
+	w := wheelCommands{up: nav.up, down: nav.down, moved: open, offLabel: "echo down"}
 	if opts.Want != "" {
-		w := newWheel(focusGo, moved, place)
-		wheelUp, wheelDown, moved, onLabel, resultGo = "up", "down", w.moved, w.offLabel, w.result
-		wheel = []string{"--bind=" + wheelLook + ":transform:" + w.look}
+		w = newWheel(nav.goRow, open, place)
 	}
 	args := []string{"--ansi", "--height=100%", "--layout=reverse", "--no-sort",
 		// Rows show the name and the detail. fzf only displays: pick-rows
@@ -200,73 +206,111 @@ func Pick(ctx context.Context, rows []attention.PickRow, opts PickOptions) (stri
 		"--prompt= ", "--ghost=search",
 		// A plain reload: the killed row goes at once. With reload-sync
 		// it stays until the new rows are read, and Enter could choose it.
-		fmt.Sprintf("--bind=ctrl-x:execute-silent([ -z {4} ] || %s kill {4})+reload(%s)", self, list),
-		fmt.Sprintf("--bind=ctrl-g:execute([ -z {5} ] || %s box pick-give {5})+reload(%s)", self, list),
+		fmt.Sprintf("--bind=ctrl-x:execute-silent([ -z %[1]s ] || %[2]s kill %[1]s)+reload(%[3]s)", fieldKill, self, list),
+		fmt.Sprintf("--bind=ctrl-g:execute([ -z %[1]s ] || %[2]s box pick-give %[1]s)+reload(%[3]s)", fieldGive, self, list),
 		"--bind=tab:transform:" + self + " pick-key tab",
 		"--bind=btab:transform:" + self + " pick-key tab",
 		"--bind=resize:transform:" + self + " pick-key resize",
-		"--bind=down:" + skipDown, "--bind=ctrl-j:" + skipDown, "--bind=ctrl-n:" + skipDown, "--bind=scroll-down:" + wheelDown,
-		"--bind=up:" + skipUp, "--bind=ctrl-k:" + skipUp, "--bind=ctrl-p:" + skipUp, "--bind=scroll-up:" + wheelUp,
-		// A new list: the first rows of a changed query (field 11) start
-		// on its first window, unless the user moved meanwhile; rows read
-		// before the change wait for them. A cursor that a wheel's tick put
-		// on a label steps off it, as a move of the user's; one that new rows
-		// put there must not, as the client follows that step (a /clear takes
-		// the row out of its group). Otherwise the cursor goes to the client's window, as
-		// place reads it then: the cursor's row may be gone, or the
-		// client moved some other way. Every other reload during a search
-		// (a tick, the panel's join, a move's open row) put the cursor
-		// back on the first window, and the client followed it.
-		`--bind=result:transform:if [ -n {q} ] && [ -n "$FZF_INPUT_LABEL" ]; then case "$FZF_ACTION" in ` + moveActions +
-			`) echo 'change-input-label()' ;; *) [ {s11} != {q} ] || echo 'change-input-label()+pos(2)' ;; esac; ` +
-			`elif [ -n "$FZF_LIST_LABEL" ]; then :; elif [ -n {1} ]; then case "$FZF_ACTION" in up|down) ` + onLabel + ` ;; *) ` + place + ` ;; esac; else ` + resultGo + place + `; fi`,
-		"--bind=enter:transform:[ -n {1} ] || echo accept",
-		// Only the user's moves take the client along: the other moves (a
-		// click, a page) through focus. A move of a reload (rows gone or in
-		// another order) or of place fires focus with $FZF_ACTION rebind or
-		// reload: a go then, from rows read before a window switch, took
-		// the client back. A resize between place's move and its focus event
-		// names change-header. After up or down, the key went itself. Each move
-		// of the user's reads the rows again: fzf shows a row as it read
-		// it, and the cursor's row opens.
-		`--bind=focus:transform:case "$FZF_ACTION" in rebind|reload|reload-sync|change-header) ;; up|down) ` + moved + ` ;; *) { ` +
-			focusGo + `; } >/dev/null 2>&1; ` + openRow(self, opts.Open) + ` ;; esac`,
+		"--bind=down:" + nav.down, "--bind=ctrl-j:" + nav.down, "--bind=ctrl-n:" + nav.down, "--bind=scroll-down:" + w.down,
+		"--bind=up:" + nav.up, "--bind=ctrl-k:" + nav.up, "--bind=ctrl-p:" + nav.up, "--bind=scroll-up:" + w.up,
+		resultBind(w, place),
+		"--bind=enter:transform:[ -n " + fieldLabel + " ] || echo accept",
+		focusBind(w.moved, nav.goRow, open),
 		// The client stays where it is until the cursor is on its row: the
 		// first row fires a focus event before the cursor moves.
 		"--bind=start:unbind(focus)",
 		fmt.Sprintf("--bind=load:pos(%d)+rebind(focus)+unbind(load)", max(opts.Start, 1)),
-		"--bind=change:" + change,
+		"--bind=change:change-input-label(" + queryChanged + ")+reload-sync(" + list + ")",
 		// vim-tmux-navigator sends C-l to fzf as to vim: fzf passes it on,
 		// so focus leaves the panel for the pane on its right.
 		`--bind=ctrl-l:execute-silent(tmux select-pane -R -t "$TMUX_PANE")`,
 	}
-	args = append(args, wheel...)
+	if w.look != "" {
+		args = append(args, "--bind="+wheelLook+":transform:"+w.look)
+	}
 	if opts.Listen != "" {
-		// In the panel the search is hidden until / shows it; / or Esc
-		// hides it again and clears the query, and Esc with it hidden
-		// leaves.
-		args = append(args, "--no-input",
-			"--bind=/:clear-query+transform:"+toggleSearch("show-input"),
-			"--bind=esc:clear-query+transform:"+toggleSearch("abort"),
-			"--listen="+opts.Listen)
+		args = append(args, searchArgs(opts.Listen)...)
 	}
-	cmd := exec.CommandContext(ctx, "fzf", args...)
-	cmd.Env = append(append(os.Environ(), opts.Env...), selfEnv+"="+opts.Self)
-	cmd.Stdin = strings.NewReader(in.String())
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	if err := cmd.Run(); err != nil {
-		// 1: no match, 130: left with Esc or Ctrl-C.
-		if exit, ok := errors.AsType[*exec.ExitError](err); ok && (exit.ExitCode() == 1 || exit.ExitCode() == 130) {
-			return "", nil
+	return args
+}
+
+// navigation is how the user's moves take the client along.
+type navigation struct {
+	up, down string // fzf's actions of the keys
+	goRow    string // the shell command that takes the client to the cursor's row
+}
+
+// newNavigation makes it. A row knows how far up and down go from it, past
+// the labels, in one step, and the key of the row each lands on: a target
+// names a pane by its index, which the panel's join changes. The key takes
+// the client there itself: fzf fires focus only when it draws, and a
+// reload's result can come before that, whose place put the cursor back on
+// the client's row and lost the move. With a Want file the key, in the same
+// shell, only notes the row and starts the go in the background: fzf takes
+// the next key at once, and a go takes the client to the row noted last (see
+// sidebar go), so a held key leaves no queue of moves behind.
+func newNavigation(opts PickOptions) navigation {
+	goCmd := shell.Quote(opts.Self) + " sidebar go " + shell.Quote(opts.Client)
+	if opts.Want == "" {
+		goRow := goCmd + " " + fieldTarget
+		for _, f := range opts.Noted {
+			goRow += "; printf %s " + fieldKey + " >" + shell.Quote(f)
 		}
-		return "", err
+		goRow = "[ -n " + fieldLabel + " ] || { " + goRow + "; }"
+		return navigation{
+			up:    "transform(echo " + fieldUp + ")+execute-silent(" + goRow + ")",
+			down:  "transform(echo " + fieldDown + ")+execute-silent(" + goRow + ")",
+			goRow: goRow,
+		}
 	}
-	f := strings.SplitN(strings.TrimSuffix(out.String(), "\n"), "\t", 3)
-	if len(f) < 2 {
-		return "", nil
+	goTo := func(key string) string { return noteAndGo(opts.Want, opts.Going, goCmd, key) }
+	return navigation{
+		up:    "transform(" + goTo(fieldUpKey) + "; echo " + fieldUp + ")",
+		down:  "transform(" + goTo(fieldDownKey) + "; echo " + fieldDown + ")",
+		goRow: "[ -n " + fieldLabel + " ] || " + goTo(fieldKey),
 	}
-	return f[1], nil
+}
+
+// resultBind places the cursor in a new list. The first rows of a changed
+// query start on its first window, unless the user moved meanwhile; rows
+// read before the change wait for them. A cursor that a wheel's tick put on
+// a label steps off it, as a move of the user's; one that new rows put there
+// must not, as the client follows that step (a /clear takes the row out of
+// its group). Otherwise the cursor goes to the client's window, as place
+// reads it then: the cursor's row may be gone, or the client moved some
+// other way. Every other reload during a search (a tick, the panel's join, a
+// move's open row) put the cursor back on the first window, and the client
+// followed it.
+func resultBind(w wheelCommands, place string) string {
+	return `--bind=result:transform:` +
+		`if [ -n {q} ] && [ -n "$FZF_INPUT_LABEL" ]; then case "$FZF_ACTION" in ` + moveActions + `) echo 'change-input-label()' ;; ` +
+		`*) [ ` + fieldQuery + ` != {q} ] || echo 'change-input-label()+pos(2)' ;; esac; ` +
+		`elif [ -n "$FZF_LIST_LABEL" ]; then :; ` +
+		`elif [ -n ` + fieldLabel + ` ]; then case "$FZF_ACTION" in up|down) ` + w.offLabel + ` ;; *) ` + place + ` ;; esac; ` +
+		`else ` + w.result + place + `; fi`
+}
+
+// focusBind takes the client along with the user's moves that no key made (a
+// click, a page). A move of a reload (rows gone or in another order) or of
+// place fires focus with $FZF_ACTION rebind or reload: a go then, from rows
+// read before a window switch, took the client back. A resize between
+// place's move and its focus event names change-header. After up or down,
+// moved runs: the key went itself. Each move of the user's reads the rows
+// again: fzf shows a row as it read it, and the cursor's row opens.
+func focusBind(moved, goRow, open string) string {
+	return `--bind=focus:transform:case "$FZF_ACTION" in rebind|reload|reload-sync|change-header) ;; ` +
+		`up|down) ` + moved + ` ;; ` +
+		`*) { ` + goRow + `; } >/dev/null 2>&1; ` + open + ` ;; esac`
+}
+
+// searchArgs are the arguments of the panel, whose fzf listens on the
+// socket listen: the search is hidden until / shows it; / or Esc hides it
+// again and clears the query, and Esc with it hidden leaves.
+func searchArgs(listen string) []string {
+	return []string{"--no-input",
+		"--bind=/:clear-query+transform:" + toggleSearch("show-input"),
+		"--bind=esc:clear-query+transform:" + toggleSearch("abort"),
+		"--listen=" + listen}
 }
 
 // A hard spin of the wheel sends hundreds of ticks. With a shell for each,
@@ -283,16 +327,18 @@ const (
 	wheelArm   = "bg-transform:sleep " + wheelPause + "; echo trigger\\(" + wheelLook + "\\)"
 )
 
-// wheelCommands are shell commands, in transforms, of the panel's wheel.
+// wheelCommands are what the wheel does: the actions of a tick, and shell
+// commands in transforms.
 type wheelCommands struct {
+	up, down string
 	moved    string // the focus event of a move by one row, a key's too
-	look     string
+	look     string // "" for none: a tick is as an arrow
 	offLabel string // leaves a label the way the cursor came
 	result   string // before a place: a reload's result can come before the tick's focus event
 }
 
-// newWheel makes them of the command that takes the client to the cursor's
-// row, the one that opens that row, and place.
+// newWheel makes the panel's of the command that takes the client to the
+// cursor's row, the one that opens that row, and place.
 func newWheel(goRow, open, place string) wheelCommands {
 	off := func(way string) string {
 		return `if [ {n} = 0 ]; then printf down; else case ` + way + ` in up*) printf up ;; *) printf down ;; esac; fi`
@@ -300,15 +346,16 @@ func newWheel(goRow, open, place string) wheelCommands {
 	quiet := func(cmd string) string { return `{ ` + cmd + `; } >/dev/null 2>&1; ` }
 	arm := `echo ` + shell.Quote(wheelArm)
 	return wheelCommands{
+		up: "up", down: "down",
 		// A key took the client along itself.
 		moved: `case "$FZF_KEY" in up|down|ctrl-[jknp]) ` + open + ` ;; *) ` +
 			`if [ -n "$FZF_LIST_LABEL" ]; then echo 'unbind(focus)'; ` + // a reload some other process sent bound it
-			`elif [ -n {1} ]; then ` + off(`"$FZF_ACTION"`) + `; ` +
-			`else ` + quiet(goRow) + open + `; printf '+unbind(focus)+change-list-label(%s %s)+' "$FZF_ACTION" {10}; ` + arm + `; fi ;; esac`,
+			`elif [ -n ` + fieldLabel + ` ]; then ` + off(`"$FZF_ACTION"`) + `; ` +
+			`else ` + quiet(goRow) + open + `; printf '+unbind(focus)+change-list-label(%s %s)+' "$FZF_ACTION" ` + fieldKey + `; ` + arm + `; fi ;; esac`,
 		look: `if [ "$FZF_IDLE_TIME_MS" -lt ` + wheelQuiet + ` ]; then ` + arm + `; ` +
-			`elif [ -n {1} ]; then ` + off(`"$FZF_LIST_LABEL"`) + `; printf +; ` + arm + `; ` +
+			`elif [ -n ` + fieldLabel + ` ]; then ` + off(`"$FZF_LIST_LABEL"`) + `; printf +; ` + arm + `; ` +
 			`else printf 'change-list-label()+rebind(focus)+'; ` +
-			`if [ "${FZF_LIST_LABEL#* }" = {10} ]; then FZF_LIST_LABEL= ` + place + `; else ` + quiet(goRow) + open + `; fi; fi`,
+			`if [ "${FZF_LIST_LABEL#* }" = ` + fieldKey + ` ]; then FZF_LIST_LABEL= ` + place + `; else ` + quiet(goRow) + open + `; fi; fi`,
 		offLabel: off(`"$FZF_ACTION"`),
 		result:   `case "$FZF_ACTION" in up|down) ` + quiet(goRow) + `;; esac; `,
 	}
