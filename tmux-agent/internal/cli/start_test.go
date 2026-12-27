@@ -302,21 +302,61 @@ func TestStartAgentPostOpenFailureClosesWindow(t *testing.T) {
 
 func TestCloseLinkedOrGroupedWindow(t *testing.T) {
 	t.Parallel()
-	for _, share := range []struct {
+	type setup struct {
 		name string
-		cmds [][]string
-	}{
-		{"group", [][]string{{"new-session", "-d", "-t", "proj-a", "-s", "proj-b"}}},
-		{"link", [][]string{{"new-session", "-d", "-s", "proj-b"}, {"link-window", "-s", "=proj-a:win-a", "-t", "=proj-b:"}}},
-	} {
-		t.Run("close/"+share.name, func(t *testing.T) {
+		make func(t *testing.T, s *tmuxtest.Server) (caller, paneID, winID string)
+	}
+	setups := []setup{
+		{
+			name: "group",
+			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string) {
+				caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+				paneID := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "win-a")
+				winID := s.Display(t, paneID, "#{window_id}")
+				s.MustTmux(t, "new-session", "-d", "-t", "proj-a", "-s", "proj-b")
+				return caller, paneID, winID
+			},
+		},
+		{
+			name: "link",
+			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string) {
+				caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+				paneID := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "win-a")
+				winID := s.Display(t, paneID, "#{window_id}")
+				s.MustTmux(t, "new-session", "-d", "-s", "proj-b")
+				s.MustTmux(t, "link-window", "-s", "=proj-a:win-a", "-t", "=proj-b:")
+				return caller, paneID, winID
+			},
+		},
+		{
+			name: "group-only-window",
+			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string) {
+				s.MustTmux(t, "rename-window", "-t", "=proj-a:0", "win-a")
+				paneID := s.Display(t, "=proj-a:win-a.0", "#{pane_id}")
+				winID := s.Display(t, paneID, "#{window_id}")
+				caller := s.MustTmux(t, "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "main")
+				s.MustTmux(t, "new-session", "-d", "-t", "proj-a", "-s", "proj-c")
+				return caller, paneID, winID
+			},
+		},
+		{
+			name: "link-only-window",
+			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string) {
+				s.MustTmux(t, "rename-window", "-t", "=proj-a:0", "win-a")
+				paneID := s.Display(t, "=proj-a:win-a.0", "#{pane_id}")
+				winID := s.Display(t, paneID, "#{window_id}")
+				caller := s.MustTmux(t, "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "main")
+				s.MustTmux(t, "new-session", "-d", "-s", "proj-c")
+				s.MustTmux(t, "link-window", "-s", "=proj-a:win-a", "-t", "=proj-c:")
+				return caller, paneID, winID
+			},
+		},
+	}
+	for _, tc := range setups {
+		t.Run("close/"+tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
-			caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
-			winID := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{window_id}", "-n", "win-a")
-			for _, cmd := range share.cmds {
-				s.MustTmux(t, cmd...)
-			}
+			caller, _, winID := tc.make(t, s)
 			a := newStartTestApp(t, s, caller)
 			if err := a.closeWindows(t.Context(), []string{"--json", "win-a"}); err != nil {
 				t.Fatalf("closeWindows: %v", err)
@@ -337,15 +377,10 @@ func TestCloseLinkedOrGroupedWindow(t *testing.T) {
 			}
 		})
 
-		t.Run("task-end/"+share.name, func(t *testing.T) {
+		t.Run("task-end/"+tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
-			caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
-			paneID := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "win-a")
-			winID := s.Display(t, paneID, "#{window_id}")
-			for _, cmd := range share.cmds {
-				s.MustTmux(t, cmd...)
-			}
+			caller, paneID, winID := tc.make(t, s)
 			a := newStartTestApp(t, s, caller)
 			task := store.Task{Source: "tool-a", ID: "t-1", Title: "one"}
 			if err := a.env.Store.SaveTask(task); err != nil {

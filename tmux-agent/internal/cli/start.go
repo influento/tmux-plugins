@@ -552,12 +552,52 @@ func ignoreGone(err error) error {
 	return err
 }
 
+// windowSessions lists every session that holds window id, with sessions
+// where it is the only window first so KillSession moves their clients
+// before a kill-window from another session destroys them.
+func (a *app) windowSessions(ctx context.Context, id string) ([]string, error) {
+	out, err := a.tmux.Output(ctx, "list-windows", "-a", "-F", "#{window_id}\x1f#{session_name}\x1f#{session_windows}")
+	if err != nil {
+		return nil, err
+	}
+	var only, multi []string
+	seen := map[string]bool{}
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.SplitN(l, "\x1f", 3)
+		if len(f) < 3 || f[0] != id || seen[f[1]] {
+			continue
+		}
+		seen[f[1]] = true
+		if f[2] == "1" {
+			only = append(only, f[1])
+		} else {
+			multi = append(multi, f[1])
+		}
+	}
+	return append(only, multi...), nil
+}
+
 func (a *app) closeWindow(ctx context.Context, w window) error {
-	target := "=" + w.session + ":" + w.id
-	if err := a.evacuate(ctx, target); err != nil {
+	sessions, err := a.windowSessions(ctx, w.id)
+	if err != nil {
 		return err
 	}
-	return a.core.Kill(ctx, target)
+	for _, s := range sessions {
+		target := "=" + s + ":" + w.id
+		if err := a.evacuate(ctx, target); err != nil {
+			if attention.IsGone(err) {
+				continue
+			}
+			return err
+		}
+		if err := a.core.Kill(ctx, target); err != nil {
+			if attention.IsGone(err) {
+				continue
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *app) printClosed(ws []window, asJSON bool) error {
