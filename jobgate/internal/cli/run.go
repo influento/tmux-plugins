@@ -202,6 +202,8 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, boxes gate.Boxes, sigs <-ch
 	}()
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
+	labelTTL := max(job.WaitMax, 0) + time.Minute
+	var labelled time.Time
 	var last gate.Verdict
 	var lastMachineErr, lastUnread string
 	for {
@@ -232,8 +234,13 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, boxes gate.Boxes, sigs <-ch
 			if err := lease.Update(*job); err != nil {
 				a.fail(job.ID, "update the job", err)
 			}
-			shown = a.report(job.ID, job.Pane, "--text", fit("waiting for resources: "+v.Why, labelMax),
-				"--ttl", (job.WaitMax+time.Minute).String()) || shown
+		}
+		// WaitMax does not end every wait, so the label is renewed before
+		// its time is over.
+		if reasonChanged || holderChanged || time.Since(labelled) >= labelTTL/2 {
+			labelled = time.Now()
+			shown = a.report(job.ID, job.Pane, "--text", fit("waiting for resources: "+job.Why, labelMax),
+				"--ttl", labelTTL.String()) || shown
 		}
 		if reasonChanged {
 			a.emit(gate.Event{Event: gate.EventWait, JobID: job.ID, Reason: v.Reason, Why: v.Why})

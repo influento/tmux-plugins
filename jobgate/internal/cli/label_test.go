@@ -3,12 +3,14 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -274,5 +276,52 @@ func TestWaitLabelUpdatesOnHolderChange(t *testing.T) {
 	}
 	if len(waits) != 1 || waits[0].Reason != gate.ReasonExclusive {
 		t.Errorf("proj-c wait events = %+v, want 1 with reason exclusive", waits)
+	}
+}
+
+// WaitMax does not end a wait behind another exclusive job: its label is
+// renewed before its time is over, though the reason stays the same.
+func TestLongWaitRenewsLabel(t *testing.T) {
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	stub := "#!/bin/sh\necho \"$*\" >>'" + calls + "'\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux-agent"), []byte(stub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	env := map[string]string{"XDG_RUNTIME_DIR": filepath.Join(dir, "runtime"), "XDG_STATE_HOME": filepath.Join(dir, "state")}
+	a := &App{
+		Stdout: io.Discard, Stderr: io.Discard, Proc: quietProc(t, dir), Limits: gate.DefaultLimits,
+		Getenv: func(k string) string { return env[k] },
+	}
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		holder, err := a.dir().Join(gate.Job{ID: "1-1", Name: "proj-a", Kind: gate.Exclusive, State: gate.Running, Asked: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer holder.Leave()
+		job := gate.Job{ID: "2-2", Name: "proj-b", Pane: "%2", Kind: gate.Exclusive, State: gate.Waiting, Asked: now, WaitMax: 10 * time.Second}
+		lease, err := a.dir().Join(job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lease.Leave()
+		sigs := make(chan os.Signal, 1)
+		time.AfterFunc(100*time.Second, func() { sigs <- syscall.SIGTERM })
+		if w := a.wait(&job, lease, gate.Boxes{}, sigs); w.sig != syscall.SIGTERM {
+			t.Errorf("wait ended with %+v, want SIGTERM", w)
+		}
+	})
+	b, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSpace(string(b)), "\n")
+	set := "report --source jobgate --pane %2 --text waiting for resources: proj-a runs exclusive --ttl 1m10s"
+	// Set at 0 s, and again at each half of its 70 s.
+	want := []string{set, set, set, "report --source jobgate --pane %2 --clear"}
+	if !slices.Equal(got, want) {
+		t.Errorf("tmux-agent calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
