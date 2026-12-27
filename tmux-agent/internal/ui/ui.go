@@ -21,6 +21,7 @@ import (
 
 	"github.com/influento/tmux-plugins/internal/shell"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 )
 
 var ansi = regexp.MustCompile("\x1b\\[[0-9;]*m")
@@ -42,10 +43,6 @@ func shown(s string) string {
 		return " "
 	})
 }
-
-// PanelWidth is how wide the prefix f panel is, in columns; a narrower
-// screen gets all its width.
-const PanelWidth = 40
 
 // PickOptions are what the panel needs besides its rows.
 type PickOptions struct {
@@ -557,16 +554,16 @@ func Header(current attention.View, width int) string {
 }
 
 // RowWidth is how many columns a panel row has in the terminal in: fzf
-// takes one for its pointer. PanelWidth's when in is no terminal.
+// takes one for its pointer. sidebar.DefaultWidth's when in is no terminal.
 func RowWidth(in io.Reader) int {
 	f, ok := in.(*os.File)
 	if !ok {
-		return PanelWidth - 1
+		return sidebar.DefaultWidth - 1
 	}
 	var ws struct{ Row, Col, X, Y uint16 }
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
 	if errno != 0 || ws.Col < 2 {
-		return PanelWidth - 1
+		return sidebar.DefaultWidth - 1
 	}
 	return int(ws.Col) - 1
 }

@@ -24,7 +24,7 @@ import (
 // the query, and the width.
 func (a *app) panelOf() attention.Panel {
 	st := ui.ParsePanelState(a.getenv("FZF_HEADER_LABEL"))
-	p := attention.Panel{View: st.View, Width: ui.PanelWidth - 1}
+	p := attention.Panel{View: st.View, Width: sidebar.DefaultWidth - 1}
 	p.Words = attention.QueryWords(a.getenv("FZF_QUERY"))
 	if cols, err := strconv.Atoi(a.getenv("FZF_COLUMNS")); err == nil && cols > 1 {
 		p.Width = cols - 1
@@ -39,7 +39,7 @@ func (a *app) panelOf() attention.Panel {
 // lines or more. The row with key KEY of --open=KEY opens, else the row
 // open in the rows fzf shows.
 func (a *app) pickRows(ctx context.Context, args []string) error {
-	p := attention.Panel{View: attention.TreeView, Width: ui.PanelWidth - 1}
+	p := attention.Panel{View: attention.TreeView, Width: sidebar.DefaultWidth - 1}
 	end := "\n"
 	var open []string
 	query := strings.Join(args, " ")
@@ -365,7 +365,7 @@ func (a *app) pickKey(ctx context.Context, args []string) error {
 	a.core.Changed = nil
 	st := ui.ParsePanelState(a.getenv("FZF_HEADER_LABEL"))
 	list := "reload-sync(" + shell.Quote(a.self) + " pick-rows --fzf)"
-	width := ui.PanelWidth - 1
+	width := sidebar.DefaultWidth - 1
 	if cols, err := strconv.Atoi(a.getenv("FZF_COLUMNS")); err == nil && cols > 1 {
 		width = cols - 1
 	}

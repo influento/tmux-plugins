@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/ui"
 )
 
@@ -134,5 +135,26 @@ func TestSendClosesConnection(t *testing.T) {
 		t.Errorf("connection went idle instead of closing after send")
 	case <-time.After(2 * time.Second):
 		t.Errorf("timed out waiting for connection to close")
+	}
+}
+
+func TestRowWidthFallback(t *testing.T) {
+	t.Parallel()
+	want := sidebar.DefaultWidth - 1
+
+	if got := ui.RowWidth(strings.NewReader("")); got != want {
+		t.Errorf("non-file reader: got %d, want %d", got, want)
+	}
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = r.Close()
+		_ = w.Close()
+	})
+	if got := ui.RowWidth(r); got != want {
+		t.Errorf("non-terminal file: got %d, want %d", got, want)
 	}
 }
