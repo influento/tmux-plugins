@@ -182,10 +182,7 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		if err := e.dropHeldPrompts(ctx, p.id, "the agent is gone"); err != nil && !isGone(err) {
 			return err
 		}
-		opts := map[string]string{optNamed: "", attention.OptBox: "", attention.OptOwner: "", attention.OptOwnerName: "", attention.OptAfterTurn: "", attention.OptAfterTurnOwner: ""}
-		for _, o := range sessionOpts {
-			opts[o] = ""
-		}
+		opts := clearOpts(runOpts, sessionOpts, afterTurnOpts)
 		if err := e.optsOf(ctx, p.id, opts); err != nil && !isGone(err) {
 			return err
 		}
@@ -314,7 +311,7 @@ func (e *Env) endTurnAt(ctx context.Context, pane string, a Agent, session strin
 	if err := e.Core.Clear(ctx, pane); err != nil {
 		return err
 	}
-	if err := e.optsOf(ctx, pane, map[string]string{optState: "", optReason: "", optWait: "", optWaitBy: "", optAsks: ""}); err != nil {
+	if err := e.optsOf(ctx, pane, clearOpts(turnStateOpts)); err != nil {
 		return err
 	}
 	e.remember(a, session, func(s *store.Session) { s.State, s.Reason = "", "" })

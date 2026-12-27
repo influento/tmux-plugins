@@ -371,14 +371,14 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 		e.logf("move: %v", err)
 	}
 	cwd, _ := os.Getwd()
-	opts := map[string]string{
-		optAgent: a.Name(), optRun: strconv.Itoa(os.Getpid()), optOneShot: shot, optResume: resume, attention.OptBox: e.runBox,
-		optStarted: strconv.FormatInt(e.now().Unix(), 10),
-		optSession: "", optTranscript: "", optCwd: cwd, optState: "", optReason: "", optWait: "", optWaitBy: "", optAsks: "", OptRevive: "",
-		attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", optJobs: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: "",
-		optWindow:              "", // the agent process that told it is gone; this one tells its own
-		attention.OptAfterTurn: "", attention.OptAfterTurnOwner: "",
-	}
+	opts := clearOpts(sessionOpts, afterTurnOpts)
+	opts[optAgent] = a.Name()
+	opts[optRun] = strconv.Itoa(os.Getpid())
+	opts[optOneShot] = shot
+	opts[optResume] = resume
+	opts[attention.OptBox] = e.runBox
+	opts[optStarted] = strconv.FormatInt(e.now().Unix(), 10)
+	opts[optCwd] = cwd
 	if r, ok := a.(Roler); ok {
 		opts[attention.OptRole] = r.Role(args)
 	}
@@ -554,12 +554,12 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	if err := e.releaseTitle(ctx, e.Pane, l); err != nil {
 		e.logf("title end: %v", err)
 	}
-	opts := map[string]string{optRun: "", attention.OptBox: "", optOneShot: "", optResume: "", optStarted: "", optNamed: "", attention.OptOwner: "", attention.OptOwnerName: "", OptName: "", OptNameGiven: "", optHolds: "", attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", optJobs: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: ""}
 	end := runEnd(killed)
-	if !killed {
-		for _, o := range sessionOpts {
-			opts[o] = ""
-		}
+	var opts map[string]string
+	if killed {
+		opts = clearOpts(runOpts, liveOpts)
+	} else {
+		opts = clearOpts(runOpts, sessionOpts)
 	}
 	if err := e.paneOpts(ctx, opts); err != nil {
 		e.logf("end run: %v", err)

@@ -471,3 +471,60 @@ func TestParseLive(t *testing.T) {
 		t.Errorf("handoff = %+v, want on=false mode=%q", got.handoff, handoffOff)
 	}
 }
+
+func TestOptionGroups(t *testing.T) {
+	t.Parallel()
+
+	groups := []struct {
+		name string
+		opts []string
+	}{
+		{"turnStateOpts", turnStateOpts},
+		{"turnWorkOpts", turnWorkOpts},
+		{"turnOpts", turnOpts},
+		{"liveOpts", liveOpts},
+		{"sessionOpts", sessionOpts},
+		{"runOpts", runOpts},
+		{"afterTurnOpts", afterTurnOpts},
+	}
+	for _, g := range groups {
+		seen := make(map[string]bool, len(g.opts))
+		for _, o := range g.opts {
+			if seen[o] {
+				t.Errorf("%s contains duplicate option %q", g.name, o)
+			}
+			seen[o] = true
+		}
+	}
+
+	containsAll := func(supName string, sup []string, subName string, sub []string) {
+		t.Helper()
+		for _, o := range sub {
+			if !slices.Contains(sup, o) {
+				t.Errorf("%s is missing %q from %s", supName, o, subName)
+			}
+		}
+	}
+	containsAll("turnOpts", turnOpts, "turnStateOpts", turnStateOpts)
+	containsAll("turnOpts", turnOpts, "turnWorkOpts", turnWorkOpts)
+	containsAll("liveOpts", liveOpts, "turnWorkOpts", turnWorkOpts)
+	containsAll("sessionOpts", sessionOpts, "turnOpts", turnOpts)
+	containsAll("sessionOpts", sessionOpts, "liveOpts", liveOpts)
+
+	for _, o := range runOpts {
+		if slices.Contains(sessionOpts, o) {
+			t.Errorf("option %q is in both runOpts and sessionOpts", o)
+		}
+	}
+
+	cleared := clearOpts(runOpts, sessionOpts, afterTurnOpts)
+	wantCount := len(runOpts) + len(sessionOpts) + len(afterTurnOpts)
+	if len(cleared) != wantCount {
+		t.Errorf("clearOpts(runOpts, sessionOpts, afterTurnOpts) has %d entries, want %d", len(cleared), wantCount)
+	}
+	for k, v := range cleared {
+		if v != "" {
+			t.Errorf("clearOpts[%q] = %q, want empty", k, v)
+		}
+	}
+}

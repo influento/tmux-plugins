@@ -789,11 +789,14 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[s
 	if err != nil {
 		return err
 	}
-	opts := map[string]string{
-		optAgent: a.Name(), optSession: ev.SessionID, optTranscript: ev.Transcript, optCwd: ev.Cwd,
-		optState: string(state), optReason: reason, optWait: "", optWaitBy: "", optAsks: "", optResume: "",
-		attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", optJobs: "",
-	}
+	opts := clearOpts(turnOpts)
+	opts[optAgent] = a.Name()
+	opts[optSession] = ev.SessionID
+	opts[optTranscript] = ev.Transcript
+	opts[optCwd] = ev.Cwd
+	opts[optState] = string(state)
+	opts[optReason] = reason
+	opts[optResume] = ""
 	if ev.Clear {
 		delete(opts, attention.OptSubagents)
 	}
@@ -1095,7 +1098,7 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 		if err := e.Core.Clear(ctx, e.Pane); err != nil {
 			return err
 		}
-		if err := e.paneOpts(ctx, map[string]string{optState: "", optReason: "", optWait: "", optWaitBy: "", optAsks: ""}); err != nil {
+		if err := e.paneOpts(ctx, clearOpts(turnStateOpts)); err != nil {
 			return err
 		}
 		e.remember(a, session, func(s *store.Session) { s.State, s.Reason = "", "" })
@@ -1160,22 +1163,22 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 	if err := e.Core.Clear(ctx, e.Pane); err != nil {
 		return err
 	}
-	opts := map[string]string{attention.OptSubagents: "", attention.OptNested: "", attention.OptNestedRoles: "", optHeld: "", optJobs: "", attention.OptContext: "", attention.OptContextTokens: "", attention.OptModel: ""}
+	var opts map[string]string
+	if ev.End == EndExited {
+		// Held prompts stay: they wait for the agent, which a /clear or
+		// a /resume keeps; the run's end and the sweep drop them.
+		opts = clearOpts(sessionOpts)
+		if told, _, _ := strings.Cut(l.window, " "); told != or(ev.SessionID, l.session) {
+			delete(opts, optWindow) // a /clear's new session told it first
+		}
+	} else {
+		opts = clearOpts(liveOpts)
+	}
 	if l.name == "" {
 		if err := e.releaseTitle(ctx, e.Pane, l); err != nil {
 			return err
 		}
 		opts[optNamed] = ""
-	}
-	if ev.End == EndExited {
-		// Held prompts stay: they wait for the agent, which a /clear or
-		// a /resume keeps; the run's end and the sweep drop them.
-		for _, o := range sessionOpts {
-			opts[o] = ""
-		}
-		if told, _, _ := strings.Cut(l.window, " "); told != or(ev.SessionID, l.session) {
-			delete(opts, optWindow) // a /clear's new session told it first
-		}
 	}
 	if ev.Clear {
 		delete(opts, attention.OptSubagents)
@@ -1191,9 +1194,54 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 	return nil
 }
 
-// sessionOpts are the pane options that name the pane's session; they go
-// when the session ends for good.
-var sessionOpts = []string{optAgent, optSession, optTranscript, optCwd, optState, optReason, optWait, optWaitBy, OptRevive, attention.OptSubagents, attention.OptNested, attention.OptNestedRoles, optHeld, optJobs, attention.OptContext, attention.OptContextTokens, attention.OptModel, optWindow, attention.OptRole, optTurnEnded, optAsks, optCleared}
+// Pane option groups, composed when a turn, session or run resets.
+var (
+	// turnStateOpts are the pane options of the current turn's state.
+	turnStateOpts = []string{optState, optReason, optWait, optWaitBy, optAsks}
+
+	// turnWorkOpts are the pane options of work running beside the turn.
+	turnWorkOpts = []string{attention.OptSubagents, attention.OptNested, attention.OptNestedRoles, optHeld, optJobs}
+
+	// turnOpts are all pane options scoped to a turn (state and live work).
+	turnOpts = slices.Concat(turnStateOpts, turnWorkOpts)
+
+	// liveOpts are the transient runtime options cleared even when a
+	// session is kept after a kill (live work and gauge).
+	liveOpts = slices.Concat(turnWorkOpts, []string{attention.OptContext, attention.OptContextTokens, attention.OptModel})
+
+	// sessionOpts are the pane options that name the pane's session; they
+	// go when the session ends for good.
+	sessionOpts = slices.Concat(
+		[]string{optAgent, optSession, optTranscript, optCwd, OptRevive, optWindow, attention.OptRole, optTurnEnded, optCleared},
+		turnStateOpts,
+		liveOpts,
+	)
+
+	// runOpts are the pane options scoped to a launcher run.
+	runOpts = []string{
+		optRun, attention.OptBox, optOneShot, optResume, optStarted,
+		optNamed, attention.OptOwner, attention.OptOwnerName,
+		OptName, OptNameGiven, optHolds,
+	}
+
+	// afterTurnOpts are the pane options for a flag queued for turn end.
+	afterTurnOpts = []string{attention.OptAfterTurn, attention.OptAfterTurnOwner}
+)
+
+// clearOpts returns a paneOpts map that unsets every option in groups.
+func clearOpts(groups ...[]string) map[string]string {
+	n := 0
+	for _, g := range groups {
+		n += len(g)
+	}
+	opts := make(map[string]string, n)
+	for _, g := range groups {
+		for _, o := range g {
+			opts[o] = ""
+		}
+	}
+	return opts
+}
 
 // releaseTitle gives the window of pane back to tmux when its name is
 // still the title the pane's agent set.

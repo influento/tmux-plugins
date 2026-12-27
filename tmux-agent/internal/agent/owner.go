@@ -233,7 +233,7 @@ func (e *Env) dropOwner(ctx context.Context, pane string) error {
 // dropAfterTurn drops the orphan flag that waits for the turn's end of
 // the pane's agent, when the agent ends first: nothing is left to drive.
 func (e *Env) dropAfterTurn(ctx context.Context, pane string) error {
-	return e.optsOf(ctx, pane, map[string]string{attention.OptAfterTurn: "", attention.OptAfterTurnOwner: ""})
+	return e.optsOf(ctx, pane, clearOpts(afterTurnOpts))
 }
 
 // orphan flags an owned agent whose owner ended, and lets the owner go. A

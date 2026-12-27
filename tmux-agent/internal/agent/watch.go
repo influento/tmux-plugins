@@ -531,12 +531,9 @@ func (e *Env) clearEmptyChat(ctx context.Context, a Agent, l live) error {
 	if err := e.Core.Clear(ctx, e.Pane); err != nil {
 		return err
 	}
-	opts := map[string]string{attention.OptIdleAt: "", attention.OptWarm: "", attention.OptHandoffAt: "", OptArmed: ""}
-	for _, o := range sessionOpts {
-		if o != optAgent && o != optCwd {
-			opts[o] = ""
-		}
-	}
+	opts := clearOpts(sessionOpts, []string{attention.OptIdleAt, attention.OptWarm, attention.OptHandoffAt, OptArmed})
+	delete(opts, optAgent)
+	delete(opts, optCwd)
 	opts[optCleared] = or(l.session, l.cleared)
 	if l.name == "" {
 		if err := e.releaseTitle(ctx, e.Pane, l); err != nil {
