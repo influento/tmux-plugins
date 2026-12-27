@@ -80,8 +80,29 @@ func TestInputEmpty(t *testing.T) {
 		{"nothing", "", false},
 	}
 	for _, tt := range tests {
-		if got := inputEmpty(tt.screen); got != tt.want {
+		raw, text, ok := inputBox(tt.screen)
+		if got := ok && inputEmpty(raw, text); got != tt.want {
 			t.Errorf("%s: inputEmpty = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestDraft(t *testing.T) {
+	tests := []struct {
+		name, screen      string
+		wantDraft, wantOK bool
+	}{
+		{"empty", screen("", insert), false, true},
+		{"placeholder", screen("\x1b[2mTry \"fix typecheck errors\"\x1b[0m", insert), false, true},
+		{"draft", screen("hello draft", insert), true, true},
+		{"two lines of draft", strings.Replace(screen("first", insert), "❯ first", "❯ first\nsecond", 1), true, true},
+		{"vim normal", screen("", "\x1b[38;5;246m-- NORMAL --\x1b[39m"), false, false},
+		{"no input box", "Do you want to proceed?\n❯ 1. Yes\n  2. No\n", false, false},
+	}
+	for _, tt := range tests {
+		draft, ok := (Claude{}).Draft(tt.screen)
+		if draft != tt.wantDraft || ok != tt.wantOK {
+			t.Errorf("%s: Draft = (%v, %v), want (%v, %v)", tt.name, draft, ok, tt.wantDraft, tt.wantOK)
 		}
 	}
 }

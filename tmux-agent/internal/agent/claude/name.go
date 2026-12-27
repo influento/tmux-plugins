@@ -77,7 +77,8 @@ func (c Claude) Ready(pid int, session, screen string, getenv func(string) strin
 	if !ok || (f.Status != "" && !slices.Contains(idleStatuses, f.Status)) {
 		return false
 	}
-	return inputEmpty(screen)
+	raw, text, ok := inputBox(screen)
+	return ok && inputEmpty(raw, text)
 }
 
 // inputBox finds Claude Code's input box: the lines between two rules, the
@@ -120,9 +121,8 @@ func inputBox(screen string) (raw, text []string, ok bool) {
 
 // inputEmpty reports whether the input box holds nothing but the faint
 // placeholder.
-func inputEmpty(screen string) bool {
-	raw, text, ok := inputBox(screen)
-	if !ok || len(text) != 1 {
+func inputEmpty(raw, text []string) bool {
+	if len(raw) != 1 || len(text) != 1 {
 		return false
 	}
 	return strings.TrimSpace(text[0]) == "" || strings.TrimSpace(sgr.ReplaceAllString(dim.ReplaceAllString(raw[0], ""), "")) == ""
@@ -130,17 +130,18 @@ func inputEmpty(screen string) bool {
 
 // Draft: the box holds more than the faint placeholder.
 func (Claude) Draft(screen string) (draft, ok bool) {
-	if _, _, ok := inputBox(screen); !ok {
+	raw, text, ok := inputBox(screen)
+	if !ok {
 		return false, false
 	}
-	return !inputEmpty(screen), true
+	return !inputEmpty(raw, text), true
 }
 
 // InputHolds: Claude Code wraps the box's text, so white space does not
 // count. A long paste it shows as a placeholder is not the text.
 func (Claude) InputHolds(screen, text string) bool {
-	_, box, ok := inputBox(screen)
-	return ok && agent.PromptKey(strings.Join(box, "\n")) == agent.PromptKey(text) && !inputEmpty(screen)
+	raw, box, ok := inputBox(screen)
+	return ok && !inputEmpty(raw, box) && agent.PromptKey(strings.Join(box, "\n")) == agent.PromptKey(text)
 }
 
 // ClearInput: Ctrl-C empties a box with text in it, all its lines.
