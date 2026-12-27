@@ -167,7 +167,7 @@ func CgroupOf(proc, who string) (string, error) {
 func InCgroup(path string) string {
 	parts := strings.Split(path, "/")
 	for i := 1; i < len(parts); i++ {
-		if parts[i-1] == Slice && strings.HasPrefix(parts[i], prefix) && strings.HasSuffix(parts[i], ".scope") {
+		if parts[i-1] == Slice && Valid(parts[i]) {
 			return parts[i]
 		}
 	}

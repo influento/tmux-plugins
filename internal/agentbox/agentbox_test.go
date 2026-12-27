@@ -24,6 +24,9 @@ func TestInCgroup(t *testing.T) {
 		{"a cgroup below a box", "/user.slice/user-1000.slice/user@1000.service/agents.slice/agent-42.scope/sub", "agent-42.scope"},
 		{"an app's scope", "/user.slice/user-1000.slice/user@1000.service/app.slice/app-foot.scope", ""},
 		{"a scope named agent- elsewhere", "/user.slice/user-1000.slice/user@1000.service/app.slice/agent-1.scope", ""},
+		{"non-numeric box name", "/user.slice/user-1000.slice/user@1000.service/agents.slice/agent-foo.scope", ""},
+		{"zero pid box name", "/user.slice/user-1000.slice/user@1000.service/agents.slice/agent-0.scope", ""},
+		{"empty pid box name", "/user.slice/user-1000.slice/user@1000.service/agents.slice/agent-.scope", ""},
 		{"empty", "", ""},
 	}
 	for _, tt := range tests {

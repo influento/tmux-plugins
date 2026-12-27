@@ -46,20 +46,7 @@ func FindBoxes(root, self string) Boxes {
 
 // List is the boxes' names.
 func (b Boxes) List() ([]string, error) {
-	if b.Slice == "" {
-		return nil, nil
-	}
-	entries, err := os.ReadDir(b.Slice)
-	if err != nil {
-		return nil, fmt.Errorf("agents' boxes: %w", err)
-	}
-	var names []string
-	for _, e := range entries {
-		if e.IsDir() && agentbox.InCgroup("/"+agentbox.Slice+"/"+e.Name()) == e.Name() {
-			names = append(names, e.Name())
-		}
-	}
-	return names, nil
+	return agentbox.List(b.Slice)
 }
 
 // throttled is how long the box's processes waited under its cap so far.
