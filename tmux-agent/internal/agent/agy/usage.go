@@ -223,11 +223,17 @@ func tailLines(transcript string) [][]byte {
 	if err != nil {
 		return nil
 	}
-	off := max(0, st.Size()-contextTail)
-	buf := make([]byte, st.Size()-off)
-	if _, err := f.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
+	return readTailLines(f, st.Size(), contextTail)
+}
+
+func readTailLines(r io.ReaderAt, size, n int64) [][]byte {
+	off := max(0, size-n)
+	buf := make([]byte, size-off)
+	got, err := r.ReadAt(buf, off)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil
 	}
+	buf = buf[:got]
 	if off > 0 {
 		_, buf, _ = bytes.Cut(buf, []byte("\n"))
 	}
