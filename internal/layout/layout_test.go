@@ -205,3 +205,25 @@ func TestScaleHorizontalAndOffset(t *testing.T) {
 		t.Error("ScaleCell changed the original")
 	}
 }
+
+func TestUnknownCellType(t *testing.T) {
+	orig := Layout{
+		Version: 2,
+		Root: Cell{
+			Type: "x", W: 80, H: 24,
+			Cells: []Cell{
+				{Type: Pane, W: 50, H: 16, ID: "%0"},
+				{Type: Pane, W: 29, H: 7, ID: "%1"},
+			},
+		},
+	}
+	if got := orig.Even("%0", "%1"); got.String() != orig.String() {
+		t.Errorf("Even changed unknown split: got %s, want %s", got, orig)
+	}
+	scaled := ScaleCell(orig.Root, 0, 0, 100, 40)
+	want := orig
+	want.Root.W, want.Root.H = 100, 40
+	if got := (Layout{Version: 2, Root: scaled}).String(); got != want.String() {
+		t.Errorf("ScaleCell altered children of unknown split:\ngot  %s\nwant %s", got, want)
+	}
+}

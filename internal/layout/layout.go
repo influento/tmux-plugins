@@ -195,10 +195,11 @@ func even(c Cell, a, b string) Cell {
 		return even(k, a, b)
 	})
 	if ia >= 0 && ib >= 0 {
-		if c.Type == Horizontal {
+		switch c.Type {
+		case Horizontal:
 			n := (kids[ia].W + kids[ib].W) / 2
 			kids[ia].W, kids[ib].W = n, n
-		} else {
+		case Vertical:
 			n := (kids[ia].H + kids[ib].H) / 2
 			kids[ia].H, kids[ib].H = n, n
 		}
@@ -285,13 +286,22 @@ func ScaleCell(c Cell, x, y, w, h int) Cell {
 	if c.Type == Pane || len(c.Cells) == 0 {
 		return c
 	}
-	total, at := h, y
-	weight := func(k Cell) int { return k.H }
-	place := func(k Cell, pos, size int) Cell { return ScaleCell(k, x, pos, w, size) }
-	if c.Type == Horizontal {
+	var (
+		total, at int
+		weight    func(Cell) int
+		place     func(Cell, int, int) Cell
+	)
+	switch c.Type {
+	case Horizontal:
 		total, at = w, x
 		weight = func(k Cell) int { return k.W }
 		place = func(k Cell, pos, size int) Cell { return ScaleCell(k, pos, y, size, h) }
+	case Vertical:
+		total, at = h, y
+		weight = func(k Cell) int { return k.H }
+		place = func(k Cell, pos, size int) Cell { return ScaleCell(k, x, pos, w, size) }
+	default:
+		return c
 	}
 	var weights []int
 	for _, k := range c.Cells {
