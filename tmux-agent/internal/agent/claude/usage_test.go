@@ -144,6 +144,25 @@ func TestTranscripts(t *testing.T) {
 	}
 }
 
+func TestConfigDir(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"absolute CLAUDE_CONFIG_DIR", map[string]string{"CLAUDE_CONFIG_DIR": "/cfg/claude", "HOME": "/home/u"}, "/cfg/claude"},
+		{"relative CLAUDE_CONFIG_DIR falls back to HOME", map[string]string{"CLAUDE_CONFIG_DIR": "rel/claude", "HOME": "/home/u"}, "/home/u/.claude"},
+		{"empty CLAUDE_CONFIG_DIR uses HOME", map[string]string{"HOME": "/home/u"}, "/home/u/.claude"},
+		{"empty both", map[string]string{}, ".claude"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := configDir(func(k string) string { return tc.env[k] }); got != tc.want {
+				t.Errorf("configDir = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestReadUsageOneShot(t *testing.T) {
 	for entry, want := range map[string]bool{"sdk-cli": true, "cli": false} {
 		p := writeTranscript(t, `{"type":"user","cwd":"/proj-a","entrypoint":"`+entry+`","message":{"content":"go"}}`)

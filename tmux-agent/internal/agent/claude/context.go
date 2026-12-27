@@ -315,11 +315,7 @@ func settingsFiles(project string, getenv func(string) string) []string {
 			filepath.Join(project, ".claude", "settings.local.json"),
 			filepath.Join(project, ".claude", "settings.json"))
 	}
-	config := getenv("CLAUDE_CONFIG_DIR")
-	if !filepath.IsAbs(config) {
-		config = filepath.Join(getenv("HOME"), ".claude")
-	}
-	if filepath.IsAbs(config) {
+	if config := configDir(getenv); filepath.IsAbs(config) {
 		files = append(files, filepath.Join(config, "settings.json"))
 	}
 	return files

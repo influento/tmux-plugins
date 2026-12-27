@@ -89,11 +89,7 @@ func (Claude) SubagentIDs(transcript string) ([]string, error) {
 // SubagentSessions lists the sessions with a subagents folder, in Claude
 // Code's projects folder ($CLAUDE_CONFIG_DIR, else ~/.claude).
 func (Claude) SubagentSessions(getenv func(string) string) ([]agent.SessionFiles, error) {
-	base := getenv("CLAUDE_CONFIG_DIR")
-	if !filepath.IsAbs(base) {
-		base = filepath.Join(getenv("HOME"), ".claude")
-	}
-	dirs, err := filepath.Glob(filepath.Join(base, "projects", "*", "*", "subagents"))
+	dirs, err := filepath.Glob(filepath.Join(configDir(getenv), "projects", "*", "*", "subagents"))
 	if err != nil {
 		return nil, err
 	}
