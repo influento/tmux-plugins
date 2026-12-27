@@ -93,12 +93,12 @@ const UnknownExpect = 60 * time.Second
 // expectOver is how many of a key's last runs its expected time takes.
 const expectOver = 20
 
-// expect is the median run time of key's last runs; ok is false, and the
-// time UnknownExpect, for a key with none.
+// expect is the median run time of key's last passing runs; ok is false,
+// and the time UnknownExpect, for a key with none.
 func expect(runs []Run, key string) (d time.Duration, ok bool) {
 	var ms []int64
 	for _, r := range slices.Backward(runs) {
-		if r.Key == key {
+		if r.Key == key && r.Exit == 0 {
 			ms = append(ms, r.RunMS)
 			if len(ms) == expectOver {
 				break

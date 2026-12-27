@@ -54,6 +54,27 @@ func TestExpect(t *testing.T) {
 	}
 }
 
+func TestExpectIgnoresFailedRuns(t *testing.T) {
+	t.Parallel()
+	runs := []Run{
+		{Key: "suite", RunMS: 120000, Exit: 0},
+		{Key: "suite", RunMS: 150000, Exit: 0},
+		{Key: "suite", RunMS: 1000, Exit: 1},
+		{Key: "suite", RunMS: 500, Exit: 2},
+		{Key: "suite", RunMS: 100, Exit: 127},
+		{Key: "suite", RunMS: 2000, Exit: 130},
+		{Key: "failing", RunMS: 500, Exit: 1},
+		{Key: "failing", RunMS: 100, Exit: 127},
+		{Key: "failing", RunMS: 2000, Exit: 130},
+	}
+	if class, got := Classify(runs, "suite"); class != Long || got != 120*time.Second {
+		t.Errorf("Classify(suite) = %s, %v; want long, 2m0s", class, got)
+	}
+	if class, got := Classify(runs, "failing"); class != Unknown || got != UnknownExpect {
+		t.Errorf("Classify(failing) = %s, %v; want unknown, %v", class, got, UnknownExpect)
+	}
+}
+
 func TestReadRunsSkipsBrokenLines(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "runs.jsonl")
