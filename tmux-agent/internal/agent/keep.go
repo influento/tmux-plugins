@@ -673,18 +673,38 @@ func (e *Env) Compact(ctx context.Context, timeout time.Duration) error {
 			return nil
 		}
 		if !e.now().Before(time.UnixMilli(k.Deadline)) {
-			defer e.lock(ctx)()
-			e.logKeep(k, compactFailed, "not done in "+timeout.String())
-			err := errors.Join(ErrNotCompacted, e.paneOpts(ctx, map[string]string{OptKeep: ""}))
-			e.wake(e.Pane, wakeLook)
-			return err
+			return errors.Join(ErrNotCompacted, e.clearKeep(ctx, k, "not done in "+timeout.String()))
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return errors.Join(ctx.Err(), e.clearKeep(ctx, k, ""))
 		case <-tick.C:
 		}
 	}
+}
+
+// clearKeep clears OptKeep if it still holds k, using a fresh bounded
+// context so cleanup runs even after ctx is canceled. When why is
+// non-empty it logs compactFailed under the same lock.
+func (e *Env) clearKeep(ctx context.Context, k keep, why string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	defer cancel()
+	defer e.lock(ctx)()
+	if why != "" {
+		e.logKeep(k, compactFailed, why)
+	}
+	v, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+OptKeep+"}")
+	if err != nil {
+		return err
+	}
+	if now, ok := readKeep(v); !ok || now.Typed != k.Typed {
+		return nil
+	}
+	if err := e.paneOpts(ctx, map[string]string{OptKeep: ""}); err != nil {
+		return err
+	}
+	e.wake(e.Pane, wakeLook)
+	return nil
 }
 
 // startCompact types the compaction in, under the lock; c is nil when the

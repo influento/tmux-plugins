@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -703,4 +705,119 @@ func TestOpenGoalSkips(t *testing.T) {
 			}
 		})
 	}
+}
+
+type hookCompacter struct {
+	compacter
+	onCheck func() bool
+}
+
+func (h hookCompacter) ProcessNames() []string { return []string{h.Name()} }
+
+func (h hookCompacter) Compacted(string, time.Time) bool {
+	if h.onCheck != nil {
+		return h.onCheck()
+	}
+	return false
+}
+
+func compactTestPane(t *testing.T, now *time.Time, onCheck func() bool) (*tmuxtest.Server, *Env) {
+	t.Helper()
+	s, e := keepPane(t, *now)
+	e.Now = func() time.Time { return *now }
+	pid, err := strconv.Atoi(s.Display(t, e.Pane, "#{pane_pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := readProc(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := hookCompacter{
+		compacter: compacter{keeper: keeper{Generic: Generic(p.comm), expiry: now.Add(2 * time.Hour)}},
+		onCheck:   onCheck,
+	}
+	e.Registry = NewRegistry(a)
+	s.MustTmux(t, "set-option", "-p", "-t", e.Pane, optAgent, a.Name(), ";",
+		"set-option", "-p", "-t", e.Pane, optSession, "s-1")
+	return s, e
+}
+
+// Canceling Compact clears its OptKeep record so the pane does not stay
+// busy until the compaction deadline.
+func TestCompactCancelClearsKeep(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var s *tmuxtest.Server
+	var e *Env
+	var sawKeep bool
+	s, e = compactTestPane(t, &now, func() bool {
+		if k, ok := readKeep(s.Display(t, e.Pane, "#{"+OptKeep+"}")); ok && k.ByCommand {
+			sawKeep = true
+		}
+		cancel()
+		return false
+	})
+	err := e.Compact(ctx, time.Minute)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Compact = %v, want context.Canceled", err)
+	}
+	if !sawKeep {
+		t.Fatal("OptKeep was not set with ByCommand before cancel")
+	}
+	if got := s.Display(t, e.Pane, "#{"+OptKeep+"}"); got != "" {
+		t.Errorf("OptKeep after cancel = %q, want empty", got)
+	}
+}
+
+// When Compact hits its deadline, cleanup runs even if ctx is already
+// canceled, and never clears a newer OptKeep record.
+func TestCompactTimeoutCleanup(t *testing.T) {
+	t.Parallel()
+	t.Run("clears own keep with canceled ctx", func(t *testing.T) {
+		t.Parallel()
+		now := time.Now().Truncate(time.Second)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		s, e := compactTestPane(t, &now, func() bool {
+			now = now.Add(2 * time.Minute)
+			cancel()
+			return false
+		})
+		err := e.Compact(ctx, time.Minute)
+		if !errors.Is(err, ErrNotCompacted) {
+			t.Fatalf("Compact = %v, want ErrNotCompacted", err)
+		}
+		if got := s.Display(t, e.Pane, "#{"+OptKeep+"}"); got != "" {
+			t.Errorf("OptKeep after timeout = %q, want empty", got)
+		}
+		if logs := handoffLog(t, e); len(logs) != 1 || logs[0].What != compactFailed {
+			t.Errorf("logged %+v, want one %s", logs, compactFailed)
+		}
+	})
+
+	t.Run("preserves newer keep record", func(t *testing.T) {
+		t.Parallel()
+		now := time.Now().Truncate(time.Second)
+		var s *tmuxtest.Server
+		var e *Env
+		newer := keep{Kind: keepWarm, Step: keepIsTyped, Typed: now.Add(time.Second).UnixMilli(), Deadline: now.Add(5 * time.Minute).UnixMilli()}
+		s, e = compactTestPane(t, &now, func() bool {
+			if err := e.saveKeep(context.Background(), newer); err != nil {
+				t.Errorf("saveKeep: %v", err)
+			}
+			now = now.Add(2 * time.Minute)
+			return false
+		})
+		err := e.Compact(context.Background(), time.Minute)
+		if !errors.Is(err, ErrNotCompacted) {
+			t.Fatalf("Compact = %v, want ErrNotCompacted", err)
+		}
+		got, ok := readKeep(s.Display(t, e.Pane, "#{"+OptKeep+"}"))
+		if !ok || got.Typed != newer.Typed {
+			t.Errorf("OptKeep = %+v (ok=%v), want newer record Typed=%d", got, ok, newer.Typed)
+		}
+	})
 }
