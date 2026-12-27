@@ -337,6 +337,103 @@ func TestHeldPromptFileRemoved(t *testing.T) {
 	})
 }
 
+// failingTmux fails the first command that has the argument at: before tmux
+// runs it, or, with ran, after, as when only its reply is lost.
+type failingTmux struct {
+	attention.Tmux
+	at     string
+	ran    bool
+	failed bool
+}
+
+var errFailingTmux = errors.New("tmux failed")
+
+func (f *failingTmux) Run(ctx context.Context, args ...string) (string, error) {
+	if f.failed || !slices.Contains(args, f.at) {
+		return f.Tmux.Run(ctx, args...)
+	}
+	f.failed = true
+	if f.ran {
+		if _, err := f.Tmux.Run(ctx, args...); err != nil {
+			return "", err
+		}
+	}
+	return "", errFailingTmux
+}
+
+func TestHeldPromptTypingFails(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, wait, at string
+		ran            bool // tmux did it, so the prompt is typed
+	}{
+		{name: "paste", at: "paste-buffer"},
+		{name: "paste with a wait", at: "paste-buffer", wait: "chan-w"},
+		{name: "claim", at: optPromptSent, wait: "chan-w"},
+		{name: "reply lost after the paste", at: "paste-buffer", wait: "chan-w", ran: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+			pane := s.MustTmux(t, "display-message", "-p", "#{pane_id}")
+			a := apiOnlyIdler{}
+			e := newPromptHeldTestEnv(t, s, pane, a)
+			e.Core.OwnerRuns = func(int, string) bool { return true } // no sweep of the flag: the pane runs a shell
+			ctx := context.Background()
+			if err := e.optsOf(ctx, pane, map[string]string{optAgent: a.Name(), optSession: "sess-1", optState: string(attention.Done)}); err != nil {
+				t.Fatalf("optsOf: %v", err)
+			}
+			id, err := e.holdPrompt(ctx, pane, a, Prompt{Text: "hello", From: "peer-a", Wait: c.wait}, "")
+			if err != nil {
+				t.Fatalf("holdPrompt: %v", err)
+			}
+			w := &watchState{a: a, process: os.Getpid()}
+			step := func() (bool, error) {
+				l, err := e.readLive(ctx)
+				if err != nil {
+					t.Fatalf("readLive: %v", err)
+				}
+				return e.heldStep(ctx, w, l)
+			}
+			state := func() string {
+				return s.Display(t, pane, "#{@attention}|#{"+optPromptSent+"}|#{"+attention.OptWait+"}|#{"+OptPromptHeld+"}")
+			}
+			claimed := "working|" + PromptKey("hello") + "|" + c.wait + "|"
+
+			e.Tmux = &failingTmux{Tmux: s.Client, at: c.at, ran: c.ran}
+			typed, err := step()
+			if c.ran {
+				if err != nil || !typed {
+					t.Errorf("heldStep = (%v, %v), want (true, nil)", typed, err)
+				}
+				if got := state(); got != claimed {
+					t.Errorf("pane = %q, want %q", got, claimed)
+				}
+				return
+			}
+			if !errors.Is(err, errFailingTmux) || typed {
+				t.Errorf("heldStep = (%v, %v), want (false, %v)", typed, err, errFailingTmux)
+			}
+			if got, want := state(), "|||1"; got != want {
+				t.Errorf("pane after the failure = %q, want %q", got, want)
+			}
+			if at, waits, err := e.HeldPrompt(ctx, pane, id); err != nil || !waits {
+				t.Errorf("HeldPrompt = (%v, %v, %v), want it to wait", at, waits, err)
+			}
+			if w.heldNext <= 0 {
+				t.Errorf("heldNext = %v, want another look", w.heldNext)
+			}
+
+			if typed, err := step(); err != nil || !typed {
+				t.Errorf("next heldStep = (%v, %v), want (true, nil)", typed, err)
+			}
+			if got := state(); got != claimed {
+				t.Errorf("pane after the next look = %q, want %q", got, claimed)
+			}
+		})
+	}
+}
+
 func TestSweepPrunesHeldFiles(t *testing.T) {
 	t.Parallel()
 	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})

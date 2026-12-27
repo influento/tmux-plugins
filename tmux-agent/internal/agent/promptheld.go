@@ -329,7 +329,8 @@ func (e *Env) claimPrompt(ctx context.Context, pane string, a Agent, session str
 // too long, and types the oldest once the agent idles at an empty box with
 // no key just now; else it says when to look again (w.heldNext), and flags
 // the pane when the user's draft or keys are in the way, or no box shows
-// for noBoxGrace. typed tells that it typed one. The caller holds the lock.
+// for noBoxGrace. typed tells that it typed one; one that did not go in
+// stays held. The caller holds the lock.
 func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, err error) {
 	w.heldNext = 0
 	if l.promptsHeld == 0 && !w.heldTyped {
@@ -421,6 +422,12 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	if err != nil {
 		return false, err
 	}
+	untyped := slices.Clone(ps)
+	giveBack := func(err error) (bool, error) {
+		w.heldTyped = true // look again, also when the count can't be set
+		w.heldNext = min(heldLookEvery, expires)
+		return false, errors.Join(err, e.giveBackHeld(ctx, w.a, l.session, path, untyped, first))
+	}
 	if first.Wait != "" || first.Schedule { // who waits on it reads when it was typed
 		for i := range ps {
 			if ps[i].ID == first.ID {
@@ -439,13 +446,13 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 		}
 	}
 	if err := e.writeHeld(ctx, e.Pane, path, ps); err != nil {
-		return false, err
+		return giveBack(err)
 	}
 	if err := e.claimPrompt(ctx, e.Pane, w.a, l.session, l.flag, reason, first.Text, first.From, first.Wait); err != nil {
-		return false, err
+		return giveBack(err)
 	}
-	if err := e.SendText(ctx, w.a, e.Pane, first.Text); err != nil {
-		return true, err
+	if err := e.SendText(ctx, w.a, e.Pane, first.Text); err != nil && !errors.Is(err, errPasted) {
+		return giveBack(err)
 	}
 	if first.Wait != "" {
 		if _, err := e.Tmux.Run(ctx, "wait-for", "-S", first.Wait); err != nil {
@@ -455,6 +462,18 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	e.emitFor(l, events.Event{Kind: events.SendTyped, From: first.From, To: l.windowName})
 	e.logf("prompt %s: typed the prompt from %s held since %s", e.Pane, first.From, time.UnixMilli(first.At).Format(time.TimeOnly))
 	return true, nil
+}
+
+// giveBackHeld holds first again after heldStep could not type it: ps, the
+// prompts as they were, go back to path, and the claim goes. It works on
+// past the end of ctx, which can be why the typing failed.
+func (e *Env) giveBackHeld(ctx context.Context, a Agent, session, path string, ps []heldPrompt, first heldPrompt) error {
+	ctx = context.WithoutCancel(ctx)
+	errs := []error{e.writeHeld(ctx, e.Pane, path, ps)}
+	if first.Wait != "" {
+		errs = append(errs, e.optsOf(ctx, e.Pane, map[string]string{attention.OptWait: ""}))
+	}
+	return errors.Join(append(errs, e.unclaimPrompt(ctx, e.Pane, a, session))...)
 }
 
 // userInWay says what of the user's keeps a held prompt from being typed,

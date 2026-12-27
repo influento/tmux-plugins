@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/influento/tmux-plugins/internal/tmux"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 )
@@ -383,11 +385,16 @@ func (e *Env) readyFor(ctx context.Context, a Agent, pid int, l live) (why strin
 	return "", nil
 }
 
+// errPasted is a failed SendText whose text is in the input box all the
+// same, such as one whose reply from tmux came too late.
+var errPasted = errors.New("the text was pasted")
+
 // SendText pastes text into the input box of the agent in pane and presses
 // Enter; the tmux commands first run in one list with that, before it. Keys
 // sent one by one are no way: Claude Code takes a long burst for a paste,
 // and the Enter in it for a new line (seen in 2.1.332). When a implements
-// PrePasteKeyer, its keys are sent before paste-buffer.
+// PrePasteKeyer, its keys are sent before paste-buffer. An error that is
+// errPasted came after the paste.
 func (e *Env) SendText(ctx context.Context, a Agent, pane, text string, first ...string) error {
 	buf := NewPromptChannel() // a buffer name no other paste uses
 	if err := e.Tmux.LoadBuffer(ctx, buf, []byte(text)); err != nil {
@@ -408,7 +415,12 @@ func (e *Env) SendText(ctx context.Context, a Agent, pane, text string, first ..
 		"paste-buffer", "-p", "-r", "-d", "-b", buf, "-t", pane, ";",
 		"send-keys", "-t", pane, "Enter")
 	if _, err := e.Tmux.Run(ctx, args...); err != nil {
-		_, _ = e.Tmux.Run(context.WithoutCancel(ctx), "delete-buffer", "-b", buf)
+		// paste-buffer -d deletes the buffer: one that is gone was pasted, and
+		// one deleted here can't be any more, however late tmux gets to it.
+		_, derr := e.Tmux.Run(context.WithoutCancel(ctx), "delete-buffer", "-b", buf)
+		if te, ok := errors.AsType[*tmux.Error](derr); ok && strings.Contains(te.Stderr, "unknown buffer") {
+			return fmt.Errorf("%w (%w)", err, errPasted)
+		}
 		return err
 	}
 	return nil

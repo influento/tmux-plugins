@@ -211,6 +211,16 @@ func PromptKey(text string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// unclaimPrompt takes back what claimPrompt set on the pane, but its wait
+// channel. The caller holds the lock.
+func (e *Env) unclaimPrompt(ctx context.Context, pane string, a Agent, session string) error {
+	if err := e.optsOf(ctx, pane, map[string]string{optPromptSent: "", optPromptFrom: ""}); err != nil {
+		return err
+	}
+	now := e.now()
+	return e.endTurnAt(ctx, pane, a, session, func() (time.Time, bool) { return now, true }, attention.Working)
+}
+
 // ReleasePrompt gives back the claim of a prompt that got no receipt since
 // claimed: the working flag the claim set goes, as an Esc before the first
 // token would end it, and the pane gets label. A receipt that came
@@ -222,11 +232,7 @@ func (e *Env) ReleasePrompt(ctx context.Context, pane string, claimed time.Time,
 	if err != nil || !ok || !p.PromptGot.Before(claimed) {
 		return false, err
 	}
-	if err := e.optsOf(ctx, pane, map[string]string{optPromptSent: "", optPromptFrom: ""}); err != nil {
-		return true, err
-	}
-	now := e.now()
-	if err := e.endTurnAt(ctx, pane, e.Registry.Get(p.Agent), p.Session, func() (time.Time, bool) { return now, true }, attention.Working); err != nil {
+	if err := e.unclaimPrompt(ctx, pane, e.Registry.Get(p.Agent), p.Session); err != nil {
 		return true, err
 	}
 	if err := e.Core.Report(ctx, pane, label); err != nil {
