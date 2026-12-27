@@ -232,3 +232,30 @@ func TestSubagentSessions(t *testing.T) {
 		t.Errorf("with CLAUDE_CONFIG_DIR elsewhere: %+v (%v)", got, err)
 	}
 }
+
+func TestWatchedFiles(t *testing.T) {
+	t.Parallel()
+	if got := (Claude{}).WatchedFiles(""); got != nil {
+		t.Errorf("WatchedFiles(\"\") = %q, want nil", got)
+	}
+	transcript := filepath.Join(t.TempDir(), "projects", "-src-proj-a", "11111111-2222-4333-8444-555555555555.jsonl")
+	dir := subagentsDir(transcript)
+	workflows := filepath.Join(dir, "workflows")
+
+	if got, want := (Claude{}).WatchedFiles(transcript), []string{dir, workflows}; !slices.Equal(got, want) {
+		t.Errorf("without workflows dir: WatchedFiles = %q, want %q", got, want)
+	}
+
+	wfA, wfB := filepath.Join(workflows, "wf-a"), filepath.Join(workflows, "wf-b")
+	for _, d := range []string{wfA, wfB} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(workflows, "note.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := (Claude{}).WatchedFiles(transcript), []string{dir, workflows, wfA, wfB}; !slices.Equal(got, want) {
+		t.Errorf("with workflow dirs: WatchedFiles = %q, want %q", got, want)
+	}
+}

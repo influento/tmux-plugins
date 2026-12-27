@@ -96,10 +96,25 @@ func (Claude) SubagentSessions(getenv func(string) string) ([]agent.SessionFiles
 	return out, nil
 }
 
-// WatchedFiles are the session's subagent files: their meta files say
+// WatchedFiles are the session's subagent folders: their meta files say
 // when one ends.
 func (Claude) WatchedFiles(transcript string) []string {
-	return []string{subagentsDir(transcript)}
+	if transcript == "" {
+		return nil
+	}
+	dir := subagentsDir(transcript)
+	workflows := filepath.Join(dir, "workflows")
+	paths := []string{dir, workflows}
+	entries, err := os.ReadDir(workflows)
+	if err != nil {
+		return paths
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			paths = append(paths, filepath.Join(workflows, e.Name()))
+		}
+	}
+	return paths
 }
 
 // SubagentEnded reads how a subagent ended from its meta file alone.
