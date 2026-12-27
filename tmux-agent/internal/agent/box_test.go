@@ -87,6 +87,36 @@ func TestBoxProcessesFiltering(t *testing.T) {
 	}
 }
 
+func TestBoxProcessesDeepTreeAndCycle(t *testing.T) {
+	// Launcher (100) -> agent (101) -> 40-deep descendant chain (102..141),
+	// plus a 2-node ppid cycle (200 <-> 201) outside the agent tree.
+	procsMap := map[int][]string{
+		100: {"1", "S", "tmux-agent", "claude", "run", "claude"},
+		101: {"100", "S", "claude", "claude"},
+		200: {"201", "S", "node", "/usr/bin/node", "a.js"},
+		201: {"200", "S", "node", "/usr/bin/node", "b.js"},
+	}
+	pids := []int{100, 101}
+	for pid := 102; pid <= 141; pid++ {
+		procsMap[pid] = []string{strconv.Itoa(pid - 1), "S", "sh", "sh"}
+		pids = append(pids, pid)
+	}
+	pids = append(pids, 200, 201)
+
+	fakeProcs(t, procsMap)
+	slice := t.TempDir()
+	writeBox(t, slice, "agent-100.scope", pids...)
+
+	env := &Env{
+		Registry: NewRegistry(boxTestAgent{name: "claude"}),
+		BoxSlice: slice,
+	}
+	got := boxPIDs(t, env, "agent-100.scope")
+	if !slices.Equal(got, []int{200, 201}) {
+		t.Errorf("BoxProcesses = %v, want [200 201] (deep agent descendants excluded, cycle terminates)", got)
+	}
+}
+
 func TestBoxListAndMetadata(t *testing.T) {
 	fakeProcs(t, map[int][]string{
 		100: {"1", "S", "tmux-agent", "claude", "run", "claude"},

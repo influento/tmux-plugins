@@ -178,8 +178,9 @@ func (e *Env) boxProcesses(box string, all bool) (procs []BoxProcess, launcherAl
 			if excluded[pid] {
 				continue
 			}
-			cur := byPID[pid].ppid
-			for steps := 0; cur > 1 && steps < 32; steps++ {
+			seen := map[int]bool{pid: true}
+			for cur := byPID[pid].ppid; cur > 1 && !seen[cur]; {
+				seen[cur] = true
 				if helperRoots[cur] || (!all && agentRoots[cur]) {
 					excluded[pid] = true
 					break
