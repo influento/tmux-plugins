@@ -393,12 +393,12 @@ func (e *Env) otherHooks(a Agent) bool {
 // dropKeptAsks drops a needs-you that waits for the turn's end, unless it
 // is an orphan's: a turn that ended with an answer replaces the asks of an
 // earlier one, with its own or with none.
-func (e *Env) dropKeptAsks(ctx context.Context) error {
-	kept, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+attention.OptAfterTurn+"}")
+func (e *Env) dropKeptAsks(ctx context.Context) (dropped bool, err error) {
+	kept, err := e.keptNotice(ctx, e.Pane)
 	if err != nil || kept == "" || strings.HasPrefix(kept, OrphanPrefix) {
-		return err
+		return false, err
 	}
-	return e.dropAfterTurn(ctx, e.Pane)
+	return true, e.dropAfterTurn(ctx, e.Pane)
 }
 
 // markTurnEnd sets the flag a turn end leaves.
@@ -441,7 +441,8 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 		e.remember(a, session, func(s *store.Session) { s.State, s.Reason = "", "" })
 		return nil
 	}
-	if err := e.dropKeptAsks(ctx); err != nil {
+	dropped, err := e.dropKeptAsks(ctx)
+	if err != nil {
 		return err
 	}
 	state, reason := attention.Done, "turn ended"
@@ -468,6 +469,9 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 		return err
 	}
 	e.remember(a, session, func(s *store.Session) { s.State, s.Reason = string(state), reason })
+	if dropped {
+		return e.sweepOwners(ctx) // an orphan flag may have waited behind them
+	}
 	return nil
 }
 

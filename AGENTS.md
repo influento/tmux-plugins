@@ -614,8 +614,10 @@ Rules:
   notifications: the core sets the orphan flag (`@attention_after_turn`)
   when its turn ends, done or cleared, after that end's own flag, so a
   `send --wait` gets its answer; the agent's end first (its session
-  end, the launcher's end, the sweep's) and a new run drop it. Adopt takes the
-  orphan flag back, or the one that waits. The launcher's end looks at once, also when its
+  end, the launcher's end, the sweep's) and a new run drop it. While another
+  notice waits there (a turn's asks), the pane stays owned: the turn end
+  that drops the notice, or a later sweep, sets the orphan flag. Adopt takes the
+  orphan flag back, or the one that waits, and leaves another notice. The launcher's end looks at once, also when its
   pane is gone (a closed window runs no hook that sweeps), and so does a
   watcher's end, for an agent outside the launcher; both also drop their
   own pane's owner (a SessionEnd does not: `/clear` sends one); seen, status, sweep

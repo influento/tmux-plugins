@@ -230,10 +230,18 @@ func (e *Env) dropAfterTurn(ctx context.Context, pane string) error {
 	return e.optsOf(ctx, pane, clearOpts(afterTurnOpts))
 }
 
+// keptNotice returns the reason of the needs-you flag that waits for the
+// end of the pane's turn: an orphan's or another notice; "" for none.
+func (e *Env) keptNotice(ctx context.Context, pane string) (string, error) {
+	return e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+attention.OptAfterTurn+"}")
+}
+
 // orphan flags an owned agent whose owner ended, and lets the owner go. A
 // busy agent (working, or waiting on the user) keeps its own flags and is
 // flagged once its turn ends, after the turn's own flag: a prompt that
 // waits on the turn gets its answer, a question its own notification.
+// While another notice waits for that end, the pane stays owned, and a
+// later sweep flags it.
 func (e *Env) orphan(ctx context.Context, p ownedPane) error {
 	f := attention.Flag{State: attention.NeedsYou, Reason: OrphanPrefix + cmp.Or(p.ownerName, p.owner) + " ended"}
 	if p.agent != "" {
@@ -244,6 +252,13 @@ func (e *Env) orphan(ctx context.Context, p ownedPane) error {
 		return err
 	}
 	if st == attention.Working || st == attention.NeedsYou {
+		kept, kerr := e.keptNotice(ctx, p.id)
+		if kerr != nil {
+			return kerr
+		}
+		if kept != "" && !strings.HasPrefix(kept, OrphanPrefix) {
+			return nil
+		}
 		err = e.optsOf(ctx, p.id, map[string]string{
 			attention.OptOwner: "", attention.OptOwnerName: "",
 			attention.OptAfterTurn: f.Reason, attention.OptAfterTurnOwner: f.Owner,
@@ -290,10 +305,15 @@ func (e *Env) Adopt(ctx context.Context, owner, pane string) error {
 			break
 		}
 	}
-	if err := e.optsOf(ctx, pane, map[string]string{
-		attention.OptOwner: o.id, attention.OptOwnerName: o.window,
-		attention.OptAfterTurn: "", attention.OptAfterTurnOwner: "",
-	}); err != nil {
+	kept, err := e.keptNotice(ctx, pane)
+	if err != nil {
+		return err
+	}
+	opts := map[string]string{attention.OptOwner: o.id, attention.OptOwnerName: o.window}
+	if strings.HasPrefix(kept, OrphanPrefix) {
+		opts[attention.OptAfterTurn], opts[attention.OptAfterTurnOwner] = "", ""
+	}
+	if err := e.optsOf(ctx, pane, opts); err != nil {
 		return err
 	}
 	e.rememberOwner(p, o.session)
