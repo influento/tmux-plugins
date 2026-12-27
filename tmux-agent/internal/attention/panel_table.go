@@ -98,7 +98,6 @@ func cellOf(r Row, name string, p Panel) cell {
 	return cell{
 		move: r.Move, window: r.Window, dimName: r.Move != "", lead: " " + glyphOf(r, p.Col) + " " + markOf(r, p) + " ", leadLen: leadLen,
 		name: name, tag: runsTag(r, p), role: r.Role, model: modelCell(r, p), modelFg: p.Col.OfEffort(r.Effort), share: share, shareFg: fg, age: ageOf(r),
-		tokens: tokenCount(r.ContextTokens),
 	}
 }
 
@@ -193,7 +192,6 @@ type cell struct {
 	role           string
 	model, modelFg string // the model's short name and its effort's colour; "" for none
 	share, shareFg string // the context share and its colour; "" for none
-	tokens         string // the tokens in context, which the open row shows for the model; "" for none
 	age            string
 	// move is the step of the move that takes the agent to a new session,
 	// which shows below as window, the name it takes along; "" for none.
