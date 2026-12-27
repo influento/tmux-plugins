@@ -117,7 +117,7 @@ func (s *Store) Load(agent, id string) (sess Session, ok bool, err error) {
 func (s *Store) Update(agent, id string, fn func(*Session)) error {
 	sess, _, err := s.Load(agent, id)
 	if err != nil {
-		if _, ok := errors.AsType[*json.SyntaxError](err); !ok {
+		if !isDamagedJSON(err) {
 			return err
 		}
 		sess = Session{} // a damaged record is replaced
@@ -153,8 +153,19 @@ func load(p string, v any) (ok bool, err error) {
 	return true, nil
 }
 
-// writeJSON writes v to p through a temp file and a rename, so a reader
-// sees the old file or the new one. Folders are made 0700, the file 0600.
+// isDamagedJSON reports whether err came from unmarshaling a corrupt JSON
+// record (malformed syntax or an unexpected JSON type).
+func isDamagedJSON(err error) bool {
+	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*json.UnmarshalTypeError](err)
+	return ok
+}
+
+// writeJSON writes v to p through a synced temp file and a rename, so a reader
+// sees the old file or the new one and a crash leaves no empty record. Folders
+// are made 0700, the file 0600.
 func writeJSON(p string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
@@ -168,6 +179,11 @@ func writeJSON(p string, v any) error {
 		return err
 	}
 	if _, err := f.Write(append(data, '\n')); err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return err
+	}
+	if err := f.Sync(); err != nil {
 		f.Close()
 		os.Remove(f.Name())
 		return err

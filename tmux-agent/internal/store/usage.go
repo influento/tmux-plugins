@@ -226,7 +226,7 @@ func (s *Store) AllUsage(agent string) ([]Usage, error) {
 			return read{}
 		}
 		u, ok, err := s.LoadUsage(agent, d.Name())
-		if _, bad := errors.AsType[*json.SyntaxError](err); bad {
+		if isDamagedJSON(err) {
 			return read{}
 		}
 		return read{u, ok, err}

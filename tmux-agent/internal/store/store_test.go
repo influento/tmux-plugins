@@ -59,20 +59,91 @@ func TestNamesAreChecked(t *testing.T) {
 
 // A damaged record is replaced, not a reason to stop recording.
 func TestUpdateReplacesDamagedRecord(t *testing.T) {
-	s := &Store{Dir: t.TempDir()}
-	p := filepath.Join(s.Dir, "sessions", "agent-a", "id.json")
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		t.Fatal(err)
+	t.Parallel()
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{"syntax", "{not json"},
+		{"empty", ""},
+		{"array", "[]"},
+		{"string", `"bare"`},
+		{"field_type", `{"started":"bad"}`},
 	}
-	if err := os.WriteFile(p, []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := &Store{Dir: t.TempDir()}
+			p := filepath.Join(s.Dir, "sessions", "agent-a", "id.json")
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(tc.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Update("agent-a", "id", func(r *Session) { r.State = "done" }); err != nil {
+				t.Fatal(err)
+			}
+			if r, _, err := s.Load("agent-a", "id"); err != nil || r.State != "done" {
+				t.Errorf("record = %+v (%v)", r, err)
+			}
+		})
 	}
-	if err := s.Update("agent-a", "id", func(r *Session) { r.State = "done" }); err != nil {
-		t.Fatal(err)
+	t.Run("io_error", func(t *testing.T) {
+		t.Parallel()
+		s := &Store{Dir: t.TempDir()}
+		p := filepath.Join(s.Dir, "sessions", "agent-a", "id.json")
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Update("agent-a", "id", func(r *Session) { r.State = "done" }); err == nil {
+			t.Error("Update succeeded when record path is a directory")
+		}
+	})
+}
+
+func TestUpdateSubagentReplacesDamagedRecord(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{"syntax", "{not json"},
+		{"empty", ""},
+		{"array", "[]"},
+		{"string", `"bare"`},
+		{"field_type", `{"started":"bad"}`},
 	}
-	if r, _, err := s.Load("agent-a", "id"); err != nil || r.State != "done" {
-		t.Errorf("record = %+v (%v)", r, err)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := &Store{Dir: t.TempDir()}
+			p := filepath.Join(s.Dir, "sessions", "agent-a", "s1", "subagents", "a1.json")
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(tc.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.UpdateSubagent("agent-a", "s1", "a1", func(r *Subagent) { r.Type = "Explore" }); err != nil {
+				t.Fatal(err)
+			}
+			if r, ok, err := s.LoadSubagent("agent-a", "s1", "a1"); err != nil || !ok || r.Type != "Explore" {
+				t.Errorf("record = %+v, %v (%v)", r, ok, err)
+			}
+		})
 	}
+	t.Run("io_error", func(t *testing.T) {
+		t.Parallel()
+		s := &Store{Dir: t.TempDir()}
+		p := filepath.Join(s.Dir, "sessions", "agent-a", "s1", "subagents", "a1.json")
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateSubagent("agent-a", "s1", "a1", func(r *Subagent) { r.Type = "Explore" }); err == nil {
+			t.Error("UpdateSubagent succeeded when record path is a directory")
+		}
+	})
 }
 
 func TestDirs(t *testing.T) {

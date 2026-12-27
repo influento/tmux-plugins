@@ -89,3 +89,42 @@ func TestUsageLoadCompatibility(t *testing.T) {
 		})
 	}
 }
+
+func TestAllUsageSkipsDamagedRecords(t *testing.T) {
+	t.Parallel()
+	s := &Store{Dir: t.TempDir()}
+	if err := s.SaveUsage(Usage{Agent: "agent-a", Session: "good", Offset: 42}); err != nil {
+		t.Fatal(err)
+	}
+	for id, raw := range map[string]string{
+		"bad-syntax": "{not json",
+		"bad-empty":  "",
+		"bad-array":  "[]",
+		"bad-string": `"bare"`,
+		"bad-field":  `{"offset":"bad"}`,
+	} {
+		p := filepath.Join(s.Dir, "sessions", "agent-a", id, "usage.json")
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := s.AllUsage("agent-a")
+	if err != nil {
+		t.Fatalf("AllUsage: %v", err)
+	}
+	if len(all) != 1 || all[0].Session != "good" || all[0].Offset != 42 {
+		t.Errorf("AllUsage = %+v; want only session good", all)
+	}
+
+	// Non-JSON I/O errors are still returned.
+	dirErr := filepath.Join(s.Dir, "sessions", "agent-a", "bad-dir", "usage.json")
+	if err := os.MkdirAll(dirErr, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AllUsage("agent-a"); err == nil {
+		t.Error("AllUsage succeeded when usage.json is a directory")
+	}
+}
