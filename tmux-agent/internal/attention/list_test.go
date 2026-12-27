@@ -19,7 +19,7 @@ func TestPanelAgentFolder(t *testing.T) {
 	s.MustTmux(t, "set-option", "-p", "-t", "proj-a:0", "@agent", cmd)
 	s.MustTmux(t, "set-option", "-p", "-t", "proj-a:0", "@agent_cwd", "/work-x/proj-cwd")
 	c := &Core{Tmux: s.Client}
-	rows, err := c.PickRows(context.Background(), Panel{View: TreeView, Width: 39})
+	rows, _, err := c.PickRowsNext(context.Background(), Panel{View: TreeView, Width: 39})
 	if err != nil {
 		t.Fatal(err)
 	}

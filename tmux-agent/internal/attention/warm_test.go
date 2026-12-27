@@ -31,7 +31,7 @@ func TestPanelWarmCold(t *testing.T) {
 		s.MustTmux(t, "set-option", "-p", "-t", target, "@attention", "idle")
 		s.MustTmux(t, "set-option", "-p", "-t", target, OptWarm, warm)
 	}
-	rows, err := c.PickRows(context.Background(), Panel{View: TreeView, Width: 39})
+	rows, _, err := c.PickRowsNext(context.Background(), Panel{View: TreeView, Width: 39})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -54,15 +54,9 @@ func RenderPickRows(rows []Row, sessions []string, p Panel) []PickRow {
 	return renderTree(rows, sessions, p)
 }
 
-// PickRows returns the panel's rows, skipped sessions left out. It sweeps
-// first. The colours and the marks come from the core.
-func (c *Core) PickRows(ctx context.Context, p Panel) ([]PickRow, error) {
-	rows, _, err := c.PickRowsNext(ctx, p)
-	return rows, err
-}
-
-// PickRowsNext is PickRows, and when what they show changes with no event
-// to tell (NextChange); 0 for never.
+// PickRowsNext returns the panel's rows, skipped sessions left out, and when
+// what they show changes with no event to tell (NextChange); 0 for never. It
+// sweeps first. The colours and the marks come from the core.
 func (c *Core) PickRowsNext(ctx context.Context, p Panel) ([]PickRow, int64, error) {
 	rows, detached, now, err := c.list(ctx)
 	if err != nil {

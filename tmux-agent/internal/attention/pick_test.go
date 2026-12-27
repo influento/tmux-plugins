@@ -91,7 +91,7 @@ func TestPaneNumbersLeaveOutThePanel(t *testing.T) {
 	}
 	panel := s.MustTmux(t, "split-window", "-hbf", "-t", a, "-P", "-F", "#{pane_id}")
 	s.MustTmux(t, "set-option", "-p", "-t", panel, sidebar.OptClient, "client-a")
-	rows, err := c.PickRows(context.Background(), Panel{View: TreeView, Width: 39, Current: "proj-a", Marks: testMarks})
+	rows, _, err := c.PickRowsNext(context.Background(), Panel{View: TreeView, Width: 39, Current: "proj-a", Marks: testMarks})
 	if err != nil {
 		t.Fatal(err)
 	}
