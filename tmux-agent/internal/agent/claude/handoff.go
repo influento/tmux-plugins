@@ -261,11 +261,11 @@ func expandBraces(path string) []string {
 			// Every path of out has the same groups still to expand.
 			m := braces.FindStringSubmatchIndex(p)
 			for name := range strings.SplitSeq(p[m[2]:m[3]], ",") {
+				if len(next) >= bracesMax {
+					return []string{path}
+				}
 				next = append(next, p[:m[0]]+strings.TrimSpace(name)+p[m[1]:])
 			}
-		}
-		if len(next) > bracesMax {
-			return []string{path}
 		}
 		out = next
 	}

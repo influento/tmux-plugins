@@ -413,6 +413,42 @@ func TestScratchFiles(t *testing.T) {
 	}
 }
 
+func TestExpandBracesLimit(t *testing.T) {
+	t.Parallel()
+	group := func(n int) string {
+		items := make([]string, n)
+		for i := range items {
+			items[i] = strconv.Itoa(i)
+		}
+		return "{" + strings.Join(items, ",") + "}"
+	}
+	t.Run("at limit", func(t *testing.T) {
+		t.Parallel()
+		path := "/pad/" + group(10) + "-" + group(10)
+		got := expandBraces(path)
+		if len(got) != bracesMax {
+			t.Fatalf("expandBraces len=%d, want %d", len(got), bracesMax)
+		}
+		if got[0] != "/pad/0-0" || got[bracesMax-1] != "/pad/9-9" {
+			t.Errorf("expandBraces first=%q last=%q, want /pad/0-0 and /pad/9-9", got[0], got[bracesMax-1])
+		}
+	})
+	t.Run("over limit in single group", func(t *testing.T) {
+		t.Parallel()
+		path := "/pad/" + group(bracesMax+1)
+		if got := expandBraces(path); !slices.Equal(got, []string{path}) {
+			t.Errorf("expandBraces = len %d, want unexpanded path", len(got))
+		}
+	})
+	t.Run("over limit across multiple groups", func(t *testing.T) {
+		t.Parallel()
+		path := "/pad/" + group(10) + group(10) + group(2000)
+		if got := expandBraces(path); !slices.Equal(got, []string{path}) {
+			t.Errorf("expandBraces = len %d, want unexpanded path", len(got))
+		}
+	})
+}
+
 // Over a usage limit Claude Code answers with a line of its own (shape of
 // 2.1.332's, the fields that matter).
 func TestUsageLimited(t *testing.T) {
