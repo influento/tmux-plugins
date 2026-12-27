@@ -28,7 +28,6 @@ import (
 // no scratchpads, which a read again gives.
 func (Claude) UsageVersion() int { return agent.UsageVersion + 1 }
 
-
 // recentIDs is how many call ids a read hands to the next: enough for the
 // lines of a call that a read's end split.
 const recentIDs = 64
