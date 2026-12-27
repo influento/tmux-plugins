@@ -160,6 +160,39 @@ func TestTokensRefusesBadArguments(t *testing.T) {
 	}
 }
 
+func TestTokensSubreportsSharedFlags(t *testing.T) {
+	t.Parallel()
+	bad := []struct {
+		args    []string
+		wantErr string
+	}{
+		{[]string{"spenders", "--since", "soon"}, "tmux-agent tokens spenders:"},
+		{[]string{"spenders", "--top", "-1"}, "usage:"},
+		{[]string{"spenders", "extra"}, "usage:"},
+		{[]string{"idle", "--by", "model"}, "usage:"},
+		{[]string{"idle", "--path", "/work/proj-a"}, "usage:"},
+		{[]string{"idle", "--since", "soon"}, "tmux-agent tokens idle:"},
+		{[]string{"moves", "--path", "/work/proj-a"}, "usage:"},
+		{[]string{"moves", "--since", "soon"}, "tmux-agent tokens moves:"},
+		{[]string{"moves", "--top", "-1"}, "usage:"},
+	}
+	for _, tc := range bad {
+		a, _, stderr := tokensApp(t)
+		if code := a.tokenReport(tc.args, tokensNow); code != exitUsage {
+			t.Errorf("tokens %v: exit %d, want %d", tc.args, code, exitUsage)
+		}
+		if !strings.Contains(stderr.String(), tc.wantErr) {
+			t.Errorf("tokens %v: stderr %q, want %q", tc.args, stderr, tc.wantErr)
+		}
+	}
+	for _, args := range [][]string{{"spenders", "--since", "all"}, {"idle", "--since", "all"}, {"moves", "--since", "all"}} {
+		a, stdout, stderr := tokensApp(t)
+		if code := a.tokenReport(args, tokensNow); code != 0 || stdout.Len() == 0 {
+			t.Errorf("tokens %v: exit %d, stdout %q, stderr %q", args, code, stdout, stderr)
+		}
+	}
+}
+
 // Marks come back in order of time, whatever the order they were made in;
 // text with a control character is no mark.
 func TestTokensMark(t *testing.T) {

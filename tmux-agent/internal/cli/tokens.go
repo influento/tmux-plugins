@@ -17,21 +17,75 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/tally"
 )
 
+type reportWriter interface {
+	WriteJSON(w io.Writer) error
+	WriteTable(w io.Writer, top int) error
+}
+
+type reportSpec struct {
+	cmd      string
+	withPath bool
+	addFlags func(fs *flag.FlagSet)
+	valid    func() bool
+	build    func(d tally.Data, since time.Time, path string) (reportWriter, error)
+}
+
+// runTokenReport handles the flags, tally refresh, and JSON/table output
+// shared by `tokens` and its report subcommands.
+func (a *app) runTokenReport(spec reportSpec, args []string, now time.Time) int {
+	fs := flag.NewFlagSet(spec.cmd, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	sinceArg := fs.String("since", "7d", "")
+	top := fs.Int("top", 20, "")
+	asJSON := fs.Bool("json", false, "")
+	var pathArg string
+	if spec.withPath {
+		fs.StringVar(&pathArg, "path", "", "")
+	}
+	if spec.addFlags != nil {
+		spec.addFlags(fs)
+	}
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *top < 0 || (spec.valid != nil && !spec.valid()) {
+		fmt.Fprint(a.stderr, usage)
+		return exitUsage
+	}
+	fail := func(code int, err error) int {
+		fmt.Fprintf(a.stderr, "tmux-agent %s: %v\n", spec.cmd, err)
+		return code
+	}
+	since, err := tally.Since(*sinceArg, now, time.Local)
+	if err != nil {
+		return fail(exitUsage, err)
+	}
+	if pathArg != "" {
+		if pathArg, err = filepath.Abs(expandHome(pathArg, a.getenv("HOME"))); err != nil {
+			return fail(exitUsage, err)
+		}
+	}
+	code := a.scanTokens(true) // a failed read leaves the tallies as they were
+	d, err := a.tokenData()
+	if err != nil {
+		return fail(1, err)
+	}
+	r, err := spec.build(d, since, pathArg)
+	if err != nil {
+		return fail(1, err)
+	}
+	if *asJSON {
+		err = r.WriteJSON(a.stdout)
+	} else {
+		err = r.WriteTable(a.stdout, *top)
+	}
+	if err != nil {
+		return fail(1, err)
+	}
+	return code
+}
+
 // tokenReport brings the token tallies up to date and, unless it runs as
 // `tokens scan`, prints what agents spent since a time, by a grouping.
 // `tokens mark` only notes or lists marks.
 func (a *app) tokenReport(args []string, now time.Time) int {
-	fs := flag.NewFlagSet("tokens", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	sinceArg := fs.String("since", "7d", "")
-	by := fs.String("by", "day", "")
-	top := fs.Int("top", 20, "")
-	sortBy := fs.String("sort", "total", "")
-	flat := fs.Bool("flat", false, "")
-	path := fs.String("path", "", "")
-	model := fs.String("model", "", "")
-	effort := fs.String("effort", "", "")
-	asJSON := fs.Bool("json", false, "")
 	if len(args) > 0 && args[0] == "mark" {
 		return a.runCode("tokens mark", func() error { return a.mark(args[1:], now) })
 	}
@@ -45,39 +99,25 @@ func (a *app) tokenReport(args []string, now time.Time) int {
 	if len(args) > 0 && (args[0] == "spenders" || args[0] == "idle") {
 		return a.spendReport(args[0], args[1:], now)
 	}
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *top < 0 || !slices.Contains(tally.Bys, *by) || tally.Sorts[*sortBy] == nil {
-		fmt.Fprint(a.stderr, usage)
-		return exitUsage
-	}
-	since, err := tally.Since(*sinceArg, now, time.Local)
-	if err != nil {
-		fmt.Fprintf(a.stderr, "tmux-agent tokens: %v\n", err)
-		return exitUsage
-	}
-	code := a.scanTokens(true) // a failed read leaves the tallies as they were
-	d, err := a.tokenData()
-	if err == nil {
-		var r tally.Report
-		o := tally.Options{Since: since, By: *by, Sort: *sortBy, Loc: time.Local, Flat: *flat, Path: *path, Model: *model, Effort: *effort}
-		if o.Path != "" {
-			if o.Path, err = filepath.Abs(expandHome(o.Path, a.getenv("HOME"))); err != nil {
-				fmt.Fprintf(a.stderr, "tmux-agent tokens: %v\n", err)
-				return exitUsage
-			}
-		}
-		if r, err = tally.Group(d.Entries, o); err == nil {
-			if *asJSON {
-				err = r.WriteJSON(a.stdout)
-			} else {
-				err = r.WriteTable(a.stdout, *top)
-			}
-		}
-	}
-	if err != nil {
-		fmt.Fprintf(a.stderr, "tmux-agent tokens: %v\n", err)
-		return 1
-	}
-	return code
+	o := tally.Options{Loc: time.Local}
+	return a.runTokenReport(reportSpec{
+		cmd:      "tokens",
+		withPath: true,
+		addFlags: func(fs *flag.FlagSet) {
+			fs.StringVar(&o.By, "by", "day", "")
+			fs.StringVar(&o.Sort, "sort", "total", "")
+			fs.BoolVar(&o.Flat, "flat", false, "")
+			fs.StringVar(&o.Model, "model", "", "")
+			fs.StringVar(&o.Effort, "effort", "", "")
+		},
+		valid: func() bool {
+			return slices.Contains(tally.Bys, o.By) && tally.Sorts[o.Sort] != nil
+		},
+		build: func(d tally.Data, since time.Time, path string) (reportWriter, error) {
+			o.Since, o.Path = since, path
+			return tally.Group(d.Entries, o)
+		},
+	}, args, now)
 }
 
 // tokenData reads what the store knows of what the agents spent.
@@ -92,112 +132,52 @@ func (a *app) tokenData() (tally.Data, error) {
 // spendReport prints `tokens spenders` or `tokens idle`: what sessions cost
 // at list price, and the returns to a cold cache.
 func (a *app) spendReport(name string, args []string, now time.Time) int {
-	fs := flag.NewFlagSet("tokens "+name, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	since := fs.String("since", "7d", "")
-	top := fs.Int("top", 20, "")
-	asJSON := fs.Bool("json", false, "")
 	o := tally.Options{Loc: time.Local}
-	if name == "idle" {
-		fs.StringVar(&o.By, "by", "day", "")
-	} else {
-		fs.StringVar(&o.Path, "path", "", "")
-	}
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *top < 0 || name == "idle" && !slices.Contains(tally.IdleBys, o.By) {
-		fmt.Fprint(a.stderr, usage)
-		return exitUsage
-	}
-	fail := func(code int, err error) int {
-		fmt.Fprintf(a.stderr, "tmux-agent tokens %s: %v\n", name, err)
-		return code
-	}
-	var err error
-	if o.Since, err = tally.Since(*since, now, time.Local); err != nil {
-		return fail(exitUsage, err)
-	}
-	if o.Path != "" {
-		if o.Path, err = filepath.Abs(expandHome(o.Path, a.getenv("HOME"))); err != nil {
-			return fail(exitUsage, err)
-		}
-	}
-	code := a.scanTokens(true) // a failed read leaves the tallies as they were
-	d, err := a.tokenData()
-	if err != nil {
-		return fail(1, err)
-	}
-	var r interface {
-		WriteJSON(w io.Writer) error
-		WriteTable(w io.Writer, top int) error
+	spec := reportSpec{
+		cmd:      "tokens " + name,
+		withPath: name != "idle",
+		build: func(d tally.Data, since time.Time, path string) (reportWriter, error) {
+			o.Since, o.Path = since, path
+			if name == "idle" {
+				return tally.IdleReturns(d, o, a.price), nil
+			}
+			return tally.Spenders(d, o, a.price), nil
+		},
 	}
 	if name == "idle" {
-		r = tally.IdleReturns(d, o, a.price)
-	} else {
-		r = tally.Spenders(d, o, a.price)
+		spec.addFlags = func(fs *flag.FlagSet) { fs.StringVar(&o.By, "by", "day", "") }
+		spec.valid = func() bool { return slices.Contains(tally.IdleBys, o.By) }
 	}
-	if *asJSON {
-		err = r.WriteJSON(a.stdout)
-	} else {
-		err = r.WriteTable(a.stdout, *top)
-	}
-	if err != nil {
-		return fail(1, err)
-	}
-	return code
+	return a.runTokenReport(spec, args, now)
 }
 
 // moveReport prints `tokens moves`: each move and skip of auto-handoff,
 // and what it cost against no move.
 func (a *app) moveReport(args []string, now time.Time) int {
-	fs := flag.NewFlagSet("tokens moves", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	sinceArg := fs.String("since", "7d", "")
-	top := fs.Int("top", 20, "")
-	asJSON := fs.Bool("json", false, "")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *top < 0 {
-		fmt.Fprint(a.stderr, usage)
-		return exitUsage
-	}
-	fail := func(code int, err error) int {
-		fmt.Fprintf(a.stderr, "tmux-agent tokens moves: %v\n", err)
-		return code
-	}
-	since, err := tally.Since(*sinceArg, now, time.Local)
-	if err != nil {
-		return fail(exitUsage, err)
-	}
-	a.env.Log, a.env.Debug = a.logf, a.debugf
-	d := tally.MoveData{Calls: map[string][]tally.MoveCall{}, Turns: map[string]tally.MoveTurn{}, Names: map[string]string{}}
-	for _, ag := range a.reg.Agents() {
-		one, err := a.env.MoveData(ag)
-		if err != nil {
-			return fail(1, err)
-		}
-		d.Log = append(d.Log, one.Log...)
-		maps.Copy(d.Calls, one.Calls)
-		maps.Copy(d.Turns, one.Turns)
-		maps.Copy(d.Names, one.Names)
-	}
-	slices.SortStableFunc(d.Log, func(x, y store.Handoff) int { return x.At.Compare(y.At) })
-	code := a.scanTokens(true) // the titles; a failed read leaves them as they were
-	td, err := a.tokenData()
-	if err != nil {
-		return fail(1, err)
-	}
-	titles := map[string]string{}
-	for _, c := range td.Calls {
-		titles[c.Session.Session] = c.Session.Title
-	}
-	d.Title = func(session string) string { return titles[session] }
-	r := tally.Moves(d, since, a.price)
-	if *asJSON {
-		err = r.WriteJSON(a.stdout)
-	} else {
-		err = r.WriteTable(a.stdout, *top)
-	}
-	if err != nil {
-		return fail(1, err)
-	}
-	return code
+	return a.runTokenReport(reportSpec{
+		cmd: "tokens moves",
+		build: func(td tally.Data, since time.Time, _ string) (reportWriter, error) {
+			a.env.Log, a.env.Debug = a.logf, a.debugf
+			d := tally.MoveData{Calls: map[string][]tally.MoveCall{}, Turns: map[string]tally.MoveTurn{}, Names: map[string]string{}}
+			for _, ag := range a.reg.Agents() {
+				one, err := a.env.MoveData(ag)
+				if err != nil {
+					return nil, err
+				}
+				d.Log = append(d.Log, one.Log...)
+				maps.Copy(d.Calls, one.Calls)
+				maps.Copy(d.Turns, one.Turns)
+				maps.Copy(d.Names, one.Names)
+			}
+			slices.SortStableFunc(d.Log, func(x, y store.Handoff) int { return x.At.Compare(y.At) })
+			titles := map[string]string{}
+			for _, c := range td.Calls {
+				titles[c.Session.Session] = c.Session.Title
+			}
+			d.Title = func(session string) string { return titles[session] }
+			return tally.Moves(d, since, a.price), nil
+		},
+	}, args, now)
 }
 
 // price tells the list price of an agent's model, for the agents that tell.
