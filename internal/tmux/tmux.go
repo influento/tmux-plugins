@@ -56,16 +56,39 @@ const maxErrorArgs = 120
 
 func (e *Error) Error() string {
 	msg := strings.TrimSpace(e.Stderr)
-	if msg == "" && e.Err != nil {
+	hasStderr := msg != ""
+	if !hasStderr && e.Err != nil {
 		msg = e.Err.Error()
 	}
 	if strings.Contains(msg, unsafeSocketDir) {
 		msg += sandboxHint
 	}
+	if hasStderr {
+		if ctxErr := contextErr(e.Err); ctxErr != nil {
+			msg = fmt.Sprintf("%s: %s", msg, ctxErr)
+		}
+	}
 	if len(e.Args) == 0 {
+		if msg == "" {
+			return "tmux"
+		}
 		return fmt.Sprintf("tmux: %s", msg)
 	}
+	if msg == "" {
+		return fmt.Sprintf("tmux %s", formatErrorArgs(e.Args))
+	}
 	return fmt.Sprintf("tmux %s: %s", formatErrorArgs(e.Args), msg)
+}
+
+func contextErr(err error) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	default:
+		return nil
+	}
 }
 
 func formatErrorArgs(args []string) string {

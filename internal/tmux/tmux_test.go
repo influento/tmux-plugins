@@ -133,6 +133,69 @@ func TestErrorTruncatesArgs(t *testing.T) {
 	}
 }
 
+func TestErrorPreservesContextCause(t *testing.T) {
+	tests := []struct {
+		name string
+		err  *tmux.Error
+		want string
+	}{
+		{
+			name: "stderr with deadline exceeded",
+			err: &tmux.Error{
+				Args:   []string{"wait-for", "ch"},
+				Stderr: "server exited unexpectedly\n",
+				Err:    context.DeadlineExceeded,
+			},
+			want: "tmux wait-for ch: server exited unexpectedly: context deadline exceeded",
+		},
+		{
+			name: "stderr with wrapped canceled",
+			err: &tmux.Error{
+				Args:   []string{"run-shell", "sleep 5"},
+				Stderr: "some warning\n",
+				Err:    errors.Join(errors.New("signal: killed"), context.Canceled),
+			},
+			want: "tmux run-shell sleep 5: some warning: context canceled",
+		},
+		{
+			name: "stderr with regular exit error",
+			err: &tmux.Error{
+				Args:   []string{"select-window", "-t", "s1:0"},
+				Stderr: "can't find session: s1\n",
+				Err:    errors.New("exit status 1"),
+			},
+			want: "tmux select-window -t s1:0: can't find session: s1",
+		},
+		{
+			name: "empty stderr with err",
+			err: &tmux.Error{
+				Args: []string{"list-sessions"},
+				Err:  context.DeadlineExceeded,
+			},
+			want: "tmux list-sessions: context deadline exceeded",
+		},
+		{
+			name: "empty stderr and nil err with args",
+			err: &tmux.Error{
+				Args: []string{"list-sessions"},
+			},
+			want: "tmux list-sessions",
+		},
+		{
+			name: "empty stderr and nil err without args",
+			err:  &tmux.Error{},
+			want: "tmux",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.err.Error(); got != tc.want {
+				t.Errorf("Error() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // A socket folder tmux finds unsafe, as a sandbox shows /tmp, gives an
 // error that says to run outside the sandbox.
 func TestUnsafeSocketDirSaysSandbox(t *testing.T) {
