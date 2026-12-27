@@ -115,7 +115,7 @@ func (r PickRow) Display() string {
 			for i > 0 && at < len(runes) && runes[at] == ' ' {
 				at++
 			}
-			b.WriteString("\n" + pad + coloured(l, leftCol[at:]))
+			b.WriteString("\n" + pad + coloured(l, leftCol[min(at, len(leftCol)):]))
 			at += utf8.RuneCountInString(l)
 		}
 		out += b.String()

@@ -986,3 +986,42 @@ func TestPanelOptionAOpenRow(t *testing.T) {
 		t.Errorf("cut-label open details must not repeat right-side cold reason:\n%s", cutDetails)
 	}
 }
+
+func TestColouredShortSlice(t *testing.T) {
+	t.Parallel()
+	const red = "\x1b[31m"
+	const blue = "\x1b[34m"
+	const off = "\x1b[0m"
+
+	cases := []struct {
+		name    string
+		s       string
+		colours []string
+		want    string
+	}{
+		{"nil colours", "abc", nil, "abc" + off},
+		{"shorter than runes", "a·bc", []string{red, blue}, red + "a" + off + blue + "·" + off + "bc" + off},
+		{"exact length", "ab", []string{red, blue}, red + "a" + off + blue + "b" + off},
+		{"longer than runes", "a", []string{red, blue}, red + "a" + off},
+		{"empty string", "", nil, off},
+	}
+	for _, tc := range cases {
+		if got := coloured(tc.s, tc.colours); got != tc.want {
+			t.Errorf("%s: coloured(%q, %v) = %q, want %q", tc.name, tc.s, tc.colours, got, tc.want)
+		}
+	}
+
+	// Open row with wrapped labels containing extra spaces must not panic.
+	row := PickRow{
+		Text:  "row",
+		Open:  true,
+		width: 12,
+		Labels: []LabelText{
+			{Text: "  alpha   beta  ", Colour: red},
+			{Text: "gamma   delta", Colour: blue},
+		},
+	}
+	if got := escape.ReplaceAllString(row.Display(), ""); !strings.Contains(got, "delta") {
+		t.Errorf("wrapped open row missing label text: %q", got)
+	}
+}

@@ -13,11 +13,15 @@ func coloured(s string, colours []string) string {
 	var b strings.Builder
 	last := ""
 	for i, c := range []rune(s) {
-		if colours[i] != last {
+		var col string
+		if i < len(colours) {
+			col = colours[i]
+		}
+		if col != last {
 			if last != "" {
 				b.WriteString("\x1b[0m")
 			}
-			last = colours[i]
+			last = col
 			b.WriteString(last)
 		}
 		b.WriteRune(c)
