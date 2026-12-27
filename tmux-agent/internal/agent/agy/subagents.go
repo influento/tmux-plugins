@@ -35,6 +35,7 @@ const (
 var (
 	createdSubagentMark = []byte(`Created the following subagent:`)
 	invokeSubagentMark  = []byte(`"invoke_subagent"`)
+	msgTimestampMark    = []byte(`[Message] timestamp=`)
 	// msgHeaderRe matches a message between agents: its sender and its text,
 	// without the closing tag of the element agy wraps it in.
 	msgHeaderRe = regexp.MustCompile(`(?s)\[Message\] timestamp=\S+ sender=([0-9a-f-]{36})\b[^\n]* content=(.*?)(?:\n</SYSTEM_MESSAGE>\s*)?$`)
@@ -204,53 +205,76 @@ func parseParentSubagents(transcript string) (parentSubagents, error) {
 		return parentSubagents{}, err
 	}
 
-	type pendingCall struct {
+	type callSlot struct {
+		isInvoke          bool
 		typ, role, prompt string
 	}
-	var pending []pendingCall
+	var calls []callSlot
+	results := 0
 	var order []string
 	byID := map[string]*subagentMeta{}
 
 	r := bufio.NewReaderSize(f, 64<<10)
 	err = agent.EachLine(r, func(line []byte) {
-		switch {
-		case bytes.Contains(line, invokeSubagentMark):
-			var e struct {
-				Type      string `json:"type"`
-				ToolCalls []struct {
-					Name string `json:"name"`
-					Args fields `json:"args"`
-				} `json:"tool_calls"`
-			}
-			if json.Unmarshal(line, &e) != nil || e.Type != "PLANNER_RESPONSE" {
-				return
-			}
+		if len(bytes.TrimSpace(line)) == 0 {
+			return
+		}
+		if len(calls) == 0 &&
+			!bytes.Contains(line, invokeSubagentMark) &&
+			!bytes.Contains(line, createdSubagentMark) &&
+			!bytes.Contains(line, msgTimestampMark) {
+			return
+		}
+		var e struct {
+			Type      string `json:"type"`
+			Content   string `json:"content"`
+			ToolCalls []struct {
+				Name string `json:"name"`
+				Args fields `json:"args"`
+			} `json:"tool_calls"`
+		}
+		if json.Unmarshal(line, &e) != nil {
+			return
+		}
+		switch e.Type {
+		case "PLANNER_RESPONSE", "USER_INPUT":
+			calls, results = calls[:0], 0
 			for _, tc := range e.ToolCalls {
-				if tc.Name != "invoke_subagent" {
-					continue
+				if tc.Name == "invoke_subagent" {
+					calls = append(calls, callSlot{
+						isInvoke: true,
+						typ:      tc.Args.arg("TypeName"),
+						role:     tc.Args.arg("Role"),
+						prompt:   tc.Args.arg("Prompt"),
+					})
+				} else {
+					calls = append(calls, callSlot{})
 				}
-				pending = append(pending, pendingCall{
-					typ:    tc.Args.arg("TypeName"),
-					role:   tc.Args.arg("Role"),
-					prompt: tc.Args.arg("Prompt"),
-				})
 			}
-		case bytes.Contains(line, createdSubagentMark):
-			var e struct {
-				Type    string `json:"type"`
-				Content string `json:"content"`
+			for len(calls) > 0 && !calls[len(calls)-1].isInvoke {
+				calls = calls[:len(calls)-1]
 			}
-			if json.Unmarshal(line, &e) != nil || e.Type != "GENERIC" {
+		case "SYSTEM_MESSAGE":
+			if matches := msgHeaderRe.FindStringSubmatch(e.Content); len(matches) == 3 {
+				if m, ok := byID[matches[1]]; ok {
+					m.result = strings.TrimSpace(matches[2])
+				}
+			}
+		default:
+			var call callSlot
+			if results < len(calls) {
+				call = calls[results]
+				results++
+				if results >= len(calls) {
+					calls, results = calls[:0], 0
+				}
+			}
+			if e.Type != "GENERIC" {
 				return
 			}
 			id := extractCreatedSubagentID(e.Content)
 			if id == "" {
 				return
-			}
-			var call pendingCall
-			if len(pending) > 0 {
-				call = pending[0]
-				pending = pending[1:]
 			}
 			m, exists := byID[id]
 			if !exists {
@@ -258,26 +282,15 @@ func parseParentSubagents(transcript string) (parentSubagents, error) {
 				byID[id] = m
 				order = append(order, id)
 			}
-			if m.typ == "" {
-				m.typ = call.typ
-			}
-			if m.role == "" {
-				m.role = call.role
-			}
-			if m.prompt == "" {
-				m.prompt = call.prompt
-			}
-		case bytes.Contains(line, []byte(`[Message] timestamp=`)):
-			var e struct {
-				Type    string `json:"type"`
-				Content string `json:"content"`
-			}
-			if json.Unmarshal(line, &e) != nil || e.Type != "SYSTEM_MESSAGE" {
-				return
-			}
-			if matches := msgHeaderRe.FindStringSubmatch(e.Content); len(matches) == 3 {
-				if m, ok := byID[matches[1]]; ok {
-					m.result = strings.TrimSpace(matches[2])
+			if call.isInvoke {
+				if m.typ == "" {
+					m.typ = call.typ
+				}
+				if m.role == "" {
+					m.role = call.role
+				}
+				if m.prompt == "" {
+					m.prompt = call.prompt
 				}
 			}
 		}
@@ -307,14 +320,13 @@ func extractCreatedSubagentID(content string) string {
 	}
 	rest := content[idx:]
 	start := strings.IndexByte(rest, '{')
-	end := strings.IndexByte(rest, '}')
-	if start < 0 || end <= start {
+	if start < 0 {
 		return ""
 	}
 	var obj struct {
 		ConversationID string `json:"conversationId"`
 	}
-	if json.Unmarshal([]byte(rest[start:end+1]), &obj) != nil {
+	if json.NewDecoder(strings.NewReader(rest[start:])).Decode(&obj) != nil {
 		return ""
 	}
 	return obj.ConversationID

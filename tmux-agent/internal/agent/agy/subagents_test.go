@@ -482,7 +482,8 @@ func TestSubagentTypedArgs(t *testing.T) {
 	write(parentPath,
 		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T11:10:00Z","content":"<USER_REQUEST>\ncheck tests\n</USER_REQUEST>"}`,
 		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T11:12:26Z","model":"gemini-4-neon-medium","input_tokens":5000,"output_tokens":100,"tool_calls":[{"name":"read_file","args":{"Path":"/work/proj-a/a.go","StartLine":1}},{"name":"invoke_subagent","args":{"Prompt":"Count the tests","Role":"Test Counter","TypeName":"research"}}]}`,
-		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T11:12:38Z","content":"Created the following subagent:\n{\n  \"conversationId\":  \"`+childID+`\"\n}"}`,
+		`{"step_index":2,"source":"MODEL","type":"VIEW_FILE","status":"DONE","created_at":"2026-12-10T11:12:27Z","content":"package a"}`,
+		`{"step_index":3,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T11:12:38Z","content":"Created the following subagent:\n{\n  \"conversationId\":  \"`+childID+`\"\n}"}`,
 	)
 	write(childPath,
 		`{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-10T11:12:38Z","content":"[Message] timestamp=2026-12-10T11:12:38Z sender=`+parentID+` priority=MESSAGE_PRIORITY_HIGH content=Count the tests"}`,
@@ -780,5 +781,73 @@ func TestReadSubagentLargeChildTranscript(t *testing.T) {
 	}
 	if sub.Tokens == nil || sub.Tokens.Input != 600 || sub.Tokens.Output != 55 {
 		t.Errorf("sub.Tokens = %+v, want Input=600 Output=55", sub.Tokens)
+	}
+}
+
+func TestSubagentPositionalMatching(t *testing.T) {
+	t.Parallel()
+	const (
+		parentID = "11111111-2222-4333-8444-eeeeeeeeeeee"
+		childB   = "bbbbbbbb-2222-4333-8444-000000000001"
+		childC   = "cccccccc-2222-4333-8444-000000000002"
+	)
+	brain := t.TempDir()
+	parentPath := filepath.Join(brain, parentID, ".system_generated", "logs", "transcript.jsonl")
+	childPath := func(id string) string {
+		return filepath.Join(brain, id, ".system_generated", "logs", "transcript.jsonl")
+	}
+	write := func(path string, lines ...string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Turn 1: failed invoke_subagent(A) followed by succeeding invoke_subagent(B),
+	// with a SYSTEM_MESSAGE arriving between tool results.
+	// Turn 2: canceled invoke_subagent(X) with no result step before next USER_INPUT.
+	// Turn 3: read_file then invoke_subagent(C) whose Created JSON has nested braces
+	// and a '}' inside a string value.
+	write(parentPath,
+		`{"step_index":0,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"invoke_subagent","args":{"Prompt":"prompt A","Role":"Role A","TypeName":"research"}},{"name":"invoke_subagent","args":{"Prompt":"prompt B","Role":"Role B","TypeName":"self"}}]}`,
+		`{"step_index":1,"type":"GENERIC","status":"ERROR","content":"Error: unknown subagent type"}`,
+		`{"step_index":2,"type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-12-10T11:12:30Z sender=00000000-0000-4000-8000-000000000000 content=noise"}`,
+		`{"step_index":3,"type":"GENERIC","content":"Created the following subagent:\n{\"conversationId\": \"`+childB+`\"}"}`,
+		`{"step_index":4,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"invoke_subagent","args":{"Prompt":"prompt X","Role":"Role X","TypeName":"research"}}]}`,
+		`{"step_index":5,"type":"USER_INPUT","content":"try again"}`,
+		`{"step_index":6,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{"Path":"/a.go"}},{"name":"invoke_subagent","args":{"Prompt":"prompt C","Role":"Role C","TypeName":"self"}}]}`,
+		`{"step_index":7,"type":"VIEW_FILE","content":"package a"}`,
+		`{"step_index":8,"type":"GENERIC","content":"Created the following subagent:\n{\"meta\":{\"note\":\"a}b\"},\"conversationId\":\"`+childC+`\"}\ntrailing"}`,
+	)
+	write(childPath(childB),
+		`{"step_index":0,"type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-12-10T11:12:31Z sender=`+parentID+` content=prompt B"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","content":"done B"}`,
+	)
+	write(childPath(childC),
+		`{"step_index":0,"type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-12-10T11:12:35Z sender=`+parentID+` content=prompt C"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","content":"done C"}`,
+	)
+
+	var a agy.Agy
+	ids, err := a.SubagentIDs(parentPath)
+	if err != nil || !slices.Equal(ids, []string{childB, childC}) {
+		t.Fatalf("SubagentIDs = %v, %v; want [%s %s]", ids, err, childB, childC)
+	}
+	subB, err := a.ReadSubagent(parentPath, childB)
+	if err != nil {
+		t.Fatalf("ReadSubagent(B): %v", err)
+	}
+	if subB.Type != "self" || subB.Description != "Role B" || subB.Prompt != "prompt B" {
+		t.Errorf("subB = %+v, want Type=self Description='Role B' Prompt='prompt B'", subB)
+	}
+	subC, err := a.ReadSubagent(parentPath, childC)
+	if err != nil {
+		t.Fatalf("ReadSubagent(C): %v", err)
+	}
+	if subC.Type != "self" || subC.Description != "Role C" || subC.Prompt != "prompt C" {
+		t.Errorf("subC = %+v, want Type=self Description='Role C' Prompt='prompt C'", subC)
 	}
 }
