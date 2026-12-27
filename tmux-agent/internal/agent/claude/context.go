@@ -42,27 +42,17 @@ const (
 // every other.
 var managedSettings = "/etc/claude-code/managed-settings.json"
 
-// Context reads the tokens of the main agent's last model call (input,
+// ContextUsed reads the tokens of the main agent's last model call (input,
 // cache written and cache read: what the next call sends again) or, after
-// a compaction, the tokens it left. The limit is where Claude Code
-// compacts: its autoCompactWindow setting, capped by the context window,
-// less the output reserve and the buffer. The window is the one Claude Code
-// gave its status line command, else what the model catalog gives that
-// call's model.
-func (c Claude) Context(transcript, cwd, start string, window int64, getenv func(string) string) (used, limit int64, ok bool) {
-	used, model, ok := c.ContextUsed(transcript)
-	if !ok {
-		return 0, 0, false
-	}
-	return used, c.ContextLimit(model, cwd, start, window, getenv), true
-}
-
-// ContextUsed reads the tokens, and the model, of that call.
+// a compaction, the tokens it left, along with that call's model.
 func (Claude) ContextUsed(transcript string) (used int64, model string, ok bool) {
 	return lastContext(tailLines(transcript, contextTail))
 }
 
-// ContextLimit is where Claude Code compacts a session of model.
+// ContextLimit is where Claude Code compacts a session of model: its
+// autoCompactWindow setting, capped by the context window, less the output
+// reserve and the buffer. The window is the one Claude Code gave its status
+// line command, else what the model catalog gives that call's model.
 func (Claude) ContextLimit(model, cwd, start string, window int64, getenv func(string) string) int64 {
 	return contextLimit(projectOf(cwd, start, getenv), model, window, getenv)
 }

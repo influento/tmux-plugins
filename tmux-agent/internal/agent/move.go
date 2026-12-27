@@ -553,7 +553,7 @@ func (e *Env) contextOf(a Agent, l live) int64 {
 	if !ok {
 		return 0
 	}
-	used, _, ok := g.Context(l.transcript, l.cwd, "", 0, e.getenv)
+	used, _, ok := g.ContextUsed(l.transcript)
 	if !ok {
 		return 0
 	}

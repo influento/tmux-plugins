@@ -38,11 +38,15 @@ func (a lateCall) CacheExpiry(string) (last, expiry time.Time, short, ok bool) {
 
 func (a lateCall) LastCallWritten(string, time.Time) bool { return a.written() }
 
-func (a lateCall) Context(string, string, string, int64, func(string) string) (used, limit int64, ok bool) {
+func (a lateCall) ContextUsed(string) (used int64, model string, ok bool) {
 	if !a.written() {
-		return lateBefore, 400_000, true
+		return lateBefore, "", true
 	}
-	return lateAfter, 400_000, true
+	return lateAfter, "", true
+}
+
+func (lateCall) ContextLimit(string, string, string, int64, func(string) string) int64 {
+	return 400_000
 }
 
 // A turn's last call can be written while a look reads the transcript: what

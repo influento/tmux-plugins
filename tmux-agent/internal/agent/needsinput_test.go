@@ -40,7 +40,7 @@ func TestNeedsInputStateBeforeFlag(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ev, ok, err := claude.Claude{}.ReadHook(b)
+		ev, ok, err := claude.Claude{}.ReadHook(ctx, b, nil)
 		if err != nil || !ok {
 			t.Fatalf("ReadHook = %v, %v", ok, err)
 		}

@@ -46,6 +46,18 @@ func (f *subAgent) SubagentSessions(func(string) string) ([]SessionFiles, error)
 	return []SessionFiles{{Session: sessionA, Transcript: "/proj-a/" + sessionA + ".jsonl"}}, nil
 }
 
+func (f *subAgent) SubagentEnded(_, id string) Outcome {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.files[id].Outcome
+}
+
+func (f *subAgent) SubagentSize(_, id string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.files[id].Size, nil
+}
+
 func (f *subAgent) set(id string, s Subagent) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -291,5 +303,24 @@ func TestScanSubagentsOlderVersionOnce(t *testing.T) {
 	a.mu.Unlock()
 	if _, err := e.ScanAllSubagents(ctx, a, getenv); err != nil || len(a.reads) != 0 {
 		t.Errorf("second scan read %v (%v), want nothing", a.reads, err)
+	}
+}
+
+// A complete record whose history grows (SubagentSize increases) is read again.
+func TestScanSubagentsGrew(t *testing.T) {
+	e, a, _, _ := subEnv(t)
+	ctx := context.Background()
+	sf := SessionFiles{Session: sessionA, Transcript: "/proj-a/" + sessionA + ".jsonl"}
+	a.set("a1", Subagent{ID: "a1", Type: "Explore", Result: "first", Outcome: OutcomeDone, Size: 100})
+	if n, err := e.ScanSubagents(ctx, a, sf, nil, 0); err != nil || n != 1 {
+		t.Fatalf("first scan = %d (%v), want 1", n, err)
+	}
+	a.set("a1", Subagent{ID: "a1", Type: "Explore", Result: "second", Outcome: OutcomeDone, Size: 250})
+	if n, err := e.ScanSubagents(ctx, a, sf, nil, 0); err != nil || n != 1 {
+		t.Fatalf("rescan after growth = %d (%v), want 1", n, err)
+	}
+	r, _, _ := e.Store.LoadSubagent("fakeagent", sessionA, "a1")
+	if r.Result != "second" || r.Size != 250 {
+		t.Errorf("a1 after growth = %+v, want result=second size=250", r)
 	}
 }

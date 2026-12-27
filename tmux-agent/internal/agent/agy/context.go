@@ -15,20 +15,9 @@ const contextTail = 1 << 20
 // status line reports a smaller window.
 const defaultContextWindow int64 = 1_000_000
 
-// Context reads the total input tokens (uncached input + cache read) of the
-// last PLANNER_RESPONSE in transcript; a completed CHECKPOINT after the last
-// response clears the reading until the next model call. The limit is window
-// (default 1M), capped by AGY_CLI_AUTO_COMPACT_OVERRIDE when set (tokens,
-// K/M shorthand, or percentage, matching agy's own auto-compaction override).
-func (a Agy) Context(transcript, cwd, start string, window int64, getenv func(string) string) (used, limit int64, ok bool) {
-	used, model, ok := a.ContextUsed(transcript)
-	if !ok {
-		return 0, 0, false
-	}
-	return used, a.ContextLimit(model, cwd, start, window, getenv), true
-}
-
-// ContextLimit is the same for every model and folder.
+// ContextLimit is window (default 1M), capped by AGY_CLI_AUTO_COMPACT_OVERRIDE
+// when set (tokens, K/M shorthand, or percentage, matching agy's own
+// auto-compaction override).
 func (Agy) ContextLimit(_, _, _ string, window int64, getenv func(string) string) int64 {
 	if window <= 0 {
 		window = defaultContextWindow
@@ -36,7 +25,10 @@ func (Agy) ContextLimit(_, _, _ string, window int64, getenv func(string) string
 	return contextLimit(window, getenv)
 }
 
-// ContextUsed reads the tokens of that response; its model changes no limit.
+// ContextUsed reads the total input tokens (uncached input + cache read) of
+// the last PLANNER_RESPONSE in transcript; a completed CHECKPOINT after the
+// last response clears the reading until the next model call. Its model
+// changes no limit.
 func (Agy) ContextUsed(transcript string) (used int64, model string, ok bool) {
 	for _, line := range slices.Backward(tailLines(transcript)) {
 		if bytes.Contains(line, checkpointMark) {

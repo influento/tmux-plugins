@@ -149,7 +149,7 @@ func (e *Env) pastSession(ctx context.Context, a Agent, sf SessionFiles, read fu
 		p.Model = r.Model
 		p.ModelName, p.Effort = e.Registry.ModelParts(a.Name(), p.Model)
 	}
-	if g, ok := a.(ContextParts); ok && r.Used > 0 {
+	if g, ok := a.(ContextGauge); ok && r.Used > 0 {
 		if limit := places.limit(g, a.Name(), r.UsedModel, dir, e.getenv); limit > 0 {
 			p.Context = shareOf(r.Used, limit)
 		}
@@ -201,7 +201,7 @@ type places struct {
 	limits map[[3]string]func() int64
 }
 
-func (ps *places) limit(g ContextParts, agent, model, dir string, getenv func(string) string) int64 {
+func (ps *places) limit(g ContextGauge, agent, model, dir string, getenv func(string) string) int64 {
 	key := [3]string{agent, model, dir}
 	ps.mu.Lock()
 	read, ok := ps.limits[key]

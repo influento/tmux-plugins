@@ -45,9 +45,14 @@ func (fileAgent) read(transcript string) fileState {
 	return s
 }
 
-func (f fileAgent) Context(transcript, _, _ string, _ int64, _ func(string) string) (int64, int64, bool) {
+func (f fileAgent) ContextUsed(transcript string) (int64, string, bool) {
 	s := f.read(transcript)
-	return s.Used, s.Limit, s.Used > 0
+	return s.Used, strconv.FormatInt(s.Limit, 10), s.Used > 0
+}
+
+func (fileAgent) ContextLimit(model, _, _ string, _ int64, _ func(string) string) int64 {
+	limit, _ := strconv.ParseInt(model, 10, 64)
+	return limit
 }
 
 func (f fileAgent) Interrupted(transcript string) (time.Time, bool) {
@@ -80,6 +85,11 @@ func (f fileAgent) IdleSince(pid int, session string, getenv func(string) string
 	}
 	return s.Idle, true
 }
+
+func (fileAgent) SubagentIDs(string) ([]string, error)                         { return nil, nil }
+func (fileAgent) ReadSubagent(string, string) (Subagent, error)                { return Subagent{}, nil }
+func (fileAgent) SubagentSessions(func(string) string) ([]SessionFiles, error) { return nil, nil }
+func (fileAgent) SubagentSize(string, string) (int64, error)                   { return 0, nil }
 
 func (fileAgent) SubagentEnded(transcript, id string) Outcome {
 	if _, err := os.Stat(filepath.Join(filepath.Dir(transcript), "subagents", id)); err == nil {

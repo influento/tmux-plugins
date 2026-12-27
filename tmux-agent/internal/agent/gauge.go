@@ -192,7 +192,7 @@ func (e *Env) setShare(ctx context.Context, a Agent, transcript, cwd, start stri
 	opts := map[string]string{}
 	if g, ok := a.(ContextGauge); ok {
 		share, tokens := "", ""
-		if used, limit, ok := g.Context(transcript, cwd, start, l.toldWindow(), e.getenv); ok && limit > 0 {
+		if used, limit, ok := Context(g, transcript, cwd, start, l.toldWindow(), e.getenv); ok && limit > 0 {
 			share = strconv.Itoa(shareOf(used, limit))
 			tokens = strconv.FormatInt(used, 10)
 		}
@@ -286,7 +286,7 @@ func (e *Env) fillPane(ctx context.Context, a Agent, pane, transcript string) bo
 		}
 	}
 	if g, ok := a.(ContextGauge); ok && l.contextTokens == "" {
-		if used, limit, ok := g.Context(transcript, l.cwd, "", l.toldWindow(), e.getenv); ok && limit > 0 {
+		if used, limit, ok := Context(g, transcript, l.cwd, "", l.toldWindow(), e.getenv); ok && limit > 0 {
 			opts[attention.OptContextTokens] = strconv.FormatInt(used, 10)
 		}
 	}

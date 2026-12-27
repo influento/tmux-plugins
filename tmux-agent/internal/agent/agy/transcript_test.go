@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
 )
 
@@ -93,11 +94,11 @@ func TestContextAndModel(t *testing.T) {
 		`{"step_index":6,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":5000,"cache_read_tokens":45000,"output_tokens":400}`,
 	)
 
-	used, limit, ok := a.Context(p, "", "", 0, nil)
+	used, limit, ok := agent.Context(a, p, "", "", 0, nil)
 	if !ok || used != 50000 || limit != 1_000_000 {
 		t.Errorf("Context = (%d, %d, %v), want (50000, 1000000, true)", used, limit, ok)
 	}
-	used, limit, ok = a.Context(p, "", "", 200_000, nil)
+	used, limit, ok = agent.Context(a, p, "", "", 200_000, nil)
 	if !ok || used != 50000 || limit != 200_000 {
 		t.Errorf("Context(window=200k) = (%d, %d, %v)", used, limit, ok)
 	}
@@ -120,7 +121,7 @@ func TestContextAndModel(t *testing.T) {
 			}
 			return ""
 		}
-		_, got, ok := a.Context(p, "", "", tc.window, getenv)
+		_, got, ok := agent.Context(a, p, "", "", tc.window, getenv)
 		if !ok || got != tc.want {
 			t.Errorf("Context(override=%q, window=%d) = (%d, %v), want (%d, true)", tc.override, tc.window, got, ok, tc.want)
 		}
@@ -144,7 +145,7 @@ func TestContextAfterCheckpoint(t *testing.T) {
 		`{"step_index":293,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-medium","input_tokens":3358,"cache_read_tokens":361720,"output_tokens":400}`,
 		`{"step_index":295,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","created_at":"2026-12-08T13:28:55Z","input_tokens":2651,"cache_read_tokens":364210,"output_tokens":3410,"content":"summary"}`,
 	)
-	if used, limit, ok := a.Context(pDone, "", "", 0, nil); ok {
+	if used, limit, ok := agent.Context(a, pDone, "", "", 0, nil); ok {
 		t.Errorf("Context after DONE CHECKPOINT = (%d, %d, %v), want (_, _, false)", used, limit, ok)
 	}
 
@@ -152,7 +153,7 @@ func TestContextAfterCheckpoint(t *testing.T) {
 		`{"step_index":293,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-medium","input_tokens":3358,"cache_read_tokens":361720,"output_tokens":400}`,
 		`{"step_index":295,"source":"SYSTEM","type":"CHECKPOINT","status":"CANCELED","created_at":"2026-12-08T13:28:55Z","content":""}`,
 	)
-	if used, _, ok := a.Context(pCanceled, "", "", 0, nil); !ok || used != 365078 {
+	if used, _, ok := agent.Context(a, pCanceled, "", "", 0, nil); !ok || used != 365078 {
 		t.Errorf("Context after CANCELED CHECKPOINT = (%d, _, %v), want (365078, _, true)", used, ok)
 	}
 
@@ -161,7 +162,7 @@ func TestContextAfterCheckpoint(t *testing.T) {
 		`{"step_index":295,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","created_at":"2026-12-08T13:28:55Z","input_tokens":2651,"cache_read_tokens":364210,"output_tokens":3410,"content":"summary"}`,
 		`{"step_index":297,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-medium","input_tokens":3200,"cache_read_tokens":30000,"output_tokens":200}`,
 	)
-	if used, _, ok := a.Context(pAfter, "", "", 0, nil); !ok || used != 33200 {
+	if used, _, ok := agent.Context(a, pAfter, "", "", 0, nil); !ok || used != 33200 {
 		t.Errorf("Context after post-checkpoint PLANNER_RESPONSE = (%d, _, %v), want (33200, _, true)", used, ok)
 	}
 }

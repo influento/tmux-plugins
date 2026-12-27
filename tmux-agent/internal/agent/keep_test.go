@@ -29,8 +29,9 @@ func (k keeper) CacheExpiry(string) (last, expiry time.Time, short, ok bool) {
 func (keeper) LastCallWritten(string, time.Time) bool               { return true }
 func (keeper) BackgroundWork(int, string, func(string) string) bool { return false }
 func (keeper) HandoffPrompt() string                                { return "handoff-now" }
-func (keeper) Context(string, string, string, int64, func(string) string) (used, limit int64, ok bool) {
-	return 200_000, 400_000, true
+func (keeper) ContextUsed(string) (int64, string, bool)             { return 200_000, "", true }
+func (keeper) ContextLimit(string, string, string, int64, func(string) string) int64 {
+	return 400_000
 }
 func (keeper) Named([]string) string                               { return "" }
 func (keeper) WithName(args []string, _ string) []string           { return args }
@@ -333,10 +334,11 @@ type compacterOnly struct {
 	done bool
 }
 
-func (compacterOnly) CompactInput() string               { return "compact-now" }
-func (c compacterOnly) Compacted(string, time.Time) bool { return c.done }
-func (compacterOnly) Context(string, string, string, int64, func(string) string) (used, limit int64, ok bool) {
-	return 200_000, 400_000, true
+func (compacterOnly) CompactInput() string                     { return "compact-now" }
+func (c compacterOnly) Compacted(string, time.Time) bool       { return c.done }
+func (compacterOnly) ContextUsed(string) (int64, string, bool) { return 200_000, "", true }
+func (compacterOnly) ContextLimit(string, string, string, int64, func(string) string) int64 {
+	return 400_000
 }
 
 // A Compactor-only adapter (no Handoffer) auto-compacts when full, disarms
@@ -553,15 +555,16 @@ type rewinderOnly struct {
 	key   string
 }
 
-func (*rewinderOnly) WarmPrompt() string                { return "warm-now" }
-func (*rewinderOnly) WarmFor() time.Duration            { return 12 * time.Hour }
-func (*rewinderOnly) RewindInput() string               { return "rewind-now" }
-func (r *rewinderOnly) RewindKey(string, string) string { return r.key }
-func (r *rewinderOnly) InputHolds(string, string) bool  { return r.holds }
-func (*rewinderOnly) ClearInput(string) []string        { return []string{"C-u"} }
-func (r *rewinderOnly) Draft(string) (draft, ok bool)   { return r.draft, true }
-func (*rewinderOnly) Context(string, string, string, int64, func(string) string) (used, limit int64, ok bool) {
-	return 100_000, 400_000, true
+func (*rewinderOnly) WarmPrompt() string                       { return "warm-now" }
+func (*rewinderOnly) WarmFor() time.Duration                   { return 12 * time.Hour }
+func (*rewinderOnly) RewindInput() string                      { return "rewind-now" }
+func (r *rewinderOnly) RewindKey(string, string) string        { return r.key }
+func (r *rewinderOnly) InputHolds(string, string) bool         { return r.holds }
+func (*rewinderOnly) ClearInput(string) []string               { return []string{"C-u"} }
+func (r *rewinderOnly) Draft(string) (draft, ok bool)          { return r.draft, true }
+func (*rewinderOnly) ContextUsed(string) (int64, string, bool) { return 100_000, "", true }
+func (*rewinderOnly) ContextLimit(string, string, string, int64, func(string) string) int64 {
+	return 400_000
 }
 
 // A non-Handoffer Warmer+Rewinder runs through the rewind and clear steps,

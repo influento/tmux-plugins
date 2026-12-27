@@ -72,8 +72,10 @@ type emptyReplyAgent struct {
 	ok bool
 }
 
-func (a emptyReplyAgent) ReadHook([]byte) (Event, bool, error) { return a.ev, a.ok, nil }
-func (emptyReplyAgent) EmptyReply(Event) []byte                { return []byte("{}") }
+func (a emptyReplyAgent) ReadHook(context.Context, []byte, func(string) string) (Event, bool, error) {
+	return a.ev, a.ok, nil
+}
+func (emptyReplyAgent) EmptyReply(Event) []byte { return []byte("{}") }
 
 func TestEmptyReplyer(t *testing.T) {
 	t.Parallel()
@@ -91,13 +93,60 @@ func TestEmptyReplyer(t *testing.T) {
 	}
 }
 
+type envHookAgent struct {
+	Generic
+	gotEnv string
+}
+
+func (a *envHookAgent) ReadHook(_ context.Context, _ []byte, getenv func(string) string) (Event, bool, error) {
+	if getenv != nil {
+		a.gotEnv = getenv("TEST_HOOK_ENV")
+	}
+	return Event{Kind: SessionStart, SessionID: "11111111-2222-4333-8444-555555555555"}, true, nil
+}
+
+// A HookReader receives getenv in Env.Hook and is recognized as having hooks
+// by register (holding @agent_starting instead of signaling start immediately).
+func TestHookReaderEnvAndRegister(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	ch := NewStartChannel()
+	a := &envHookAgent{Generic: "fakeagent"}
+	e := &Env{
+		Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: pane,
+		Nested: func([]string, int) bool { return false },
+		Getenv: func(k string) string {
+			switch k {
+			case StartEnv:
+				return ch
+			case "TEST_HOOK_ENV":
+				return "from-env"
+			}
+			return ""
+		},
+	}
+	e.register(a, nil, false)
+	if got := s.Display(t, pane, "#{"+OptStarting+"}"); got != ch {
+		t.Fatalf("%s = %q, want %q (HookReader holds start channel)", OptStarting, got, ch)
+	}
+	if err := e.Hook(context.Background(), a, []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if a.gotEnv != "from-env" {
+		t.Fatalf("getenv(TEST_HOOK_ENV) = %q, want %q", a.gotEnv, "from-env")
+	}
+}
+
 type apiRenamerAgent struct {
 	Generic
 	ev      Event
 	renamed []string
 }
 
-func (a *apiRenamerAgent) ReadHook([]byte) (Event, bool, error) { return a.ev, true, nil }
+func (a *apiRenamerAgent) ReadHook(context.Context, []byte, func(string) string) (Event, bool, error) {
+	return a.ev, true, nil
+}
 func (a *apiRenamerAgent) RenameSession(_ context.Context, session, name string, _ func(string) string) (bool, error) {
 	a.renamed = append(a.renamed, session+":"+name)
 	return true, nil

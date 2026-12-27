@@ -94,7 +94,7 @@ func TestReadHook(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			ev, ok, err := Claude{}.ReadHook(payload(t, c.in))
+			ev, ok, err := Claude{}.ReadHook(t.Context(), payload(t, c.in), nil)
 			// Every event, a dropped one too, names its hook for the log.
 			if hook := c.in["hook_event_name"].(string); !strings.HasPrefix(ev.Name, hook) {
 				t.Errorf("name %q, want it to start with %q", ev.Name, hook)
@@ -118,7 +118,7 @@ func TestReadHookDelivered(t *testing.T) {
 		"tell me about <task-notification>":                                 false,
 		"/handoff auto":                                                     false,
 	} {
-		ev, _, err := Claude{}.ReadHook(payload(t, map[string]any{"hook_event_name": "UserPromptSubmit", "prompt_id": "p1", "prompt": prompt}))
+		ev, _, err := Claude{}.ReadHook(t.Context(), payload(t, map[string]any{"hook_event_name": "UserPromptSubmit", "prompt_id": "p1", "prompt": prompt}), nil)
 		if err != nil || ev.Delivered != want || ev.PromptID != "p1" {
 			t.Errorf("%q: delivered %v, id %q, %v; want %v", prompt, ev.Delivered, ev.PromptID, err, want)
 		}
@@ -132,12 +132,12 @@ func TestReadHookAlters(t *testing.T) {
 		"Read": "", "Bash": "", "CronCreate": "", "CronDelete": "",
 	} {
 		in := map[string]any{"hook_event_name": "PreToolUse", "tool_name": tool}
-		ev, _, _ := Claude{}.ReadHook(payload(t, in))
+		ev, _, _ := Claude{}.ReadHook(t.Context(), payload(t, in), nil)
 		if ev.Alters != want {
 			t.Errorf("%s: alters %q, want %q", tool, ev.Alters, want)
 		}
 		in["agent_id"] = "a1"
-		if ev, _, _ := (Claude{}).ReadHook(payload(t, in)); ev.Alters != "" {
+		if ev, _, _ := (Claude{}).ReadHook(t.Context(), payload(t, in), nil); ev.Alters != "" {
 			t.Errorf("a subagent's %s alters %q", tool, ev.Alters)
 		}
 	}
@@ -146,20 +146,20 @@ func TestReadHookAlters(t *testing.T) {
 func TestReadHookTools(t *testing.T) {
 	ask := payload(t, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
 		"tool_input": map[string]any{"questions": []any{map[string]any{"question": "Which store?"}}}})
-	ev, _, _ := Claude{}.ReadHook(ask)
+	ev, _, _ := Claude{}.ReadHook(t.Context(), ask, nil)
 	if ev.Kind != agent.NeedsInput || ev.Reason != "question: Which store?" || ev.Tool == "" {
 		t.Errorf("question = %+v", ev)
 	}
-	bare, _, _ := Claude{}.ReadHook(payload(t, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion"}))
+	bare, _, _ := Claude{}.ReadHook(t.Context(), payload(t, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion"}), nil)
 	if bare.Reason != "question: Claude asks" {
 		t.Errorf("question without input = %q", bare.Reason)
 	}
 
 	// A permission request and the end of the same call share a key; the
 	// order of the input's keys does not matter.
-	perm, _, _ := Claude{}.ReadHook([]byte(`{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"make\ntest","timeout":1.50}}`))
-	post, _, _ := Claude{}.ReadHook([]byte(`{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"timeout":1.50,"command":"make\ntest"},"tool_use_id":"x"}`))
-	other, _, _ := Claude{}.ReadHook([]byte(`{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}`))
+	perm, _, _ := Claude{}.ReadHook(t.Context(), []byte(`{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"make\ntest","timeout":1.50}}`), nil)
+	post, _, _ := Claude{}.ReadHook(t.Context(), []byte(`{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"timeout":1.50,"command":"make\ntest"},"tool_use_id":"x"}`), nil)
+	other, _, _ := Claude{}.ReadHook(t.Context(), []byte(`{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}`), nil)
 	if perm.Reason != "Bash(make test)" || perm.Kind != agent.NeedsInput {
 		t.Errorf("permission = %+v", perm)
 	}
@@ -347,7 +347,7 @@ func TestEventName(t *testing.T) {
 		{map[string]any{"hook_event_name": "Stop"}, "Stop"},
 		{map[string]any{}, "?"},
 	} {
-		ev, _, _ := Claude{}.ReadHook(payload(t, c.in))
+		ev, _, _ := Claude{}.ReadHook(t.Context(), payload(t, c.in), nil)
 		if ev.Name != c.want {
 			t.Errorf("%v: name %q, want %q", c.in, ev.Name, c.want)
 		}
@@ -387,7 +387,7 @@ func TestPastedPrompt(t *testing.T) {
 		{"a draft before the block", "a draft " + block, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ev, ok, err := (Claude{}).ReadHook(payload(t, map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": c.prompt}))
+			ev, ok, err := (Claude{}).ReadHook(t.Context(), payload(t, map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": c.prompt}), nil)
 			if err != nil || !ok {
 				t.Fatalf("ReadHook: %v, %v", ok, err)
 			}
@@ -414,7 +414,7 @@ func TestStopActiveJobs(t *testing.T) {
 			map[string]any{"id": "t1", "schedule": "0 12 1 1 *", "recurring": false, "prompt": "remind me"},
 		},
 	})
-	ev, ok, err := Claude{}.ReadHook(raw)
+	ev, ok, err := Claude{}.ReadHook(t.Context(), raw, nil)
 	if err != nil || !ok {
 		t.Fatalf("ReadHook = %v, %v", ok, err)
 	}
@@ -457,7 +457,7 @@ func TestStopAwaitsShells(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ev, ok, err := Claude{}.ReadHook(payload)
+			ev, ok, err := Claude{}.ReadHook(t.Context(), payload, nil)
 			if err != nil || !ok {
 				t.Fatalf("ReadHook = %v, %v", ok, err)
 			}

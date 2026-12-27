@@ -87,7 +87,9 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 	e.runBox, e.runFrom = e.box()
 	e.runStart = e.now()
 	if name := e.register(a, args, oneShot); name != "" {
-		args = a.(Namer).WithName(args, name)
+		if n, ok := a.(Namer); ok {
+			args = n.WithName(args, name)
+		}
 	}
 	argv := append([]string{a.Command()}, args...)
 

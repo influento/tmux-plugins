@@ -70,7 +70,7 @@ func TestTurnEndNeedsYou(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ev, ok, err := a.ReadHook(payload)
+		ev, ok, err := a.ReadHook(ctx, payload, nil)
 		if err != nil || !ok {
 			t.Fatalf("ReadHook = %v, %v", ok, err)
 		}

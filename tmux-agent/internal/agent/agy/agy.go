@@ -38,7 +38,6 @@ type Agy struct{}
 var (
 	_ agent.Agent           = Agy{}
 	_ agent.HookReader      = Agy{}
-	_ agent.HookEnvReader   = Agy{}
 	_ agent.OneShotter      = Agy{}
 	_ agent.Resumer         = Agy{}
 	_ agent.ResumeInputer   = Agy{}
@@ -67,8 +66,6 @@ var (
 	_ agent.Pricer          = Agy{}
 	_ agent.Compactor       = Agy{}
 	_ agent.SubagentReader  = Agy{}
-	_ agent.SubagentEnder   = Agy{}
-	_ agent.SubagentSizer   = Agy{}
 )
 
 // Name is the registry name.
@@ -274,11 +271,11 @@ func (f fields) boolean(key string) (val, ok bool) {
 	return val, true
 }
 
-// ReadHookEnv maps one agy hooks.json payload to a neutral event and uses
+// ReadHook maps one agy hooks.json payload to a neutral event and uses
 // ConversationService (when reachable) to route child subagent hooks to
 // their root session and populate still-running subagents on non-idle Stops.
-func (a Agy) ReadHookEnv(ctx context.Context, payload []byte, getenv func(string) string) (agent.Event, bool, error) {
-	ev, ok, err := a.ReadHook(payload)
+func (a Agy) ReadHook(ctx context.Context, payload []byte, getenv func(string) string) (agent.Event, bool, error) {
+	ev, ok, err := a.readHook(payload)
 	if err != nil || !ok || ev.SessionID == "" || getenv == nil {
 		return ev, ok, err
 	}
@@ -324,8 +321,8 @@ func (a Agy) ReadHookEnv(ctx context.Context, payload []byte, getenv func(string
 	return ev, true, nil
 }
 
-// ReadHook maps one agy hooks.json payload to a neutral event.
-func (Agy) ReadHook(payload []byte) (agent.Event, bool, error) {
+// readHook maps one agy hooks.json payload to a neutral event without API lookups.
+func (Agy) readHook(payload []byte) (agent.Event, bool, error) {
 	var f fields
 	if err := json.Unmarshal(payload, &f); err != nil {
 		return agent.Event{}, false, err

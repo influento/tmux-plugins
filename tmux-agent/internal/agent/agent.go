@@ -27,17 +27,12 @@ type Agent interface {
 	Command() string
 }
 
-// HookReader turns the agent's hook payload into a neutral event. ok is
-// false for an event that means nothing to the pane.
+// HookReader turns the agent's hook payload into a neutral event, with
+// access to the hook's context and environment (for example to resolve child
+// subagent conversations via a local API). ok is false for an event that
+// means nothing to the pane.
 type HookReader interface {
-	ReadHook(payload []byte) (ev Event, ok bool, err error)
-}
-
-// HookEnvReader, when implemented, reads a hook payload with access to the
-// hook's context and environment (for example to resolve child subagent
-// conversations via a local API).
-type HookEnvReader interface {
-	ReadHookEnv(ctx context.Context, payload []byte, getenv func(string) string) (ev Event, ok bool, err error)
+	ReadHook(ctx context.Context, payload []byte, getenv func(string) string) (ev Event, ok bool, err error)
 }
 
 // OneShotter tells a run that is one turn (claude -p) from an interactive
@@ -267,23 +262,27 @@ type Answer struct {
 }
 
 // ContextGauge reads how full the agent's context is: the tokens its last
-// model call held, and the limit they count against. Both are read again
-// each time, so a changed setting shows at the next turn end. ok is false
-// before the first model call. cwd is the session's folder now; start, when
-// known, the folder the agent process started in, for a reader whose
-// environment is not the agent's (a watcher). window is the context window
-// the agent gave its status line command (StatusReader), 0 when it gave
-// none.
+// model call held (with the call's model), which change only with the
+// transcript, and the limit they count against, which changes with the
+// settings. Both are read again each time, so a changed setting shows at
+// the next turn end. ok is false before the first model call. cwd is the
+// session's folder now; start, when known, the folder the agent process
+// started in, for a reader whose environment is not the agent's (a watcher).
+// window is the context window the agent gave its status line command
+// (StatusReader), 0 when it gave none.
 type ContextGauge interface {
-	Context(transcript, cwd, start string, window int64, getenv func(string) string) (used, limit int64, ok bool)
-}
-
-// ContextParts gives ContextGauge's two numbers apart: the tokens, with the
-// call's model, change only with the transcript, the limit with the
-// settings.
-type ContextParts interface {
 	ContextUsed(transcript string) (used int64, model string, ok bool)
 	ContextLimit(model, cwd, start string, window int64, getenv func(string) string) int64
+}
+
+// Context reads the used tokens and limit from g, returning ok=false before
+// the first model call.
+func Context(g ContextGauge, transcript, cwd, start string, window int64, getenv func(string) string) (used, limit int64, ok bool) {
+	used, model, ok := g.ContextUsed(transcript)
+	if !ok {
+		return 0, 0, false
+	}
+	return used, g.ContextLimit(model, cwd, start, window, getenv), true
 }
 
 // ModelTeller reads the model the agent's last model call ran on, and its
@@ -322,16 +321,9 @@ type FileWatcher interface {
 	WatchedFiles(transcript string) []string
 }
 
-// SubagentEnder tells from the agent's files, without reading a history,
-// how a subagent ended; "" while it runs. A subagent the user stops sends
-// no hook, so only its files tell.
-type SubagentEnder interface {
-	SubagentEnded(transcript, id string) Outcome
-}
-
 // SubagentReader reads a session's subagents from the agent's own files,
 // which hold more than its hooks: the result, the tokens, how each ended.
-// The files can be large, so they are read outside the hook, after the
+// The files can be large, so full reads run outside the hook, after the
 // subagent ended (see ScanSubagents).
 type SubagentReader interface {
 	// SubagentIDs lists the subagents in the files of the session whose
@@ -342,13 +334,13 @@ type SubagentReader interface {
 	ReadSubagent(transcript, id string) (Subagent, error)
 	// SubagentSessions lists every session whose files hold subagents.
 	SubagentSessions(getenv func(string) string) ([]SessionFiles, error)
-}
-
-// SubagentSizer tells how large a subagent's history is, without a read: a
-// subagent that goes on after its end, at a message its agent sends it,
-// gets a larger one.
-type SubagentSizer interface {
-	// SubagentSize is the history's bytes, 0 when it is gone.
+	// SubagentEnded tells from the agent's files, without reading a
+	// history, how a subagent ended; "" while it runs. A subagent the user
+	// stops sends no hook, so only its files tell.
+	SubagentEnded(transcript, id string) Outcome
+	// SubagentSize is the history's bytes, without a read; 0 when it is
+	// gone. A subagent that goes on after its end, at a message its agent
+	// sends it, gets a larger one.
 	SubagentSize(transcript, id string) (int64, error)
 }
 

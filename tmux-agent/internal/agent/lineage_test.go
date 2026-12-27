@@ -17,7 +17,7 @@ type hookAgent struct{}
 
 func (hookAgent) Name() string    { return "fakeagent" }
 func (hookAgent) Command() string { return "fakeagent" }
-func (hookAgent) ReadHook(payload []byte) (Event, bool, error) {
+func (hookAgent) ReadHook(_ context.Context, payload []byte, _ func(string) string) (Event, bool, error) {
 	return Event{Kind: TurnEnd, SessionID: string(payload)}, true, nil
 }
 func (hookAgent) ProcessNames() []string { return []string{"fakeagent"} }

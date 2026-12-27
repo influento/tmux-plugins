@@ -100,12 +100,12 @@ func TestReadHook(t *testing.T) {
 
 	t.Run("SessionStart", func(t *testing.T) {
 		t.Parallel()
-		ev, ok, err := a.ReadHook([]byte(`{
+		ev, ok, err := a.ReadHook(t.Context(), []byte(`{
 			"hookEventName": "SessionStart",
 			"conversationId": "11111111-2222-4333-8444-555555555555",
 			"transcriptPath": "/work/proj-a/transcript.jsonl",
 			"cwd": "/work/proj-a"
-		}`))
+		}`), nil)
 		if err != nil || !ok {
 			t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
 		}
@@ -117,12 +117,12 @@ func TestReadHook(t *testing.T) {
 
 	t.Run("PreInvocation first submits prompt", func(t *testing.T) {
 		t.Parallel()
-		ev, ok, err := a.ReadHook([]byte(`{
+		ev, ok, err := a.ReadHook(t.Context(), []byte(`{
 			"hookEventName": "PreInvocation",
 			"conversationId": "sess-1",
 			"invocationNum": 0,
 			"lastUserInput": "fix the build"
-		}`))
+		}`), nil)
 		if err != nil || !ok {
 			t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
 		}
@@ -133,12 +133,12 @@ func TestReadHook(t *testing.T) {
 
 	t.Run("PreInvocation later does not resubmit", func(t *testing.T) {
 		t.Parallel()
-		ev, ok, err := a.ReadHook([]byte(`{
+		ev, ok, err := a.ReadHook(t.Context(), []byte(`{
 			"hookEventName": "PreInvocation",
 			"conversationId": "sess-1",
 			"invocationNum": 1,
 			"lastUserInput": "fix the build"
-		}`))
+		}`), nil)
 		if err != nil || !ok {
 			t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
 		}
@@ -149,19 +149,19 @@ func TestReadHook(t *testing.T) {
 
 	t.Run("PreToolUse and PostToolUse share Tool key", func(t *testing.T) {
 		t.Parallel()
-		pre, ok, err := a.ReadHook([]byte(`{
+		pre, ok, err := a.ReadHook(t.Context(), []byte(`{
 			"hookEventName": "PreToolUse",
 			"conversationId": "sess-1",
 			"toolCall": {"id": "toolu_01", "name": "run_command", "args": {"CommandLine": "go test ./..."}}
-		}`))
+		}`), nil)
 		if err != nil || !ok || pre.Kind != agent.Working || pre.Tool == "" {
 			t.Fatalf("PreToolUse = %+v, %v, %v", pre, ok, err)
 		}
-		post, ok, err := a.ReadHook([]byte(`{
+		post, ok, err := a.ReadHook(t.Context(), []byte(`{
 			"hookEventName": "PostToolUse",
 			"conversationId": "sess-1",
 			"toolCall": {"id": "toolu_01", "name": "run_command", "args": {"CommandLine": "go test ./..."}}
-		}`))
+		}`), nil)
 		if err != nil || !ok || post.Kind != agent.Working || !post.ToolEnd || post.Tool != pre.Tool {
 			t.Fatalf("PostToolUse = %+v, %v, %v (pre.Tool=%q)", post, ok, err, pre.Tool)
 		}
@@ -169,7 +169,7 @@ func TestReadHook(t *testing.T) {
 
 	t.Run("PreToolUse ask_question is NeedsInput", func(t *testing.T) {
 		t.Parallel()
-		ev, ok, err := a.ReadHook([]byte(`{
+		ev, ok, err := a.ReadHook(t.Context(), []byte(`{
 			"hookEventName": "PreToolUse",
 			"conversationId": "sess-1",
 			"toolCall": {
@@ -177,7 +177,7 @@ func TestReadHook(t *testing.T) {
 				"name": "ask_question",
 				"args": {"questions": [{"question": "Deploy to prod?"}]}
 			}
-		}`))
+		}`), nil)
 		if err != nil || !ok {
 			t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
 		}
@@ -188,12 +188,12 @@ func TestReadHook(t *testing.T) {
 
 	t.Run("Stop is TurnEnd", func(t *testing.T) {
 		t.Parallel()
-		ev, ok, err := a.ReadHook([]byte(`{
+		ev, ok, err := a.ReadHook(t.Context(), []byte(`{
 			"hookEventName": "Stop",
 			"conversationId": "sess-1",
 			"terminationReason": "NO_TOOL_CALL",
 			"fullyIdle": true
-		}`))
+		}`), nil)
 		if err != nil || !ok || ev.Kind != agent.TurnEnd || ev.Canceled || ev.Name != "Stop:NO_TOOL_CALL" {
 			t.Errorf("Stop = %+v, %v, %v", ev, ok, err)
 		}
@@ -201,12 +201,12 @@ func TestReadHook(t *testing.T) {
 
 	t.Run("Stop USER_CANCELED sets Canceled", func(t *testing.T) {
 		t.Parallel()
-		ev, ok, err := a.ReadHook([]byte(`{
+		ev, ok, err := a.ReadHook(t.Context(), []byte(`{
 			"hookEventName": "Stop",
 			"conversationId": "sess-1",
 			"terminationReason": "USER_CANCELED",
 			"fullyIdle": true
-		}`))
+		}`), nil)
 		if err != nil || !ok || ev.Kind != agent.TurnEnd || !ev.Canceled || ev.Name != "Stop:USER_CANCELED" {
 			t.Errorf("Stop USER_CANCELED = %+v, %v, %v", ev, ok, err)
 		}
@@ -214,7 +214,7 @@ func TestReadHook(t *testing.T) {
 
 	t.Run("PostInvocation is dropped", func(t *testing.T) {
 		t.Parallel()
-		ev, ok, err := a.ReadHook([]byte(`{"hookEventName": "PostInvocation", "conversationId": "sess-1"}`))
+		ev, ok, err := a.ReadHook(t.Context(), []byte(`{"hookEventName": "PostInvocation", "conversationId": "sess-1"}`), nil)
 		if err != nil || ok || ev.Name != "PostInvocation" {
 			t.Errorf("PostInvocation = %+v, %v, %v", ev, ok, err)
 		}
@@ -338,7 +338,7 @@ func TestStopActiveJobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ev, ok, err := agy.Agy{}.ReadHook(raw)
+	ev, ok, err := agy.Agy{}.ReadHook(t.Context(), raw, nil)
 	if err != nil || !ok {
 		t.Fatalf("ReadHook = %v, %v", ok, err)
 	}
@@ -417,7 +417,7 @@ func TestStopAwaitsTasks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ev, ok, err := a.ReadHook(raw)
+			ev, ok, err := a.ReadHook(t.Context(), raw, nil)
 			if err != nil || !ok {
 				t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
 			}
@@ -465,7 +465,7 @@ func TestPreInvocationWake(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ev, ok, err := a.ReadHook(raw)
+			ev, ok, err := a.ReadHook(t.Context(), raw, nil)
 			if err != nil || !ok || !ev.Submitted {
 				t.Fatalf("ReadHook = %+v, %v, %v; want a submitted prompt", ev, ok, err)
 			}

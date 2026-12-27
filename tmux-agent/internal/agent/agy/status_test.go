@@ -106,10 +106,10 @@ func TestIdleSince(t *testing.T) {
 		}
 	})
 
-	t.Run("cached endpoint from ReadHookEnv works for watcher without LS env", func(t *testing.T) {
+	t.Run("cached endpoint from ReadHook works for watcher without LS env", func(t *testing.T) {
 		payload := []byte(`{"hookEventName":"SessionStart","conversationId":"` + session + `"}`)
-		if _, ok, err := a.ReadHookEnv(context.Background(), payload, directEnv); err != nil || !ok {
-			t.Fatalf("ReadHookEnv = (%v, %v)", ok, err)
+		if _, ok, err := a.ReadHook(context.Background(), payload, directEnv); err != nil || !ok {
+			t.Fatalf("ReadHook = (%v, %v)", ok, err)
 		}
 		watcherEnv := func(k string) string {
 			if k == "XDG_RUNTIME_DIR" {

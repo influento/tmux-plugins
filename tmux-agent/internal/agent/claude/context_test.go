@@ -66,7 +66,7 @@ func TestContextUsed(t *testing.T) {
 				writeFile(t, transcript, strings.Join(tc.lines, "\n")+"\n")
 			}
 			env := map[string]string{"HOME": dir}
-			used, limit, ok := Claude{}.Context(transcript, dir, "", 0, func(k string) string { return env[k] })
+			used, limit, ok := agent.Context(Claude{}, transcript, dir, "", 0, func(k string) string { return env[k] })
 			if used != tc.want || ok != tc.ok {
 				t.Errorf("got %d, %v; want %d, %v", used, ok, tc.want, tc.ok)
 			}
@@ -89,7 +89,7 @@ func TestContextShareMatchesClaudeCode(t *testing.T) {
 	transcript := filepath.Join(home, "s.jsonl")
 	writeFile(t, transcript, `{"type":"assistant","isSidechain":false,"message":{"model":"claude-x","usage":{"input_tokens":1,"cache_creation_input_tokens":938,"cache_read_input_tokens":353999,"output_tokens":90}}}`+"\n")
 	env := map[string]string{"HOME": home}
-	used, limit, ok := Claude{}.Context(transcript, filepath.Join(home, "src/proj-a"), "", 0, func(k string) string { return env[k] })
+	used, limit, ok := agent.Context(Claude{}, transcript, filepath.Join(home, "src/proj-a"), "", 0, func(k string) string { return env[k] })
 	if !ok {
 		t.Fatal("no context read")
 	}
@@ -150,7 +150,7 @@ func TestContextLimitClaudeCodeSettings(t *testing.T) {
 			transcript := filepath.Join(home, "s.jsonl")
 			writeFile(t, transcript, `{"type":"assistant","isSidechain":false,"message":{"model":"model-long","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":9}}}`+"\n")
 			env := map[string]string{"HOME": home, "CLAUDE_CODE_AUTO_COMPACT_WINDOW": tc.env}
-			_, limit, ok := Claude{}.Context(transcript, filepath.Join(home, "src/proj-a"), "", 0, func(k string) string { return env[k] })
+			_, limit, ok := agent.Context(Claude{}, transcript, filepath.Join(home, "src/proj-a"), "", 0, func(k string) string { return env[k] })
 			if !ok || limit != tc.want {
 				t.Errorf("limit %d (%v), want %d", limit, ok, tc.want)
 			}
@@ -168,7 +168,7 @@ func TestContextModelAfterCompaction(t *testing.T) {
 	transcript := filepath.Join(home, "s.jsonl")
 	writeFile(t, transcript, strings.Join([]string{callA, callShort, compact, toolResult}, "\n")+"\n")
 	env := map[string]string{"HOME": home}
-	used, limit, ok := Claude{}.Context(transcript, home, "", 0, func(k string) string { return env[k] })
+	used, limit, ok := agent.Context(Claude{}, transcript, home, "", 0, func(k string) string { return env[k] })
 	if used != 29656 || limit != 167_000 || !ok {
 		t.Errorf("got %d of %d, %v; want 29656 of 167000, true", used, limit, ok)
 	}
@@ -340,7 +340,7 @@ func TestContextWindowTold(t *testing.T) {
 		{"a shorter one than the setting", 300_000, 267_000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, limit, ok := (Claude{}).Context(transcript, home, "", tc.window, func(k string) string { return env[k] }); limit != tc.limit || !ok {
+			if _, limit, ok := agent.Context(Claude{}, transcript, home, "", tc.window, func(k string) string { return env[k] }); limit != tc.limit || !ok {
 				t.Errorf("limit %d, %v; want %d, true", limit, ok, tc.limit)
 			}
 		})

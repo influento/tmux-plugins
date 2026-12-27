@@ -23,13 +23,17 @@ type gaugeAgent struct {
 	window      *int64 // the window the last read was given
 }
 
-func (g gaugeAgent) Context(_, _, _ string, window int64, getenv func(string) string) (int64, int64, bool) {
+func (g gaugeAgent) ContextUsed(string) (int64, string, bool) {
 	*g.reads++
+	return *g.used, "", *g.used > 0
+}
+
+func (g gaugeAgent) ContextLimit(_, _, _ string, window int64, getenv func(string) string) int64 {
 	*g.env = getenv("TEST_GAUGE")
 	if g.window != nil {
 		*g.window = window
 	}
-	return *g.used, *g.limit, *g.used > 0
+	return *g.limit
 }
 
 // ReadStatus reads a status line input of the form "SESSION WINDOW".
@@ -382,5 +386,37 @@ func TestStatusWindowOrders(t *testing.T) {
 	e.register(a, nil, false)
 	if got := held(); got != "" {
 		t.Errorf("a new run of the launcher: the pane holds the window %q of the run before", got)
+	}
+}
+
+type partsGauge struct {
+	used       int64
+	model      string
+	ok         bool
+	limit      int64
+	limitCalls int
+	seenModel  string
+}
+
+func (p *partsGauge) ContextUsed(string) (int64, string, bool) { return p.used, p.model, p.ok }
+func (p *partsGauge) ContextLimit(model, _, _ string, _ int64, _ func(string) string) int64 {
+	p.limitCalls++
+	p.seenModel = model
+	return p.limit
+}
+
+func TestContextHelper(t *testing.T) {
+	t.Parallel()
+	g := &partsGauge{limit: 400_000}
+	if used, limit, ok := Context(g, "t", "", "", 0, nil); ok || used != 0 || limit != 0 {
+		t.Fatalf("before first call: Context = (%d, %d, %v), want (0, 0, false)", used, limit, ok)
+	}
+	if g.limitCalls != 0 {
+		t.Fatalf("ContextLimit called %d times when ContextUsed returned false", g.limitCalls)
+	}
+	g.used, g.model, g.ok = 50_000, "model-a", true
+	used, limit, ok := Context(g, "t", "", "", 0, nil)
+	if !ok || used != 50_000 || limit != 400_000 || g.seenModel != "model-a" {
+		t.Fatalf("Context = (%d, %d, %v), seenModel=%q; want (50000, 400000, true), model-a", used, limit, ok, g.seenModel)
 	}
 }

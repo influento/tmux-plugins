@@ -19,7 +19,7 @@ import (
 type pastRead struct {
 	Recap
 	Model     string // ModelTeller's
-	Used      int64  // ContextParts' ContextUsed, with the model below
+	Used      int64  // ContextGauge's ContextUsed, with the model below
 	UsedModel string
 	// Size and Mod (ns) are the file's when it was read.
 	Size, Mod int64
@@ -97,7 +97,7 @@ func readPast(a Agent, transcript string) (r pastRead, err error) {
 	if m, ok := a.(ModelTeller); ok {
 		r.Model = m.Model(transcript)
 	}
-	if g, ok := a.(ContextParts); ok {
+	if g, ok := a.(ContextGauge); ok {
 		r.Used, r.UsedModel, _ = g.ContextUsed(transcript)
 	}
 	return r, nil

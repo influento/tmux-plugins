@@ -37,6 +37,7 @@
 package claude
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -64,7 +65,6 @@ var (
 	_ agent.ModelSplitter  = Claude{}
 	_ agent.StatusReader   = Claude{}
 	_ agent.FileWatcher    = Claude{}
-	_ agent.SubagentEnder  = Claude{}
 	_ agent.Idler          = Claude{}
 	_ agent.SubagentWaiter = Claude{}
 	_ agent.Namer          = Claude{}
@@ -203,7 +203,7 @@ func (f fields) obj(key string) fields {
 }
 
 // ReadHook maps one hook payload to a neutral event.
-func (Claude) ReadHook(payload []byte) (agent.Event, bool, error) {
+func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string) (agent.Event, bool, error) {
 	var f fields
 	if err := json.Unmarshal(payload, &f); err != nil {
 		return agent.Event{}, false, err

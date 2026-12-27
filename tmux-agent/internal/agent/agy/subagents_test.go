@@ -80,7 +80,7 @@ func TestReadHookEnvSubagents(t *testing.T) {
 
 	t.Run("child SessionStart becomes SubagentStart", func(t *testing.T) {
 		t.Parallel()
-		ev, ok, err := a.ReadHookEnv(ctx, []byte(`{
+		ev, ok, err := a.ReadHook(ctx, []byte(`{
 			"hookEventName": "SessionStart",
 			"conversationId": "`+childA+`",
 			"transcriptPath": "/brain/`+childA+`/transcript.jsonl"
@@ -98,7 +98,7 @@ func TestReadHookEnvSubagents(t *testing.T) {
 
 	t.Run("child PreInvocation does not submit or clobber parent", func(t *testing.T) {
 		t.Parallel()
-		ev, ok, err := a.ReadHookEnv(ctx, []byte(`{
+		ev, ok, err := a.ReadHook(ctx, []byte(`{
 			"hookEventName": "PreInvocation",
 			"conversationId": "`+childA+`",
 			"invocationNum": 0,
@@ -114,7 +114,7 @@ func TestReadHookEnvSubagents(t *testing.T) {
 
 	t.Run("child Stop becomes SubagentEnd", func(t *testing.T) {
 		t.Parallel()
-		ev, ok, err := a.ReadHookEnv(ctx, []byte(`{
+		ev, ok, err := a.ReadHook(ctx, []byte(`{
 			"hookEventName": "Stop",
 			"conversationId": "`+childA+`",
 			"transcriptPath": "/brain/`+childA+`/transcript.jsonl",
@@ -130,7 +130,7 @@ func TestReadHookEnvSubagents(t *testing.T) {
 
 	t.Run("parent Stop with fullyIdle=false lists running children", func(t *testing.T) {
 		t.Parallel()
-		ev, ok, err := a.ReadHookEnv(ctx, []byte(`{
+		ev, ok, err := a.ReadHook(ctx, []byte(`{
 			"hookEventName": "Stop",
 			"conversationId": "`+rootID+`",
 			"terminationReason": "NO_TOOL_CALL",

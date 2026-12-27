@@ -261,11 +261,7 @@ func (e *Env) ScanSubagents(ctx context.Context, a Agent, sf SessionFiles, ids [
 // grew reports whether a complete record's files hold more than it was
 // filled from. Files that are gone hold nothing more.
 func grew(sr SubagentReader, transcript string, rec store.Subagent) bool {
-	sizer, ok := sr.(SubagentSizer)
-	if !ok {
-		return false
-	}
-	n, err := sizer.SubagentSize(transcript, rec.ID)
+	n, err := sr.SubagentSize(transcript, rec.ID)
 	return err == nil && n != 0 && n != rec.Size
 }
 

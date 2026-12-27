@@ -621,13 +621,13 @@ func (e *Env) approvalCheck(ctx context.Context, w *watchState, l live) error {
 // files say they ended, as one the user stopped, and has their records
 // filled. The caller holds the lock.
 func (e *Env) endedSubagents(ctx context.Context, a Agent, l live) error {
-	se, ok := a.(SubagentEnder)
+	sr, ok := a.(SubagentReader)
 	if !ok || len(l.subagents) == 0 {
 		return nil
 	}
 	var running, ended []string
 	for _, id := range l.subagents {
-		if se.SubagentEnded(l.transcript, id) != "" {
+		if sr.SubagentEnded(l.transcript, id) != "" {
 			ended = append(ended, id)
 		} else {
 			running = append(running, id)

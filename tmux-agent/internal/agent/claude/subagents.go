@@ -25,10 +25,7 @@ import (
 // gigabytes (it holds every request), so it is read a line at a time, and
 // only the lines that matter are parsed.
 
-var (
-	_ agent.SubagentReader = Claude{}
-	_ agent.SubagentSizer  = Claude{}
-)
+var _ agent.SubagentReader = Claude{}
 
 const (
 	// maxLine is the longest history line read; longer ones (a request

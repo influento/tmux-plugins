@@ -429,15 +429,11 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 	if e.Pane == "" {
 		return nil
 	}
-	var err error
-	var ok bool
-	if her, has := a.(HookEnvReader); has {
-		ev, ok, err = her.ReadHookEnv(ctx, payload, e.getenv)
-	} else if hr, has := a.(HookReader); has {
-		ev, ok, err = hr.ReadHook(payload)
-	} else {
+	hr, has := a.(HookReader)
+	if !has {
 		return nil
 	}
+	ev, ok, err := hr.ReadHook(ctx, payload, e.getenv)
 	if err != nil {
 		return err
 	}
