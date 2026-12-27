@@ -1,0 +1,256 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/influento/tmux-plugins/internal/tmux"
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
+)
+
+func newStartTestApp(t *testing.T, s *tmuxtest.Server, caller string) *app {
+	t.Helper()
+	server := s.Display(t, caller, "#{pid}")
+	getenv := func(k string) string {
+		return map[string]string{
+			"TMUX":            s.Socket + "," + server + ",0",
+			"TMUX_PANE":       caller,
+			"XDG_RUNTIME_DIR": s.RuntimeDir,
+			"XDG_STATE_HOME":  s.StateHome,
+			"HOME":            s.Home,
+		}[k]
+	}
+	var out, errb bytes.Buffer
+	a := newApp("test", &out, &errb, getenv)
+	a.tmux = s.Client
+	a.core.Tmux = s.Client
+	a.env.Tmux = s.Client
+	a.side.Tmux = s.Client
+	// Keep any window that openWindow starts alive until it is explicitly
+	// closed, so cleanup tests prove startAgent closed the window itself.
+	holder := filepath.Join(t.TempDir(), "hold.sh")
+	if err := os.WriteFile(holder, []byte("#!/bin/sh\nexec sleep 60\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a.self = holder
+	return a
+}
+
+func TestStartAgentValidationDoesNotOrphanTask(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	a := newStartTestApp(t, s, caller)
+
+	wantNoTasks := func(t *testing.T) {
+		t.Helper()
+		tasks, err := a.env.Store.Tasks()
+		if err != nil {
+			t.Fatalf("Store.Tasks: %v", err)
+		}
+		if len(tasks) != 0 {
+			t.Fatalf("orphan tasks persisted: %+v", tasks)
+		}
+	}
+
+	t.Run("bad repo", func(t *testing.T) {
+		_, err := a.startAgent(t.Context(), startOpts{
+			agent: "fakeagent",
+			repo:  "no-such-repo",
+			bind:  true,
+			task:  store.Task{Source: "tool-a", ID: "t-repo", Title: "repo"},
+		}, 5*time.Second)
+		var ce *codeError
+		if !errors.As(err, &ce) || ce.code != exitNoRepo {
+			t.Fatalf("err = %v, want exit code %d", err, exitNoRepo)
+		}
+		wantNoTasks(t)
+	})
+
+	t.Run("bad cwd", func(t *testing.T) {
+		_, err := a.startAgent(t.Context(), startOpts{
+			agent: "fakeagent",
+			cwd:   filepath.Join(s.Home, "no-such-dir"),
+			bind:  true,
+			task:  store.Task{Source: "tool-a", ID: "t-cwd", Title: "cwd"},
+		}, 5*time.Second)
+		if err == nil {
+			t.Fatal("expected error for nonexistent cwd")
+		}
+		wantNoTasks(t)
+	})
+
+	t.Run("agent name in use", func(t *testing.T) {
+		s.MustTmux(t, "set-option", "-p", "-t", caller, agent.OptName, "taken-agent")
+		t.Cleanup(func() {
+			s.MustTmux(t, "set-option", "-pu", "-t", caller, agent.OptName)
+		})
+		_, err := a.startAgent(t.Context(), startOpts{
+			agent: "fakeagent",
+			name:  "taken-agent",
+			cwd:   s.Home,
+			bind:  true,
+			task:  store.Task{Source: "tool-a", ID: "t-agent", Title: "agent"},
+		}, 5*time.Second)
+		var ce *codeError
+		if !errors.As(err, &ce) || ce.code != exitNameInUse {
+			t.Fatalf("err = %v, want exit code %d", err, exitNameInUse)
+		}
+		wantNoTasks(t)
+	})
+
+	t.Run("existing window joins task", func(t *testing.T) {
+		pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "existing-win")
+		_, err := a.startAgent(t.Context(), startOpts{
+			agent: "fakeagent",
+			name:  "existing-win",
+			cwd:   s.Home,
+			bind:  true,
+			task:  store.Task{Source: "tool-a", ID: "t-existing", Title: "existing"},
+		}, 5*time.Second)
+		var ce *codeError
+		if !errors.As(err, &ce) || ce.code != exitNameInUse {
+			t.Fatalf("err = %v, want exit code %d", err, exitNameInUse)
+		}
+		if got := s.MustTmux(t, "show-options", "-pqv", "-t", pane, attention.OptTask); got != "tool-a/t-existing" {
+			t.Errorf("@agent_task = %q, want %q", got, "tool-a/t-existing")
+		}
+		if _, ok, err := a.env.Store.LoadTask("tool-a", "t-existing"); err != nil || !ok {
+			t.Errorf("LoadTask = (%v, %v), want task open", ok, err)
+		}
+	})
+}
+
+func TestStartAgentPostOpenFailureClosesWindow(t *testing.T) {
+	t.Parallel()
+
+	windowCount := func(t *testing.T, a *app) int {
+		t.Helper()
+		ws, err := a.windows(t.Context())
+		if err != nil {
+			t.Fatalf("windows: %v", err)
+		}
+		return len(ws)
+	}
+
+	t.Run("MarkScheduled failure", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+		caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+		a := newStartTestApp(t, s, caller)
+		a.env.Tmux = &tmux.Client{Socket: filepath.Join(t.TempDir(), "no-server")}
+
+		before := windowCount(t, a)
+		_, err := a.startAgent(t.Context(), startOpts{
+			agent:    "fakeagent",
+			name:     "sched-fail",
+			cwd:      s.Home,
+			noOwner:  true,
+			numbered: true,
+			schedule: "sc-1",
+		}, 5*time.Second)
+		if err == nil {
+			t.Fatal("expected MarkScheduled error")
+		}
+		if got := windowCount(t, a); got != before {
+			t.Errorf("window count = %d, want %d (newly opened window should be closed)", got, before)
+		}
+	})
+
+	t.Run("openTask failure", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+		caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+		a := newStartTestApp(t, s, caller)
+		// Block tasks/tool-a with a regular file so SaveTask fails after openWindow.
+		tasksDir := filepath.Join(s.StateHome, "tmux-agent", "tasks")
+		if err := os.MkdirAll(tasksDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tasksDir, "tool-a"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		before := windowCount(t, a)
+		_, err := a.startAgent(t.Context(), startOpts{
+			agent:   "fakeagent",
+			name:    "open-task-fail",
+			cwd:     s.Home,
+			noOwner: true,
+			bind:    true,
+			task:    store.Task{Source: "tool-a", ID: "t-1", Title: "one"},
+		}, 5*time.Second)
+		if err == nil {
+			t.Fatal("expected openTask error")
+		}
+		if got := windowCount(t, a); got != before {
+			t.Errorf("window count = %d, want %d (newly opened window should be closed)", got, before)
+		}
+	})
+
+	t.Run("BindTask failure rolls back new task and closes window", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+		caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+		a := newStartTestApp(t, s, caller)
+		a.env.Tmux = &tmux.Client{Socket: filepath.Join(t.TempDir(), "no-server")}
+
+		before := windowCount(t, a)
+		_, err := a.startAgent(t.Context(), startOpts{
+			agent:    "fakeagent",
+			name:     "bind-new-fail",
+			cwd:      s.Home,
+			noOwner:  true,
+			numbered: true,
+			bind:     true,
+			task:     store.Task{Source: "tool-a", ID: "t-new", Title: "new"},
+		}, 5*time.Second)
+		if err == nil {
+			t.Fatal("expected BindTask error")
+		}
+		if got := windowCount(t, a); got != before {
+			t.Errorf("window count = %d, want %d (newly opened window should be closed)", got, before)
+		}
+		if _, ok, err := a.env.Store.LoadTask("tool-a", "t-new"); err != nil || ok {
+			t.Errorf("LoadTask = (%v, %v), want newly created task removed", ok, err)
+		}
+	})
+
+	t.Run("BindTask failure keeps existing task and closes window", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+		caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+		a := newStartTestApp(t, s, caller)
+		if err := a.env.Store.SaveTask(store.Task{Source: "tool-a", ID: "t-old", Title: "old"}); err != nil {
+			t.Fatal(err)
+		}
+		a.env.Tmux = &tmux.Client{Socket: filepath.Join(t.TempDir(), "no-server")}
+
+		before := windowCount(t, a)
+		_, err := a.startAgent(t.Context(), startOpts{
+			agent:    "fakeagent",
+			name:     "bind-old-fail",
+			cwd:      s.Home,
+			noOwner:  true,
+			numbered: true,
+			bind:     true,
+			task:     store.Task{Source: "tool-a", ID: "t-old", Title: "old"},
+		}, 5*time.Second)
+		if err == nil {
+			t.Fatal("expected BindTask error")
+		}
+		if got := windowCount(t, a); got != before {
+			t.Errorf("window count = %d, want %d (newly opened window should be closed)", got, before)
+		}
+		if _, ok, err := a.env.Store.LoadTask("tool-a", "t-old"); err != nil || !ok {
+			t.Errorf("LoadTask = (%v, %v), want pre-existing task kept", ok, err)
+		}
+	})
+}

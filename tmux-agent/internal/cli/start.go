@@ -113,11 +113,13 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 	if err != nil {
 		return startedJSON{}, err
 	}
-	task := o.task
-	if o.bind {
-		if task, err = a.openTask(task); err != nil {
-			return startedJSON{}, err
+	var dir string
+	if o.repo != "" {
+		if dir, err = a.repoDir(ctx, o.repo); err != nil {
+			return startedJSON{}, exitWith(exitNoRepo, "%v", err)
 		}
+	} else if dir, err = a.startDir(o.cwd); err != nil {
+		return startedJSON{}, err
 	}
 	if o.name != "" && !o.numbered {
 		w, err := a.windowNamed(ctx, o.name)
@@ -128,7 +130,14 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 			if o.bind {
 				// The window is open (a demo opened again): it joins the
 				// task, as a new one would.
+				task, created, err := a.openTask(o.task)
+				if err != nil {
+					return startedJSON{}, err
+				}
 				if err := a.bindWindow(ctx, task, w); err != nil {
+					if created {
+						_, _ = a.env.Store.DeleteTask(task.Source, task.ID)
+					}
 					return startedJSON{}, err
 				}
 			}
@@ -141,14 +150,6 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 		if p != "" {
 			return startedJSON{}, exitWith(exitNameInUse, "an agent named %s runs in %s", o.name, p)
 		}
-	}
-	var dir string
-	if o.repo != "" {
-		if dir, err = a.repoDir(ctx, o.repo); err != nil {
-			return startedJSON{}, exitWith(exitNoRepo, "%v", err)
-		}
-	} else if dir, err = a.startDir(o.cwd); err != nil {
-		return startedJSON{}, err
 	}
 	var owner map[string]string
 	owned := false
@@ -170,20 +171,37 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 		return startedJSON{}, err
 	}
 	opened.Name = o.name
+	closeOpened := func() {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = a.closeWindow(cleanCtx, window{id: opened.Window, session: opened.Session, name: opened.Name})
+	}
 	if o.schedule != "" {
 		if err := a.env.MarkScheduled(ctx, opened.Pane, o.schedule); err != nil {
+			closeOpened()
 			return startedJSON{}, err
 		}
 	}
 	if owned {
 		if err := a.env.Own(ctx, opened.Pane, owner); err != nil {
+			closeOpened()
 			return startedJSON{}, err
 		}
 	}
+	var task store.Task
 	if o.bind {
 		// Before the agent's session starts, which notes the task in its
 		// record: the agent takes far longer to start than this call.
+		var created bool
+		if task, created, err = a.openTask(o.task); err != nil {
+			closeOpened()
+			return startedJSON{}, err
+		}
 		if err := a.env.BindTask(ctx, task, []string{opened.Pane}); err != nil {
+			if created {
+				_, _ = a.env.Store.DeleteTask(task.Source, task.ID)
+			}
+			closeOpened()
 			return startedJSON{}, err
 		}
 		opened.Task = taskOf(task)

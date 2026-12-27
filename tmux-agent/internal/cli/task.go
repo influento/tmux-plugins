@@ -55,14 +55,15 @@ func (t taskArgs) task() (tk store.Task, ok bool, err error) {
 	return store.Task{Source: *t.source, ID: *t.id, Title: *t.title}, true, nil
 }
 
-// openTask opens the task, or updates the title of an open one.
-func (a *app) openTask(t store.Task) (store.Task, error) {
+// openTask opens the task, or updates the title of an open one. created is
+// true when it saved a new task record.
+func (a *app) openTask(t store.Task) (cur store.Task, created bool, err error) {
 	cur, ok, err := a.env.Store.LoadTask(t.Source, t.ID)
 	if err != nil {
-		return store.Task{}, err
+		return store.Task{}, false, err
 	}
 	if ok && (t.Title == "" || t.Title == cur.Title) {
-		return cur, nil
+		return cur, false, nil
 	}
 	if ok {
 		cur.Title = t.Title
@@ -73,7 +74,10 @@ func (a *app) openTask(t store.Task) (store.Task, error) {
 	if cur.Title == "" {
 		cur.Title = cur.ID
 	}
-	return cur, a.env.Store.SaveTask(cur)
+	if err := a.env.Store.SaveTask(cur); err != nil {
+		return store.Task{}, false, err
+	}
+	return cur, !ok, nil
 }
 
 // boundPane is a pane bound to a task, and its window.
