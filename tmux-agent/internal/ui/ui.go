@@ -427,6 +427,7 @@ func Place(ctx context.Context, socket, self, client string) error {
 // send posts actions to the fzf listening on socket.
 func send(ctx context.Context, socket, actions string) error {
 	hc := &http.Client{Transport: &http.Transport{
+		DisableKeepAlives: true,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", socket)
