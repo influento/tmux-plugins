@@ -169,7 +169,12 @@ func unlockedGitEnv(t *testing.T, s *tmuxtest.Server, a Agent, pane string, duri
 	return &Env{
 		Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: pane,
 		LockPath: lock,
-		Getenv:   func(string) string { return "" },
+		Getenv: func(k string) string {
+			if k == "XDG_RUNTIME_DIR" {
+				return s.RuntimeDir
+			}
+			return ""
+		},
 		Git: func(ctx context.Context, _ string) (git.Head, error) {
 			*reads++
 			// Not TryLock: a process another test forks holds a lock let go
