@@ -100,9 +100,7 @@ const (
 
 // PickLines are the rows as fzf reads them, tab separated: a label's text
 // ("" on the other rows), the switch-client target, what the row shows,
-// what ctrl-x kills, an empty field (a fold's session id, before folds
-// went: a panel and a launcher's reload of another release read the
-// same fields), then the action of
+// what ctrl-x kills, what ctrl-g gives to another agent, then the action of
 // up and the key of the row it lands on, and the same of down: past the
 // labels next to the row in one step, so fzf never draws the cursor on
 // one, and no move at the list's ends. Then the row's key, and last the
