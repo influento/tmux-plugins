@@ -556,7 +556,8 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 			args = append(append(args, ";"), sig[:len(sig)-1]...)
 		}
 		// The look changed, and with it the window's and the counts.
-		if _, err := c.settle(ctx, pane, append(markArgs(pane, f.State, want, r.col), args...), r); err != nil {
+		wrote, err := c.settle(ctx, pane, append(markArgs(pane, f.State, want, r.col), args...), r)
+		if !wrote {
 			return cur, false, err
 		}
 		c.onFlag(pane, r, f.State, want, f.Reason, false)
@@ -564,7 +565,7 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 		if ends && f.State == Done {
 			c.closeMarked(pane, r.closing)
 		}
-		return cur, false, nil
+		return cur, false, err
 	}
 	now := f.At
 	if now.IsZero() {
@@ -593,8 +594,9 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 	if sig := signalArgs(pane, wait, f.State, f.GoesOn); sig != nil {
 		args = append(append(args, ";"), sig[:len(sig)-1]...)
 	}
-	if wrote, err := c.settle(ctx, pane, args, r); err != nil {
-		return cur, wrote, err
+	wrote, err := c.settle(ctx, pane, args, r)
+	if !wrote {
+		return cur, false, err
 	}
 	c.onFlag(pane, r, f.State, want, f.Reason, false)
 	c.changedIf(ctx, r)
@@ -603,9 +605,9 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 	}
 	if f.State == Done {
 		c.closeMarked(pane, r.closing && !f.GoesOn)
-		return cur, true, c.afterTurn(ctx, pane, r)
+		return cur, true, errors.Join(err, c.afterTurn(ctx, pane, r))
 	}
-	return cur, true, nil
+	return cur, true, err
 }
 
 // unflagArgs unsets a pane's flag options. The time the flag was set
@@ -640,7 +642,8 @@ func (c *Core) clear(ctx context.Context, pane string, ends bool) error {
 		args = append(args, "set-option", "-p", "-t", pane, OptGoesOn, "1", ";")
 	}
 	args = append(args, "set-option", "-pu", "-t", pane, "@attention_gone")
-	if _, err := c.settle(ctx, pane, args, r); err != nil {
+	wrote, err := c.settle(ctx, pane, args, r)
+	if !wrote {
 		return err
 	}
 	if r.st != Idle {
@@ -651,7 +654,7 @@ func (c *Core) clear(ctx context.Context, pane string, ends bool) error {
 		// After the flag went: the close reads it.
 		c.closeMarked(pane, r.closing)
 	}
-	return c.afterTurn(ctx, pane, r)
+	return errors.Join(err, c.afterTurn(ctx, pane, r))
 }
 
 // Seen marks a done pane as looked at; other states stay. Run on focus,
@@ -975,7 +978,8 @@ func (c *Core) status(ctx context.Context, col Colours) error {
 // settle follows a change of pane's flag: write, the change, runs with a
 // scan after it, and the scan gives the pane's window its flag (rollUp)
 // and the counts (Status), in one more call. wrote is false when write
-// failed.
+// failed. When it is true, the caller does what follows the change also
+// beside an error: a retry finds the flag set, and does none of it.
 func (c *Core) settle(ctx context.Context, pane string, write []string, r paneRead) (wrote bool, err error) {
 	out, err := c.Tmux.Output(ctx, slices.Concat(write, []string{";"}, c.scanArgs())...)
 	if err != nil {

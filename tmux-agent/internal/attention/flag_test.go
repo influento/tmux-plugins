@@ -2,6 +2,8 @@ package attention
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -202,5 +204,107 @@ func TestStatusCountsPaneOnce(t *testing.T) {
 	}
 	if got := s.Display(t, p1, "#{@attention_status}"); got != want {
 		t.Errorf("after Status: @attention_status = %q, want %q", got, want)
+	}
+}
+
+// errRender is the failure of a noRender's calls.
+var errRender = errors.New("render refused")
+
+// noRender refuses the calls that write the status counts, which follow a
+// flag's own write.
+type noRender struct{ Tmux }
+
+func (n noRender) Run(ctx context.Context, args ...string) (string, error) {
+	if slices.Contains(args, "@attention_status") {
+		return "", errRender
+	}
+	return n.Tmux.Run(ctx, args...)
+}
+
+// A flag that was written has its side effects also when the counts after
+// it fail: a retry finds the flag set, and would not run them.
+func TestWrittenFlagKeepsItsSideEffects(t *testing.T) {
+	s, p1, _ := panes(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		setup []string // options of the pane, name then value
+		act   func(c *Core) error
+		want  []string
+		state string
+	}{
+		{
+			name:  "needs-you",
+			setup: []string{"@attention", "working"},
+			act: func(c *Core) error {
+				_, changed, err := c.Set(ctx, p1, Flag{State: NeedsYou, Reason: "asks"})
+				if !changed {
+					t.Error("needs-you: Set reports no change")
+				}
+				return err
+			},
+			want:  []string{"flag needs-you", "changed", "notify needs-you"},
+			state: "needs-you",
+		},
+		{
+			name:  "done with a flag for after the turn",
+			setup: []string{"@attention", "working", OptClosing, "1", OptAfterTurn, "orphaned"},
+			act: func(c *Core) error {
+				_, _, err := c.Set(ctx, p1, Flag{State: Done})
+				return err
+			},
+			want: []string{
+				"flag done", "changed", "notify done", "close",
+				"flag needs-you", "changed", "notify needs-you",
+			},
+			state: "needs-you",
+		},
+		{
+			name:  "done whose turn no longer goes on",
+			setup: []string{"@attention", "done", OptGoesOn, "1", OptClosing, "1"},
+			act: func(c *Core) error {
+				_, _, err := c.Set(ctx, p1, Flag{State: Done})
+				return err
+			},
+			want:  []string{"flag done", "changed", "close"},
+			state: "done",
+		},
+		{
+			name:  "clear",
+			setup: []string{"@attention", "working", OptClosing, "1", OptAfterTurn, "orphaned"},
+			act:   func(c *Core) error { return c.Clear(ctx, p1) },
+			want: []string{
+				"flag idle", "changed", "close",
+				"flag needs-you", "changed", "notify needs-you",
+			},
+			state: "needs-you",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, o := range []string{"@attention", OptGoesOn, OptClosing, OptAfterTurn} {
+				s.MustTmux(t, "set-option", "-pu", "-t", p1, o)
+			}
+			for o := range slices.Chunk(tc.setup, 2) {
+				s.MustTmux(t, "set-option", "-p", "-t", p1, o[0], o[1])
+			}
+			var got []string
+			c := &Core{
+				Tmux:    noRender{s.Client},
+				Now:     func() time.Time { return time.UnixMilli(1) }, // a closing mark of 1 is young
+				Notify:  func(_ string, st State) { got = append(got, "notify "+st.String()) },
+				Changed: func(context.Context) { got = append(got, "changed") },
+				Close:   func(string) { got = append(got, "close") },
+				OnFlag:  func(f FlagChange) { got = append(got, "flag "+f.To) },
+			}
+			if err := tc.act(c); !errors.Is(err, errRender) {
+				t.Errorf("error = %v, want the render's", err)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("side effects = %q, want %q", got, tc.want)
+			}
+			if st := s.Display(t, p1, "#{@attention}"); st != tc.state {
+				t.Errorf("flag = %q, want %q", st, tc.state)
+			}
+		})
 	}
 }
