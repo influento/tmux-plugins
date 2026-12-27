@@ -124,7 +124,7 @@ func TestPruneNotes(t *testing.T) {
 	t.Cleanup(func() { procRoot = old })
 
 	notes := t.TempDir()
-	for _, n := range []string{"10-500", "11-599", "12-700", "10-500.tmp-1", "12-700.tmp-2", "junk"} {
+	for _, n := range []string{"10-500", "11-599", "12-700", ".10-500.1", ".12-700.2", ".10-500", "junk"} {
 		if err := os.WriteFile(filepath.Join(notes, n), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -139,7 +139,7 @@ func TestPruneNotes(t *testing.T) {
 	}
 	// 10 runs since tick 500; 11 since 600, so 11-599 was another process
 	// with its pid; 12 is gone.
-	if want := "10-500 10-500.tmp-1"; strings.Join(left, " ") != want {
+	if want := ".10-500.1 10-500"; strings.Join(left, " ") != want {
 		t.Errorf("left %q, want %q", left, want)
 	}
 	if err := PruneNotes(filepath.Join(notes, "none")); err != nil {

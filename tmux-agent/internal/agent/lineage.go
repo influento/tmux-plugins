@@ -77,19 +77,7 @@ func (e *Env) noteSession(a Agent, session, self string) {
 		e.logf("note %s: %v", self, err)
 		return
 	}
-	f, err := os.CreateTemp(e.NotesDir, self+".tmp-*")
-	if err != nil {
-		e.logf("note %s: %v", self, err)
-		return
-	}
-	_, werr := f.WriteString(note)
-	if err := errors.Join(werr, f.Close()); err != nil {
-		os.Remove(f.Name())
-		e.logf("note %s: %v", self, err)
-		return
-	}
-	if err := os.Rename(f.Name(), p); err != nil {
-		os.Remove(f.Name())
+	if err := writeFile(p, []byte(note)); err != nil {
 		e.logf("note %s: %v", self, err)
 	}
 }
@@ -141,7 +129,12 @@ func PruneNotes(dir string) error {
 	}
 	var errs []error
 	for _, de := range des {
-		key, _, _ := strings.Cut(de.Name(), ".tmp")
+		key := de.Name()
+		if rest, ok := strings.CutPrefix(key, "."); ok {
+			if k, _, ok := strings.Cut(rest, "."); ok {
+				key = k
+			}
+		}
 		pid, start, _ := strings.Cut(key, "-")
 		if n, err := strconv.Atoi(pid); err == nil {
 			if p, err := readProc(n); err == nil && p.start == start {
