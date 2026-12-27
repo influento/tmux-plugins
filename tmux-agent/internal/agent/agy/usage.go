@@ -31,6 +31,28 @@ func configDir(getenv func(string) string) string {
 	return filepath.Join(getenv("HOME"), ".gemini", "antigravity-cli")
 }
 
+// brainDir unpacks <brain>/<session>/.system_generated/logs/<file> into its
+// brain directory and session ID, returning ("", "") for any other layout.
+func brainDir(transcript string) (brain, session string) {
+	if transcript == "" {
+		return "", ""
+	}
+	logs := filepath.Dir(filepath.Clean(transcript))
+	if filepath.Base(logs) != "logs" {
+		return "", ""
+	}
+	sysgen := filepath.Dir(logs)
+	if filepath.Base(sysgen) != ".system_generated" {
+		return "", ""
+	}
+	sessionDir := filepath.Dir(sysgen)
+	session = filepath.Base(sessionDir)
+	if session == "." || session == ".." || session == "/" {
+		return "", ""
+	}
+	return filepath.Dir(sessionDir), session
+}
+
 // Transcripts lists every top-level conversation's transcript in agy's brain
 // folder, skipping child subagent conversations (whose usage is counted via
 // SubagentReader so tokens does not double-count them).
@@ -41,9 +63,8 @@ func (Agy) Transcripts(getenv func(string) string) ([]agent.SessionFiles, error)
 		return nil, err
 	}
 	files := parallel.Map(names, func(n string) agent.SessionFiles {
-		// .../brain/<session>/.system_generated/logs/transcript.jsonl
-		session := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(n))))
-		if session == "." || session == "/" || isSubagentTranscript(n) {
+		_, session := brainDir(n)
+		if session == "" || isSubagentTranscript(n) {
 			return agent.SessionFiles{}
 		}
 		return agent.SessionFiles{Session: session, Transcript: n}

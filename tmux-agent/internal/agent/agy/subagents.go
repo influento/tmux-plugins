@@ -47,9 +47,11 @@ func childTranscriptPath(parentTranscript, id string) string {
 	if parentTranscript == "" || id == "" {
 		return ""
 	}
-	// .../brain/<parent>/.system_generated/logs/transcript.jsonl -> .../brain
-	brainDir := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(parentTranscript))))
-	return filepath.Join(brainDir, id, ".system_generated", "logs", "transcript.jsonl")
+	brain, _ := brainDir(parentTranscript)
+	if brain == "" {
+		return ""
+	}
+	return filepath.Join(brain, id, ".system_generated", "logs", "transcript.jsonl")
 }
 
 // isSubagentTranscript reports whether transcript belongs to a child subagent
@@ -366,7 +368,10 @@ func (Agy) SubagentIDs(transcript string) ([]string, error) {
 	}
 	ids := slices.Clone(ps.order)
 	// Transcripts that name each other must not list a conversation twice.
-	seen := map[string]bool{filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(transcript)))): true}
+	seen := map[string]bool{}
+	if _, session := brainDir(transcript); session != "" {
+		seen[session] = true
+	}
 	for _, id := range ids {
 		seen[id] = true
 	}

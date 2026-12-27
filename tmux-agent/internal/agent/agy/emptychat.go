@@ -48,7 +48,7 @@ const historyFile = "history.jsonl"
 // WatchedFiles is agy's input history: /new and /clear send no hook. A
 // transcript is <state>/brain/<session>/.system_generated/logs/transcript.jsonl.
 func (Agy) WatchedFiles(transcript string) []string {
-	brain := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(transcript))))
+	brain, _ := brainDir(transcript)
 	if filepath.Base(brain) != "brain" {
 		return nil
 	}

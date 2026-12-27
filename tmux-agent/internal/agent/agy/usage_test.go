@@ -67,3 +67,65 @@ func TestReadUsageSkipsLongLines(t *testing.T) {
 		t.Errorf("Calls = %+v, want 2 calls around oversized line", got.Calls)
 	}
 }
+
+func TestBrainDir(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name        string
+		transcript  string
+		wantBrain   string
+		wantSession string
+	}{
+		{
+			name:        "standard transcript",
+			transcript:  "/state/brain/conv-a/.system_generated/logs/transcript.jsonl",
+			wantBrain:   "/state/brain",
+			wantSession: "conv-a",
+		},
+		{
+			name:        "full transcript",
+			transcript:  "/state/brain/conv-a/.system_generated/logs/transcript_full.jsonl",
+			wantBrain:   "/state/brain",
+			wantSession: "conv-a",
+		},
+		{
+			name:        "custom parent directory",
+			transcript:  "/tmp/dir/conv-a/.system_generated/logs/transcript.jsonl",
+			wantBrain:   "/tmp/dir",
+			wantSession: "conv-a",
+		},
+		{
+			name:       "empty",
+			transcript: "",
+		},
+		{
+			name:       "outside layout",
+			transcript: "/elsewhere/transcript.jsonl",
+		},
+		{
+			name:       "wrong subdirs",
+			transcript: "/state/brain/conv-a/other/logs/transcript.jsonl",
+		},
+		{
+			name:       "missing session at root",
+			transcript: "/.system_generated/logs/transcript.jsonl",
+		},
+		{
+			name:       "missing session relative",
+			transcript: ".system_generated/logs/transcript.jsonl",
+		},
+		{
+			name:       "parent traversal session",
+			transcript: "../.system_generated/logs/transcript.jsonl",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotBrain, gotSession := brainDir(tc.transcript)
+			if gotBrain != tc.wantBrain || gotSession != tc.wantSession {
+				t.Errorf("brainDir(%q) = (%q, %q), want (%q, %q)", tc.transcript, gotBrain, gotSession, tc.wantBrain, tc.wantSession)
+			}
+		})
+	}
+}
