@@ -289,7 +289,7 @@ func (f fields) boolean(key string) (val, ok bool) {
 // subagent hooks to their root session, and the service to populate
 // still-running subagents on non-idle Stops.
 func (a Agy) ReadHook(ctx context.Context, payload []byte, getenv func(string) string) (agent.Event, bool, error) {
-	ev, ok, err := a.readHook(payload)
+	ev, stop, ok, err := a.readHook(payload)
 	if err != nil || !ok || ev.SessionID == "" || getenv == nil {
 		return ev, ok, err
 	}
@@ -313,21 +313,16 @@ func (a Agy) ReadHook(ctx context.Context, payload []byte, getenv func(string) s
 		return ev, true, nil
 	}
 	saveLSEndpoint(ev.SessionID, getenv)
-	if ev.Kind == agent.TurnEnd {
-		var f fields
-		if json.Unmarshal(payload, &f) == nil {
-			if idle, has := f.boolean("fullyIdle"); has && !idle {
-				if children, ok := listChildConversations(ctx, ev.SessionID, getenv); ok {
-					for _, c := range children {
-						if c.ID != "" && c.State.RunState != "" && c.State.RunState != "RUN_STATE_IDLE" {
-							ev.Subagents = append(ev.Subagents, c.ID)
-						}
-					}
-					if len(ev.Subagents) > 0 && len(ev.ActiveJobs) == 1 && ev.ActiveJobs[0].ID == "task" {
-						ev.Awaits = 0
-						ev.ActiveJobs = nil
-					}
+	if stop.busy {
+		if children, ok := listChildConversations(ctx, ev.SessionID, getenv); ok {
+			for _, c := range children {
+				if c.ID != "" && c.State.RunState != "" && c.State.RunState != "RUN_STATE_IDLE" {
+					ev.Subagents = append(ev.Subagents, c.ID)
 				}
+			}
+			if len(ev.Subagents) > 0 && stop.unknownTask {
+				ev.Awaits = 0
+				ev.ActiveJobs = nil
 			}
 		}
 	}
@@ -348,11 +343,19 @@ func rootConversation(ctx context.Context, ev agent.Event, getenv func(string) s
 	return or(conv.Metadata.RootConversationID, conv.Metadata.ParentConversationID)
 }
 
+// stopState is what a Stop's payload says beyond its event.
+type stopState struct {
+	busy bool // fullyIdle is there and false
+	// unknownTask: the event's one job stands for work the transcript does
+	// not tell, which running subagents explain.
+	unknownTask bool
+}
+
 // readHook maps one agy hooks.json payload to a neutral event without API lookups.
-func (Agy) readHook(payload []byte) (agent.Event, bool, error) {
+func (Agy) readHook(payload []byte) (agent.Event, stopState, bool, error) {
 	var f fields
 	if err := json.Unmarshal(payload, &f); err != nil {
-		return agent.Event{}, false, err
+		return agent.Event{}, stopState{}, false, err
 	}
 	name := f.str("hookEventName")
 	ev := agent.Event{
@@ -361,6 +364,7 @@ func (Agy) readHook(payload []byte) (agent.Event, bool, error) {
 		Transcript: f.str("transcriptPath"),
 		Cwd:        f.str("cwd"),
 	}
+	var stop stopState
 	dropped := agent.Event{Name: ev.Name}
 	switch name {
 	case "SessionStart":
@@ -395,11 +399,13 @@ func (Agy) readHook(payload []byte) (agent.Event, bool, error) {
 		// or subagents, run: agy wakes the agent when they end. A recurring
 		// schedule keeps it false too, but never ends: alone, it is no wait.
 		idle, has := f.boolean("fullyIdle")
+		stop.busy = has && !idle
 		if !has || !idle {
 			awaited, watchers, jobs := runningTasks(ev.Transcript)
 			ev.Awaits = awaited
 			ev.ActiveJobs = jobs
-			if awaited == 0 && has && watchers == 0 {
+			if awaited == 0 && stop.busy && watchers == 0 {
+				stop.unknownTask = true
 				ev.Awaits = 1 // fullyIdle says one runs that the transcript does not tell
 				ev.ActiveJobs = append(ev.ActiveJobs, agent.ActiveJob{
 					ID:     "task",
@@ -410,9 +416,9 @@ func (Agy) readHook(payload []byte) (agent.Event, bool, error) {
 			}
 		}
 	default:
-		return dropped, false, nil
+		return dropped, stopState{}, false, nil
 	}
-	return ev, true, nil
+	return ev, stop, true, nil
 }
 
 func eventName(name string, f fields) string {

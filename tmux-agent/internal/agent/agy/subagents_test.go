@@ -143,6 +143,36 @@ func TestReadHookEnvSubagents(t *testing.T) {
 		if ev.Kind != agent.TurnEnd || !slices.Equal(ev.Subagents, []string{childA}) {
 			t.Errorf("unexpected event: %+v (want Subagents=[%s])", ev, childA)
 		}
+		if ev.Awaits != 0 || len(ev.ActiveJobs) != 0 {
+			t.Errorf("Awaits %d, jobs %+v; want none: the subagent explains fullyIdle", ev.Awaits, ev.ActiveJobs)
+		}
+	})
+
+	t.Run("parent Stop keeps the transcript's task beside running children", func(t *testing.T) {
+		t.Parallel()
+		// "task" is also the ID of the job that stands for an unknown task.
+		path := filepath.Join(t.TempDir(), "transcript.jsonl")
+		lines := `{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"make test"}}]}
+{"type":"RUN_COMMAND","content":"Tool is running as a background task with task id: task"}
+`
+		if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ev, ok, err := a.ReadHook(ctx, []byte(`{
+			"hookEventName": "Stop",
+			"conversationId": "`+rootID+`",
+			"transcriptPath": "`+path+`",
+			"fullyIdle": false
+		}`), getenv)
+		if err != nil || !ok {
+			t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
+		}
+		if !slices.Equal(ev.Subagents, []string{childA}) {
+			t.Errorf("Subagents = %v, want [%s]", ev.Subagents, childA)
+		}
+		if ev.Awaits != 1 || len(ev.ActiveJobs) != 1 || ev.ActiveJobs[0].Summary != "make test" {
+			t.Errorf("Awaits %d, jobs %+v; want the make test task", ev.Awaits, ev.ActiveJobs)
+		}
 	})
 }
 
