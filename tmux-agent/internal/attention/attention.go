@@ -1012,7 +1012,13 @@ func (c *Core) settle(ctx context.Context, pane string, write []string, r paneRe
 // after the commands first, and redraws every client's status bar.
 func (c *Core) render(ctx context.Context, rows [][]string, clients []string, col Colours, first []string) error {
 	var n Counts
+	// A window in two sessions, grouped or linked, is listed once in each.
+	counted := map[string]bool{}
 	for _, f := range rows {
+		if counted[f[0]] {
+			continue
+		}
+		counted[f[0]] = true
 		switch State(f[1]) {
 		case NeedsYou:
 			n.NeedsYou++

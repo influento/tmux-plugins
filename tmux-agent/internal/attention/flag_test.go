@@ -178,3 +178,29 @@ func TestSweepSignalsOnce(t *testing.T) {
 		t.Errorf("the sweep signalled the waiter %d times, want 1", sig.n)
 	}
 }
+
+// A pane counts once in the status, whether its window is in one session
+// or, grouped or linked, in several.
+func TestStatusCountsPaneOnce(t *testing.T) {
+	s, p1, p2 := panes(t)
+	s.MustTmux(t, "new-session", "-d", "-t", "proj-a", "-s", "proj-b") // grouped
+	s.MustTmux(t, "new-session", "-d", "-s", "proj-c")
+	s.MustTmux(t, "link-window", "-d", "-s", "proj-a:0", "-t", "proj-c:5")
+	c := &Core{Tmux: s.Client}
+	ctx := context.Background()
+	for pane, f := range map[string]Flag{p1: {State: Working}, p2: {State: Done, Failed: true}} {
+		if _, _, err := c.Set(ctx, pane, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const want = "#[fg=#89b4fa]● 1  #[fg=#fab387]✗ 1  #[fg=#7f849c]│"
+	if got := s.Display(t, p1, "#{@attention_status}"); got != want {
+		t.Errorf("after Set: @attention_status = %q, want %q", got, want)
+	}
+	if err := c.Status(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Display(t, p1, "#{@attention_status}"); got != want {
+		t.Errorf("after Status: @attention_status = %q, want %q", got, want)
+	}
+}
