@@ -281,10 +281,10 @@ func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string)
 			return dropped, false, nil
 		}
 	case "Stop":
-		ev.Kind, ev.Subagents, ev.Awaits = agent.TurnEnd, f.running("subagent"), len(f.running("shell"))
+		ev.Kind = agent.TurnEnd
 		ev.PromptID, ev.Answer = f.str("prompt_id"), f.rawStr("last_assistant_message")
 		ev.Jobs, ev.JobsKnown = f.jobs()
-		ev.ActiveJobs = f.activeJobs(ev.Jobs)
+		ev.Subagents, ev.Awaits, ev.ActiveJobs = f.backgroundTasks(ev.Jobs)
 	case "SubagentStart", "SubagentStop":
 		if f.str("agent_type") == "" || ev.By == "" {
 			return dropped, false, nil
@@ -331,24 +331,58 @@ func eventName(name string, f fields) string {
 	return name + ":" + detail
 }
 
-// running are the ids of the tasks of type kind that a Stop's
-// background_tasks lists as running. A subagent's is the agent_id its own
+// backgroundTasks decodes a Stop's background_tasks once and returns the
+// running subagent ids, the count of running shells that wake the agent on
+// exit, and the unified ActiveJob view (running shells, running monitors,
+// and scheduled session_crons). A subagent's id is the agent_id its own
 // hooks carry: Claude Code 2.1.322 runs every subagent in the background,
 // and the turn that started it ends while it works. A shell's end wakes
 // the agent, as a subagent's report does; a Monitor ("monitor") does not
 // count.
-func (f fields) running(kind string) []string {
+func (f fields) backgroundTasks(crons []agent.Job) (subagents []string, awaits int, active []agent.ActiveJob) {
 	var tasks []fields
 	if raw, ok := f["background_tasks"]; ok {
 		_ = json.Unmarshal(raw, &tasks) // not a list: none
 	}
-	var ids []string
 	for _, t := range tasks {
-		if t.str("type") == kind && t.str("status") == "running" {
-			ids = append(ids, t.str("id"))
+		if t.str("status") != "running" {
+			continue
+		}
+		switch t.str("type") {
+		case "subagent":
+			subagents = append(subagents, t.str("id"))
+		case "shell":
+			awaits++
+			active = append(active, activeTaskJob(t, agent.JobKindShell, true))
+		case "monitor":
+			active = append(active, activeTaskJob(t, agent.JobKindMonitor, false))
 		}
 	}
-	return ids
+	for _, c := range crons {
+		kind := agent.JobKindTimer
+		if c.Recurring {
+			kind = agent.JobKindCron
+		}
+		active = append(active, agent.ActiveJob{
+			ID:       c.ID,
+			Kind:     kind,
+			Source:   agent.JobSourceNative,
+			Summary:  truncRunes(firstLineOf(c.Prompt), 64),
+			Schedule: c.Schedule,
+		})
+	}
+	return subagents, awaits, active
+}
+
+func activeTaskJob(t fields, kind string, awaits bool) agent.ActiveJob {
+	summary := truncRunes(firstLineOf(or(t.str("description"), or(t.str("command"), t.str("name")))), 64)
+	return agent.ActiveJob{
+		ID:      t.str("id"),
+		Kind:    kind,
+		Source:  agent.JobSourceNative,
+		Summary: summary,
+		Awaits:  awaits,
+	}
 }
 
 // cutPrompt ends a job's prompt that a Stop gives only the start of.
@@ -373,53 +407,6 @@ func (f fields) jobs() (jobs []agent.Job, ok bool) {
 		})
 	}
 	return jobs, true
-}
-
-// activeJobs normalizes running shells, running monitors, and scheduled
-// session_crons into the unified ActiveJob view.
-func (f fields) activeJobs(crons []agent.Job) []agent.ActiveJob {
-	var tasks []fields
-	if raw, ok := f["background_tasks"]; ok {
-		_ = json.Unmarshal(raw, &tasks)
-	}
-	var out []agent.ActiveJob
-	for _, t := range tasks {
-		if t.str("status") != "running" {
-			continue
-		}
-		var kind string
-		var awaits bool
-		switch t.str("type") {
-		case "shell":
-			kind, awaits = agent.JobKindShell, true
-		case "monitor":
-			kind, awaits = agent.JobKindMonitor, false
-		default:
-			continue
-		}
-		summary := truncRunes(firstLineOf(or(t.str("description"), or(t.str("command"), t.str("name")))), 64)
-		out = append(out, agent.ActiveJob{
-			ID:      t.str("id"),
-			Kind:    kind,
-			Source:  agent.JobSourceNative,
-			Summary: summary,
-			Awaits:  awaits,
-		})
-	}
-	for _, c := range crons {
-		kind := agent.JobKindTimer
-		if c.Recurring {
-			kind = agent.JobKindCron
-		}
-		out = append(out, agent.ActiveJob{
-			ID:       c.ID,
-			Kind:     kind,
-			Source:   agent.JobSourceNative,
-			Summary:  truncRunes(firstLineOf(c.Prompt), 64),
-			Schedule: c.Schedule,
-		})
-	}
-	return out
 }
 
 func firstLineOf(s string) string {
