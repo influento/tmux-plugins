@@ -846,7 +846,7 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 		if r.Command != "" && r.Command != r.Window {
 			right = r.Command
 		}
-		row = line(strings.Repeat(" ", leadLen), leadLen, r.Window, ansiFg(p.Col.Dim), right, "", Row{}, p)
+		row = line(strings.Repeat(" ", leadLen), leadLen, r.Window, ansiFg(p.Col.Dim), right, p)
 	case len(busy) >= 2:
 		c := cell{lead: " " + glyphOf(r, p.Col) + " " + markOfWindow(w, p) + " ", leadLen: leadLen, name: r.Window}
 		c.nest(depth, glyphOf(r, p.Col), markOfWindow(w, p))
@@ -1216,23 +1216,14 @@ func padRight(s string, n int) string {
 const minName = 14
 
 // line lays out line one of a window without an agent: the lead, the name
-// (in colour nameFg, "" for the default), the tag after it in the working
-// colour (never cut), and at the row's right edge the context share of
-// gauge's row in its colour (never cut), then the right part dim. The
-// right part gives way first, down to minName characters of the name; then
-// the name.
-func line(lead string, leadLen int, name, nameFg, right, tag string, gauge Row, p Panel) PickRow {
+// (in colour nameFg, "" for the default) and, at the row's right edge, the
+// right part dim. The right part gives way first, down to minName
+// characters of the name; then the name.
+func line(lead string, leadLen int, name, nameFg, right string, p Panel) PickRow {
 	nameLen, rightLen := utf8.RuneCountInString(name), utf8.RuneCountInString(right)
 	wholeRight := right
 	room := p.Width - leadLen - 1 // after the lead and a space
-	if tag != "" {
-		room -= utf8.RuneCountInString(tag) + 1
-	}
-	nameRoom := max(room, 1) // the name's on a line of its own
-	share, shareFg := gaugeOf(gauge, p.Col)
-	if share != "" {
-		room -= utf8.RuneCountInString(share) + 1
-	}
+	nameRoom := max(room, 1)      // the name's on a line of its own
 	if right != "" {
 		if maxRight := room - min(nameLen, minName) - 1; rightLen > maxRight {
 			right = truncEllipsis(right, max(maxRight, 0))
@@ -1251,46 +1242,26 @@ func line(lead string, leadLen int, name, nameFg, right, tag string, gauge Row, 
 		}
 		return s
 	}
-	tagText := ""
-	if tag != "" {
-		tagText = " " + ansiFg(p.Col.Working) + tag + "\x1b[0m"
-	}
 	tail := func(right string) string {
-		switch {
-		case share != "" && right != "":
-			return ansiFg(shareFg) + share + "\x1b[0m " + ansiFg(p.Col.Dim) + right + "\x1b[0m"
-		case share != "":
-			return ansiFg(shareFg) + share + "\x1b[0m"
-		case right != "":
-			return ansiFg(p.Col.Dim) + right + "\x1b[0m"
+		if right == "" {
+			return ""
 		}
-		return ""
+		return ansiFg(p.Col.Dim) + right + "\x1b[0m"
 	}
 	row := PickRow{indent: leadLen + 1, width: p.Width, dimText: ansiFg(p.Col.Dim)}
-	row.Text = lead + " " + colour(highlight(shown, p.Words)) + tagText
-	if share != "" || right != "" {
+	row.Text = lead + " " + colour(highlight(shown, p.Words))
+	if right != "" {
 		row.Text += strings.Repeat(" ", max(room-shownLen, 0)+1) + tail(right)
 	}
 	if shown == name {
 		return row
 	}
-	// Open, the share and the right part go on a line below the name, at
-	// the row's right edge.
-	row.opened = lead + " " + wrapped(name, nameRoom, row.indent, p.Words, colour) + tagText
-	if share != "" || wholeRight != "" {
-		avail := p.Width - row.indent
-		if share != "" {
-			avail -= utf8.RuneCountInString(share) + 1
-		}
-		right := truncEllipsis(wholeRight, max(avail, 0))
-		tailLen := utf8.RuneCountInString(right)
-		if share != "" {
-			tailLen += utf8.RuneCountInString(share)
-			if right != "" {
-				tailLen++
-			}
-		}
-		row.opened += "\n" + strings.Repeat(" ", max(p.Width-tailLen, row.indent)) + tail(right)
+	// Open, the right part goes on a line below the name, at the row's
+	// right edge.
+	row.opened = lead + " " + wrapped(name, nameRoom, row.indent, p.Words, colour)
+	if wholeRight != "" {
+		right := truncEllipsis(wholeRight, max(p.Width-row.indent, 0))
+		row.opened += "\n" + strings.Repeat(" ", max(p.Width-utf8.RuneCountInString(right), row.indent)) + tail(right)
 	}
 	return row
 }
@@ -1526,7 +1497,7 @@ func detachedRows(liveRows []Row, p Panel) []PickRow {
 			continue
 		}
 		lead := "   " + ansiFg(p.Col.Jobs) + ProcGlyph + "\x1b[0m "
-		row := line(lead, leadLen, cmds, "", d.Age, "", Row{}, p)
+		row := line(lead, leadLen, cmds, "", d.Age, p)
 		key := boxKey + d.Box
 		target := key
 		if wt := winTarget[d.WindowID]; wt != "" {
@@ -1617,7 +1588,7 @@ func scheduleRows(liveRows []Row, p Panel) []PickRow {
 		if s.Dir != "" {
 			right = "new in " + filepath.Base(s.Dir)
 		}
-		row := line(lead, leadLen, s.Window, "", right, "", Row{}, p)
+		row := line(lead, leadLen, s.Window, "", right, p)
 		row.Session, row.Window = "scheduled", s.Window
 		row.Key = ScheduleKey + s.ID
 		row.Kill = row.Key
