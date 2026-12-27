@@ -542,6 +542,7 @@ func (f *errHookTmux) Output(context.Context, ...string) (string, error) {
 	close(f.called)
 	return "", f.err
 }
+
 func (f *errHookTmux) Option(context.Context, string, string, string) (string, bool, error) {
 	return "", false, f.err
 }
