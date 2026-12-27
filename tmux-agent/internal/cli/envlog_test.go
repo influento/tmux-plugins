@@ -84,3 +84,51 @@ func TestFromAgentRecoversSetupPanic(t *testing.T) {
 		})
 	}
 }
+
+// A panic during tmux-hook setup (serverEnv or logPathFor, before hookjob.Run)
+// is recovered, logged to the process's state dir, and exits 0 so tmux never
+// sees a non-zero hook job status.
+func TestHookJobRecoversSetupPanic(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		wantPanic  string
+		resolveEnv func() func(string) string
+	}{
+		{
+			name:      "serverEnv panics",
+			wantPanic: "serverEnv boom",
+			resolveEnv: func() func(string) string {
+				panic("serverEnv boom")
+			},
+		},
+		{
+			name:      "logPathFor panics",
+			wantPanic: "logPathFor boom",
+			resolveEnv: func() func(string) string {
+				return func(k string) string {
+					if k == "XDG_STATE_HOME" {
+						panic("logPathFor boom")
+					}
+					return ""
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := t.TempDir()
+			t.Setenv("XDG_STATE_HOME", state)
+			code := runHookJob("dev", "tmux-agent", []string{"sidebar", "follow"}, strings.NewReader(""), tc.resolveEnv)
+			if code != 0 {
+				t.Errorf("exit = %d, want 0", code)
+			}
+			data, err := os.ReadFile(filepath.Join(state, "tmux-agent", "log"))
+			if err != nil {
+				t.Fatalf("read log: %v", err)
+			}
+			want := "tmux hook sidebar follow: panic: " + tc.wantPanic + "\n"
+			if !strings.Contains(string(data), want) {
+				t.Errorf("log = %q, want %q", data, want)
+			}
+		})
+	}
+}

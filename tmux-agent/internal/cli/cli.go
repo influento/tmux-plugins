@@ -339,13 +339,28 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return exitUsage
 	}
 	if args[0] == hookjob.Arg {
-		getenv := serverEnv(context.Background(), &tmux.Client{}, os.Getenv)
-		lp := logPathFor(getenv)
-		return hookjob.Run(args[1:], lp, func(out io.Writer) int {
-			return runMain(version, append([]string{self[0]}, args[1:]...), stdin, out, out, getenv)
-		}, func(line string) { writeLog(lp, "%s", line) })
+		return runHookJob(version, self[0], args[1:], stdin, func() func(string) string {
+			return serverEnv(context.Background(), &tmux.Client{}, os.Getenv)
+		})
 	}
 	return runMain(version, self, stdin, stdout, stderr, nil)
+}
+
+// runHookJob runs a tmux hook command under hookjob.Run, recovering any panic
+// during environment or log-path setup so the job still prints nothing, logs
+// to the process's state folder, and exits 0.
+func runHookJob(version, prog string, command []string, stdin io.Reader, resolveEnv func() func(string) string) (code int) {
+	defer func() {
+		if r := recover(); r != nil {
+			writeLog(logPathFor(os.Getenv), "tmux hook %s: panic: %v", strings.Join(command, " "), r)
+			code = 0
+		}
+	}()
+	getenv := resolveEnv()
+	lp := logPathFor(getenv)
+	return hookjob.Run(command, lp, func(out io.Writer) int {
+		return runMain(version, append([]string{prog}, command...), stdin, out, out, getenv)
+	}, func(line string) { writeLog(lp, "%s", line) })
 }
 
 func runMain(version string, self []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
