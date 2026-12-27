@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -547,5 +549,40 @@ func TestExclusiveWithoutFolderFails(t *testing.T) {
 	out, code := start(t, sb, "run", "--exclusive", "--", "echo", "ran").wait(t, 5*time.Second)
 	if code != 1 || strings.Contains(out, "ran") {
 		t.Errorf("exclusive without its folder: %q, exit %d; want exit 1, the command not run", out, code)
+	}
+}
+
+func TestAppConcurrentRun(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	env := map[string]string{
+		"XDG_RUNTIME_DIR": filepath.Join(dir, "runtime"),
+		"XDG_STATE_HOME":  filepath.Join(dir, "state"),
+	}
+	a := &App{
+		Version:     "test",
+		Stdout:      io.Discard,
+		Stderr:      io.Discard,
+		Getenv:      func(k string) string { return env[k] },
+		Proc:        quietProc(t, dir),
+		RuntimeBase: filepath.Join(dir, "run"),
+		Cgroup:      filepath.Join(dir, "no-cgroup"),
+		Limits:      gate.DefaultLimits,
+		UserHome:    func() (string, error) { return "", errors.New("no home") },
+	}
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i] = a.Main([]string{"run", "--", "true"})
+		}()
+	}
+	wg.Wait()
+	for i, code := range codes {
+		if code != 0 {
+			t.Errorf("run %d exited %d, want 0", i, code)
+		}
 	}
 }

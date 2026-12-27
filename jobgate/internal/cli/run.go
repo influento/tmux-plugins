@@ -90,7 +90,7 @@ func (a *App) run(args []string) int {
 	if err != nil {
 		a.logf("read the box: %v", err)
 	}
-	a.boxes = gate.FindBoxes(a.Cgroup, self)
+	boxes := gate.FindBoxes(a.Cgroup, self)
 	job := gate.Job{
 		ID: fmt.Sprintf("%d-%d", os.Getpid(), now.UnixNano()), PID: os.Getpid(),
 		Kind: kind, State: gate.Waiting, Key: *key, Cmd: cmd,
@@ -113,7 +113,7 @@ func (a *App) run(args []string) int {
 	}
 	defer lease.Leave()
 
-	w := a.wait(&job, lease, sigs)
+	w := a.wait(&job, lease, boxes, sigs)
 	if w.err != nil {
 		return a.noExclusive(job.ID, w.err)
 	}
@@ -181,7 +181,7 @@ type waited struct {
 // wait waits until the job may start, its longest wait is over, or a
 // signal comes. The job is running in its file when wait returns without a
 // signal or an error. Each change of the reason it waits for is an event.
-func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) waited {
+func (a *App) wait(job *gate.Job, lease *gate.Lease, boxes gate.Boxes, sigs <-chan os.Signal) waited {
 	shown := false
 	defer func() {
 		if shown {
@@ -193,7 +193,7 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) wait
 	var last gate.Verdict
 	var lastMachineErr, lastUnread string
 	for {
-		v, seen, err := a.decide(job, lease)
+		v, seen, err := a.decide(job, lease, boxes)
 		if err != nil {
 			return waited{err: err}
 		}
@@ -253,7 +253,7 @@ type seen struct {
 // one job it cannot read: that one may run, and spoil the measurement. It
 // also gets the error when it cannot be marked running: the others would
 // start beside it, and lift its caps as a dead holder's.
-func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, error) {
+func (a *App) decide(job *gate.Job, lease *gate.Lease, boxes gate.Boxes) (gate.Verdict, seen, error) {
 	d := a.dir()
 	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
 	defer cancel()
@@ -299,7 +299,7 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 		}
 	}
 	a.recover(jobs, unread)
-	view := gate.View{Jobs: jobs, Load: viewLoad, Boxed: a.boxes.Slice != ""}
+	view := gate.View{Jobs: jobs, Load: viewLoad, Boxed: boxes.Slice != ""}
 	if last, ok, err := d.LastSample(); err != nil {
 		a.fail(job.ID, "read the last sample", err)
 	} else if ok {
@@ -320,7 +320,7 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 			a.fail(job.ID, "update the job", err)
 		}
 		if job.Kind == gate.Exclusive && view.Boxed {
-			a.capOthers(*job, now)
+			a.capOthers(*job, boxes, now)
 		}
 	}
 	return v, s, nil
@@ -329,8 +329,8 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 // capOthers caps every other agent's box for the job's sample, and starts
 // the guard that lifts the caps if the job dies. Run it under the
 // decision lock.
-func (a *App) capOthers(job gate.Job, now time.Time) {
-	caps, err := a.dir().Cap(a.boxes, job, job.Box, now)
+func (a *App) capOthers(job gate.Job, boxes gate.Boxes, now time.Time) {
+	caps, err := a.dir().Cap(boxes, job, job.Box, now)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "jobgate: cap the other agents' boxes: %v; the measurement may be off\n", err)
 		a.fail(job.ID, "cap the boxes", err)
@@ -461,7 +461,6 @@ func (a *App) guard(args []string) int {
 		}
 		cancel()
 	}
-	a.boxes = gate.FindBoxes(a.Cgroup, self)
 	d := a.dir()
 	tick := time.NewTicker(guardEvery)
 	defer tick.Stop()

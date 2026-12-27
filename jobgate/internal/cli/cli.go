@@ -67,8 +67,6 @@ type App struct {
 	Limits gate.Limits
 	// UserHome is the user's home folder when HOME is unset.
 	UserHome func() (string, error)
-
-	boxes gate.Boxes // the agents' boxes, found by run and guard
 }
 
 // logLimit, runsLimit and eventsLimit are where the logs move to .old.
