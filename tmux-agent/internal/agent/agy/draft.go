@@ -40,61 +40,69 @@ const (
 // column 0), with the first line starting with '>' at column 0 (drawn in
 // bright blue, \x1b[94m>\x1b[39m). Continuation lines of a multi-line draft
 // are indented by two spaces.
+type screenBox struct {
+	raw   []string
+	plain []string
+	up    int
+	low   int
+	ok    bool
+}
+
 func (Agy) Draft(screen string) (draft, ok bool) {
-	raw, plain, up, low, ok := inputBox(screen)
-	if !ok {
+	b := inputBox(screen)
+	if !b.ok {
 		return false, false
 	}
-	if queued(plain, up, low) {
+	if queued(b.plain, b.up, b.low) {
 		return true, true
 	}
-	return !boxEmpty(raw, plain, up, low), true
+	return !b.empty(), true
 }
 
 // inputBox splits screen into raw and plain (SGR-stripped, right-trimmed)
 // lines and locates agy's input box between its upper and lower rules. It
 // steps over a compact same-width footer banner below the box (such as a
 // running timer or background task).
-func inputBox(screen string) (raw, plain []string, up, low int, ok bool) {
-	raw = strings.Split(strings.TrimRight(screen, "\n"), "\n")
-	plain = make([]string, len(raw))
+func inputBox(screen string) screenBox {
+	raw := strings.Split(strings.TrimRight(screen, "\n"), "\n")
+	plain := make([]string, len(raw))
 	for i, l := range raw {
 		plain[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace)
 	}
-	low = len(plain) - 1
+	low := len(plain) - 1
 	for low >= 0 && !isRule(plain[low]) {
 		low--
 	}
 	for low > 0 {
-		up = low - 1
+		up := low - 1
 		for up >= 0 && !isRule(plain[up]) {
 			up--
 		}
 		if up < 0 {
-			return raw, plain, 0, 0, false
+			return screenBox{raw: raw, plain: plain}
 		}
 		if low-up >= 2 && strings.HasPrefix(plain[up+1], promptMark) {
-			return raw, plain, up, low, true
+			return screenBox{raw: raw, plain: plain, up: up, low: low, ok: true}
 		}
 		if len(plain[up]) != len(plain[low]) || low-up > bannerMaxLines {
-			return raw, plain, 0, 0, false
+			return screenBox{raw: raw, plain: plain}
 		}
 		low = up
 	}
-	return raw, plain, 0, 0, false
+	return screenBox{raw: raw, plain: plain}
 }
 
-// boxEmpty reports whether the input box holds nothing but whitespace or a
+// empty reports whether the input box holds nothing but whitespace or a
 // dim/muted placeholder.
-func boxEmpty(raw, plain []string, up, low int) bool {
-	if low-up > 2 {
+func (b screenBox) empty() bool {
+	if b.low-b.up > 2 {
 		return false
 	}
-	first, _ := strings.CutPrefix(plain[up+1], promptMark)
+	first, _ := strings.CutPrefix(b.plain[b.up+1], promptMark)
 	if strings.TrimSpace(first) == "" {
 		return true
 	}
-	rawLine := raw[up+1]
+	rawLine := b.raw[b.up+1]
 	rawAfter := rawLine[strings.Index(rawLine, promptMark)+len(promptMark):]
 	return strings.TrimSpace(sgr.ReplaceAllString(dim.ReplaceAllString(rawAfter, ""), "")) == ""
 }
@@ -122,12 +130,12 @@ func isRule(s string) bool {
 // InputHolds reports whether agy's input box on screen holds exactly text
 // (ignoring whitespace wrapping, and never matching a dim placeholder).
 func (Agy) InputHolds(screen, text string) bool {
-	raw, plain, up, low, ok := inputBox(screen)
-	if !ok || boxEmpty(raw, plain, up, low) {
+	b := inputBox(screen)
+	if !b.ok || b.empty() {
 		return false
 	}
-	first, _ := strings.CutPrefix(plain[up+1], promptMark)
-	box := append([]string{first}, plain[up+2:low]...)
+	first, _ := strings.CutPrefix(b.plain[b.up+1], promptMark)
+	box := append([]string{first}, b.plain[b.up+2:b.low]...)
 	return agent.PromptKey(strings.Join(box, "\n")) == agent.PromptKey(text)
 }
 

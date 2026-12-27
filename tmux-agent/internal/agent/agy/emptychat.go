@@ -14,10 +14,11 @@ const bannerTitle = "Antigravity CLI"
 // starts right below the banner, and scrolls the banner away once it fills
 // the screen.
 func (a Agy) EmptyChat(screen string) bool {
-	_, plain, box, _, ok := inputBox(screen)
-	if !ok {
+	b := inputBox(screen)
+	if !b.ok {
 		return false
 	}
+	plain, box := b.plain, b.up
 	title := -1
 	for i := range box {
 		if strings.Contains(plain[i], bannerTitle) {

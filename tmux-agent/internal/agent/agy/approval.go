@@ -31,10 +31,11 @@ func (a Agy) ApprovalPrompt(screen string) (string, bool) {
 	}
 	// If the normal input box is visible (e.g. slash autocomplete with
 	// "↑/↓ Navigate" and "esc to cancel"), this is not an approval prompt.
-	_, lines, _, _, ok := inputBox(screen)
-	if ok {
+	b := inputBox(screen)
+	if b.ok {
 		return "", false
 	}
+	lines := b.plain
 
 	// Look near the bottom for the selector footer: "esc to cancel" and
 	// "↑/↓ Navigate" above it.
