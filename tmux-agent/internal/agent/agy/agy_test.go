@@ -500,6 +500,89 @@ func TestStopAwaitsTasks(t *testing.T) {
 	}
 }
 
+// Long-lived tasks started before the last 1 MiB of a large transcript
+// (recurring schedules, daemons, and kill calls whose PLANNER_RESPONSE sits
+// before the tail boundary) are still tracked accurately.
+func TestStopTasksPastTail(t *testing.T) {
+	t.Parallel()
+	const session = "11111111-2222-4333-8444-555555555555"
+	// >1 MiB of filler lines so earlier steps fall past contextTail.
+	padLine := `{"step_index":10,"source":"SYSTEM","type":"GENERIC","status":"DONE","content":"` + strings.Repeat("x", 64<<10) + `"}`
+	padding := make([]string, 18) // ~1.125 MiB
+	for i := range padding {
+		padding[i] = padLine
+	}
+	padBlock := strings.Join(padding, "\n")
+
+	t.Run("recurring schedule before tail is not misclassified as awaited task", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "transcript_full.jsonl")
+		lines := []string{
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"schedule","args":{"CronExpression":"*/5 * * * *","IsDaemon":false,"Prompt":"check ci"}}]}`,
+			`{"step_index":2,"source":"SYSTEM","type":"SCHEDULE","status":"DONE","content":"Tool is running as a background task with task id: ` + session + `/cron-1"}`,
+			padBlock,
+			`{"step_index":50,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Still watching."}`,
+		}
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(map[string]any{"hookEventName": "Stop", "conversationId": session, "transcriptPath": path, "fullyIdle": false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev, ok, err := agy.Agy{}.ReadHook(t.Context(), raw, nil)
+		if err != nil || !ok {
+			t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
+		}
+		if ev.Awaits != 0 {
+			t.Errorf("Awaits = %d, want 0 (jobs=%+v)", ev.Awaits, ev.ActiveJobs)
+		}
+		want := []agent.ActiveJob{
+			{ID: session + "/cron-1", Kind: agent.JobKindCron, Source: agent.JobSourceNative, Summary: "check ci", Schedule: "*/5 * * * *"},
+		}
+		if !slices.Equal(ev.ActiveJobs, want) {
+			t.Errorf("ActiveJobs = %+v, want %+v", ev.ActiveJobs, want)
+		}
+	})
+
+	t.Run("daemon and cancel straddling tail boundary keep their call kinds", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "transcript_full.jsonl")
+		// Put task-1, the daemon call, and the manage_task kill call before >1 MiB
+		// of trailing content (by placing the padding inside a huge first tool result
+		// or after the calls' results). Here the daemon and kill calls sit before
+		// >1 MiB of padding, and their results are also verified with >1 MiB after.
+		bigStep := `{"step_index":4,"source":"SYSTEM","type":"GENERIC","status":"DONE","content":"` + strings.Repeat("y", (1<<20)+1024) + `"}`
+		lines := []string{
+			// Start an awaited task early in the transcript.
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"CommandLine":"make test","IsDaemon":false}}]}`,
+			`{"step_index":2,"source":"SYSTEM","type":"RUN_COMMAND","status":"DONE","content":"Tool is running as a background task with task id: ` + session + `/cmd-1"}`,
+			// Call a huge no-op tool, a daemon, and manage_task to cancel cmd-1 in one turn:
+			// bigStep pushes PLANNER_RESPONSE past the 1 MiB tail while the daemon and kill
+			// results sit inside the tail.
+			`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"read_file","args":{}},{"name":"run_command","args":{"CommandLine":"dev-server","IsDaemon":true}},{"name":"manage_task","args":{"Action":"kill","TaskId":"` + session + `/cmd-1"}}]}`,
+			bigStep,
+			`{"step_index":5,"source":"SYSTEM","type":"RUN_COMMAND","status":"DONE","content":"Tool is running as a background task with task id: ` + session + `/daemon-1"}`,
+			`{"step_index":6,"source":"SYSTEM","type":"GENERIC","status":"DONE","content":"Task \"` + session + `/cmd-1\" cancelled."}`,
+			`{"step_index":7,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Done."}`,
+		}
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(map[string]any{"hookEventName": "Stop", "conversationId": session, "transcriptPath": path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev, ok, err := agy.Agy{}.ReadHook(t.Context(), raw, nil)
+		if err != nil || !ok {
+			t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
+		}
+		if ev.Awaits != 0 || len(ev.ActiveJobs) != 0 {
+			t.Errorf("Awaits = %d, ActiveJobs = %+v; want 0 and empty", ev.Awaits, ev.ActiveJobs)
+		}
+	})
+}
+
 // agy's turn that a task's end wakes starts with the last prompt again
 // (PreInvocation, invocationNum 0): no person wrote it. A prompt typed in
 // has its USER_INPUT step in the transcript before the hook; the wake's

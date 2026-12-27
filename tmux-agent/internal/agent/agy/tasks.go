@@ -1,8 +1,10 @@
 package agy
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,6 +24,13 @@ var (
 	taskSender = regexp.MustCompile(`sender=(\S+)`)
 	// taskCancelled is the result of a manage_task call that killed one.
 	taskCancelled = regexp.MustCompile(`Task "([^"]+)" cancelled\.`)
+
+	systemMessageMark = []byte(`"SYSTEM_MESSAGE"`)
+	runCommandMark    = []byte(`"run_command"`)
+	scheduleMark      = []byte(`"schedule"`)
+	manageTaskMark    = []byte(`"manage_task"`)
+	taskFinishedMark  = []byte("finished")
+	taskSenderMark    = []byte("sender=")
 )
 
 // taskKind is what a tool call's background task means for the agent's
@@ -84,8 +93,8 @@ func firstLineOf(s string) string {
 	return s
 }
 
-// runningTasks counts the background tasks that run, from the
-// transcript's last contextTail bytes, and returns them as ActiveJobs.
+// runningTasks counts the background tasks that run across the full
+// transcript and returns them as ActiveJobs.
 // agy writes one result step for each tool call of an answer, in the
 // calls' order: a result that says the call goes on as a task starts one
 // of the call's kind. A command ends at its "finished" message, a timer
@@ -95,12 +104,24 @@ func firstLineOf(s string) string {
 // count as neither. Args are JSON values in transcript_full.jsonl and
 // strings in transcript.jsonl.
 func runningTasks(transcript string) (awaited, watchers int, jobs []agent.ActiveJob) {
-	var calls []taskCall             // the tool calls of the last answer, in order
+	if transcript == "" {
+		return 0, 0, nil
+	}
+	f, err := os.Open(transcript)
+	if err != nil {
+		return 0, 0, nil
+	}
+	defer func() { _ = f.Close() }()
+
+	var calls []taskCall             // pending tool calls of the last answer, trimmed of trailing no-ops
 	results := 0                     // the result steps since that answer
 	running := map[string]taskCall{} // by task id
-	for _, line := range tailLines(transcript) {
+	_ = eachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
 		if len(bytes.TrimSpace(line)) == 0 {
-			continue
+			return
+		}
+		if len(calls) == 0 && !mayStartOrEndTask(line, len(running) > 0) {
+			return
 		}
 		var s struct {
 			Type      string `json:"type"`
@@ -111,13 +132,16 @@ func runningTasks(transcript string) (awaited, watchers int, jobs []agent.Active
 			} `json:"tool_calls"`
 		}
 		if json.Unmarshal(line, &s) != nil {
-			continue
+			return
 		}
 		switch s.Type {
 		case "PLANNER_RESPONSE", "USER_INPUT":
 			calls, results = calls[:0], 0
 			for _, c := range s.ToolCalls {
 				calls = append(calls, callOf(c.Name, c.Args))
+			}
+			for len(calls) > 0 && (calls[len(calls)-1].kind == noTask || calls[len(calls)-1].kind == daemonTask) {
+				calls = calls[:len(calls)-1]
 			}
 		case "SYSTEM_MESSAGE":
 			for _, m := range taskFinished.FindAllStringSubmatch(s.Content, -1) {
@@ -129,22 +153,25 @@ func runningTasks(transcript string) (awaited, watchers int, jobs []agent.Active
 				}
 			}
 		default:
-			c := taskCall{kind: awaitedTask} // a result past the calls the tail shows
-			if results < len(calls) {
-				c = calls[results]
+			if results >= len(calls) {
+				return
 			}
+			c := calls[results]
 			results++
+			if results >= len(calls) {
+				calls, results = calls[:0], 0
+			}
 			if c.kind == killTask {
 				for _, m := range taskCancelled.FindAllStringSubmatch(s.Content, -1) {
 					delete(running, m[1])
 				}
-				continue
+				return
 			}
 			if m := taskStarted.FindStringSubmatch(s.Content); m != nil && c.kind != daemonTask && c.kind != noTask {
 				running[m[1]] = c
 			}
 		}
-	}
+	})
 	for id, c := range running {
 		var kind string
 		var isAwaited bool
@@ -172,6 +199,21 @@ func runningTasks(transcript string) (awaited, watchers int, jobs []agent.Active
 		return strings.Compare(a.ID, b.ID)
 	})
 	return awaited, watchers, jobs
+}
+
+// mayStartOrEndTask reports whether line could start or cancel a task (a
+// PLANNER_RESPONSE calling run_command, schedule, or manage_task) or end a
+// running one (a SYSTEM_MESSAGE mentioning a finished command or a sender).
+func mayStartOrEndTask(line []byte, hasRunning bool) bool {
+	if bytes.Contains(line, plannerMark) &&
+		(bytes.Contains(line, runCommandMark) || bytes.Contains(line, scheduleMark) || bytes.Contains(line, manageTaskMark)) {
+		return true
+	}
+	if hasRunning && bytes.Contains(line, systemMessageMark) &&
+		(bytes.Contains(line, taskFinishedMark) || bytes.Contains(line, taskSenderMark)) {
+		return true
+	}
+	return false
 }
 
 // lastStep is the type of the transcript's last step; "" for none.
