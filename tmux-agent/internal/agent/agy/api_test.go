@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -26,10 +26,11 @@ func TestLSHTTPClientIsolatedAndNoProxy(t *testing.T) {
 }
 
 func TestCallConversationServiceIgnoresProxyEnv(t *testing.T) {
-	proxyHit := false
+	var proxyHits atomic.Int32
 	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		proxyHit = true
-		http.Error(w, "proxy should not be used", http.StatusBadGateway)
+		proxyHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"conv-1"}`))
 	}))
 	defer proxySrv.Close()
 
@@ -38,33 +39,23 @@ func TestCallConversationServiceIgnoresProxyEnv(t *testing.T) {
 	t.Setenv("NO_PROXY", "")
 	t.Setenv("no_proxy", "")
 
-	var gotCSRF string
-	lsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotCSRF = r.Header.Get("X-Antigravity-Csrf-Token")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"id":"conv-1"}`))
-	}))
-	defer lsSrv.Close()
-
-	addr := strings.TrimPrefix(lsSrv.URL, "http://")
+	// Use a non-loopback host: Go's ProxyFromEnvironment skips 127.0.0.1, so a
+	// loopback target would pass even on http.DefaultClient.
 	getenv := func(k string) string {
 		switch k {
 		case "ANTIGRAVITY_LS_ADDRESS":
-			return addr
+			return "ls.invalid:80"
 		case "ANTIGRAVITY_CSRF_TOKEN":
 			return "tok-123"
 		}
 		return ""
 	}
 
-	body, ok, err := callConversationService(context.Background(), "GetConversation", apiTimeout, getenv, []byte(`{"conversationId":"conv-1"}`))
-	if err != nil || !ok {
-		t.Fatalf("callConversationService = (%q, %v, %v), want ok without error", body, ok, err)
+	_, ok, err := callConversationService(context.Background(), "GetConversation", apiTimeout, getenv, []byte(`{"conversationId":"conv-1"}`))
+	if err == nil || ok {
+		t.Fatalf("callConversationService = (_, %v, %v), want error and ok=false", ok, err)
 	}
-	if proxyHit {
-		t.Fatal("request was routed through HTTP_PROXY")
-	}
-	if gotCSRF != "tok-123" {
-		t.Errorf("X-Antigravity-Csrf-Token = %q, want %q", gotCSRF, "tok-123")
+	if got := proxyHits.Load(); got != 0 {
+		t.Fatalf("stub proxy received %d request(s), want 0", got)
 	}
 }

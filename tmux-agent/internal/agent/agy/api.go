@@ -19,17 +19,8 @@ const apiTimeout = 500 * time.Millisecond
 // lsHTTPClient talks only to the local Antigravity language server; Proxy is
 // nil so proxy env vars cannot redirect local IPC calls, and its transport is
 // isolated from http.DefaultTransport.
-var lsHTTPClient = newLSHTTPClient()
-
-func newLSHTTPClient() *http.Client {
-	var tr *http.Transport
-	if dt, ok := http.DefaultTransport.(*http.Transport); ok {
-		tr = dt.Clone()
-	} else {
-		tr = &http.Transport{}
-	}
-	tr.Proxy = nil
-	return &http.Client{Transport: tr}
+var lsHTTPClient = &http.Client{
+	Transport: &http.Transport{},
 }
 
 type lsEndpoint struct {
