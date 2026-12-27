@@ -18,6 +18,13 @@ section the entry to take first is first.
 
 ## Tests
 
+- `TestTmuxHookDeathShowsNothing` (`tmux-revive/internal/revive/revive_test.go`)
+  fails under load (bug): it renames the test binary away and then writes a
+  stub, leaving a gap where a hook finds no binary (`returned 127`).
+- `TestRosterOwners` and `TestRoster` (`tmux-agent/internal/contract`)
+  fail intermittently under load (bug): a git-label race between the watcher
+  re-read (`watch.go`) and hooks can flip an agent's `repo` field between
+  prompts.
 - Three tests fail on an overloaded machine (bug).
   `TestHeadOfAheadBehindDirty` (`tmux-agent/internal/git`) gets no answer
   when a git call takes longer than `git.Timeout`, 1 s. Causes not known:
