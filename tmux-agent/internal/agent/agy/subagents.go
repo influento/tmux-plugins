@@ -22,6 +22,9 @@ const (
 	// subagentStaleAfter is how long an unfinished child transcript stays
 	// unwritten before counting as ended with OutcomeUnknown.
 	subagentStaleAfter = time.Hour
+	// maxSubagentDepth bounds the walk from a child up to its root, so
+	// transcripts that name each other end it.
+	maxSubagentDepth = 16
 )
 
 var (
@@ -47,9 +50,15 @@ func childTranscriptPath(parentTranscript, id string) string {
 // conversation (starts with a [Message] from a parent UUID before any
 // USER_INPUT). Used by Transcripts to avoid double-counting subagent tokens.
 func isSubagentTranscript(path string) bool {
+	return subagentParent(path) != ""
+}
+
+// subagentParent is the conversation that started the child subagent whose
+// transcript is given, "" for a top-level conversation.
+func subagentParent(path string) string {
 	f, err := os.Open(path)
 	if err != nil {
-		return false
+		return ""
 	}
 	defer func() { _ = f.Close() }()
 	r := bufio.NewReaderSize(f, 32<<10)
@@ -63,10 +72,10 @@ func isSubagentTranscript(path string) bool {
 			if json.Unmarshal(line, &e) == nil {
 				switch e.Type {
 				case "USER_INPUT":
-					return false
+					return ""
 				case "SYSTEM_MESSAGE":
-					if msgHeaderRe.MatchString(e.Content) {
-						return true
+					if m := msgHeaderRe.FindStringSubmatch(e.Content); m != nil {
+						return m[1]
 					}
 				}
 			}
@@ -75,7 +84,22 @@ func isSubagentTranscript(path string) bool {
 			break
 		}
 	}
-	return false
+	return ""
+}
+
+// subagentRoot is the top-level conversation above the child subagent whose
+// transcript is given, "" when the transcript is no child's.
+func subagentRoot(transcript string) string {
+	root := ""
+	for range maxSubagentDepth {
+		parent := subagentParent(transcript)
+		if parent == "" {
+			break
+		}
+		root = parent
+		transcript = childTranscriptPath(transcript, parent)
+	}
+	return root
 }
 
 type subagentMeta struct {

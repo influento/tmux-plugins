@@ -276,15 +276,15 @@ func (f fields) boolean(key string) (val, ok bool) {
 }
 
 // ReadHook maps one agy hooks.json payload to a neutral event and uses
-// ConversationService (when reachable) to route child subagent hooks to
-// their root session and populate still-running subagents on non-idle Stops.
+// ConversationService (the transcript when a lookup fails) to route child
+// subagent hooks to their root session, and the service to populate
+// still-running subagents on non-idle Stops.
 func (a Agy) ReadHook(ctx context.Context, payload []byte, getenv func(string) string) (agent.Event, bool, error) {
 	ev, ok, err := a.readHook(payload)
 	if err != nil || !ok || ev.SessionID == "" || getenv == nil {
 		return ev, ok, err
 	}
-	if conv, has := getConversation(ctx, ev.SessionID, getenv); has && conv.Metadata.ParentConversationID != "" {
-		root := or(conv.Metadata.RootConversationID, conv.Metadata.ParentConversationID)
+	if root := rootConversation(ctx, ev, getenv); root != "" {
 		saveLSEndpoint(root, getenv)
 		childID := ev.SessionID
 		childTranscript := ev.Transcript
@@ -323,6 +323,20 @@ func (a Agy) ReadHook(ctx context.Context, payload []byte, getenv func(string) s
 		}
 	}
 	return ev, true, nil
+}
+
+// rootConversation is the root session of the child subagent that sent ev,
+// "" for a top-level session. A lookup that fails does not say that ev has no
+// parent: the transcript tells then.
+func rootConversation(ctx context.Context, ev agent.Event, getenv func(string) string) string {
+	conv, ok := getConversation(ctx, ev.SessionID, getenv)
+	if !ok {
+		return subagentRoot(ev.Transcript)
+	}
+	if conv.Metadata.ParentConversationID == "" {
+		return ""
+	}
+	return or(conv.Metadata.RootConversationID, conv.Metadata.ParentConversationID)
 }
 
 // readHook maps one agy hooks.json payload to a neutral event without API lookups.

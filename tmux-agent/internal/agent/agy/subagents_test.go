@@ -146,6 +146,97 @@ func TestReadHookEnvSubagents(t *testing.T) {
 	})
 }
 
+// A failed lookup is no word that the conversation has no parent: the
+// transcript tells a child's hook from a top-level one's.
+func TestReadHookFailedLookup(t *testing.T) {
+	t.Parallel()
+	const (
+		rootID       = "11111111-2222-4333-8444-555555555555"
+		childID      = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+		grandchildID = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
+	)
+	brain := t.TempDir()
+	path := func(id string) string {
+		return filepath.Join(brain, id, ".system_generated", "logs", "transcript.jsonl")
+	}
+	message := func(sender string) string {
+		return `{"type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-12-07T11:12:38Z sender=` + sender + ` priority=MESSAGE_PRIORITY_HIGH content=task"}`
+	}
+	for id, line := range map[string]string{
+		rootID:       `{"type":"USER_INPUT","content":"check tests"}`,
+		childID:      message(rootID),
+		grandchildID: message(childID),
+	} {
+		if err := os.MkdirAll(filepath.Dir(path(id)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path(id), []byte(line+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	servers := map[string]http.HandlerFunc{
+		"error": func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		},
+		"over 1 MiB": func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"history":  strings.Repeat("x", 1<<20),
+				"metadata": map[string]any{"parentConversationId": rootID, "rootConversationId": rootID},
+			})
+		},
+	}
+	hooks := []struct {
+		name, id, by string
+		kind         agent.Kind
+	}{
+		{"SessionStart", childID, childID, agent.SubagentStart},
+		{"PreInvocation", childID, childID, agent.Working},
+		{"Stop", childID, childID, agent.SubagentEnd},
+		{"Stop", grandchildID, grandchildID, agent.SubagentEnd},
+		{"SessionStart", rootID, "", agent.SessionStart},
+		{"Stop", rootID, "", agent.TurnEnd},
+	}
+	for name, handler := range servers {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(handler)
+			t.Cleanup(srv.Close)
+			getenv := func(k string) string {
+				switch k {
+				case "ANTIGRAVITY_LS_ADDRESS":
+					return strings.TrimPrefix(srv.URL, "http://")
+				case "ANTIGRAVITY_CSRF_TOKEN":
+					return "test-token"
+				case "XDG_RUNTIME_DIR":
+					return brain
+				}
+				return ""
+			}
+			for _, h := range hooks {
+				payload, err := json.Marshal(map[string]any{
+					"hookEventName":  h.name,
+					"conversationId": h.id,
+					"transcriptPath": path(h.id),
+					"lastUserInput":  "task",
+					"fullyIdle":      true,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ev, ok, err := agy.Agy{}.ReadHook(t.Context(), payload, getenv)
+				if err != nil || !ok {
+					t.Fatalf("%s of %s: ok %v, err %v", h.name, h.id, ok, err)
+				}
+				if ev.Kind != h.kind || ev.SessionID != rootID || ev.By != h.by {
+					t.Errorf("%s of %s = kind %v, session %s, by %q; want %v, %s, %q",
+						h.name, h.id, ev.Kind, ev.SessionID, ev.By, h.kind, rootID, h.by)
+				}
+			}
+		})
+	}
+}
+
 func TestSubagentFilesAndReader(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()
