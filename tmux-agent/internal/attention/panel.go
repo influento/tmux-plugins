@@ -64,7 +64,7 @@ func (c *Core) PickRows(ctx context.Context, p Panel) ([]PickRow, error) {
 // PickRowsNext is PickRows, and when what they show changes with no event
 // to tell (NextChange); 0 for never.
 func (c *Core) PickRowsNext(ctx context.Context, p Panel) ([]PickRow, int64, error) {
-	rows, now, err := c.list(ctx)
+	rows, detached, now, err := c.list(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -77,7 +77,7 @@ func (c *Core) PickRowsNext(ctx context.Context, p Panel) ([]PickRow, int64, err
 	p.Current = c.clientSession(ctx)
 	p.Col, p.Marks, p.Now = c.colours(ctx), c.Marks, now
 	if c.Boxes != nil {
-		_, p.Detached = c.Boxes(ctx, now)
+		p.Detached = detached
 	}
 	if c.Schedules != nil {
 		p.Schedules = c.Schedules(ctx, now)

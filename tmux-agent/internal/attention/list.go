@@ -291,7 +291,7 @@ func (c *Core) isAgent(cmd, launched string) bool {
 // rank, oldest first; then idle agents and panes whose flag a sweep dropped;
 // then everything else. It sweeps first.
 func (c *Core) List(ctx context.Context) ([]Row, error) {
-	rows, _, err := c.list(ctx)
+	rows, _, _, err := c.list(ctx)
 	return rows, err
 }
 
@@ -473,14 +473,16 @@ func (c *Core) listRows(ctx context.Context) ([]Row, int64, error) {
 	return rows, now, nil
 }
 
-// list is List, and the time its ages count to, unix seconds.
-func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
+// list is List, its detached boxes, and the time its ages count to, unix seconds.
+func (c *Core) list(ctx context.Context) ([]Row, []DetachedBox, int64, error) {
 	rows, now, err := c.listRows(ctx)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
+	var detached []DetachedBox
 	if c.Boxes != nil {
-		live, _ := c.Boxes(ctx, now)
+		var live map[string][]BoxProc
+		live, detached = c.Boxes(ctx, now)
 		for i := range rows {
 			if rows[i].Box != "" {
 				rows[i].Procs = live[rows[i].Box]
@@ -495,7 +497,7 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 			}
 		}
 	}
-	return rows, now, nil
+	return rows, detached, now, nil
 }
 
 // describe fills a row's rank, glyph, detail and age.

@@ -1,9 +1,12 @@
 package attention
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 )
 
 var testANSI = regexp.MustCompile("\x1b\\[[0-9;]*m")
@@ -114,5 +117,51 @@ func TestPanelProcesses(t *testing.T) {
 				t.Errorf("d1.Target = %q, want box:agent-300.scope", d1.Target)
 			}
 		})
+	}
+}
+
+func TestPickRowsNextCallsBoxesOnce(t *testing.T) {
+	t.Parallel()
+	tmuxtest.Require(t, "tmux")
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.MustTmux(t, "display-message", "-p", "-t", "=proj-a:", "#{pane_id}")
+	cmd := s.MustTmux(t, "display-message", "-p", "-t", pane, "#{pane_current_command}")
+	s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent", cmd)
+	s.MustTmux(t, "set-option", "-p", "-t", pane, OptBox, "agent-100.scope")
+
+	var calls int
+	c := &Core{
+		Tmux: s.Client,
+		Boxes: func(context.Context, int64) (map[string][]BoxProc, []DetachedBox) {
+			calls++
+			return map[string][]BoxProc{
+				"agent-100.scope": {{PID: 104, Command: "node dev.js", Age: "3m"}},
+			}, []DetachedBox{
+				{Box: "agent-200.scope", Commands: []string{"adb"}, Age: "1h"},
+			}
+		},
+	}
+
+	got, _, err := c.PickRowsNext(context.Background(), Panel{View: TreeView, Width: 39, Current: "proj-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("Boxes called %d times, want 1", calls)
+	}
+	var sawLive, sawDetached bool
+	for _, r := range got {
+		if r.Key == pane && strings.Contains(stripANSI(r.Display()), ProcGlyph+" 1") {
+			sawLive = true
+		}
+		if r.Key == "box:agent-200.scope" {
+			sawDetached = true
+		}
+	}
+	if !sawLive {
+		t.Errorf("live box process count missing from pane row %s", pane)
+	}
+	if !sawDetached {
+		t.Errorf("detached box row missing from PickRowsNext output")
 	}
 }
