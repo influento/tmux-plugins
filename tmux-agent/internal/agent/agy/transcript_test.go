@@ -114,6 +114,16 @@ func TestContextAndModel(t *testing.T) {
 		{"2M", 0, 1_000_000},       // capped by window
 		{"400K", 200_000, 200_000}, // capped by smaller window
 		{"bogus", 0, 1_000_000},    // invalid falls back to window
+		{"NaN%", 0, 1_000_000},     // NaN/Inf fall back to window
+		{"Inf%", 0, 1_000_000},
+		{"NaNK", 0, 1_000_000},
+		{"InfK", 0, 1_000_000},
+		{"+InfK", 0, 1_000_000},
+		{"-InfK", 0, 1_000_000},
+		{"1e308K", 0, 1_000_000},
+		{"NaNM", 0, 1_000_000},
+		{"InfM", 0, 1_000_000},
+		{"1e308M", 0, 1_000_000},
 	} {
 		getenv := func(k string) string {
 			if k == "AGY_CLI_AUTO_COMPACT_OVERRIDE" {

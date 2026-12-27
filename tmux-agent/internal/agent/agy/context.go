@@ -3,6 +3,7 @@ package agy
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -70,22 +71,30 @@ func contextLimit(window int64, getenv func(string) string) int64 {
 	switch {
 	case strings.HasSuffix(upper, "%"):
 		p, err := strconv.ParseFloat(strings.TrimSuffix(upper, "%"), 64)
-		if err != nil || p <= 0 || p > 100 {
+		if err != nil || math.IsNaN(p) || math.IsInf(p, 0) || p <= 0 || p > 100 {
 			return window
 		}
 		override = int64(float64(window) * p / 100)
 	case strings.HasSuffix(upper, "K"):
 		n, err := strconv.ParseFloat(strings.TrimSuffix(upper, "K"), 64)
-		if err != nil || n <= 0 {
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
 			return window
 		}
-		override = int64(n * 1_000)
+		v := n * 1_000
+		if math.IsInf(v, 0) || v >= float64(window) {
+			return window
+		}
+		override = int64(v)
 	case strings.HasSuffix(upper, "M"):
 		n, err := strconv.ParseFloat(strings.TrimSuffix(upper, "M"), 64)
-		if err != nil || n <= 0 {
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 {
 			return window
 		}
-		override = int64(n * 1_000_000)
+		v := n * 1_000_000
+		if math.IsInf(v, 0) || v >= float64(window) {
+			return window
+		}
+		override = int64(v)
 	default:
 		n, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || n <= 0 {
