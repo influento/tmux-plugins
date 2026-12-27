@@ -652,13 +652,11 @@ func (e *Env) approvalCheck(ctx context.Context, w *watchState, l live) error {
 		if reason, waiting := ar.ApprovalPrompt(screen); waiting {
 			w.approvalChecks = 0
 			w.approvalWait, w.approvalReason = true, reason
-			if w.again != nil {
-				w.again.Reset(approvalRecheck)
-			}
+			w.again.Reset(approvalRecheck)
 			return e.needsInput(ctx, w.a, Event{Kind: NeedsInput, Reason: reason}, l.session)
 		}
 		w.approvalChecks--
-		if w.approvalChecks > 0 && w.again != nil {
+		if w.approvalChecks > 0 {
 			w.again.Reset(approvalDelay(w.approvalChecks))
 		}
 	// Another needs-you can replace the prompt's between two looks, also in
@@ -669,9 +667,7 @@ func (e *Env) approvalCheck(ctx context.Context, w *watchState, l live) error {
 			return err
 		}
 		if _, waiting := ar.ApprovalPrompt(screen); waiting {
-			if w.again != nil {
-				w.again.Reset(approvalRecheck)
-			}
+			w.again.Reset(approvalRecheck)
 			return nil
 		}
 		w.approvalWait = false

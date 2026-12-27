@@ -138,13 +138,18 @@ func TestApprovalCheckFlagsAndClears(t *testing.T) {
 	ctx := context.Background()
 	pane := agentWindow(t, s)
 	core := &attention.Core{Tmux: s.Client}
-	a := &fakeApprovalAgent{reason: "confirm edit", waiting: true}
+	a := &fakeApprovalAgent{reason: "confirm edit", waiting: false}
 	e := &Env{Tmux: s.Client, Core: core, Registry: NewRegistry(a), Pane: pane}
 
 	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: "sess-1"}); err != nil {
 		t.Fatal(err)
 	}
-	w := &watchState{a: a, approvalChecks: approvalChecks}
+	again := time.NewTimer(time.Hour)
+	again.Stop()
+	defer again.Stop()
+	w := &watchState{a: a, again: again, approvalChecks: approvalChecks}
+
+	// While working with no prompt yet, approvalCheck schedules the next delayed check.
 	l, err := e.readLive(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -152,12 +157,40 @@ func TestApprovalCheckFlagsAndClears(t *testing.T) {
 	if err := e.approvalCheck(ctx, w, l); err != nil {
 		t.Fatal(err)
 	}
+	if !again.Stop() {
+		t.Fatal("expected approvalCheck to schedule retry while waiting for prompt")
+	}
+
+	// Once the approval prompt appears, approvalCheck flags needs-you and schedules a recheck.
+	a.waiting = true
+	l, err = e.readLive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.approvalCheck(ctx, w, l); err != nil {
+		t.Fatal(err)
+	}
+	if !again.Stop() {
+		t.Fatal("expected approvalCheck to schedule recheck while prompt is shown")
+	}
 	flag, reason, err := core.FlagOf(ctx, pane)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if flag != attention.NeedsYou || reason != "confirm edit" || !w.approvalWait {
 		t.Fatalf("after approval prompt: flag=%s reason=%q approvalWait=%v", flag, reason, w.approvalWait)
+	}
+
+	// While the prompt stays on screen, approvalCheck keeps scheduling rechecks.
+	l, err = e.readLive(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.approvalCheck(ctx, w, l); err != nil {
+		t.Fatal(err)
+	}
+	if !again.Stop() {
+		t.Fatal("expected approvalCheck to keep rechecking while prompt remains")
 	}
 
 	// Once the approval prompt disappears from the screen, approvalCheck flips back to working.
@@ -168,6 +201,9 @@ func TestApprovalCheckFlagsAndClears(t *testing.T) {
 	}
 	if err := e.approvalCheck(ctx, w, l); err != nil {
 		t.Fatal(err)
+	}
+	if again.Stop() {
+		t.Fatal("expected no recheck after approval prompt cleared")
 	}
 	flag, _, err = core.FlagOf(ctx, pane)
 	if err != nil {
@@ -202,7 +238,10 @@ func TestApprovalCheckKeepsAnotherNeedsYou(t *testing.T) {
 			core := &attention.Core{Tmux: s.Client}
 			a := &fakeApprovalAgent{reason: approval, waiting: true}
 			e := &Env{Tmux: s.Client, Core: core, Registry: NewRegistry(a), Pane: pane}
-			w := &watchState{a: a, approvalChecks: approvalChecks}
+			again := time.NewTimer(time.Hour)
+			again.Stop()
+			defer again.Stop()
+			w := &watchState{a: a, again: again, approvalChecks: approvalChecks}
 			check := func() {
 				t.Helper()
 				l, err := e.readLive(ctx)
