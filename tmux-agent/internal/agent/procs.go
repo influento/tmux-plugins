@@ -64,26 +64,6 @@ func isStopped(pid int) bool {
 // agent's name in its argv[0], so it is told apart by this.
 const launcherName = "tmux-agent"
 
-// selfComm is the /proc/<pid>/stat comm of this executable (truncated to
-// Linux's 15-byte TASK_COMM_LEN - 1). Under selftest the launcher re-execs
-// os.Executable() (e.g. contract.test), so its comm is the test binary's
-// name rather than launcherName.
-var selfComm = func() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	name := filepath.Base(exe)
-	if len(name) > 15 {
-		name = name[:15]
-	}
-	return name
-}()
-
-func isLauncherComm(comm string) bool {
-	return comm == launcherName || (selfComm != "" && comm == selfComm)
-}
-
 // isAgentProc reports whether p is an agent's process: its name is one of
 // names, or, for a script run by an interpreter (an npm-installed claude
 // runs as node), the program in its first argument is. A zombie, one that

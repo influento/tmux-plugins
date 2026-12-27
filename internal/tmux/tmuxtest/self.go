@@ -2,6 +2,7 @@ package tmuxtest
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -71,7 +72,12 @@ func (s *Sandbox) InstallSelf(t testing.TB, name, envVar string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Link(t, name, exe)
+	// Hard-link (with a copy fallback across filesystems) rather than symlink
+	// so os.Executable() and /proc/<pid>/stat comm keep name instead of the
+	// test binary's name.
+	if err := installBinary(filepath.Join(s.Bin, name), exe); err != nil {
+		t.Fatalf("install %s: %v", name, err)
+	}
 	s.Setenv(envVar, "1")
 	if s.raceDir != "" {
 		return // one report folder for every program in the sandbox
@@ -84,6 +90,29 @@ func (s *Sandbox) InstallSelf(t testing.TB, name, envVar string) {
 	s.Setenv("GORACE", opts)
 	dir := s.raceDir
 	t.Cleanup(func() { checkRaces(t, dir) })
+}
+
+// installBinary hard-links src to dst, falling back to a copy when they
+// live on different filesystems.
+func installBinary(dst, src string) error {
+	if err := os.Link(src, dst); err == nil {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		return copyErr
+	}
+	return closeErr
 }
 
 // checkRaces fails the test with every race report a sandbox run left.
