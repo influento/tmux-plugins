@@ -363,21 +363,30 @@ func (c *Core) RestoreUnread(ctx context.Context, pane, owner string) (state Sta
 	if f[1] == "" {
 		return "", "", false, nil
 	}
-	if _, err := c.Tmux.Run(ctx, "set-option", "-pu", "-t", pane, OptUnread); err != nil {
-		return "", "", false, err
-	}
 	at, rest, _ := strings.Cut(f[1], " ")
 	mark, reason, _ := strings.Cut(rest, " ")
 	ms, err := strconv.ParseInt(at, 10, 64)
 	cur := State(f[0])
 	if err != nil || cur != Idle && (mark != unreadNeedsYou || cur != Done) {
-		return "", "", false, nil
+		_, err := c.Tmux.Run(ctx, "set-option", "-pu", "-t", pane, OptUnread)
+		return "", "", false, err
 	}
-	flag := Flag{State: Done, Reason: reason, Owner: owner, Quiet: true, Failed: mark == "1", At: time.UnixMilli(ms)}
+	flag := Flag{
+		State:  Done,
+		Reason: reason,
+		Owner:  owner,
+		Quiet:  true,
+		Failed: mark == "1",
+		At:     time.UnixMilli(ms),
+		Unset:  []string{OptUnread},
+	}
 	if mark == unreadNeedsYou {
 		flag.State = NeedsYou
 	}
-	_, _, err = c.Set(ctx, pane, flag)
+	_, changed, err := c.Set(ctx, pane, flag)
+	if err == nil && !changed {
+		_, err = c.Tmux.Run(ctx, "set-option", "-pu", "-t", pane, OptUnread)
+	}
 	return flag.State, reason, err == nil, err
 }
 
@@ -387,10 +396,15 @@ func (c *Core) afterTurn(ctx context.Context, pane string, r paneRead) error {
 	if r.afterTurn == "" {
 		return nil
 	}
-	if _, err := c.Tmux.Run(ctx, "set-option", "-pu", "-t", pane, OptAfterTurn, ";", "set-option", "-pu", "-t", pane, OptAfterTurnOwner); err != nil {
-		return err
+	_, changed, err := c.Set(ctx, pane, Flag{
+		State:  NeedsYou,
+		Reason: r.afterTurn,
+		Owner:  r.afterTurnOwner,
+		Unset:  []string{OptAfterTurn, OptAfterTurnOwner},
+	})
+	if err == nil && !changed {
+		_, err = c.Tmux.Run(ctx, "set-option", "-pu", "-t", pane, OptAfterTurn, ";", "set-option", "-pu", "-t", pane, OptAfterTurnOwner)
 	}
-	_, _, err := c.Set(ctx, pane, Flag{State: NeedsYou, Reason: r.afterTurn, Owner: r.afterTurnOwner})
 	return err
 }
 

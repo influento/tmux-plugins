@@ -550,3 +550,94 @@ func TestSettleUpdatesStatusWhenPaneCloses(t *testing.T) {
 		}
 	})
 }
+
+// failSet refuses Set's write call for a given state.
+type failSet struct {
+	Tmux
+	state State
+	err   error
+}
+
+func (f failSet) Output(ctx context.Context, args ...string) (string, error) {
+	if slices.Contains(args, "@attention") && slices.Contains(args, string(f.state)) {
+		return "", f.err
+	}
+	return f.Tmux.Output(ctx, args...)
+}
+
+// Deferred flags (OptAfterTurn, OptUnread) stay stored when Set fails, and
+// are unset in the same command once Set writes them.
+func TestDeferredFlagKeptWhenSetFails(t *testing.T) {
+	t.Parallel()
+	s, p1, _ := panes(t)
+	ctx := context.Background()
+	errWrite := errors.New("write refused")
+
+	t.Run("afterTurn on Set Done", func(t *testing.T) {
+		s.MustTmux(t, "set-option", "-p", "-t", p1, "@attention", "working", ";",
+			"set-option", "-p", "-t", p1, OptAfterTurn, "orphaned", ";",
+			"set-option", "-p", "-t", p1, OptAfterTurnOwner, "sh")
+		failing := &Core{Tmux: failSet{Tmux: s.Client, state: NeedsYou, err: errWrite}}
+		if _, _, err := failing.Set(ctx, p1, Flag{State: Done}); !errors.Is(err, errWrite) {
+			t.Fatalf("Set(Done) = %v, want %v", err, errWrite)
+		}
+		if got := s.Display(t, p1, "#{"+OptAfterTurn+"}|#{"+OptAfterTurnOwner+"}"); got != "orphaned|sh" {
+			t.Fatalf("after failed afterTurn: opts = %q, want %q", got, "orphaned|sh")
+		}
+		ok := &Core{Tmux: s.Client}
+		if err := ok.Clear(ctx, p1); err != nil {
+			t.Fatalf("Clear retry = %v", err)
+		}
+		if got := s.Display(t, p1, "#{@attention}|#{@attention_reason}|#{@attention_owner}|#{"+OptAfterTurn+"}|#{"+OptAfterTurnOwner+"}"); got != "needs-you|orphaned|sh||" {
+			t.Errorf("after retry = %q, want %q", got, "needs-you|orphaned|sh||")
+		}
+	})
+
+	t.Run("afterTurn on Clear", func(t *testing.T) {
+		s.MustTmux(t, "set-option", "-p", "-t", p1, "@attention", "working", ";",
+			"set-option", "-p", "-t", p1, OptAfterTurn, "asks", ";",
+			"set-option", "-p", "-t", p1, OptAfterTurnOwner, "sh")
+		failing := &Core{Tmux: failSet{Tmux: s.Client, state: NeedsYou, err: errWrite}}
+		if err := failing.Clear(ctx, p1); !errors.Is(err, errWrite) {
+			t.Fatalf("Clear = %v, want %v", err, errWrite)
+		}
+		if got := s.Display(t, p1, "#{"+OptAfterTurn+"}|#{"+OptAfterTurnOwner+"}"); got != "asks|sh" {
+			t.Fatalf("after failed afterTurn: opts = %q, want %q", got, "asks|sh")
+		}
+	})
+
+	t.Run("RestoreUnread", func(t *testing.T) {
+		s.MustTmux(t, "set-option", "-pu", "-t", p1, "@attention", ";",
+			"set-option", "-pu", "-t", p1, OptAfterTurn, ";",
+			"set-option", "-pu", "-t", p1, OptAfterTurnOwner, ";",
+			"set-option", "-p", "-t", p1, OptUnread, "1700000000000 n asks")
+		failing := &Core{Tmux: failSet{Tmux: s.Client, state: NeedsYou, err: errWrite}}
+		if _, _, ok, err := failing.RestoreUnread(ctx, p1, "sh"); ok || !errors.Is(err, errWrite) {
+			t.Fatalf("RestoreUnread = ok=%v err=%v, want false, %v", ok, err, errWrite)
+		}
+		if got := s.Display(t, p1, "#{"+OptUnread+"}"); got != "1700000000000 n asks" {
+			t.Fatalf("after failed RestoreUnread: %s = %q, want kept", OptUnread, got)
+		}
+		okCore := &Core{Tmux: s.Client}
+		st, reason, ok, err := okCore.RestoreUnread(ctx, p1, "sh")
+		if err != nil || !ok || st != NeedsYou || reason != "asks" {
+			t.Fatalf("RestoreUnread retry = %q %q %v %v, want needs-you asks true nil", st, reason, ok, err)
+		}
+		if got := s.Display(t, p1, "#{@attention}|#{@attention_reason}|#{"+OptUnread+"}"); got != "needs-you|asks|" {
+			t.Errorf("after RestoreUnread retry = %q, want %q", got, "needs-you|asks|")
+		}
+	})
+
+	t.Run("RestoreUnread drops inapplicable unread", func(t *testing.T) {
+		s.MustTmux(t, "set-option", "-p", "-t", p1, "@attention", "working", ";",
+			"set-option", "-p", "-t", p1, OptUnread, "1700000000000 0 done reason")
+		okCore := &Core{Tmux: s.Client}
+		st, reason, ok, err := okCore.RestoreUnread(ctx, p1, "sh")
+		if err != nil || ok || st != "" || reason != "" {
+			t.Fatalf("RestoreUnread on working = %q %q %v %v, want empty false nil", st, reason, ok, err)
+		}
+		if got := s.Display(t, p1, "#{"+OptUnread+"}"); got != "" {
+			t.Errorf("%s = %q, want unset", OptUnread, got)
+		}
+	})
+}
