@@ -5,6 +5,9 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
@@ -47,13 +50,19 @@ func (a *app) compact(args []string) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *timeout <= 0 {
 		return errUsage
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout+*timeout)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	ctx, cancel := context.WithTimeout(sigCtx, commandTimeout+*timeout)
 	defer cancel()
 	target, _, e, err := a.targetEnv(ctx, fs.Args())
 	if err != nil {
 		return err
 	}
-	return mapAgentErr(target, e.Compact(ctx, *timeout))
+	err = e.Compact(ctx, *timeout)
+	if err != nil && sigCtx.Err() != nil {
+		return exitWith(exitSignal, "interrupted")
+	}
+	return mapAgentErr(target, err)
 }
 
 // targetEnv resolves an optional TARGET argument (else TMUX_PANE) to its agent

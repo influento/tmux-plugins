@@ -1,7 +1,9 @@
 package contract
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -99,7 +101,8 @@ func TestSendDuringPing(t *testing.T) {
 }
 
 // compact compacts an idle agent its own way; it types nothing into a
-// working one, and finds no agent in a plain shell's pane.
+// working one, and finds no agent in a plain shell's pane. A signal ends
+// its wait for the compaction's end with exit 130.
 func TestCompactCommand(t *testing.T) {
 	t.Parallel()
 	t.Run("idle", func(t *testing.T) {
@@ -128,6 +131,23 @@ func TestCompactCommand(t *testing.T) {
 			t.Error("/compact typed")
 		}
 		h.remove(t, "turn.hold")
+	})
+	t.Run("signal", func(t *testing.T) {
+		t.Parallel()
+		h := newHandoff(t, map[string]string{"@agent_handoff": "off"})
+		h.write(t, "compact.none", "")
+		cmd := h.Command(t, h.pane, "tmux-agent", "compact")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		h.waitExists(t, "agent.compacts")
+		if err := cmd.Process.Signal(os.Interrupt); err != nil {
+			t.Fatal(err)
+		}
+		err := cmd.Wait()
+		if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != 130 {
+			t.Errorf("compact: %v; want exit 130", err)
+		}
 	})
 	t.Run("no agent", func(t *testing.T) {
 		t.Parallel()

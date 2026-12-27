@@ -193,7 +193,8 @@ const usage = `usage:
                                        its own moves to a new session. Exit 3: the agent
                                        works, waits on the user, has a draft or is
                                        changing session; 4: no agent runs in PANE; 6:
-                                       the compaction did not end in time
+                                       the compaction did not end in time; 130:
+                                       interrupted
   tmux-agent log [--window W] [--session ID] [--since 7d|Nh|YYYY-MM-DD|TIME|all] [--tail N] [--json] [--follow]
                                        what tmux-agent saw and did around the agents,
                                        oldest first: flags, sessions' starts and ends
