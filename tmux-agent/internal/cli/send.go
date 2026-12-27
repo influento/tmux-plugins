@@ -52,12 +52,15 @@ const promptDeliverTimeout = 30 * time.Second
 type codeError struct {
 	code int
 	msg  string
+	// taken tells that the agent took the prompt all the same: late, or
+	// joined with other text.
+	taken bool
 }
 
 func (e *codeError) Error() string { return e.msg }
 
 func exitWith(code int, format string, args ...any) error {
-	return &codeError{code, fmt.Sprintf(format, args...)}
+	return &codeError{code: code, msg: fmt.Sprintf(format, args...)}
 }
 
 // userSend is the by of the event lines of a send of the user's.
@@ -499,7 +502,11 @@ func (a *app) receipt(ctx context.Context, p agent.AgentPane, text, from string,
 			}
 			a.logf("prompt %s (%s): the agent got other text than was sent", p.Pane, p.WindowName)
 			a.dropped(p, from, "the agent got other text")
-			return time.Time{}, agent.AgentPane{}, exitWith(exitNoTurn, "%s got other text than was sent: text in its input box joined it?", p.WindowName)
+			return time.Time{}, agent.AgentPane{}, &codeError{
+				code:  exitNoTurn,
+				msg:   fmt.Sprintf("%s got other text than was sent: text in its input box joined it?", p.WindowName),
+				taken: true,
+			}
 		}
 		select {
 		case <-rctx.Done():
@@ -524,7 +531,7 @@ func (a *app) noReceipt(ctx context.Context, p agent.AgentPane, from string, cla
 		return err
 	}
 	if !released { // the receipt came at the last moment
-		return exitWith(code, "%s took the prompt only after %s", p.WindowName, waited)
+		return &codeError{code: code, msg: fmt.Sprintf("%s took the prompt only after %s", p.WindowName, waited), taken: true}
 	}
 	a.logf("prompt %s (%s): not submitted, no receipt in %s", p.Pane, p.WindowName, waited)
 	a.dropped(p, from, "no receipt in "+waited.String())

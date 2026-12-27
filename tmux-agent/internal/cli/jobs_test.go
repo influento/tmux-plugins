@@ -342,6 +342,127 @@ func TestRunShellWorkerReportsExitPastDaemon(t *testing.T) {
 	}
 }
 
+// waitResultRetry waits until job id has failed to deliver its result.
+func waitResultRetry(t *testing.T, a *app, id string) {
+	t.Helper()
+	tmuxtest.WaitFor(t, 5*time.Second, "a failed delivery", func() bool {
+		data, _ := os.ReadFile(a.logPath)
+		return strings.Contains(string(data), "job "+id+": result not delivered")
+	})
+}
+
+// TestJobResultKeptUntilDelivered: a result whose agent cannot take it keeps
+// its job, and goes in once the agent can.
+func TestJobResultKeptUntilDelivered(t *testing.T) {
+	t.Parallel()
+	s, a, pane, serverPID := startWorkingWatchPane(t)
+	// A pane that is to close takes no prompt.
+	s.MustTmux(t, "set-option", "-p", "-t", pane, attention.OptClosing, strconv.FormatInt(time.Now().UnixMilli(), 10))
+
+	j := store.ManagedJob{ID: "j-keep", Kind: agent.JobKindShell, Pane: pane, Command: []string{"echo", "result"}, Cwd: s.Home}
+	if err := a.env.Store.SaveJob(j); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- a.runShellWorker(t.Context(), j) }()
+	waitResultRetry(t, a, j.ID)
+	if _, ok, err := a.env.Store.LoadJob(j.ID); err != nil || !ok {
+		t.Fatalf("the job of an undelivered result: ok %v, err %v, want it kept", ok, err)
+	}
+
+	s.MustTmux(t, "set-option", "-p", "-u", "-t", pane, attention.OptClosing)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runShellWorker: %v", err)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("the result was not delivered once the agent could take it")
+	}
+	texts := readHeldPromptTexts(t, s.RuntimeDir, serverPID, pane)
+	if want := "[job j-keep] exited 0\nresult"; len(texts) != 1 || texts[0] != want {
+		t.Errorf("held prompts = %q, want %q once", texts, want)
+	}
+	if _, ok, err := a.env.Store.LoadJob(j.ID); err != nil || ok {
+		t.Errorf("the job of a delivered result: ok %v, err %v, want it gone", ok, err)
+	}
+}
+
+// TestJobResultCancelledWhileKept: a cancel ends a job that waits to deliver
+// its result.
+func TestJobResultCancelledWhileKept(t *testing.T) {
+	t.Parallel()
+	s, a, pane, _ := startWorkingWatchPane(t)
+	// A pane that is to close takes no prompt.
+	s.MustTmux(t, "set-option", "-p", "-t", pane, attention.OptClosing, strconv.FormatInt(time.Now().UnixMilli(), 10))
+
+	j := store.ManagedJob{ID: "j-drop", Kind: agent.JobKindShell, Pane: pane, Command: []string{"true"}, Cwd: s.Home}
+	if err := a.env.Store.SaveJob(j); err != nil {
+		t.Fatal(err)
+	}
+	sigCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.runShellWorker(sigCtx, j) }()
+	waitResultRetry(t, a, j.ID)
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runShellWorker: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a cancelled job still waits to deliver its result")
+	}
+	if _, ok, err := a.env.Store.LoadJob(j.ID); err != nil || ok {
+		t.Errorf("the cancelled job: ok %v, err %v, want it gone", ok, err)
+	}
+}
+
+// TestJobResultJoinedToDraftGivenOnce: a result that the agent took together
+// with other text is not given again.
+func TestJobResultJoinedToDraftGivenOnce(t *testing.T) {
+	t.Parallel()
+	s, a, pane, _ := startWorkingWatchPane(t)
+	got := filepath.Join(t.TempDir(), "got")
+	// The pane's stub shows an empty input box, and tells of each line it
+	// reads as a prompt of other text.
+	stub := s.Display(t, pane, "#{pane_start_command}")
+	stub = strings.Trim(strings.Fields(stub)[0], `"`)
+	if err := os.Remove(stub); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/bin/bash", stub); err != nil {
+		t.Fatal(err)
+	}
+	s.MustTmux(t, "respawn-pane", "-k", "-t", pane, stub, "-c", `printf '──────\r\n❯\r\n──────\r\n'
+while read -r l; do
+  echo "$l" >> "$0"
+  tmux set-option -p -t "$TMUX_PANE" @agent_prompt_got "$(( $(date +%s%3N) + 1000 )) other"
+done`, got)
+	s.WaitForContent(t, pane, "❯")
+	s.MustTmux(t, "set-option", "-p", "-u", "-t", pane, "@attention")
+
+	j := store.ManagedJob{ID: "j-joined", Kind: agent.JobKindShell, Pane: pane, Command: []string{"true"}, Cwd: s.Home}
+	if err := a.env.Store.SaveJob(j); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.runShellWorker(t.Context(), j); err != nil {
+		t.Fatalf("runShellWorker: %v", err)
+	}
+	data, err := os.ReadFile(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "[job j-joined] exited 0"); n != 1 {
+		t.Errorf("the agent got the result %d times, want once: %q", n, data)
+	}
+	logged, _ := os.ReadFile(a.logPath)
+	if !strings.Contains(string(logged), "the agent got other text") || strings.Contains(string(logged), "result not delivered") {
+		t.Errorf("log = %q, want the joined text told, and no other try", logged)
+	}
+}
+
 // TestRunShellWorkerCancelPastDaemon: a cancelled job ends though a process
 // outside its process group, which no signal reaches, holds its output.
 func TestRunShellWorkerCancelPastDaemon(t *testing.T) {

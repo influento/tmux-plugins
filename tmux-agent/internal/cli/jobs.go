@@ -44,6 +44,12 @@ const (
 	// jobKillGrace, or a cancel would end before the SIGKILL that such a
 	// process may need.
 	jobOutputWait = jobKillGrace + time.Second
+	// jobResultHold is how long a job tries to give its agent the result,
+	// as long as a held prompt waits by default. Its wait between two tries
+	// grows from jobRetryFirst to jobRetryMax.
+	jobResultHold = time.Hour
+	jobRetryFirst = time.Second
+	jobRetryMax   = time.Minute
 )
 
 type jobsListJSON struct {
@@ -536,26 +542,70 @@ func (a *app) cleanupJob(parent context.Context, j store.ManagedJob) {
 	}
 }
 
+// finishJobAndDeliver gives msg, the job's result, to the job's agent, and
+// tries again until the agent took or holds it. Between the tries the job
+// stays, so that it can be given to another agent or cancelled. After
+// jobResultHold msg goes to the log instead.
 func (a *app) finishJobAndDeliver(parent context.Context, j store.ManagedJob, msg string) {
+	defer a.cleanupJob(parent, j)
+	expires := time.Now().Add(jobResultHold)
+	for wait := jobRetryFirst; ; wait = min(2*wait, jobRetryMax) {
+		done, err := a.deliverResult(parent, j.ID, msg)
+		if done || parent.Err() != nil {
+			return
+		}
+		if time.Now().Add(wait).After(expires) {
+			a.logf("job %s: gave up its result after %s: %v: %q", j.ID, jobResultHold, err, msg)
+			return
+		}
+		a.logf("job %s: result not delivered, next try in %s: %v", j.ID, wait, err)
+		select {
+		case <-parent.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+// deliverResult tries once to give msg to the agent that job id targets now.
+// done tells that no other try is needed: the agent took or holds msg, or
+// the job was cancelled or has no pane. The job is gone before the agent can
+// see msg, and comes back when the try fails.
+func (a *app) deliverResult(parent context.Context, id, msg string) (done bool, err error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), commandTimeout)
 	defer cancel()
 	unlock, err := a.lockJobs(ctx)
 	if err != nil {
-		return
+		return false, err
 	}
-	cur, ok, err := a.env.Store.LoadJob(j.ID)
+	cur, ok, err := a.env.Store.LoadJob(id)
 	if err == nil && ok {
-		_, _ = a.env.Store.DeleteJob(j.ID)
+		_, err = a.env.Store.DeleteJob(id)
 	}
 	unlock()
-	if err != nil || !ok {
-		return // already cancelled
+	if err != nil {
+		return false, err
 	}
-	if cur.Pane == "" {
-		return
+	if !ok || cur.Pane == "" {
+		return true, nil
 	}
 	_ = a.env.SyncPaneJobsLabel(ctx, cur.Pane)
-	_ = a.deliverPrompt(parent, cur.Pane, "job:"+cur.ID, msg)
+	err = a.deliverPrompt(parent, cur.Pane, "job:"+id, msg)
+	if ce, ok := errors.AsType[*codeError](err); ok && ce.taken {
+		return true, nil // another try would give it twice
+	}
+	if err == nil || parent.Err() != nil {
+		return true, nil
+	}
+	// No lock: only this worker knows the job while its record is gone.
+	if serr := a.env.Store.SaveJob(cur); serr != nil {
+		a.logf("job %s: gave up its result: %v: %q", id, errors.Join(err, serr), msg)
+		return true, nil
+	}
+	syncCtx, cancelSync := context.WithTimeout(context.WithoutCancel(parent), commandTimeout)
+	defer cancelSync()
+	_ = a.env.SyncPaneJobsLabel(syncCtx, cur.Pane)
+	return false, err
 }
 
 func (a *app) panelJobs(ctx context.Context, now int64) map[string][]attention.PaneJob {
