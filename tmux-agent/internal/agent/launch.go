@@ -487,7 +487,9 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 		if !ours {
 			return
 		}
-		if err := e.Core.CloseMarked(ctx, e.Pane); err != nil {
+		fctx, fcancel := context.WithTimeout(context.Background(), launchWorkTimeout)
+		defer fcancel()
+		if err := e.Core.CloseMarked(fctx, e.Pane); err != nil {
 			e.logf("close end: %v", err)
 		}
 	}()
@@ -495,7 +497,9 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	// sweep: also when the pane is gone (its window closed, which no hook
 	// sweeps after).
 	defer func() {
-		if err := e.sweepOwners(ctx); err != nil {
+		fctx, fcancel := context.WithTimeout(context.Background(), launchWorkTimeout)
+		defer fcancel()
+		if err := e.sweepOwners(fctx); err != nil {
 			e.logf("owners end: %v", err)
 		}
 	}()
@@ -526,7 +530,14 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 	ours = true
 	// A start still waiting learns that the run ended, once the pane says
 	// how.
-	defer e.signalStart(ctx, l.starting)
+	defer func() {
+		if l.starting == "" {
+			return
+		}
+		fctx, fcancel := context.WithTimeout(context.Background(), launchWorkTimeout)
+		defer fcancel()
+		e.signalStart(fctx, l.starting)
+	}()
 	if err := e.dropAfterTurn(ctx, e.Pane); err != nil {
 		e.logf("after turn end: %v", err)
 	}
