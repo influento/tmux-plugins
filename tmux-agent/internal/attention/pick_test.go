@@ -1047,6 +1047,22 @@ func TestWideRuneCellTruncation(t *testing.T) {
 			t.Errorf("panel line %d should be truncated with ellipsis: %q", i, l)
 		}
 	}
+	pr.Open = true
+	openLines := strings.Split(escape.ReplaceAllString(pr.Display(), ""), "\n")
+	if len(openLines) <= 2 {
+		t.Fatalf("open panel row should expand wrapped lines, got %d:\n%s", len(openLines), strings.Join(openLines, "\n"))
+	}
+	for i, l := range openLines {
+		if w := draw.Width(l); w > p.Width {
+			t.Errorf("open panel line %d width = %d > %d: %q", i, w, p.Width, l)
+		}
+	}
+	if got := wrap("世界", 1, 1); len(got) != 2 || got[0] != "世" || got[1] != "界" {
+		t.Errorf("wrap wide runes with room 1 = %q, want [世 界]", got)
+	}
+	if got := wrap("世-界世界", 4, 4); len(got) != 3 || got[0] != "世-" || got[1] != "界世" || got[2] != "界" {
+		t.Errorf("wrap wide runes with hyphen = %q, want [世- 界世 界]", got)
+	}
 
 	sRows := RenderSessionRows(
 		[]string{wide},

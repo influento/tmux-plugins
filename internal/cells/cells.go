@@ -55,8 +55,8 @@ var wide = &unicode.RangeTable{
 	},
 }
 
-// of is how many cells the terminal gives r.
-func of(r rune) int {
+// RuneWidth is how many cells the terminal gives r.
+func RuneWidth(r rune) int {
 	switch {
 	case r < 0x300:
 		return 1
@@ -71,7 +71,7 @@ func of(r rune) int {
 // Width is how many cells text takes.
 func Width(text string) (n int) {
 	for _, r := range text {
-		n += of(r)
+		n += RuneWidth(r)
 	}
 	return n
 }
@@ -80,7 +80,7 @@ func Width(text string) (n int) {
 func Cut(text string, w int) string {
 	n := 0
 	for i, r := range text {
-		if n += of(r); n > w {
+		if n += RuneWidth(r); n > w {
 			return text[:i]
 		}
 	}

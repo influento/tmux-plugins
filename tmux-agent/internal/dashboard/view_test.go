@@ -183,15 +183,50 @@ func TestWorkflowNoCacheLife(t *testing.T) {
 	}
 }
 
-// Repository names containing wide runes are truncated by terminal cell width.
+// Repository, model and session names containing wide runes are truncated and
+// padded by terminal cell width so wide-text rows align with ASCII rows.
 func TestCacheWideRepoCut(t *testing.T) {
 	t.Parallel()
 	v := View{Palette: testPalette}
 	wide := strings.Repeat("世界", 6) // 12 runes, 24 cells
-	b := v.cache(tally.Dashboard{Repos: []tally.RepoSpend{{Repo: wide, USD: 10, Misses: 1}}})
+
+	b := v.cache(tally.Dashboard{Repos: []tally.RepoSpend{
+		{Repo: wide, USD: 10, Misses: 1},
+		{Repo: "ascii-repo", USD: 10, Misses: 1},
+	}})
 	// cache cuts repo names to 17 cells: 8 wide runes (16 cells) + "…" (1 cell).
 	want := strings.Repeat("世界", 4) + "…"
-	if got := dump(b.body); !strings.Contains(got, want) {
-		t.Errorf("cache block missing cell-truncated repo %q:\n%s", want, got)
+	wideRow := row(t, b.body, want)
+	asciiRow := row(t, b.body, "ascii-repo")
+	if wideRow.Width() != asciiRow.Width() {
+		t.Errorf("cache wide row width = %d, ascii row width = %d\nwide:  %q\nascii: %q",
+			wideRow.Width(), asciiRow.Width(), text(wideRow), text(asciiRow))
+	}
+
+	spend := v.spend(tally.Dashboard{
+		Spend: []tally.AgentSpend{{Agent: "claude", USD: 20}},
+		Repos: []tally.RepoSpend{
+			{Repo: wide, USD: 10, ByAgent: map[string]float64{"claude": 10}},
+			{Repo: "ascii-repo", USD: 10, ByAgent: map[string]float64{"claude": 10}},
+		},
+	}, 80)
+	if w, a := row(t, spend.body, "世界"), row(t, spend.body, "ascii-repo"); w.Width() != a.Width() {
+		t.Errorf("spend wide row width = %d, ascii row width = %d", w.Width(), a.Width())
+	}
+
+	models := v.models(tally.Dashboard{Models: []tally.ModelSpend{
+		{Agent: "claude", Model: wide, Effort: "high", USD: 10, Share: 0.5},
+		{Agent: "claude", Model: "ascii-model", Effort: "high", USD: 10, Share: 0.5},
+	}})
+	if w, a := models.body[1], models.body[2]; w.Width() != a.Width() {
+		t.Errorf("models wide row width = %d, ascii row width = %d", w.Width(), a.Width())
+	}
+
+	sessions := v.sessions(tally.Dashboard{Sessions: []tally.SessionSpend{
+		{Agent: "claude", Key: wide, USD: 10, Share: 0.5, Most: "cache", MostShare: 0.5},
+		{Agent: "claude", Key: "ascii-session", USD: 10, Share: 0.5, Most: "cache", MostShare: 0.5},
+	}}, 120, 5)
+	if w, a := sessions.body[1], sessions.body[2]; w.Width() != a.Width() {
+		t.Errorf("sessions wide row width = %d, ascii row width = %d", w.Width(), a.Width())
 	}
 }

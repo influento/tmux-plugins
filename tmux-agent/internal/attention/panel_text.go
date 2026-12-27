@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/influento/tmux-plugins/internal/cells"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/draw"
 )
 
@@ -31,16 +32,34 @@ func coloured(s string, colours []string) string {
 	return b.String() + "\x1b[0m"
 }
 
-// wrap cuts s into lines of at most first characters, then rest, each
-// broken after the last '-' or space it has; one with none is cut at its
-// width. A space at a break goes.
+// wrap cuts s into lines of at most first cells, then rest, each broken
+// after the last '-' or space it has; one with none is cut at its width.
+// A space at a break goes.
 func wrap(s string, first, rest int) []string {
 	r := []rune(s)
 	var out []string
-	for w := first; len(r) > w; w = rest {
-		cut := w
-		if r[w] != ' ' {
-			for i := w; i > 0; i-- {
+	for w := first; ; w = rest {
+		used, fit := 0, 0
+		for fit < len(r) {
+			rw := cells.RuneWidth(r[fit])
+			if used+rw > w {
+				break
+			}
+			used += rw
+			fit++
+		}
+		if fit == len(r) {
+			return append(out, string(r))
+		}
+		if fit == 0 { // a rune wider than w: always advance at least one rune
+			fit = 1
+			if fit == len(r) {
+				return append(out, string(r))
+			}
+		}
+		cut := fit
+		if r[fit] != ' ' {
+			for i := fit; i > 0; i-- {
 				if r[i-1] == '-' || r[i-1] == ' ' {
 					cut = i
 					break
@@ -50,7 +69,6 @@ func wrap(s string, first, rest int) []string {
 		out = append(out, strings.TrimRight(string(r[:cut]), " "))
 		r = []rune(strings.TrimLeft(string(r[cut:]), " "))
 	}
-	return append(out, string(r))
 }
 
 // tokenCount is a count of tokens as the open row shows it: 980, 9.5k,
@@ -72,9 +90,9 @@ func tokenCount(n int64) string {
 	return strconv.FormatFloat(math.Round(v), 'f', 0, 64) + unit
 }
 
-// wrapped is name over lines of room characters, each in colour, the
-// lines after the first indent columns in. A match of words is
-// underlined on each line it falls on.
+// wrapped is name over lines of room cells, each in colour, the lines
+// after the first indent columns in. A match of words is underlined on
+// each line it falls on.
 func wrapped(name string, room, indent int, words []string, colour func(string) string) string {
 	lines := wrap(name, room, room)
 	runes, marked := []rune(name), Matched(name, words)
