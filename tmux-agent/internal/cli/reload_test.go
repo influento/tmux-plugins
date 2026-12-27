@@ -2,6 +2,11 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -71,4 +76,29 @@ func TestReloadLoopDue(t *testing.T) {
 			t.Errorf("reloads at %v, want one at %v", got, due)
 		}
 	})
+}
+
+// A reloader that cannot listen on its second socket leaves no first one.
+func TestReloaderPartialStart(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("", "ta") // t.TempDir can be too long for a socket's path
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	env := map[string]string{"XDG_RUNTIME_DIR": dir, "TMUX": "/none,1,0"}
+	a := newApp(io.Discard, io.Discard, func(k string) string { return env[k] })
+	// A folder that is not empty cannot make way for the socket.
+	if err := os.MkdirAll(filepath.Join(a.panelSocket("%1", tickKind), "in-the-way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stop, err := a.reloader(t.Context(), "%1", a.panelSocket("%1", ".sock"), 0)
+	if err == nil {
+		stop()
+		t.Fatal("the reloader started with no tick socket")
+	}
+	ask := a.panelSocket("%1", askKind)
+	if _, err := os.Lstat(ask); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s is left behind (lstat: %v)", ask, err)
+	}
 }

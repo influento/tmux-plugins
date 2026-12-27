@@ -72,6 +72,7 @@ func (a *app) reloader(ctx context.Context, pane, socket string, next int64) (st
 	tick, err := listenTold(a.panelSocket(pane, tickKind))
 	if err != nil {
 		_ = ask.Close()
+		_ = os.Remove(ask.LocalAddr().String())
 		return nil, err
 	}
 	asks, ticks := told(ask), told(tick)
