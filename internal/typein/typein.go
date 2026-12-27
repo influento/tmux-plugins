@@ -34,11 +34,6 @@ var (
 	errControl  = errors.New("the command holds a newline or another control character")
 )
 
-// typer types into one pane's shell.
-type typer struct {
-	Tmux *tmux.Client
-}
-
 // cursor is where the cursor stood at a shell prompt.
 type cursor struct {
 	x, y, history int
@@ -49,7 +44,6 @@ type cursor struct {
 // the prompt line, so a command whose text the shell dropped is typed again,
 // never run twice. What the user left at the prompt is the caller's to clear.
 func Shell(ctx context.Context, client *tmux.Client, pane, text, shell string) error {
-	r := typer{client}
 	// The shell acts on a control character as it arrives: a newline runs
 	// the text before it before the check below, and again on each retry.
 	if strings.ContainsFunc(text, unicode.IsControl) {
@@ -58,24 +52,24 @@ func Shell(ctx context.Context, client *tmux.Client, pane, text, shell string) e
 	ctx, cancel := context.WithTimeout(ctx, typeTimeout)
 	defer cancel()
 	for attempt := 1; ; attempt++ {
-		at, err := r.waitPrompt(ctx, pane, shell)
+		at, err := waitPrompt(ctx, client, pane, shell)
 		if err != nil {
 			return err
 		}
 		// A pane the user scrolls (copy mode, or any other mode) takes
 		// the keys in its mode: it leaves the mode first.
-		if _, err := r.Tmux.Run(ctx, "copy-mode", "-q", "-t", pane, ";", "send-keys", "-t", pane, "-l", "--", text); err != nil {
+		if _, err := client.Run(ctx, "copy-mode", "-q", "-t", pane, ";", "send-keys", "-t", pane, "-l", "--", text); err != nil {
 			return err
 		}
-		if echoed, ok := r.waitEcho(ctx, pane, at, text); ok {
-			if _, err := r.Tmux.Run(ctx, "send-keys", "-t", pane, "Enter"); err != nil {
+		if echoed, ok := waitEcho(ctx, client, pane, at, text); ok {
+			if _, err := client.Run(ctx, "send-keys", "-t", pane, "Enter"); err != nil {
 				return err
 			}
-			r.waitStart(ctx, pane, shell, echoed)
+			waitStart(ctx, client, pane, shell, echoed)
 			return nil
 		}
 		// Clear whatever part arrived before typing again.
-		if _, err := r.Tmux.Run(ctx, "send-keys", "-t", pane, "C-u"); err != nil {
+		if _, err := client.Run(ctx, "send-keys", "-t", pane, "C-u"); err != nil {
 			return err
 		}
 		if attempt == typeAttempts {
@@ -104,8 +98,8 @@ func parseState(s string) (pid int, at cursor, err error) {
 }
 
 // paneState reads the pane's process and cursor.
-func (r typer) paneState(ctx context.Context, pane string) (pid int, at cursor, err error) {
-	out, err := r.Tmux.Display(ctx, pane, stateFormat)
+func paneState(ctx context.Context, client *tmux.Client, pane string) (pid int, at cursor, err error) {
+	out, err := client.Display(ctx, pane, stateFormat)
 	if err != nil {
 		return 0, cursor{}, err
 	}
@@ -114,8 +108,8 @@ func (r typer) paneState(ctx context.Context, pane string) (pid int, at cursor, 
 
 // paneInfo reads the pane's process and cursor, and the visible screen,
 // in one call.
-func (r typer) paneInfo(ctx context.Context, pane string) (pid int, at cursor, screen string, err error) {
-	out, err := r.Tmux.Run(ctx,
+func paneInfo(ctx context.Context, client *tmux.Client, pane string) (pid int, at cursor, screen string, err error) {
+	out, err := client.Run(ctx,
 		"display-message", "-p", "-t", pane, stateFormat, ";",
 		"capture-pane", "-p", "-t", pane)
 	if err != nil {
@@ -130,13 +124,13 @@ func (r typer) paneInfo(ctx context.Context, pane string) (pid int, at cursor, s
 // screen has stopped changing with the cursor past column 0, as it is
 // after a prompt is drawn; or, with no prompt to see, until the screen has
 // been still for a while.
-func (r typer) waitPrompt(ctx context.Context, pane, shell string) (cursor, error) {
+func waitPrompt(ctx context.Context, client *tmux.Client, pane, shell string) (cursor, error) {
 	var (
 		last  string
 		since time.Time
 	)
 	for {
-		pid, at, screen, err := r.paneInfo(ctx, pane)
+		pid, at, screen, err := paneInfo(ctx, client, pane)
 		if err != nil {
 			return cursor{}, err
 		}
@@ -162,16 +156,16 @@ func (r typer) waitPrompt(ctx context.Context, pane, shell string) (cursor, erro
 // suggestion, drawn after the cursor, can complete a text whose end the
 // shell dropped. Lines that scrolled into the history are followed through
 // #{history_size}.
-func (r typer) waitEcho(ctx context.Context, pane string, at cursor, text string) (cursor, bool) {
+func waitEcho(ctx context.Context, client *tmux.Client, pane string, at cursor, text string) (cursor, bool) {
 	ctx, cancel := context.WithTimeout(ctx, echoWait)
 	defer cancel()
 	for {
-		_, now, err := r.paneState(ctx, pane)
+		_, now, err := paneState(ctx, client, pane)
 		if err != nil {
 			return cursor{}, false
 		}
 		if now != at {
-			before, err := r.beforeCursor(ctx, pane, at, now)
+			before, err := beforeCursor(ctx, client, pane, at, now)
 			if err == nil && strings.HasSuffix(before, text) {
 				return now, true
 			}
@@ -184,14 +178,14 @@ func (r typer) waitEcho(ctx context.Context, pane string, at cursor, text string
 
 // beforeCursor is what the pane shows from the line of the prompt's cursor
 // at up to the cursor now, its lines joined.
-func (r typer) beforeCursor(ctx context.Context, pane string, at, now cursor) (string, error) {
+func beforeCursor(ctx context.Context, client *tmux.Client, pane string, at, now cursor) (string, error) {
 	start := max(at.y-(now.history-at.history), -now.history)
 	row := strconv.Itoa(now.y)
-	out, err := r.Tmux.Output(ctx, "capture-pane", "-p", "-J", "-t", pane, "-S", strconv.Itoa(start), "-E", row)
+	out, err := client.Output(ctx, "capture-pane", "-p", "-J", "-t", pane, "-S", strconv.Itoa(start), "-E", row)
 	if err != nil {
 		return "", err
 	}
-	last, err := r.Tmux.Output(ctx, "capture-pane", "-p", "-J", "-t", pane, "-S", row, "-E", row)
+	last, err := client.Output(ctx, "capture-pane", "-p", "-J", "-t", pane, "-S", row, "-E", row)
 	if err != nil {
 		return "", err
 	}
@@ -207,12 +201,12 @@ func (r typer) beforeCursor(ctx context.Context, pane string, at, now cursor) (s
 // shell, so that the next save sees the program it started. A command that
 // is over before a look sees it leaves the shell at its next prompt: a
 // cursor past column 0, still, and not where it was when Enter was pressed.
-func (r typer) waitStart(ctx context.Context, pane, shell string, echoed cursor) {
+func waitStart(ctx context.Context, client *tmux.Client, pane, shell string, echoed cursor) {
 	ctx, cancel := context.WithTimeout(ctx, startWait)
 	defer cancel()
 	last, since := echoed, time.Now()
 	for {
-		pid, at, err := r.paneState(ctx, pane)
+		pid, at, err := paneState(ctx, client, pane)
 		if err != nil || !foreground.IsShell("/proc", pid, shell) {
 			return
 		}
