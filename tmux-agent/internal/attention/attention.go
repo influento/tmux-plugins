@@ -1125,11 +1125,16 @@ func (c *Core) render(ctx context.Context, rows [][]string, clients []string, co
 	// Status goes before any window roll-up so a window that closed between
 	// the scan and this call cannot abort the global status update.
 	args := append([]string{"set-option", "-g", "@attention_status", RenderStatus(n, col), ";"}, after...)
-	if err := c.runAll(ctx, args); err != nil && !IsGone(err) {
+	for _, name := range clients {
+		args = append(args, ";", "refresh-client", "-S", "-t", name)
+	}
+	err := c.runAll(ctx, args)
+	if !IsGone(err) {
 		return err
 	}
+	// tmux stops at the first target that is gone, a window or a client that
+	// detached since the scan: the clients after it still redraw.
 	for _, name := range clients {
-		// A client can detach between the two calls; the others still redraw.
 		_, _ = c.Tmux.Run(ctx, "refresh-client", "-S", "-t", name)
 	}
 	return nil

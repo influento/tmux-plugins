@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/tmux"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 )
 
@@ -640,4 +641,64 @@ func TestDeferredFlagKeptWhenSetFails(t *testing.T) {
 			t.Errorf("%s = %q, want unset", OptUnread, got)
 		}
 	})
+}
+
+// refreshes notes the clients that each successful tmux call redraws, and
+// lists a client that is gone first in every scan when gone is set.
+type refreshes struct {
+	Tmux
+	gone  string
+	calls [][]string
+}
+
+func (r *refreshes) Output(ctx context.Context, args ...string) (string, error) {
+	out, err := r.Tmux.Output(ctx, args...)
+	if r.gone != "" && slices.Contains(args, "list-clients") {
+		out = scanClient + sep + r.gone + "\n" + out
+	}
+	return out, err
+}
+
+func (r *refreshes) Run(ctx context.Context, args ...string) (string, error) {
+	out, err := r.Tmux.Run(ctx, args...)
+	var names []string
+	for _, cmd := range tmux.Commands(args) {
+		if cmd[0] == "refresh-client" {
+			names = append(names, cmd[len(cmd)-1])
+		}
+	}
+	if err == nil && len(names) > 0 {
+		r.calls = append(r.calls, names)
+	}
+	return out, err
+}
+
+// A flag change redraws every client in one tmux call; a client that
+// detached since the scan does not keep the others from their redraw.
+func TestFlagRedrawsEveryClient(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	s.Attach(t, "proj-a", 80, 24)
+	s.Attach(t, "proj-a", 80, 24)
+	names := strings.Split(s.MustTmux(t, "list-clients", "-F", "#{client_name}"), "\n")
+	if len(names) != 2 {
+		t.Fatalf("clients = %q, want 2", names)
+	}
+	for _, tc := range []struct {
+		name, gone string
+		state      State
+		want       [][]string
+	}{
+		{"all attached", "", Working, [][]string{names}},
+		{"one detached", "/dev/pts/gone", Done, [][]string{names[:1], names[1:]}},
+	} {
+		r := &refreshes{Tmux: s.Client, gone: tc.gone}
+		if _, _, err := (&Core{Tmux: r}).Set(context.Background(), pane, Flag{State: tc.state}); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if !slices.EqualFunc(r.calls, tc.want, slices.Equal) {
+			t.Errorf("%s: clients redrawn per call = %q, want %q", tc.name, r.calls, tc.want)
+		}
+	}
 }
