@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
@@ -327,10 +328,12 @@ func (a *app) jobCancel(args []string) error {
 type tailBuffer struct {
 	buf   bytes.Buffer
 	limit int
+	cut   bool // the start of the output was dropped
 }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
 	n := len(p)
+	t.cut = t.cut || t.buf.Len()+len(p) > t.limit
 	if len(p) >= t.limit {
 		t.buf.Reset()
 		t.buf.Write(p[len(p)-t.limit:])
@@ -342,6 +345,19 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 	}
 	t.buf.Write(p)
 	return n, nil
+}
+
+// String returns the kept bytes without the rest of a character that the cut
+// split: as invalid UTF-8 it could reach the agent changed, and the prompt's
+// receipt would not match.
+func (t *tailBuffer) String() string {
+	b := t.buf.Bytes()
+	if t.cut {
+		for i := 0; i < utf8.UTFMax-1 && len(b) > 0 && !utf8.RuneStart(b[0]); i++ {
+			b = b[1:]
+		}
+	}
+	return string(b)
 }
 
 func jobTag(j store.ManagedJob) string {
@@ -419,7 +435,7 @@ func (a *app) runShellWorker(sigCtx context.Context, j store.ManagedJob) error {
 		return nil
 	case err := <-done:
 		msg := fmt.Sprintf("%s exited %d", jobTag(j), exitCode(err))
-		if body := strings.TrimSpace(out.buf.String()); body != "" {
+		if body := strings.TrimSpace(out.String()); body != "" {
 			msg += "\n" + body
 		}
 		a.finishJobAndDeliver(sigCtx, j, msg)
@@ -497,7 +513,7 @@ func (a *app) runWatchWorker(sigCtx context.Context, j store.ManagedJob) error {
 	} else {
 		msg = fmt.Sprintf("%s exited %d", jobTag(j), exitCode(waitErr))
 	}
-	if body := strings.TrimSpace(stderr.buf.String()); body != "" {
+	if body := strings.TrimSpace(stderr.String()); body != "" {
 		msg += "\n" + body
 	}
 	a.finishJobAndDeliver(sigCtx, j, msg)

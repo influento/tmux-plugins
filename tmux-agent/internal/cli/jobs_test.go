@@ -373,6 +373,62 @@ func TestRunShellWorkerReportsExitPastDaemon(t *testing.T) {
 	}
 }
 
+// TestRunShellWorkerCutsOutputBetweenCharacters: output past the limit that
+// would be cut inside a character reaches the agent from the next one on.
+func TestRunShellWorkerCutsOutputBetweenCharacters(t *testing.T) {
+	t.Parallel()
+	s, a, pane, serverPID := startWorkingWatchPane(t)
+
+	j := store.ManagedJob{
+		ID:      "j-cut",
+		Kind:    agent.JobKindShell,
+		Pane:    pane,
+		Command: []string{"printf", "%s", strings.Repeat("é", jobOutputLimit) + "x"},
+		Cwd:     s.Home,
+	}
+	if err := a.env.Store.SaveJob(j); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.runShellWorker(t.Context(), j); err != nil {
+		t.Fatalf("runShellWorker: %v", err)
+	}
+
+	texts := readHeldPromptTexts(t, s.RuntimeDir, serverPID, pane)
+	want := "[job j-cut] exited 0\n" + strings.Repeat("é", jobOutputLimit/2-1) + "x"
+	if len(texts) != 1 || texts[0] != want {
+		t.Fatalf("held prompts = %q, want %q", texts, want)
+	}
+}
+
+func TestTailBuffer(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		writes []string
+		want   string
+	}{
+		{"all kept", []string{"é€"}, "é€"},
+		{"cut between characters", []string{"aé€"}, "é€"},
+		{"cut inside a character in one write", []string{"😀abcd"}, "abcd"},
+		{"cut inside a character across writes", []string{"é€", "a"}, "€a"},
+		{"character split between writes", []string{"abcd\xe2", "\x82\xac"}, "cd€"},
+		{"uncut output stays as written", []string{"\x80\x80"}, "\x80\x80"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := &tailBuffer{limit: 5}
+			for _, w := range c.writes {
+				if n, err := b.Write([]byte(w)); n != len(w) || err != nil {
+					t.Fatalf("Write(%q) = %d, %v", w, n, err)
+				}
+			}
+			if got := b.String(); got != c.want {
+				t.Errorf("String() = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // waitResultRetry waits until job id has failed to deliver its result.
 func waitResultRetry(t *testing.T, a *app, id string) {
 	t.Helper()
