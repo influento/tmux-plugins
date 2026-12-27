@@ -83,7 +83,12 @@ func (a *app) startClock(ctx context.Context) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	changed := false
+	reloadMark := filepath.Join(store.RuntimeDir(a.getenv), "clock.reload")
+	_, err = os.Stat(reloadMark)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	needReload := err == nil
 	for name, text := range map[string]string{
 		clockTimer:   "[Unit]\nDescription=Looks for due tmux-agent schedules\n\n[Timer]\nOnCalendar=minutely\nAccuracySec=1s\n",
 		clockService: clockServiceText(tmux, strings.TrimSpace(socket)),
@@ -92,15 +97,24 @@ func (a *app) startClock(ctx context.Context) error {
 		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, []byte(text)) {
 			continue
 		}
+		if !needReload {
+			if err := os.MkdirAll(filepath.Dir(reloadMark), 0o700); err != nil {
+				return err
+			}
+			if err := writeFileAtomic(reloadMark, nil); err != nil {
+				return err
+			}
+			needReload = true
+		}
 		if err := writeFileAtomic(path, []byte(text)); err != nil {
 			return err
 		}
-		changed = true
 	}
-	if changed {
+	if needReload {
 		if err := systemctl(ctx, "daemon-reload"); err != nil {
 			return err
 		}
+		_ = os.Remove(reloadMark)
 	}
 	return systemctl(ctx, "start", clockTimer)
 }
