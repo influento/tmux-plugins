@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -219,6 +220,32 @@ func TestCompactDoneSchedulesLook(t *testing.T) {
 	typedNone(t, s, e.Pane, "compact-now")
 	if want := time.Hour - defaultLead; w.next != want {
 		t.Errorf("w.next after moveStep = %v, want %v", w.next, want)
+	}
+}
+
+// A session compacted since its turn's end, whose share still reads full, is
+// not compacted again at its time: it moves, as an idle one does.
+func TestCompactedSinceTurnMoves(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	s, e := keepPane(t, now)
+	a := compacter{keeper: keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}}
+	ended := now.Add(-time.Hour)
+	l := liveNow(t, e, a, "92", ended)
+	k, err := json.Marshal(keep{Kind: keepCompact, Step: keepIsDone, Typed: ended.Add(time.Second).UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.keep = string(k)
+	if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
+		t.Fatal(err)
+	}
+	waitTyped(t, s, e.Pane, "handoff-now")
+	if got := screenOf(t, s, e.Pane); strings.Contains(got, "compact-now") {
+		t.Errorf("compact-now typed:\n%s", got)
+	}
+	if m, ok := readMove(filepath.Join(e.dirOf("s-1"), moveFile)); !ok || m.Trigger != store.TriggerIdle {
+		t.Errorf("move record %+v (ok=%v), want trigger %s", m, ok, store.TriggerIdle)
 	}
 }
 

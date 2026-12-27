@@ -195,9 +195,6 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h HandoffTurner, l 
 	}
 	c, compacts := w.a.(Compactor)
 	full := m.Trigger == store.TriggerFull
-	if k, ok := readKeep(l.keep); ok && k.Kind == keepCompact && k.Step == keepIsDone && k.Typed >= l.turnEnded.UnixMilli() {
-		full = false // compacted since the turn ended: the share read before it can be still the old one
-	}
 	switch wr, warms := w.a.(Warmer); {
 	case full && compacts:
 		_, why, err = e.startKeep(ctx, w, l, keep{Kind: keepCompact, Before: m.Before}, c.CompactInput())
