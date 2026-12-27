@@ -26,6 +26,8 @@ const (
 type Layout struct {
 	Version int  `json:"V"`
 	Root    Cell `json:"L"`
+
+	extra fields
 }
 
 // Cell is a pane or a split in a layout. Sizes and positions are in
@@ -39,8 +41,80 @@ type Cell struct {
 	Active bool   `json:"a,omitempty"`
 	Last   *int   `json:"l,omitempty"`
 	Index  *int   `json:"i,omitempty"` // select-layout needs it on a pane
+	Z      *int   `json:"z,omitempty"` // a floating pane's place in the stack; nil for a tiled one
 	ID     string `json:"I,omitempty"` // the pane's id, %N
 	Cells  []Cell `json:"c,omitempty"`
+
+	extra fields
+}
+
+// fields are the keys of a JSON object that this package does not know:
+// a later tmux can add some, and select-layout must get them back.
+type fields map[string]json.RawMessage
+
+// UnmarshalJSON reads a layout and keeps the keys it does not know.
+func (l *Layout) UnmarshalJSON(b []byte) error {
+	var extra fields
+	if err := json.Unmarshal(b, &extra); err != nil {
+		return err
+	}
+	*l = Layout{extra: extra}
+	return errors.Join(take(extra, "V", &l.Version), take(extra, "L", &l.Root))
+}
+
+// MarshalJSON writes the keys UnmarshalJSON did not know after the others.
+func (l Layout) MarshalJSON() ([]byte, error) {
+	type known Layout
+	return encode(known(l), l.extra)
+}
+
+// UnmarshalJSON reads a cell and keeps the keys it does not know.
+func (c *Cell) UnmarshalJSON(b []byte) error {
+	var extra fields
+	if err := json.Unmarshal(b, &extra); err != nil {
+		return err
+	}
+	*c = Cell{extra: extra}
+	return errors.Join(
+		take(extra, "t", &c.Type), take(extra, "w", &c.W), take(extra, "h", &c.H),
+		take(extra, "x", &c.X), take(extra, "y", &c.Y), take(extra, "a", &c.Active),
+		take(extra, "l", &c.Last), take(extra, "i", &c.Index), take(extra, "z", &c.Z),
+		take(extra, "I", &c.ID), take(extra, "c", &c.Cells))
+}
+
+// MarshalJSON writes the keys UnmarshalJSON did not know after the others.
+func (c Cell) MarshalJSON() ([]byte, error) {
+	type known Cell
+	return encode(known(c), c.extra)
+}
+
+// take moves key's value, if f has one, from f into to. It matches the key
+// exactly: encoding/json would read a new key "T" into the field of "t".
+func take[T any](f fields, key string, to *T) error {
+	v, ok := f[key]
+	if !ok {
+		return nil
+	}
+	delete(f, key)
+	if err := json.Unmarshal(v, to); err != nil {
+		return fmt.Errorf("%q: %w", key, err)
+	}
+	return nil
+}
+
+// encode writes known, which has at least one key, with extra's keys
+// after its own.
+func encode[T any](known T, extra fields) ([]byte, error) {
+	b, err := json.Marshal(known)
+	if err != nil || len(extra) == 0 {
+		return b, err
+	}
+	more, err := json.Marshal(extra)
+	if err != nil {
+		return nil, err
+	}
+	b[len(b)-1] = ','
+	return append(b, more[1:]...), nil
 }
 
 // Parse reads a layout.
@@ -141,7 +215,8 @@ func (l Layout) Without(ids ...string) (out Layout, ok bool) {
 	if !ok {
 		return Layout{}, false
 	}
-	return Layout{Version: l.Version, Root: root}, true
+	l.Root = root
+	return l, true
 }
 
 func strip(c Cell, ids []string) (Cell, bool) {
@@ -202,9 +277,11 @@ func (l Layout) Numbered() Layout {
 	return l
 }
 
-// ScaleCell is the cell fitted to w×h at x, y.
+// ScaleCell is the cell fitted to w×h at x, y, which it fills as a tiled
+// one. The floating panes in it stay as they are: they take no room from
+// the split that lists them.
 func ScaleCell(c Cell, x, y, w, h int) Cell {
-	c.X, c.Y, c.W, c.H = x, y, w, h
+	c.X, c.Y, c.W, c.H, c.Z = x, y, w, h, nil
 	if c.Type == Pane || len(c.Cells) == 0 {
 		return c
 	}
@@ -216,14 +293,21 @@ func ScaleCell(c Cell, x, y, w, h int) Cell {
 		weight = func(k Cell) int { return k.W }
 		place = func(k Cell, pos, size int) Cell { return ScaleCell(k, pos, y, size, h) }
 	}
-	weights := make([]int, len(c.Cells))
-	for i, k := range c.Cells {
-		weights[i] = weight(k)
+	var weights []int
+	for _, k := range c.Cells {
+		if k.Z == nil {
+			weights = append(weights, weight(k))
+		}
 	}
 	sizes := Share(total, weights)
-	c.Cells = mapCells(c.Cells, func(i int, k Cell) Cell {
-		child := place(k, at, sizes[i])
-		at += sizes[i] + 1
+	c.Cells = mapCells(c.Cells, func(_ int, k Cell) Cell {
+		if k.Z != nil {
+			return k
+		}
+		size := sizes[0]
+		sizes = sizes[1:]
+		child := place(k, at, size)
+		at += size + 1
 		return child
 	})
 	return c

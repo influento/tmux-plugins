@@ -21,6 +21,46 @@ func TestParseRoundTrip(t *testing.T) {
 	}
 }
 
+// Keys no tmux has yet, one of them a known key in the other case.
+func TestUnknownKeysAreKept(t *testing.T) {
+	const in = `{"V":2,"L":{"t":"h","w":81,"h":24,"x":0,"y":0,"c":[` +
+		`{"t":"p","w":40,"h":24,"x":0,"y":0,"i":0,"I":"%0","T":"new","n":{"b":[1,2]}},` +
+		`{"t":"p","w":40,"h":24,"x":41,"y":0,"i":1,"I":"%1"}],"q":null},"zz":1}`
+	l, err := Parse(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := l.String(); got != in {
+		t.Errorf("String() =\n%s\nwant\n%s", got, in)
+	}
+	if got := l.Scale(81, 24).String(); got != in {
+		t.Errorf("Scale to its own size =\n%s\nwant\n%s", got, in)
+	}
+	main, _ := l.Without("%1")
+	const want = `{"V":2,"L":{"t":"p","w":40,"h":24,"x":0,"y":0,"i":0,"I":"%0","T":"new","n":{"b":[1,2]}},"zz":1}`
+	if got := main.String(); got != want {
+		t.Errorf("Without(%%1) =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// tmux lists a floating pane in a split, but the tiled panes alone fill it.
+func TestScaleLeavesFloatingPanes(t *testing.T) {
+	l, err := Parse(`{"V":2,"L":{"t":"h","w":120,"h":30,"x":0,"y":0,"c":[` +
+		`{"t":"p","w":60,"h":30,"x":0,"y":0,"i":0,"I":"%0"},` +
+		`{"t":"p","w":60,"h":7,"x":4,"y":2,"i":1,"z":0,"I":"%2"},` +
+		`{"t":"p","w":59,"h":30,"x":61,"y":0,"i":2,"I":"%1"}]}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"V":2,"L":{"t":"h","w":81,"h":20,"x":0,"y":0,"c":[` +
+		`{"t":"p","w":40,"h":20,"x":0,"y":0,"i":0,"I":"%0"},` +
+		`{"t":"p","w":60,"h":7,"x":4,"y":2,"i":1,"z":0,"I":"%2"},` +
+		`{"t":"p","w":40,"h":20,"x":41,"y":0,"i":2,"I":"%1"}]}}`
+	if got := l.Scale(81, 20).String(); got != want {
+		t.Errorf("Scale() =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestParseRefuses(t *testing.T) {
 	for _, s := range []string{"", "b25d,120x30,0,0,0", `{"V":2}`} {
 		if _, err := Parse(s); err == nil {

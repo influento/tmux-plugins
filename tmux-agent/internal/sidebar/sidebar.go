@@ -330,7 +330,8 @@ func craft(main layout.Layout, w, h int, pane string, width int, focus bool) lay
 		// One row of panes joins the root's children, as tmux lays it out.
 		root.Cells = append([]layout.Cell{left}, right.Cells...)
 	}
-	return layout.Layout{Version: main.Version, Root: root}.Numbered()
+	main.Root = root
+	return main.Numbered()
 }
 
 func size(w, h int) string { return strconv.Itoa(w) + " " + strconv.Itoa(h) }
