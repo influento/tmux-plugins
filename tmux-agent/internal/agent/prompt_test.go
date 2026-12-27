@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -198,9 +199,7 @@ func TestClaimForPromptSingleDisplayRead(t *testing.T) {
 				optSession: "sess-1",
 				optState:   string(attention.Done),
 			}
-			for k, v := range tc.opts {
-				opts[k] = v
-			}
+			maps.Copy(opts, tc.opts)
 			if err := e.optsOf(ctx, pane, opts); err != nil {
 				t.Fatalf("optsOf: %v", err)
 			}
