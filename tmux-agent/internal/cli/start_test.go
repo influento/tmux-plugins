@@ -311,6 +311,7 @@ func TestCloseLinkedOrGroupedWindow(t *testing.T) {
 		{
 			name: "group",
 			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string, []string) {
+				t.Helper()
 				caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
 				otherWin := s.Display(t, "proj-a:0.0", "#{window_id}")
 				paneID := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "win-a")
@@ -322,6 +323,7 @@ func TestCloseLinkedOrGroupedWindow(t *testing.T) {
 		{
 			name: "link",
 			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string, []string) {
+				t.Helper()
 				caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
 				otherA := s.Display(t, "proj-a:0.0", "#{window_id}")
 				paneID := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "win-a")
@@ -334,6 +336,7 @@ func TestCloseLinkedOrGroupedWindow(t *testing.T) {
 		{
 			name: "group-only-window",
 			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string, []string) {
+				t.Helper()
 				s.MustTmux(t, "rename-window", "-t", "=proj-a:0", "win-a")
 				paneID := s.Display(t, "=proj-a:win-a.0", "#{pane_id}")
 				winID := s.Display(t, paneID, "#{window_id}")
@@ -346,6 +349,7 @@ func TestCloseLinkedOrGroupedWindow(t *testing.T) {
 		{
 			name: "link-only-window",
 			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string, []string) {
+				t.Helper()
 				s.MustTmux(t, "rename-window", "-t", "=proj-a:0", "win-a")
 				paneID := s.Display(t, "=proj-a:win-a.0", "#{pane_id}")
 				winID := s.Display(t, paneID, "#{window_id}")
