@@ -243,9 +243,10 @@ func (s *Sidebar) panelIn(ctx context.Context, w, pane string) (string, error) {
 	return "", nil
 }
 
-// statusLines is how many rows the status line takes from a client.
-func (s *Sidebar) statusLines(ctx context.Context) int {
-	v, err := s.Tmux.Output(ctx, "show-options", "-gv", "status")
+// statusLines is how many rows the status line takes from a client of
+// session: the session's own status, else the global one (-A).
+func (s *Sidebar) statusLines(ctx context.Context, session string) int {
+	v, err := s.Tmux.Output(ctx, "show-options", "-Av", "-t", "="+session+":", "status")
 	if err != nil {
 		return 1
 	}
@@ -649,7 +650,11 @@ func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take
 	if err != nil {
 		return false, err
 	}
-	w, h := c.width, c.height-s.statusLines(ctx)
+	session := c.session // a follow: the client is there
+	if take {
+		session = to.session
+	}
+	w, h := c.width, c.height-s.statusLines(ctx, session)
 	if w < 3 || h < 1 { // no size known: the window's own
 		w, h = to.width, to.height
 	}

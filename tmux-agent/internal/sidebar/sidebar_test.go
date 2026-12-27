@@ -204,6 +204,33 @@ func TestGoMovesThePanel(t *testing.T) {
 	}
 }
 
+// A session can have a status of its own: the window a panel joins is laid
+// out for the rows that session's status leaves the client, by Go and by
+// Follow.
+func TestMoveSessionStatus(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t) // the global status is one line, the client 120×31
+	wb := e.MustTmux(t, "new-session", "-d", "-s", "proj-b", "-P", "-F", "#{window_id}")
+	e.MustTmux(t, "set-option", "-t", "=proj-b:", "status", "off")
+	wc := e.MustTmux(t, "new-session", "-d", "-s", "proj-c", "-P", "-F", "#{window_id}")
+	e.MustTmux(t, "set-option", "-t", "=proj-c:", "status", "2")
+	must(t, e.side.Toggle(e.ctx(), e.client))
+	wantSize := func(w, want string) {
+		t.Helper()
+		e.wantPanel(t, w)
+		if got := e.Display(t, w, "#{"+sidebar.OptSize+"}"); got != want {
+			t.Errorf("%s of %s = %q, want %q", sidebar.OptSize, w, got, want)
+		}
+	}
+
+	must(t, e.side.Go(e.ctx(), e.client, "=proj-b:"))
+	wantSize(wb, "120 31")
+
+	e.MustTmux(t, "switch-client", "-c", e.client, "-t", "=proj-c:")
+	e.follow(t)
+	wantSize(wc, "120 29")
+}
+
 // fzf fires its focus event twice for one move when a reload ends while
 // the move's key is in: the second go to the row does nothing. One took
 // the client back from a window it went to since, before the panel
