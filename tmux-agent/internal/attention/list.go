@@ -300,6 +300,91 @@ func (c *Core) List(ctx context.Context) ([]Row, error) {
 	return rows, err
 }
 
+// The fields of list's line of a pane, by their place in it.
+const (
+	listSession = iota
+	listIndex
+	listPane
+	listWindow
+	listState
+	listReason
+	listAt
+	listCommand
+	listGone
+	listAgent
+	listTitle
+	listFailed
+	listIdleAt
+	listLabels
+	listPanel
+	listSubagents
+	listNested
+	listContext
+	listRole
+	listNestedRoles
+	listTask
+	listTaskTitle
+	listWindowID
+	listSessionID
+	listLinked
+	listModel
+	listOwner
+	listOwnerName
+	listHandoffAt
+	listMove
+	listContextTokens
+	listWarm
+	listBox
+	listAgentCwd
+	listPaneCwd
+	listOnScreen
+	listAgentState
+	listAsks
+	listFields // how many there are
+)
+
+// listFormats is the tmux format of each field of list's line.
+var listFormats = [listFields]string{
+	listSession:       "#{session_name}",
+	listIndex:         "#{window_index}.#{pane_index}",
+	listPane:          "#{pane_id}",
+	listWindow:        "#{window_name}",
+	listState:         "#{@attention}",
+	listReason:        "#{@attention_reason}",
+	listAt:            "#{@attention_at}",
+	listCommand:       "#{pane_current_command}",
+	listGone:          "#{@attention_gone}",
+	listAgent:         "#{@agent}",
+	listTitle:         "#{pane_title}",
+	listFailed:        "#{@attention_failed}",
+	listIdleAt:        "#{" + OptIdleAt + "}",
+	listLabels:        "#{" + OptLabels + "}",
+	listPanel:         "#{" + sidebar.OptClient + "}",
+	listSubagents:     "#{" + OptSubagents + "}",
+	listNested:        "#{" + OptNested + "}",
+	listContext:       "#{" + OptContext + "}",
+	listRole:          "#{" + OptRole + "}",
+	listNestedRoles:   "#{" + OptNestedRoles + "}",
+	listTask:          "#{" + OptTask + "}",
+	listTaskTitle:     "#{" + OptTaskTitle + "}",
+	listWindowID:      "#{window_id}",
+	listSessionID:     "#{session_id}",
+	listLinked:        "#{window_linked}",
+	listModel:         "#{" + OptModel + "}",
+	listOwner:         "#{" + OptOwner + "}",
+	listOwnerName:     "#{" + OptOwnerName + "}",
+	listHandoffAt:     "#{" + OptHandoffAt + "}",
+	listMove:          "#{" + OptMove + "}",
+	listContextTokens: "#{" + OptContextTokens + "}",
+	listWarm:          "#{" + OptWarm + "}",
+	listBox:           "#{" + OptBox + "}",
+	listAgentCwd:      "#{@agent_cwd}",
+	listPaneCwd:       "#{pane_current_path}",
+	listOnScreen:      "#{window_active}#{pane_active}",
+	listAgentState:    "#{" + OptAgentState + "}",
+	listAsks:          "#{" + OptAsks + "}",
+}
+
 // list is List, and the time its ages count to, unix seconds.
 func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 	dropped, err := c.Sweep(ctx)
@@ -315,20 +400,7 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	cols := []string{
-		"#{session_name}", "#{window_index}.#{pane_index}", "#{pane_id}", "#{window_name}",
-		"#{@attention}", "#{@attention_reason}", "#{@attention_at}", "#{pane_current_command}",
-		"#{@attention_gone}", "#{@agent}", "#{pane_title}", "#{@attention_failed}", "#{" + OptIdleAt + "}",
-		"#{" + OptLabels + "}", "#{" + sidebar.OptClient + "}", "#{" + OptSubagents + "}",
-		"#{" + OptNested + "}", "#{" + OptContext + "}",
-		"#{" + OptRole + "}", "#{" + OptNestedRoles + "}", "#{" + OptTask + "}", "#{" + OptTaskTitle + "}",
-		"#{window_id}", "#{session_id}", "#{window_linked}", "#{" + OptModel + "}",
-		"#{" + OptOwner + "}", "#{" + OptOwnerName + "}", "#{" + OptHandoffAt + "}",
-		"#{" + OptMove + "}", "#{" + OptContextTokens + "}", "#{" + OptWarm + "}",
-		"#{" + OptBox + "}", "#{@agent_cwd}", "#{pane_current_path}",
-		"#{window_active}#{pane_active}", "#{" + OptAgentState + "}", "#{" + OptAsks + "}",
-	}
-	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", strings.Join(cols, sep))
+	out, err := c.Tmux.Output(ctx, "list-panes", "-a", "-F", strings.Join(listFormats[:], sep))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -337,55 +409,54 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		return nil, 0, err
 	}
 	now := c.now().Unix()
-	fields := len(cols)
 	windowOf := map[string]string{}
 	panelAt := map[string]int{} // by window id: the panel's pane index
 	paneIndex := func(f []string) int {
-		_, p, _ := strings.Cut(f[1], ".")
+		_, p, _ := strings.Cut(f[listIndex], ".")
 		i, _ := strconv.Atoi(p) // tmux prints numbers
 		return i
 	}
 	for _, l := range lines(out) {
-		f := split(l, fields)
-		windowOf[f[2]] = f[3]
-		if f[14] != "" {
-			panelAt[f[22]] = paneIndex(f)
+		f := split(l, listFields)
+		windowOf[f[listPane]] = f[listWindow]
+		if f[listPanel] != "" {
+			panelAt[f[listWindowID]] = paneIndex(f)
 		}
 	}
 	var rows []Row
 	for _, l := range lines(out) {
-		f := split(l, fields)
-		if skip(f[0]) || f[14] != "" { // the panel is no row of its own
+		f := split(l, listFields)
+		if skip(f[listSession]) || f[listPanel] != "" { // the panel is no row of its own
 			continue
 		}
 		r := Row{
-			Session: f[0], Target: f[0] + ":" + f[1], Pane: f[2], Window: f[3],
-			State: f[4], Reason: f[5], Command: f[7], Gone: f[8], Agent: f[9], Title: f[10],
-			Failed: f[4] == string(Done) && f[11] == "1",
-			Labels: ParseLabels(f[13], now), Subagents: len(strings.Fields(f[15])),
-			Nested: strings.Fields(f[16]),
-			Role:   f[18], Runs: parseRuns(f[19], now), Task: f[20], TaskTitle: f[21],
-			WindowID: f[22], SessionID: f[23], Linked: f[24] == "1",
-			Model: f[25], Box: f[32], Cwd: cmp.Or(f[33], f[34]),
+			Session: f[listSession], Target: f[listSession] + ":" + f[listIndex], Pane: f[listPane], Window: f[listWindow],
+			State: f[listState], Reason: f[listReason], Command: f[listCommand], Gone: f[listGone], Agent: f[listAgent], Title: f[listTitle],
+			Failed: f[listState] == string(Done) && f[listFailed] == "1",
+			Labels: ParseLabels(f[listLabels], now), Subagents: len(strings.Fields(f[listSubagents])),
+			Nested: strings.Fields(f[listNested]),
+			Role:   f[listRole], Runs: parseRuns(f[listNestedRoles], now), Task: f[listTask], TaskTitle: f[listTaskTitle],
+			WindowID: f[listWindowID], SessionID: f[listSessionID], Linked: f[listLinked] == "1",
+			Model: f[listModel], Box: f[listBox], Cwd: cmp.Or(f[listAgentCwd], f[listPaneCwd]),
 		}
-		if at, ok := panelAt[f[22]]; ok && at < paneIndex(f) {
+		if at, ok := panelAt[f[listWindowID]]; ok && at < paneIndex(f) {
 			r.PanelBefore = true
 		}
-		r.At, _ = strconv.ParseInt(f[6], 10, 64) // unset or garbled: no age
-		r.Context, _ = strconv.Atoi(f[17])       // unset or garbled: unknown
-		r.ContextTokens, _ = strconv.ParseInt(f[30], 10, 64)
+		r.At, _ = strconv.ParseInt(f[listAt], 10, 64) // unset or garbled: no age
+		r.Context, _ = strconv.Atoi(f[listContext])   // unset or garbled: unknown
+		r.ContextTokens, _ = strconv.ParseInt(f[listContextTokens], 10, 64)
 		r.IsAgent = c.isAgent(r.Command, r.Agent)
-		r.Visible = f[35] == onScreen && focused[r.SessionID]
+		r.Visible = f[listOnScreen] == onScreen && focused[r.SessionID]
 		if r.IsAgent {
-			r.AgentState, r.Asks = f[36], f[37]
+			r.AgentState, r.Asks = f[listAgentState], f[listAsks]
 		}
-		if r.IsAgent && f[26] != "" { // a pane where no agent runs has none yet, or none now
-			r.OwnerPane, r.Owner = f[26], cmp.Or(windowOf[f[26]], f[27])
+		if r.IsAgent && f[listOwner] != "" { // a pane where no agent runs has none yet, or none now
+			r.OwnerPane, r.Owner = f[listOwner], cmp.Or(windowOf[f[listOwner]], f[listOwnerName])
 		}
-		if at, err := strconv.ParseInt(f[28], 10, 64); err == nil && r.IsAgent && at > now {
+		if at, err := strconv.ParseInt(f[listHandoffAt], 10, 64); err == nil && r.IsAgent && at > now {
 			r.HandoffAt, r.HandoffIn = at, Humanize(at-now)
 		}
-		if w, ok := ParseWarm(f[31]); ok && r.IsAgent {
+		if w, ok := ParseWarm(f[listWarm]); ok && r.IsAgent {
 			r.WarmSince, r.WarmUntil, r.WarmAge = w.Since, w.Until, max(now-w.Since, 0)
 			if now >= w.Until {
 				r.Cold, r.ColdWhy = true, w.Why
@@ -394,11 +465,11 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		if r.Model != "" && c.ModelParts != nil {
 			r.ModelName, r.Effort = c.ModelParts(r.Agent, r.Model)
 		}
-		if f[29] != "" && c.MoveStep != nil {
-			r.Move = c.MoveStep(f[29])
+		if f[listMove] != "" && c.MoveStep != nil {
+			r.Move = c.MoveStep(f[listMove])
 		}
 		describe(&r, now, r.IsAgent)
-		if at, err := strconv.ParseInt(f[12], 10, 64); err == nil && r.IsAgent && r.State == "" && at > 0 {
+		if at, err := strconv.ParseInt(f[listIdleAt], 10, 64); err == nil && r.IsAgent && r.State == "" && at > 0 {
 			r.IdleAge, r.IdleAt = Humanize(max(now-at, 0)), at
 		}
 		rows = append(rows, r)

@@ -2,8 +2,10 @@ package attention
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 )
@@ -30,4 +32,64 @@ func TestPanelAgentFolder(t *testing.T) {
 		}
 	}
 	t.Errorf("no agent row with a second line in %+v", rows)
+}
+
+// Each field of a row holds what tmux keeps for it, not a neighbour's.
+func TestListFields(t *testing.T) {
+	t.Parallel()
+	s, p1, p2 := panes(t)
+	ctx := context.Background()
+	now := time.Unix(1_000_000, 0)
+	c := &Core{
+		Tmux:       s.Client,
+		Now:        func() time.Time { return now },
+		MoveStep:   func(v string) string { return "step of " + v },
+		ModelParts: func(_, model string) (string, int) { return "short " + model, 3 },
+	}
+	cmd := s.Display(t, p1, "#{pane_current_command}")
+	s.MustTmux(t, "select-pane", "-t", p1, "-T", "title-a")
+	for opt, v := range map[string]string{
+		"@attention": string(Done), "@attention_reason": "reason-a", "@attention_at": "999940",
+		"@attention_gone": "gone-a", "@attention_failed": "1", "@agent": cmd, "@agent_cwd": "/cwd-a",
+		OptLabels:    `[{"source":"src-a","text":"label-a"}]`,
+		OptSubagents: "s1 s2", OptNested: "n1 n2 n3", OptContext: "41", OptContextTokens: "4242",
+		OptRole: "role-a", OptNestedRoles: "run-a@999000", OptTask: "src/task-a", OptTaskTitle: "task title",
+		OptModel: "model-a", OptOwner: "%999", OptOwnerName: "owner-a", OptHandoffAt: "1000300",
+		OptMove: "move-a", OptWarm: "999000 999500 why-a", OptBox: "box-a",
+		OptAgentState: string(NeedsYou), OptAsks: "asks-a",
+	} {
+		s.MustTmux(t, "set-option", "-p", "-t", p1, opt, v)
+	}
+	s.MustTmux(t, "set-option", "-p", "-t", p2, "@agent", cmd)
+	s.MustTmux(t, "set-option", "-p", "-t", p2, OptIdleAt, "999880")
+
+	rows, err := c.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPane := map[string]Row{}
+	for _, r := range rows {
+		byPane[r.Pane] = r
+	}
+	want := Row{
+		Rank: Done.Rank(), Pane: p1, Glyph: FailedGlyph, Window: "w-a", Target: "proj-a:0.0",
+		Detail: "reason-a", Age: "1m", State: string(Done), At: 999940, Command: cmd, Session: "proj-a",
+		Agent: cmd, Title: "title-a", Gone: "gone-a", Reason: "reason-a", Failed: true, IsAgent: true,
+		Labels:    []Label{{Source: "src-a", Text: "label-a"}},
+		Subagents: 2, Nested: []string{"n1", "n2", "n3"}, Context: 41, ContextTokens: 4242,
+		Role: "role-a", Box: "box-a", Cwd: "/cwd-a", Model: "model-a", ModelName: "short model-a", Effort: 3,
+		HandoffAt: 1000300, HandoffIn: "5m",
+		WarmSince: 999000, WarmUntil: 999500, Cold: true, ColdWhy: "why-a", WarmAge: 1000,
+		AgentState: string(NeedsYou), Asks: "asks-a", Move: "step of move-a",
+		Runs: []RoleRun{{Role: "run-a", Start: 999000, Age: "16m"}},
+		Task: "src/task-a", TaskTitle: "task title", Owner: "owner-a", OwnerPane: "%999",
+		WindowID: s.Display(t, p1, "#{window_id}"), SessionID: s.Display(t, p1, "#{session_id}"),
+	}
+	if got := byPane[p1]; !reflect.DeepEqual(got, want) {
+		t.Errorf("row =\n  %+v\nwant\n  %+v", got, want)
+	}
+	if got := byPane[p2]; got.IdleAt != 999880 || got.IdleAge != "2m" || got.Target != "proj-a:0.1" ||
+		got.Cwd != s.Display(t, p2, "#{pane_current_path}") {
+		t.Errorf("idle row = %+v, want idle at 999880 for 2m in its pane's folder", got)
+	}
 }
