@@ -2,6 +2,7 @@ package tmux
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -157,7 +158,7 @@ func converse(ctx context.Context, conn net.Conn) (stdout, stderr string, err er
 	head := make([]byte, msgHeader)
 	for {
 		if _, err := io.ReadFull(conn, head); err != nil {
-			return o.String(), or(e.String(), "server exited unexpectedly"), lost(ctx)
+			return o.String(), cmp.Or(e.String(), "server exited unexpectedly"), lost(ctx)
 		}
 		n := int(binary.NativeEndian.Uint32(head[4:]))
 		if n < msgHeader || n > maxMsg {
@@ -165,7 +166,7 @@ func converse(ctx context.Context, conn net.Conn) (stdout, stderr string, err er
 		}
 		data := make([]byte, n-msgHeader)
 		if _, err := io.ReadFull(conn, data); err != nil {
-			return o.String(), or(e.String(), "server exited unexpectedly"), lost(ctx)
+			return o.String(), cmp.Or(e.String(), "server exited unexpectedly"), lost(ctx)
 		}
 		switch kind := binary.NativeEndian.Uint32(head); kind {
 		case msgVersion:
@@ -184,7 +185,7 @@ func converse(ctx context.Context, conn net.Conn) (stdout, stderr string, err er
 			}
 			reply := binary.NativeEndian.AppendUint32(slices.Clone(data[:4]), status)
 			if _, err := conn.Write(appendMsg(nil, answer, reply)); err != nil {
-				return o.String(), or(e.String(), "server exited unexpectedly"), lost(ctx)
+				return o.String(), cmp.Or(e.String(), "server exited unexpectedly"), lost(ctx)
 			}
 		case msgWrite:
 			if len(data) < 4 {
@@ -261,11 +262,4 @@ func getenv(env []string, k string) string {
 		}
 	}
 	return ""
-}
-
-func or(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
