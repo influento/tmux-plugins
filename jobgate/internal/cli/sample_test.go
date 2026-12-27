@@ -522,11 +522,11 @@ func TestUncapRetryEmitsCapOffOnceAndDedupsError(t *testing.T) {
 	// Repeated recover polls on the same App and on a separate waiting App
 	// must not emit extra cap_off events or repeat the same retry error.
 	for range 5 {
-		a.recover(nil, nil)
+		a.recover(nil, nil, gate.Boxes{Slice: slice})
 	}
 	waiter := newApp()
 	for range 5 {
-		waiter.recover(nil, nil)
+		waiter.recover(nil, nil, gate.Boxes{Slice: slice})
 	}
 
 	// Once writable again, recover restores cpu.max and removes gate.caps
@@ -534,7 +534,7 @@ func TestUncapRetryEmitsCapOffOnceAndDedupsError(t *testing.T) {
 	if err := os.Chmod(cpuMax, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	waiter.recover(nil, nil)
+	waiter.recover(nil, nil, gate.Boxes{Slice: slice})
 
 	got, err := os.ReadFile(cpuMax)
 	if err != nil {
