@@ -42,7 +42,7 @@ func (e *Env) Launch(a Agent, args, self []string, stderr io.Writer) int {
 		_ = os.Unsetenv(StartEnv) // the shell's agents are no start's
 		if e.runBox != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), boxTimeout)
-			if err := agentbox.Leave(ctx, procRoot, e.runFrom, os.Getpid()); err != nil {
+			if err := agentbox.Leave(ctx, procRoot, agentbox.CgroupRoot, e.runFrom, os.Getpid()); err != nil {
 				e.logf("leave %s: %v", e.runBox, err)
 			}
 			cancel()

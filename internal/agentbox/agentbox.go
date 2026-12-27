@@ -95,9 +95,10 @@ func Create(ctx context.Context, proc string, pid int) (name, from string, err e
 // that cgroup's slice in a scope of its own: what the process becomes next
 // (the login shell after a run) is not the agent's. The cgroup from is
 // gone when the process was its last one, as the launcher is in the scope
-// tmux makes for a pane. The box ends with its last process.
-func Leave(ctx context.Context, proc, from string, pid int) error {
-	if os.WriteFile(filepath.Join(CgroupRoot, from, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0) == nil {
+// tmux makes for a pane. The box ends with its last process. root is where
+// the cgroup tree is mounted (CgroupRoot).
+func Leave(ctx context.Context, proc, root, from string, pid int) error {
+	if os.WriteFile(filepath.Join(root, from, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0) == nil {
 		return nil
 	}
 	slice := filepath.Base(filepath.Dir(from))

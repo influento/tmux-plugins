@@ -489,3 +489,45 @@ func TestCreateSeesAMoveAsTheContextEnds(t *testing.T) {
 		t.Errorf("Create = %+v, want %+v", got, want)
 	}
 }
+
+func TestLeaveReturnsToALiveCgroup(t *testing.T) {
+	proc, _ := stubBusctl(t, 42, "exit 1")
+	root := t.TempDir()
+	from := "/app.slice/tmux.scope"
+	procs := filepath.Join(root, from, "cgroup.procs")
+	if err := os.MkdirAll(filepath.Dir(procs), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(procs, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Leave(t.Context(), proc, root, from, 42); err != nil {
+		t.Fatalf("Leave: %v", err)
+	}
+	b, err := os.ReadFile(procs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "42" {
+		t.Errorf("cgroup.procs = %q, want %q", b, "42")
+	}
+}
+
+func TestLeaveMakesAScopeWhenTheCgroupIsGone(t *testing.T) {
+	proc, cgroup := stubBusctl(t, 42, `case "$*" in
+*" tmux-shell-42.scope "*" Slice s app.slice "*) echo "0::/app.slice/tmux-shell-42.scope" > "$CGROUP" ;;
+*) exit 1 ;;
+esac`)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := Leave(ctx, proc, t.TempDir(), "/app.slice/tmux.scope", 42); err != nil {
+		t.Fatalf("Leave: %v", err)
+	}
+	b, err := os.ReadFile(cgroup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "0::/app.slice/tmux-shell-42.scope\n"; string(b) != want {
+		t.Errorf("cgroup = %q, want %q", b, want)
+	}
+}
