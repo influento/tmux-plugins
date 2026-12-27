@@ -38,8 +38,6 @@ const (
 	// optWarmFor is how long after its last real turn an idle session is
 	// kept warm; with "_<agent>" after it, for that agent's alone.
 	optWarmFor = "@agent_warm_for"
-	// warmOff, the value of optWarmFor, keeps no session warm, as 0 does.
-	warmOff = "off"
 	// optWarmEvery is how long an idle session of an agent that tells no
 	// cache's expiry waits for each ping.
 	optWarmEvery     = "@agent_warm_every"
@@ -55,8 +53,9 @@ const (
 	// HandoffMove, the value of OptHandoff, moves a session where the
 	// agent's own ways would keep it.
 	HandoffMove = "move"
-	// handoffOff, the value of OptHandoff, turns it off; any other is on.
-	handoffOff = "off"
+	// optionOff turns an option off. As the value of optWarmFor it keeps no
+	// session warm, as 0 does; any other value of OptHandoff is on.
+	optionOff = "off"
 )
 
 // What a record is of.
@@ -229,7 +228,7 @@ func (e *Env) warmFor(ctx context.Context, a Agent, wr Warmer, o handoffOpts) ti
 // warmForOf reads a value of optWarmFor: off and 0 are 0; ok is false when
 // unset or unreadable.
 func warmForOf(v string) (d time.Duration, ok bool) {
-	if v == warmOff {
+	if v == optionOff {
 		return 0, true
 	}
 	d, err := time.ParseDuration(v)

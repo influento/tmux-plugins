@@ -450,7 +450,7 @@ func TestParseLive(t *testing.T) {
 	set("#{@attention_failed}", "1")
 	set("#{"+optCleared+"}", "old-sess")
 	set("#{"+attention.OptWait+"}", "chan-w")
-	vals[len(liveSpec)] = handoffOff // OptHandoff
+	vals[len(liveSpec)] = optionOff // OptHandoff
 
 	got, err := parseLive("%7", strings.Join(vals, "\x1f"))
 	if err != nil {
@@ -471,8 +471,8 @@ func TestParseLive(t *testing.T) {
 	if got.pane != "%7" || got.windowID != "@3" || !got.flagFailed || got.cleared != "old-sess" || got.promptWait != "chan-w" {
 		t.Errorf("tail fields: pane=%q windowID=%q flagFailed=%v cleared=%q", got.pane, got.windowID, got.flagFailed, got.cleared)
 	}
-	if got.handoff.on || got.handoff.mode != handoffOff {
-		t.Errorf("handoff = %+v, want on=false mode=%q", got.handoff, handoffOff)
+	if got.handoff.on || got.handoff.mode != optionOff {
+		t.Errorf("handoff = %+v, want on=false mode=%q", got.handoff, optionOff)
 	}
 }
 

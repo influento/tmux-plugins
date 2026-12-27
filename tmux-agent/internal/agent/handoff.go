@@ -41,7 +41,7 @@ import (
 
 // The options that set auto-handoff up: tmux options, global or per pane.
 const (
-	OptHandoff        = "@agent_handoff"            // on unless handoffOff; HandoffMove moves
+	OptHandoff        = "@agent_handoff"            // on unless optionOff; HandoffMove moves
 	optHandoffLead    = "@agent_handoff_lead"       // how long before the cache goes cold it fires
 	optHandoffFull    = "@agent_handoff_full"       // the context share, in percent, that hands off at the turn's end
 	optHandoffMin     = "@agent_handoff_min_tokens" // the least context worth a handoff
@@ -132,7 +132,7 @@ const handoffFields = 10
 // parseHandoffOpts reads the fields of handoffFormat.
 func parseHandoffOpts(f []string) handoffOpts {
 	o := handoffOpts{
-		on: f[0] != handoffOff, mode: f[0], lead: duration(f[1], defaultLead), timeout: duration(f[2], defaultTimeout),
+		on: f[0] != optionOff, mode: f[0], lead: duration(f[1], defaultLead), timeout: duration(f[2], defaultTimeout),
 		full: defaultFull, min: defaultMin, warmMin: defaultWarmMin, prompt: f[5], at: f[6],
 		warmEvery: duration(f[9], defaultWarmEvery),
 	}
