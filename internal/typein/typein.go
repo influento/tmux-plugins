@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/influento/tmux-plugins/internal/cells"
 	"github.com/influento/tmux-plugins/internal/foreground"
 	"github.com/influento/tmux-plugins/internal/tmux"
 )
@@ -66,11 +67,11 @@ func Shell(ctx context.Context, client *tmux.Client, pane, text, shell string) e
 		if _, err := r.Tmux.Run(ctx, "copy-mode", "-q", "-t", pane, ";", "send-keys", "-t", pane, "-l", "--", text); err != nil {
 			return err
 		}
-		if r.waitEcho(ctx, pane, at, text) {
+		if echoed, ok := r.waitEcho(ctx, pane, at, text); ok {
 			if _, err := r.Tmux.Run(ctx, "send-keys", "-t", pane, "Enter"); err != nil {
 				return err
 			}
-			r.waitStart(ctx, pane, shell)
+			r.waitStart(ctx, pane, shell, echoed)
 			return nil
 		}
 		// Clear whatever part arrived before typing again.
@@ -147,37 +148,70 @@ func (r typer) waitPrompt(ctx context.Context, pane, shell string) (cursor, erro
 	}
 }
 
-// waitEcho waits for text to show between where the prompt left the
-// cursor and where the cursor is now. Lines that scrolled into the history
-// are followed through #{history_size}.
-func (r typer) waitEcho(ctx context.Context, pane string, at cursor, text string) bool {
+// waitEcho waits until the cursor has moved from where the prompt left it
+// and text shows right before it, and returns the cursor there. Text
+// elsewhere is not the shell's echo: the prompt can hold it, and zsh's
+// suggestion, drawn after the cursor, can complete a text whose end the
+// shell dropped. Lines that scrolled into the history are followed through
+// #{history_size}.
+func (r typer) waitEcho(ctx context.Context, pane string, at cursor, text string) (cursor, bool) {
 	ctx, cancel := context.WithTimeout(ctx, echoWait)
 	defer cancel()
 	for {
 		_, now, err := r.paneState(ctx, pane)
 		if err != nil {
-			return false
+			return cursor{}, false
 		}
-		start := max(at.y-(now.history-at.history), -now.history)
-		out, err := r.Tmux.Output(ctx, "capture-pane", "-p", "-J", "-t", pane,
-			"-S", strconv.Itoa(start), "-E", strconv.Itoa(now.y))
-		if err == nil && strings.Contains(strings.ReplaceAll(out, "\n", ""), text) {
-			return true
+		if now != at {
+			before, err := r.beforeCursor(ctx, pane, at, now)
+			if err == nil && strings.HasSuffix(before, text) {
+				return now, true
+			}
 		}
 		if sleep(ctx, pollEvery) != nil {
-			return false
+			return cursor{}, false
 		}
 	}
 }
 
+// beforeCursor is what the pane shows from the line of the prompt's cursor
+// at up to the cursor now, its lines joined.
+func (r typer) beforeCursor(ctx context.Context, pane string, at, now cursor) (string, error) {
+	start := max(at.y-(now.history-at.history), -now.history)
+	row := strconv.Itoa(now.y)
+	out, err := r.Tmux.Output(ctx, "capture-pane", "-p", "-J", "-t", pane, "-S", strconv.Itoa(start), "-E", row)
+	if err != nil {
+		return "", err
+	}
+	last, err := r.Tmux.Output(ctx, "capture-pane", "-p", "-J", "-t", pane, "-S", row, "-E", row)
+	if err != nil {
+		return "", err
+	}
+	out, last = strings.ReplaceAll(out, "\n", ""), strings.ReplaceAll(last, "\n", "")
+	above, ok := strings.CutSuffix(out, last)
+	if !ok { // the screen changed between the two
+		return "", nil
+	}
+	return above + cells.Cut(last, now.x), nil
+}
+
 // waitStart waits for the command to take the pane's foreground from the
-// shell, so that the next save sees the program it started.
-func (r typer) waitStart(ctx context.Context, pane, shell string) {
+// shell, so that the next save sees the program it started. A command that
+// is over before a look sees it leaves the shell at its next prompt: a
+// cursor past column 0, still, and not where it was when Enter was pressed.
+func (r typer) waitStart(ctx context.Context, pane, shell string, echoed cursor) {
 	ctx, cancel := context.WithTimeout(ctx, startWait)
 	defer cancel()
+	last, since := echoed, time.Now()
 	for {
-		pid, _, err := r.paneState(ctx, pane)
+		pid, at, err := r.paneState(ctx, pane)
 		if err != nil || !foreground.IsShell("/proc", pid, shell) {
+			return
+		}
+		if at != last {
+			last, since = at, time.Now()
+		}
+		if at != echoed && at.x > 0 && time.Since(since) >= promptQuiet {
 			return
 		}
 		if sleep(ctx, pollEvery) != nil {

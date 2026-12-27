@@ -13,6 +13,7 @@ tmux-plugins/
     tmuxtest/          # private-server test harness, self-install of test binaries
   internal/foreground/ # what runs in the foreground of a terminal: a shell at its prompt, or a program
   internal/typein/     # types a command into a pane's shell, and runs it once it shows whole
+  internal/cells/      # how many terminal cells text takes
   internal/shell/      # quoting words for a POSIX shell or zsh
   internal/lockfile/   # flock locks: Lock waits until ctx ends, TryLock does not
   internal/layout/     # tmux 3.8 JSON layouts: remove panes, scale, number
