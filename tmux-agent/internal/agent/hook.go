@@ -638,24 +638,36 @@ func (e *Env) apply(ctx context.Context, a Agent, ev Event, l live, err error, o
 	}
 	switch ev.Kind {
 	case SessionStart:
-		if err := e.start(ctx, a, ev, l, owners); err != nil {
-			return err
-		}
-		if err := e.moveStart(ctx, a, ev, l); err != nil {
-			return err
-		}
-		if err := e.armResumed(ctx, a, ev, l); err != nil {
-			return err
-		}
-		started := l // as start left it, for what follows
-		started.session, started.transcript, started.cwd = ev.SessionID, ev.Transcript, ev.Cwd
-		return e.refresh(ctx, a, ev, started, ev.SessionID)
+		return e.sessionStart(ctx, a, ev, l, owners)
 	case SessionEnd:
 		return e.end(ctx, a, ev, l)
 	case Compacted:
 		e.emitFor(l, events.Event{Kind: events.Compaction, Agent: a.Name(), Step: "done"})
 		return e.refresh(ctx, a, ev, l, l.session)
 	}
+	return e.inSession(ctx, a, ev, l)
+}
+
+// sessionStart applies a session's start, and what follows it: a move's
+// next step, the keep of a resumed session, and the pane's labels.
+func (e *Env) sessionStart(ctx context.Context, a Agent, ev Event, l live, owners map[string]ownedPane) error {
+	if err := e.start(ctx, a, ev, l, owners); err != nil {
+		return err
+	}
+	if err := e.moveStart(ctx, a, ev, l); err != nil {
+		return err
+	}
+	if err := e.armResumed(ctx, a, ev, l); err != nil {
+		return err
+	}
+	// The pane as start left it.
+	l.session, l.transcript, l.cwd = ev.SessionID, ev.Transcript, ev.Cwd
+	return e.refresh(ctx, a, ev, l, ev.SessionID)
+}
+
+// inSession applies an event of a session under way: its turns, tools and
+// subagents.
+func (e *Env) inSession(ctx context.Context, a Agent, ev Event, l live) error {
 	if ev.Submitted && ev.By == "" && e.hold(ctx, a, ev, l) {
 		return nil // the session never sees it
 	}
@@ -668,31 +680,18 @@ func (e *Env) apply(ctx context.Context, a Agent, ev Event, l live, err error, o
 			return err
 		}
 	}
-	if l.held && ev.By == "" && (ev.Kind == Working || ev.Kind == NeedsInput) {
-		// The agent took a turn again: what holds it now is the turn.
-		if err := e.paneOpts(ctx, map[string]string{optHeld: ""}); err != nil {
-			return err
-		}
-	}
-	if ev.Kind == Working || ev.Kind == NeedsInput {
-		if err := e.moveTurn(ctx, a, ev, l, session); err != nil {
-			return err
-		}
-	}
-	if ev.Kind == TurnEnd {
+	var err error
+	switch ev.Kind {
+	case Working, NeedsInput:
+		err = e.inTurn(ctx, a, ev, l, session)
+	case TurnEnd:
 		if ev.By == "" {
 			e.limits(a)
 		}
-		if err := e.moveAnswer(ctx, a, ev, &l, session); err != nil {
+		// It changes l, for the refresh too.
+		if err = e.moveAnswer(ctx, a, ev, &l, session); err != nil {
 			return err
 		}
-	}
-	switch ev.Kind {
-	case Working:
-		err = e.working(ctx, a, ev, l, session)
-	case NeedsInput:
-		err = e.needsInput(ctx, a, ev, session)
-	case TurnEnd:
 		if err = e.turnEnd(ctx, a, ev, l, session); err == nil {
 			err = e.jobsCame(ctx, a, ev, l, session)
 		}
@@ -705,6 +704,23 @@ func (e *Env) apply(ctx context.Context, a Agent, ev Event, l live, err error, o
 		return err
 	}
 	return e.refresh(ctx, a, ev, l, session)
+}
+
+// inTurn applies an event of a turn that goes on or waits on the user.
+func (e *Env) inTurn(ctx context.Context, a Agent, ev Event, l live, session string) error {
+	if l.held && ev.By == "" {
+		// The agent took a turn again: what holds it now is the turn.
+		if err := e.paneOpts(ctx, map[string]string{optHeld: ""}); err != nil {
+			return err
+		}
+	}
+	if err := e.moveTurn(ctx, a, ev, l, session); err != nil {
+		return err
+	}
+	if ev.Kind == NeedsInput {
+		return e.needsInput(ctx, a, ev, session)
+	}
+	return e.working(ctx, a, ev, l, session)
 }
 
 // adopt makes the event's session the pane's.
@@ -751,51 +767,11 @@ func (e *Env) oneShot(ctx context.Context, a Agent, ev Event, l live) error {
 	return nil
 }
 
-// start: a new session, or one resumed. A resume that a restore started
-// (the launcher's --resume names this session) brings back what the
-// session was waiting on, as information: a pending decision as "before
-// restart", a turn cut mid-work as "interrupted mid-turn", an unread done
-// as done. Anything else starts clean. The record keeps the name the
+// start: a new session, or one resumed. The record keeps the name the
 // pane's agent gave its window, which a restore marks as such again.
 func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[string]ownedPane) error {
-	state, reason := attention.Idle, ""
-	restoring := ev.Resume && ev.SessionID != "" && l.resume == ev.SessionID
-	var rec store.Session
-	if restoring && e.Store != nil && store.ValidName(ev.SessionID) {
-		r, ok, err := e.Store.Load(a.Name(), ev.SessionID)
-		if err != nil {
-			e.logf("record %s: %v", ev.SessionID, err)
-		}
-		if ok && r.End != string(EndExited) {
-			rec = r
-			state, reason = attention.State(r.State), r.Reason
-		}
-	}
-	var err error
-	switch state {
-	case attention.NeedsYou:
-		_, err = e.flag(ctx, a, attention.NeedsYou, "before restart: "+or(reason, "waiting on you"))
-	case attention.Working:
-		state, reason = attention.NeedsYou, "interrupted mid-turn"
-		_, err = e.flag(ctx, a, attention.NeedsYou, reason)
-	case attention.Done:
-		_, err = e.flag(ctx, a, attention.Done, reason)
-	default:
-		state = attention.Idle
-		st := l.flag
-		reason = l.flagReason
-		if st == attention.NeedsYou && strings.HasPrefix(reason, OrphanPrefix) {
-			// The owner ended before this session started: the flag stays.
-			state = st
-		} else if l.promptSent != "" && st == attention.Working {
-			// A prompt from `tmux-agent send` started this session (lazy
-			// SessionStart): keep the working flag and @attention_wait until
-			// the prompt's receipt and turn end.
-			state = st
-		} else if reason = ""; st != attention.Idle {
-			err = e.Core.Clear(ctx, e.Pane)
-		}
-	}
+	rec := e.restoredRecord(a, ev, l)
+	state, reason, err := e.startFlag(ctx, a, l, rec)
 	if err != nil {
 		return err
 	}
@@ -813,7 +789,7 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[s
 	opts[OptRevive] = e.revive(a, ev.SessionID)
 	opts[attention.OptRole] = e.roleOf(a)
 	task := l.task
-	if task == "" && restoring {
+	if task == "" {
 		// After a restart: the pane the session resumes in is bound to
 		// its task again, while the task is open.
 		if t, ok := e.openTask(rec.Task); ok {
@@ -827,14 +803,8 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[s
 			return err
 		}
 	}
-	owner := "" // the owner's session
-	opts[optOwnerSession] = ""
-	if me := all[e.Pane]; me.owner != "" {
-		owner = all[me.owner].session
-	} else if restoring && rec.Owner != "" {
-		owner = rec.Owner
-		opts[optOwnerSession] = owner
-	}
+	owner, ownerSession := startOwner(all, e.Pane, rec)
+	opts[optOwnerSession] = ownerSession
 	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
 	}
@@ -855,22 +825,87 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[s
 	if l.box != "" {
 		e.recordBox(ctx, l.box, a.Name(), ev.SessionID, e.Pane, or(ev.Cwd, l.cwd))
 	}
-	// The agents this pane's agent owns follow it to the session.
-	for _, p := range all {
-		if p.owner == e.Pane {
-			e.rememberOwner(p, ev.SessionID)
-		}
-	}
-	if me, ok := all[e.Pane]; ok {
-		me.session, me.ownerSession = ev.SessionID, opts[optOwnerSession]
-		all[e.Pane] = me
-	}
+	e.ownedFollow(all, ev.SessionID, ownerSession)
 	if l.jobs != "" {
 		if err := e.Core.Report(ctx, e.Pane, jobsLabel(e.managedJobCount(e.Pane))); err != nil {
 			return err
 		}
 	}
 	return e.claimOwners(ctx, all)
+}
+
+// restoredRecord is the record of the session that a restore resumes (the
+// launcher's --resume names it), empty for any other start and for a
+// session that had exited.
+func (e *Env) restoredRecord(a Agent, ev Event, l live) store.Session {
+	if !ev.Resume || l.resume != ev.SessionID || e.Store == nil || !store.ValidName(ev.SessionID) {
+		return store.Session{}
+	}
+	rec, ok, err := e.Store.Load(a.Name(), ev.SessionID)
+	if err != nil {
+		e.logf("record %s: %v", ev.SessionID, err)
+	}
+	if !ok || rec.End == string(EndExited) {
+		return store.Session{}
+	}
+	return rec
+}
+
+// startFlag sets the pane's flag at a session's start, and returns the
+// agent's state and its reason. A restored session (rec) brings back what
+// it was waiting on, as information: a pending decision as "before
+// restart", a turn cut mid-work as "interrupted mid-turn", an unread done
+// as done. Anything else starts clean.
+func (e *Env) startFlag(ctx context.Context, a Agent, l live, rec store.Session) (attention.State, string, error) {
+	switch state := attention.State(rec.State); state {
+	case attention.NeedsYou:
+		_, err := e.flag(ctx, a, state, "before restart: "+or(rec.Reason, "waiting on you"))
+		return state, rec.Reason, err
+	case attention.Working:
+		const reason = "interrupted mid-turn"
+		_, err := e.flag(ctx, a, attention.NeedsYou, reason)
+		return attention.NeedsYou, reason, err
+	case attention.Done:
+		_, err := e.flag(ctx, a, state, rec.Reason)
+		return state, rec.Reason, err
+	}
+	switch {
+	case l.flag == attention.NeedsYou && strings.HasPrefix(l.flagReason, OrphanPrefix):
+		// The owner ended before this session started: the flag stays.
+		return l.flag, l.flagReason, nil
+	case l.flag == attention.Working && l.promptSent != "":
+		// A prompt from `tmux-agent send` started this session (lazy
+		// SessionStart): keep the working flag and @attention_wait until
+		// the prompt's receipt and turn end.
+		return l.flag, l.flagReason, nil
+	case l.flag != attention.Idle:
+		return attention.Idle, "", e.Core.Clear(ctx, e.Pane)
+	}
+	return attention.Idle, "", nil
+}
+
+// startOwner is the session that owns the one that starts in pane: its
+// pane's owner's, else the one of the restored record, which is waiting
+// too, until a pane runs it (optOwnerSession).
+func startOwner(all map[string]ownedPane, pane string, rec store.Session) (owner, waiting string) {
+	if me := all[pane]; me.owner != "" {
+		return all[me.owner].session, ""
+	}
+	return rec.Owner, rec.Owner
+}
+
+// ownedFollow takes the agents this pane's agent owns to its new session,
+// and puts that session in all, for claimOwners.
+func (e *Env) ownedFollow(all map[string]ownedPane, session, ownerSession string) {
+	for _, p := range all {
+		if p.owner == e.Pane {
+			e.rememberOwner(p, session)
+		}
+	}
+	if me, ok := all[e.Pane]; ok {
+		me.session, me.ownerSession = session, ownerSession
+		all[e.Pane] = me
+	}
 }
 
 // working: a turn or a tool started, or a tool finished. A pending decision
