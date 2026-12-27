@@ -97,6 +97,34 @@ func TestTaskAfterRestart(t *testing.T) {
 	})
 }
 
+// A pane that closed costs the others nothing: they are bound, and the
+// panels told.
+func TestBindTaskSkipsClosedPane(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	first := s.MustTmux(t, "display-message", "-p", "#{pane_id}")
+	closed := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
+	last := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
+	s.MustTmux(t, "kill-pane", "-t", closed)
+
+	changes := 0
+	e := newPromptHeldTestEnv(t, s, first, roleAgent{})
+	e.Core.Changed = func(context.Context) { changes++ }
+	task := store.Task{Source: "tool-a", ID: "item-1", Title: "item one"}
+	if err := e.BindTask(ctx, task, []string{first, closed, last}); err != nil {
+		t.Errorf("BindTask: %v", err)
+	}
+	for _, pane := range []string{first, last} {
+		if got := s.Display(t, pane, "#{"+attention.OptTask+"}"); got != task.Key() {
+			t.Errorf("task of %s = %q, want %q", pane, got, task.Key())
+		}
+	}
+	if changes != 1 {
+		t.Errorf("the panels were told %d times, want 1", changes)
+	}
+}
+
 // The runs below a pane's agent show by name, and those that run as a
 // role by their role.
 func TestRunsOf(t *testing.T) {

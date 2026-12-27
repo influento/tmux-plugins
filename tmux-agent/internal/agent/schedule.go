@@ -291,11 +291,12 @@ func (e *Env) RemoveSchedule(ctx context.Context, id string) (sc store.Schedule,
 	if len(left) == len(ps) {
 		return sc, true, nil
 	}
-	if err := e.writeHeld(ctx, sc.Pane, path, left); err != nil {
-		return sc, true, err
-	}
-	if len(waitingOf(left)) == 0 {
+	err = e.writeHeld(ctx, sc.Pane, path, left)
+	if err == nil && len(waitingOf(left)) == 0 {
 		err = e.unflagHeld(ctx, sc.Pane)
+	}
+	if isGone(err) {
+		err = nil
 	}
 	return sc, true, err
 }

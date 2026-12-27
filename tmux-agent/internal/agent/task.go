@@ -58,10 +58,16 @@ func (e *Env) BindTask(ctx context.Context, t store.Task, panes []string) error 
 	defer e.lock(ctx)()
 	for _, pane := range panes {
 		if err := e.optsOf(ctx, pane, map[string]string{attention.OptTask: t.Key(), attention.OptTaskTitle: t.Title}); err != nil {
+			if isGone(err) {
+				continue
+			}
 			return err
 		}
 		l, err := e.liveOf(ctx, pane)
 		if err != nil {
+			if isGone(err) {
+				continue
+			}
 			return err
 		}
 		if a, ok := e.Registry.Lookup(l.agent); ok && l.session != "" {

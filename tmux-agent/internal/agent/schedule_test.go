@@ -1,9 +1,45 @@
 package agent
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
+
+// A schedule whose prompt a closed pane held is removed as any other.
+func TestRemoveScheduleOfClosedPane(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
+	e := newPromptHeldTestEnv(t, s, pane, roleAgent{})
+	e.Store = &store.Store{Dir: t.TempDir()}
+	sc := store.Schedule{ID: NewScheduleID(), Text: "hello", Pane: pane}
+	if err := e.Store.SaveSchedule(sc); err != nil {
+		t.Fatal(err)
+	}
+	path, err := e.heldPath(ctx, pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.writeHeld(ctx, pane, path, []heldPrompt{{ID: sc.ID, Text: sc.Text, Schedule: true}}); err != nil {
+		t.Fatal(err)
+	}
+	s.MustTmux(t, "kill-pane", "-t", pane)
+
+	if got, ok, err := e.RemoveSchedule(ctx, sc.ID); err != nil || !ok || got.ID != sc.ID {
+		t.Errorf("RemoveSchedule = %+v, %v, %v; want the schedule and no error", got, ok, err)
+	}
+	if _, ok, err := e.Store.LoadSchedule(sc.ID); err != nil || ok {
+		t.Errorf("the schedule is still there: %v, %v", ok, err)
+	}
+	if ps := readHeldPrompts(path); len(ps) != 0 {
+		t.Errorf("held prompts = %+v, want none", ps)
+	}
+}
 
 func TestNextRun(t *testing.T) {
 	t.Parallel()
