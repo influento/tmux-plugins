@@ -162,8 +162,7 @@ func (m move) underWay(now time.Time) bool {
 
 // processLives reports whether the move's agent process runs.
 func (m move) processLives() bool {
-	p, err := readProc(m.Pid)
-	return err == nil && p.start == m.Start && p.state != 'Z'
+	return procLives(m.Pid, m.Start)
 }
 
 // movingAt reports whether the record at path is of a move under way.

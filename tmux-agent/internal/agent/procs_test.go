@@ -326,6 +326,42 @@ func TestNestedFrom(t *testing.T) {
 	}
 }
 
+// A record's process lives while its pid is still the process the record
+// named: a pid with another start time is another process, and a zombie
+// has ended.
+func TestProcLives(t *testing.T) {
+	fakeProcs(t, map[int][]string{
+		7: {"1", "S", "node", "node"},
+		8: {"1", "Z", "node", "node"},
+	})
+	fakeStarts(t, map[int]int{7: 250, 8: 260})
+	for _, tc := range []struct {
+		name  string
+		pid   int
+		start string
+		want  bool
+	}{
+		{"the process", 7, "250", true},
+		{"another process under its pid", 7, "251", false},
+		{"a zombie", 8, "260", false},
+		{"gone", 9, "250", false},
+	} {
+		if got := procLives(tc.pid, tc.start); got != tc.want {
+			t.Errorf("%s: procLives(%d, %q) = %v, want %v", tc.name, tc.pid, tc.start, got, tc.want)
+		}
+	}
+	k := keep{Pid: 7, Start: "250"}
+	m := move{Pid: 7, Start: "250"}
+	if !k.processLives() || !m.processLives() {
+		t.Errorf("a live process: keep %v, move %v, want both true", k.processLives(), m.processLives())
+	}
+	k.Pid, m.Pid = 8, 8
+	k.Start, m.Start = "260", "260"
+	if k.processLives() || m.processLives() {
+		t.Errorf("a zombie: keep %v, move %v, want both false", k.processLives(), m.processLives())
+	}
+}
+
 // fakeStarts gives processes of fakeProcs their start times, in clock
 // ticks after boot.
 func fakeStarts(t *testing.T, starts map[int]int) {

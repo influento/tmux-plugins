@@ -87,6 +87,14 @@ func isStopped(pid int) bool {
 	return err == nil && p.state == 'T'
 }
 
+// procLives reports whether process pid, started at start (clock ticks
+// after boot), runs: a pid with another start is another process by now,
+// and a zombie has ended.
+func procLives(pid int, start string) bool {
+	p, err := readProc(pid)
+	return err == nil && p.start == start && p.state != 'Z'
+}
+
 // launcherName is tmux-agent's own process name. The launcher puts the
 // agent's name in its argv[0], so it is told apart by this.
 const launcherName = "tmux-agent"

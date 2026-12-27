@@ -123,8 +123,7 @@ func (k keep) underWay(now time.Time) bool {
 
 // processLives reports whether the record's agent process runs.
 func (k keep) processLives() bool {
-	p, err := readProc(k.Pid)
-	return err == nil && p.start == k.Start && p.state != 'Z'
+	return procLives(k.Pid, k.Start)
 }
 
 // keepingAt reports whether the record v is of a ping or compaction under
