@@ -643,3 +643,21 @@ func TestAppConcurrentRun(t *testing.T) {
 		}
 	}
 }
+
+func TestNameFallback(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		env  map[string]string
+	}{
+		{"no tmux env", map[string]string{}},
+		{"missing pane", map[string]string{"TMUX": "/tmp/tmux-0/default,1,0"}},
+		{"missing tmux", map[string]string{"TMUX_PANE": "%1"}},
+	}
+	for _, tc := range cases {
+		a := &App{Getenv: func(k string) string { return tc.env[k] }}
+		if got := a.name([]string{"/usr/bin/go", "test"}); got != "go" {
+			t.Errorf("%s: name = %q, want %q", tc.name, got, "go")
+		}
+	}
+}

@@ -749,10 +749,8 @@ func fit(s string, n int) string {
 // else its command's.
 func (a *App) name(cmd []string) string {
 	if pane := a.Getenv("TMUX_PANE"); pane != "" && a.Getenv("TMUX") != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
-		defer cancel()
 		c := &tmux.Client{Timeout: callTimeout}
-		if n, err := c.Display(ctx, pane, "#{window_name}"); err == nil && n != "" {
+		if n, err := c.Display(context.Background(), pane, "#{window_name}"); err == nil && n != "" {
 			return n
 		}
 	}
