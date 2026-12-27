@@ -3,12 +3,16 @@ package agent
 import (
 	"context"
 	"maps"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // The git label follows the agent's folder: set at the session's start,
@@ -97,5 +101,56 @@ func TestGitLabelAheadBehindDirty(t *testing.T) {
 		if l.Text != c.text || !maps.Equal(l.Tokens, c.tokens) {
 			t.Errorf("gitLabel(%+v) = %q %v, want %q %v", c.h, l.Text, l.Tokens, c.text, c.tokens)
 		}
+	}
+}
+
+// An agent that enters a worktree changes its transcript and its folder in
+// one event: one tmux call sets both, and the session's record gets both.
+func TestPlaceSetsTranscriptAndFolderInOneCall(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	st := &store.Store{Dir: t.TempDir()}
+	e := &Env{
+		Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(), Pane: pane, Store: st,
+		Git: func(context.Context, string) (git.Head, error) { return git.Head{Branch: "feat-a"}, nil },
+	}
+	a := Generic("fakeagent")
+	calls := callsNaming(t, s, "set-option", optTranscript, optCwd)
+	ev := Event{Kind: Working, Cwd: "/src/proj-a/.wt/feat-a", Transcript: "/t/new.jsonl"}
+	if err := e.place(context.Background(), a, ev, live{cwd: "/src/proj-a", transcript: "/t/old.jsonl"}, "sess-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls(); len(got) != 1 {
+		t.Errorf("%d tmux calls set the transcript and the folder, want 1:\n%s", len(got), strings.Join(got, "\n"))
+	}
+	if got, want := s.Display(t, pane, "#{"+optTranscript+"}|#{"+optCwd+"}"), ev.Transcript+"|"+ev.Cwd; got != want {
+		t.Errorf("the pane has %q, want %q", got, want)
+	}
+	rec, _, err := st.Load(a.Name(), "sess-1")
+	if err != nil || rec.Transcript != ev.Transcript || rec.Cwd != ev.Cwd {
+		t.Errorf("the record has transcript %q and folder %q (%v), want the event's", rec.Transcript, rec.Cwd, err)
+	}
+}
+
+// callsNaming watches the server's clients from now on. The function it
+// returns gives the calls so far of command that name one of opts.
+func callsNaming(t *testing.T, s *tmuxtest.Server, command string, opts ...string) func() []string {
+	t.Helper()
+	var mu sync.Mutex
+	var calls []string
+	s.Relay(t, func(c tmuxtest.Sent) bool {
+		line := strings.Join(c.Args, " ")
+		if slices.Contains(c.Args, command) && slices.ContainsFunc(opts, func(o string) bool { return strings.Contains(line, o) }) {
+			mu.Lock()
+			calls = append(calls, line)
+			mu.Unlock()
+		}
+		return true
+	})
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(calls)
 	}
 }

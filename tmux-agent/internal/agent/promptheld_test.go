@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -398,5 +399,45 @@ func TestSweepPrunesHeldFiles(t *testing.T) {
 	}
 	if !foundDropped {
 		t.Errorf("emitted = %+v, want send.dropped for %%99999", emitted)
+	}
+}
+
+// The flag of a held prompt keeps the needs-you notice it replaces, with
+// the notice's owner, but not over one that waits already. One tmux call
+// reads both, beside the core's own reads of the flag.
+func TestFlagHeldKeepsTheNoticeItReplaces(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, waits, waitsOwner string
+		want                    string
+	}{
+		{"none waits", "", "", "1 asks: Merge?|owner-a"},
+		{"one waits", "orphaned: proj-b ended", "owner-b", "orphaned: proj-b ended|owner-b"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+			pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+			a := apiOnlyIdler{}
+			e := newPromptHeldTestEnv(t, s, pane, a)
+			ctx := context.Background()
+			if err := e.optsOf(ctx, pane, map[string]string{
+				"@attention": string(attention.NeedsYou), "@attention_reason": "1 asks: Merge?", "@attention_owner": "owner-a",
+				attention.OptAfterTurn: c.waits, attention.OptAfterTurnOwner: c.waitsOwner,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			calls := callsNaming(t, s, "display-message", "#{"+attention.OptAfterTurn+"}", "#{@attention_owner}")
+			if err := e.flagHeld(ctx, pane, a, "proj-c", heldByDraft); err != nil {
+				t.Fatal(err)
+			}
+			own := slices.DeleteFunc(calls(), func(l string) bool { return strings.Contains(l, "#{@attention}") })
+			if len(own) != 1 {
+				t.Errorf("%d tmux calls read the notice that waits and the owner, want 1:\n%s", len(own), strings.Join(own, "\n"))
+			}
+			if got := s.Display(t, pane, "#{"+attention.OptAfterTurn+"}|#{"+attention.OptAfterTurnOwner+"}"); got != c.want {
+				t.Errorf("the notice that waits is %q, want %q", got, c.want)
+			}
+		})
 	}
 }

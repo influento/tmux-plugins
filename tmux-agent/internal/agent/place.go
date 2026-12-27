@@ -106,23 +106,27 @@ func (e *Env) place(ctx context.Context, a Agent, ev Event, l live, session stri
 		// A subagent's folder is its own, such as a worktree it was given.
 		return nil
 	}
+	opts := map[string]string{}
 	if ev.Transcript != "" && ev.Transcript != l.transcript {
 		// The agent moved it, as Claude Code does to the project of a
 		// worktree it enters (EnterWorktree, 2.1.332).
-		if err := e.paneOpts(ctx, map[string]string{optTranscript: ev.Transcript}); err != nil {
-			return err
-		}
-		e.remember(a, session, func(s *store.Session) { s.Transcript = ev.Transcript })
+		opts[optTranscript] = ev.Transcript
 	}
 	moved := ev.Cwd != l.cwd
-	if !moved && !readsHead(ev) {
-		return nil
-	}
 	if moved {
-		if err := e.paneOpts(ctx, map[string]string{optCwd: ev.Cwd}); err != nil {
+		opts[optCwd] = ev.Cwd
+	}
+	if len(opts) > 0 {
+		if err := e.paneOpts(ctx, opts); err != nil {
 			return err
 		}
-		e.remember(a, session, func(s *store.Session) { s.Cwd = ev.Cwd })
+		e.remember(a, session, func(s *store.Session) {
+			setStr(&s.Transcript, opts[optTranscript])
+			setStr(&s.Cwd, opts[optCwd])
+		})
+	}
+	if !moved && !readsHead(ev) {
+		return nil
 	}
 	label := attention.Label{Source: GitSource}
 	if h, err := e.checkoutOf(ctx, ev, func() string { return e.agentFolder(l.panePid) }); err == nil {

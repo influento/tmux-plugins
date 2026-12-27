@@ -276,15 +276,11 @@ func (e *Env) flagHeld(ctx context.Context, pane string, a Agent, from, by strin
 		return nil
 	}
 	if st == attention.NeedsYou && !isHeldReason(reason) {
-		kept, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+attention.OptAfterTurn+"}")
+		out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{@attention_owner}\x1f#{"+attention.OptAfterTurn+"}")
 		if err != nil {
 			return err
 		}
-		if kept == "" {
-			owner, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{@attention_owner}")
-			if err != nil {
-				return err
-			}
+		if owner, kept, _ := strings.Cut(out, "\x1f"); kept == "" {
 			if err := e.optsOf(ctx, pane, map[string]string{attention.OptAfterTurn: reason, attention.OptAfterTurnOwner: owner}); err != nil {
 				return err
 			}
