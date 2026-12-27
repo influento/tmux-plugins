@@ -110,17 +110,16 @@ func even(c Cell, a, b string) Cell {
 	if c.Type == Pane {
 		return c
 	}
-	kids := make([]Cell, len(c.Cells))
 	ia, ib := -1, -1
-	for i, k := range c.Cells {
-		kids[i] = even(k, a, b)
+	kids := mapCells(c.Cells, func(i int, k Cell) Cell {
 		if k.Type == Pane && k.ID == a {
 			ia = i
 		}
 		if k.Type == Pane && k.ID == b {
 			ib = i
 		}
-	}
+		return even(k, a, b)
+	})
 	if ia >= 0 && ib >= 0 {
 		if c.Type == Horizontal {
 			n := (kids[ia].W + kids[ib].W) / 2
@@ -173,13 +172,7 @@ func (l Layout) Inactive() Layout {
 
 func inactive(c Cell) Cell {
 	c.Active = false
-	if len(c.Cells) > 0 {
-		kids := make([]Cell, len(c.Cells))
-		for i, k := range c.Cells {
-			kids[i] = inactive(k)
-		}
-		c.Cells = kids
-	}
+	c.Cells = mapCells(c.Cells, func(_ int, k Cell) Cell { return inactive(k) })
 	return c
 }
 
@@ -202,11 +195,7 @@ func (l Layout) Numbered() Layout {
 			c.Index = &i
 			return c
 		}
-		kids := make([]Cell, len(c.Cells))
-		for i, k := range c.Cells {
-			kids[i] = walk(k)
-		}
-		c.Cells = kids
+		c.Cells = mapCells(c.Cells, func(_ int, k Cell) Cell { return walk(k) })
 		return c
 	}
 	l.Root = walk(l.Root)
@@ -219,30 +208,36 @@ func ScaleCell(c Cell, x, y, w, h int) Cell {
 	if c.Type == Pane || len(c.Cells) == 0 {
 		return c
 	}
-	kids := make([]Cell, len(c.Cells))
+	total, at := h, y
+	weight := func(k Cell) int { return k.H }
+	place := func(k Cell, pos, size int) Cell { return ScaleCell(k, x, pos, w, size) }
 	if c.Type == Horizontal {
-		weights := make([]int, len(c.Cells))
-		for i, k := range c.Cells {
-			weights[i] = k.W
-		}
-		at := x
-		for i, s := range Share(w, weights) {
-			kids[i] = ScaleCell(c.Cells[i], at, y, s, h)
-			at += s + 1
-		}
-	} else {
-		weights := make([]int, len(c.Cells))
-		for i, k := range c.Cells {
-			weights[i] = k.H
-		}
-		at := y
-		for i, s := range Share(h, weights) {
-			kids[i] = ScaleCell(c.Cells[i], x, at, w, s)
-			at += s + 1
-		}
+		total, at = w, x
+		weight = func(k Cell) int { return k.W }
+		place = func(k Cell, pos, size int) Cell { return ScaleCell(k, pos, y, size, h) }
 	}
-	c.Cells = kids
+	weights := make([]int, len(c.Cells))
+	for i, k := range c.Cells {
+		weights[i] = weight(k)
+	}
+	sizes := Share(total, weights)
+	c.Cells = mapCells(c.Cells, func(i int, k Cell) Cell {
+		child := place(k, at, sizes[i])
+		at += sizes[i] + 1
+		return child
+	})
 	return c
+}
+
+func mapCells(cells []Cell, fn func(int, Cell) Cell) []Cell {
+	if len(cells) == 0 {
+		return nil
+	}
+	out := make([]Cell, len(cells))
+	for i, k := range cells {
+		out[i] = fn(i, k)
+	}
+	return out
 }
 
 // Share hands total cells out by weights, less one border between each

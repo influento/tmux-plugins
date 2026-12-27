@@ -115,7 +115,53 @@ func TestEven(t *testing.T) {
 	if v.Cells[0].H != v.Cells[1].H {
 		t.Errorf("heights = %d, %d; want them even", v.Cells[0].H, v.Cells[1].H)
 	}
+	if l.String() != three {
+		t.Error("Even changed the original")
+	}
 	if same := l.Even("%0", "%1"); same.String() != three {
 		t.Errorf("Even of panes in different splits changed the layout: %s", same)
+	}
+
+	horiz := Layout{
+		Version: 2,
+		Root: Cell{
+			Type: Horizontal, W: 100, H: 30,
+			Cells: []Cell{
+				{Type: Pane, W: 70, H: 30, ID: "%0"},
+				{Type: Pane, W: 29, H: 30, ID: "%1"},
+			},
+		},
+	}
+	got := horiz.Even("%0", "%1").Root
+	if got.Cells[0].W != 49 || got.Cells[1].W != 49 {
+		t.Errorf("horizontal Even widths = %d, %d; want 49, 49", got.Cells[0].W, got.Cells[1].W)
+	}
+}
+
+func TestScaleHorizontalAndOffset(t *testing.T) {
+	l, err := Parse(three)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ScaleCell(l.Root, 10, 5, 100, 40)
+	if got.X != 10 || got.Y != 5 || got.W != 100 || got.H != 40 {
+		t.Fatalf("root = %+v", got)
+	}
+	left, right := got.Cells[0], got.Cells[1]
+	if left.W+1+right.W != 100 || left.X != 10 || right.X != 10+left.W+1 {
+		t.Errorf("horizontal children %+v and %+v do not fill 100 cols from x=10", left, right)
+	}
+	if left.Y != 5 || left.H != 40 || right.Y != 5 || right.H != 40 {
+		t.Errorf("horizontal children y/h mismatch: %+v, %+v", left, right)
+	}
+	top, bot := right.Cells[0], right.Cells[1]
+	if top.H+1+bot.H != 40 || top.Y != 5 || bot.Y != 5+top.H+1 {
+		t.Errorf("nested vertical children %+v and %+v do not fill 40 rows from y=5", top, bot)
+	}
+	if top.X != right.X || top.W != right.W || bot.X != right.X || bot.W != right.W {
+		t.Errorf("nested vertical children x/w mismatch: %+v, %+v", top, bot)
+	}
+	if l.String() != three {
+		t.Error("ScaleCell changed the original")
 	}
 }
