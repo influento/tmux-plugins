@@ -21,7 +21,9 @@ import (
 
 // The watcher's event sources: inotify for files, pidfds for processes,
 // a datagram socket for the hooks. Each turns what it sees into a value
-// on a channel, so the watcher waits in one select and never polls.
+// on a channel, so the watcher waits in one select rather than polling
+// these sources (short timers in watch.go handle screen-only states such
+// as checkStartup, newChat and approvalCheck).
 
 // fileMask is what a watched file or folder reports: writes, and entries
 // that come, go or are renamed into place.

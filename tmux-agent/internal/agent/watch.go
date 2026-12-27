@@ -19,8 +19,12 @@ import (
 // a subagent the user stops, the context used by each model call, the
 // title, a branch switched from elsewhere, the runs the agent starts
 // outside its subagents, and a turn that ended with no word in the
-// transcript, from the file the agent keeps for its process (Idler). It follows the agent's files with inotify, the
-// runs with pidfds, and hooks wake it through a socket; it never polls.
+// transcript, from the file the agent keeps for its process (Idler). It
+// follows the agent's files with inotify, the runs with pidfds, and hooks
+// wake it through a socket; it has no steady poll loop, only short timers
+// for screen-only states (checkStartup at 100 ms while a LazyStarter
+// starts, newChat at 500 ms after a file change, and approvalCheck up to
+// 2 s while waiting on an approval prompt) and active retries/steps.
 // The launcher runs one beside its agent; an agent started without the
 // launcher gets one of its own (tmux-agent watch).
 
