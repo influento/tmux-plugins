@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 
@@ -66,12 +67,15 @@ func TestReadHookEnvSubagents(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	addr := strings.TrimPrefix(srv.URL, "http://")
+	runtimeDir := t.TempDir()
 	getenv := func(k string) string {
 		switch k {
 		case "ANTIGRAVITY_LS_ADDRESS":
 			return addr
 		case "ANTIGRAVITY_CSRF_TOKEN":
 			return csrfTok
+		case "XDG_RUNTIME_DIR":
+			return runtimeDir
 		}
 		return ""
 	}
@@ -271,6 +275,79 @@ func TestReadHookFailedLookup(t *testing.T) {
 					t.Errorf("%s of %s = kind %v, session %s, by %q; want %v, %s, %q",
 						h.name, h.id, ev.Kind, ev.SessionID, ev.By, h.kind, rootID, h.by)
 				}
+			}
+		})
+	}
+}
+
+// Every tool call sends two hooks: only a conversation's first one asks the
+// language server for its parent, and one that got no answer asks again.
+func TestReadHookAsksParentOnce(t *testing.T) {
+	t.Parallel()
+	const (
+		rootID  = "11111111-2222-4333-8444-555555555555"
+		childID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	)
+	for _, tt := range []struct{ name, id, parent, by string }{
+		{"top-level", rootID, "", ""},
+		{"child", childID, rootID, childID},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var asked, listed atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/ListConversations") {
+					listed.Add(1)
+					_, _ = w.Write([]byte(`{}`))
+					return
+				}
+				if asked.Add(1) == 1 {
+					http.Error(w, "unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id":       tt.id,
+					"metadata": map[string]any{"parentConversationId": tt.parent, "rootConversationId": tt.parent},
+				})
+			}))
+			t.Cleanup(srv.Close)
+			runtimeDir := t.TempDir()
+			getenv := func(k string) string {
+				switch k {
+				case "ANTIGRAVITY_LS_ADDRESS":
+					return strings.TrimPrefix(srv.URL, "http://")
+				case "ANTIGRAVITY_CSRF_TOKEN":
+					return "test-token"
+				case "XDG_RUNTIME_DIR":
+					return runtimeDir
+				}
+				return ""
+			}
+			hook := func(name string) agent.Event {
+				t.Helper()
+				ev, ok, err := agy.Agy{}.ReadHook(t.Context(),
+					[]byte(`{"hookEventName":"`+name+`","conversationId":"`+tt.id+`","fullyIdle":false}`), getenv)
+				if err != nil || !ok {
+					t.Fatalf("%s: ok %v, err %v", name, ok, err)
+				}
+				return ev
+			}
+			hook("PreInvocation") // the lookup fails
+			for _, name := range []string{"PreToolUse", "PostToolUse", "PreToolUse", "Stop"} {
+				if ev := hook(name); ev.SessionID != rootID || ev.By != tt.by {
+					t.Errorf("%s = session %s, by %q; want %s, %q", name, ev.SessionID, ev.By, rootID, tt.by)
+				}
+			}
+			if got := asked.Load(); got != 2 {
+				t.Errorf("GetConversation requests = %d, want 2: the failed one and one more", got)
+			}
+			// Which subagents run changes: a top-level Stop always asks.
+			wantListed := int32(1)
+			if tt.parent != "" {
+				wantListed = 0
+			}
+			if got := listed.Load(); got != wantListed {
+				t.Errorf("ListConversations requests = %d, want %d", got, wantListed)
 			}
 		})
 	}

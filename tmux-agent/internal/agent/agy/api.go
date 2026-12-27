@@ -177,6 +177,13 @@ func saveLSEndpoint(session string, getenv func(string) string) {
 	if err != nil {
 		return
 	}
+	writeRuntimeFile(path, data)
+}
+
+// writeRuntimeFile puts data at path in one step (mode 0600), so a hook that
+// runs beside this one never reads half of it. What it cannot write, the next
+// hook tries again.
+func writeRuntimeFile(path string, data []byte) {
 	if prev, err := os.ReadFile(path); err == nil && bytes.Equal(prev, data) {
 		return
 	}
@@ -206,6 +213,51 @@ func saveLSEndpoint(session string, getenv func(string) string) {
 	if err := os.Rename(tmpName, path); err != nil {
 		_ = os.Remove(tmpName)
 	}
+}
+
+// knownRoot is what a hook learned of a conversation's place: Root is the
+// root session of a child subagent, "" for a top-level conversation.
+type knownRoot struct {
+	Root string `json:"root"`
+}
+
+func knownRootPath(id string, getenv func(string) string) string {
+	if getenv == nil || !store.ValidName(id) {
+		return ""
+	}
+	return filepath.Join(store.RuntimeDir(getenv), "agy-root-"+id+".json")
+}
+
+// loadRoot is the root saveRoot kept for conversation id; ok is false when
+// there is none.
+func loadRoot(id string, getenv func(string) string) (root string, ok bool) {
+	path := knownRootPath(id, getenv)
+	if path == "" {
+		return "", false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	var k knownRoot
+	if json.Unmarshal(raw, &k) != nil {
+		return "", false
+	}
+	return k.Root, true
+}
+
+// saveRoot keeps conversation id's root, which never changes, in
+// tmux-agent's runtime folder: each hook is a process of its own.
+func saveRoot(id, root string, getenv func(string) string) {
+	path := knownRootPath(id, getenv)
+	if path == "" {
+		return
+	}
+	data, err := json.Marshal(knownRoot{Root: root})
+	if err != nil {
+		return
+	}
+	writeRuntimeFile(path, data)
 }
 
 // lsEnv returns a getenv backed by getenv first, falling back to the cached

@@ -333,16 +333,24 @@ func (a Agy) ReadHook(ctx context.Context, payload []byte, getenv func(string) s
 
 // rootConversation is the root session of the child subagent that sent ev,
 // "" for a top-level session. A lookup that fails does not say that ev has no
-// parent: the transcript tells then.
+// parent: the transcript tells then, and the next hook asks again. An answer
+// is kept, so that the hooks of each tool call do not wait on the server.
 func rootConversation(ctx context.Context, ev agent.Event, getenv func(string) string) string {
+	if root, ok := loadRoot(ev.SessionID, getenv); ok {
+		return root
+	}
 	conv, ok := getConversation(ctx, ev.SessionID, getenv)
 	if !ok {
 		return subagentRoot(ev.Transcript)
 	}
-	if conv.Metadata.ParentConversationID == "" {
-		return ""
+	root := ""
+	if conv.Metadata.ParentConversationID != "" {
+		root = or(conv.Metadata.RootConversationID, conv.Metadata.ParentConversationID)
 	}
-	return or(conv.Metadata.RootConversationID, conv.Metadata.ParentConversationID)
+	if conv.ID == ev.SessionID { // an answer without the conversation tells nothing to keep
+		saveRoot(ev.SessionID, root, getenv)
+	}
+	return root
 }
 
 // stopState is what a Stop's payload says beyond its event.
