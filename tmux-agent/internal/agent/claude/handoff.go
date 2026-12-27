@@ -445,7 +445,7 @@ const saidMax = 500
 // of theirs runs, and no MCP servers.
 func (c Claude) Prepare(ctx context.Context, p agent.Preparation) error {
 	files := map[string]hookOutput{
-		contextFile: {Specific: hookSpecific{Event: "SessionStart", Context: p.Text}},
+		contextFile: {Specific: hookSpecific{Event: startEvent, Context: p.Text}},
 		blockFile:   {Decision: "block", Reason: prepareHead + "\n\n" + p.Handoff, Specific: hookSpecific{Event: promptEvent, Suppress: true}},
 	}
 	for name, out := range files {
@@ -469,7 +469,7 @@ func (c Claude) Prepare(ctx context.Context, p agent.Preparation) error {
 		return []group{{Hooks: []command{{"command", "cat " + shell.Quote(filepath.Join(p.Files, name)), 10}}}}
 	}
 	settings, err := json.Marshal(map[string]map[string][]group{
-		"hooks": {"SessionStart": cat(contextFile), promptEvent: cat(blockFile)},
+		"hooks": {startEvent: cat(contextFile), promptEvent: cat(blockFile)},
 	})
 	if err != nil {
 		return err

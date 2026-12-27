@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -514,6 +515,49 @@ func TestPrepareShowsHandoff(t *testing.T) {
 	}
 	if hint := (Claude{}).SessionHint(); !strings.Contains(hint, head) || strings.Contains(hint, "Run the tests") {
 		t.Errorf("SessionHint = %q; want it to name the line by its header alone", hint)
+	}
+}
+
+// The preparing run gets the context from its SessionStart hook: the
+// settings register it for that event, and its output names the event.
+// Not parallel: Prepare finds claude on the process's PATH.
+func TestPrepareStartHook(t *testing.T) {
+	bin := t.TempDir()
+	stub := "#!/bin/sh\nwhile [ \"$1\" != --settings ]; do shift; done\nprintf '%s' \"$2\" > \"$SETTINGS\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(stub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := bin + string(os.PathListSeparator) + os.Getenv("PATH")
+	t.Setenv("PATH", path)
+	file := filepath.Join(t.TempDir(), "settings")
+	p := agent.Preparation{
+		Session: "s-new", Text: "the context", Dir: t.TempDir(), Files: t.TempDir(),
+		Env: []string{"PATH=" + path, "SETTINGS=" + file},
+	}
+	if err := (Claude{}).Prepare(t.Context(), p); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	groups := settings.Hooks["SessionStart"]
+	if len(groups) != 1 || len(groups[0].Hooks) != 1 {
+		t.Fatalf("settings = %s; want one SessionStart hook", data)
+	}
+	got, err := exec.CommandContext(t.Context(), "sh", "-c", groups[0].Hooks[0].Command).Output()
+	if want := `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"the context"}}`; err != nil || string(got) != want {
+		t.Errorf("SessionStart hook prints %s, %v; want %s", got, err, want)
 	}
 }
 
