@@ -175,6 +175,46 @@ func TestScheduleClock(t *testing.T) {
 	tmuxtest.WaitFor(t, 10*time.Second, "the prompt", func() bool { return h.got("on time") })
 }
 
+// A folder or record that cannot be read does not stop the clock: an open
+// schedule can be behind it.
+func TestScheduleClockUnreadable(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		file  string // the file with no JSON, below the state folder
+		open  bool   // a schedule that can be read waits too
+		verbs []string
+	}{
+		{name: "folder", file: "schedules"},
+		{name: "only record", file: "schedules/s-00000001.json"},
+		{name: "one of two records", file: "schedules/s-00000001.json", open: true, verbs: []string{"start"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			path := filepath.Join(e.store().Dir, c.file)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("no JSON"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if c.open {
+				sc := store.Schedule{ID: "s-00000002", Due: time.Now().Add(time.Hour).Unix(), Agent: "claude", Session: sessionA}
+				if err := e.store().SaveSchedule(sc); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, stderr, code := e.tmuxAgent(t, "tmux-init"); code != 0 {
+				t.Fatalf("tmux-init: exit %d, %s", code, stderr)
+			}
+			if got := e.clockCalls(); !slices.Equal(got, c.verbs) {
+				t.Errorf("systemctl on the timer %q, want %q", got, c.verbs)
+			}
+		})
+	}
+}
+
 // Two looks at once give a due prompt once, marked as a schedule's.
 func TestScheduleOpenAgent(t *testing.T) {
 	t.Parallel()

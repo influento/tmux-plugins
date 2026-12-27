@@ -48,13 +48,16 @@ func (a *app) syncClock(ctx context.Context) error {
 	}
 	defer unlock()
 	scs, err := a.env.Store.Schedules()
-	if err != nil {
-		a.logf("schedules: %v", err) // the others still need the clock
-	}
 	for _, sc := range scs {
 		if sc.Failed == "" {
+			if err != nil {
+				a.logf("schedules: %v", err) // the others still need the clock
+			}
 			return a.startClock(ctx)
 		}
+	}
+	if err != nil {
+		return err // one that cannot be read may still wait
 	}
 	err = systemctl(ctx, "stop", clockTimer)
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == systemctlNotLoaded {
