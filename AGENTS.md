@@ -985,7 +985,9 @@ Rules:
   note of the agent above its own as `parent` in the run's tally
   (`agent/lineage.go`; `tokens scan` prunes notes of gone processes).
   Else, for history, the path: a run in a session's scratchpad (the
-  adapter's `RunOwner`) counts for that session. A session's folder is
+  adapter's `RunOwner`, or, for a path with no session id, the
+  `scratchpads` a tally keeps from its transcript) counts for that
+  session. A session's folder is
   where it started (its session record's, for a transcript that names
   none: agy's), a `.worktrees/` folder as its repo, a folder below
   one where an interactive session started as that one, never the home

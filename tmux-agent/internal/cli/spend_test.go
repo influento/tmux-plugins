@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 const (
@@ -174,6 +177,55 @@ func TestTokensSpenders(t *testing.T) {
 	if got.Unpriced != 500 {
 		t.Errorf("unpriced = %d, want 500", got.Unpriced)
 	}
+}
+
+// Claude Code gives some sessions a scratchpad with no session id in its
+// path: a run in it counts for the session whose transcript names it. The
+// session was read by a tmux-agent that kept no scratchpads, and got its
+// second one from a resume between two reports.
+func TestTokensRunInShortScratchpad(t *testing.T) {
+	t.Parallel()
+	a, stdout, stderr := spendApp(t)
+	transcript := filepath.Join(a.getenv("HOME"), ".claude", "projects", "-work-proj-a", spendA+".jsonl")
+	environment := func(n int) string {
+		return fmt.Sprintf(`{"type":"attachment","cwd":"/work/proj-a","attachment":{"type":"environment","snapshot":"{\"scratchpadDirectory\":\"/tmp/claude-1000/s/%d/scratchpad\"}"}}`, n)
+	}
+	first := spendCall{at: "10:00:00", id: "a1", model: opus, out: 1000}
+	lines := []string{`{"type":"user","cwd":"/work/proj-a","entrypoint":"cli","message":{"content":"go"}}`, environment(1), first.line()}
+	writeHistory(t, transcript, lines)
+	fi, err := os.Stat(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := store.Usage{Agent: "claude", Session: spendA, Transcript: transcript, Cwd: "/work/proj-a", Offset: fi.Size(), Version: store.UsageCalls}
+	old.Add(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), opus, "high", store.Tokens{Output: 1000})
+	if err := a.env.Store.SaveUsage(old); err != nil {
+		t.Fatal(err)
+	}
+	// What each session's row counts, its runs' output with its own.
+	check := func(want map[string]int64) {
+		t.Helper()
+		var got struct {
+			Rows []spenderRow `json:"rows"`
+		}
+		report(t, a, stdout, stderr, &got, "spenders")
+		output := map[string]int64{}
+		for _, r := range got.Rows {
+			output[r.Session] = r.Output
+		}
+		if !maps.Equal(output, want) {
+			t.Errorf("output by session = %v, want %v", output, want)
+		}
+	}
+
+	spendSession(t, a, spendRun, "/tmp/claude-1000/s/1/scratchpad/runs/x", "check it",
+		spendCall{at: "10:10:00", id: "r1", model: sonnet, out: 100})
+	spendSession(t, a, spendB, "/tmp/claude-1000/s/2/scratchpad", "check again",
+		spendCall{at: "10:20:00", id: "b1", model: sonnet, out: 10})
+	check(map[string]int64{spendA: 1100, spendB: 10}) // no session named the second one yet
+
+	writeHistory(t, transcript, append(lines, environment(2)))
+	check(map[string]int64{spendA: 1110})
 }
 
 // A day's one idle return, of five calls after a gap: one after 59 minutes,

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -37,6 +38,9 @@ type UsageRead struct {
 	// Name is the session's name as the last line read that names it
 	// gives (the agent's own channel's name, its window's), "" for none.
 	Name string
+	// Scratchpads are the folders that lines read say the agent made for
+	// the session's own files.
+	Scratchpads []string
 }
 
 // RunOwner names the session a run belongs to from the run's folder: one
@@ -205,6 +209,7 @@ func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur UsageReader, sf Sessi
 	}
 	if from == 0 {
 		now.Hours, now.Contexts, now.Returns, now.Last, now.Gaps, now.LastPing = nil, nil, nil, nil, nil, nil
+		now.Scratchpads = nil
 	}
 	_, gaps := ur.(CacheLifeUnknown)
 	for _, c := range read.Calls {
@@ -233,6 +238,11 @@ func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur UsageReader, sf Sessi
 			now.Gaps = append(now.Gaps, g)
 		}
 		now.Last, now.LastPing = call, nil
+	}
+	for _, pad := range read.Scratchpads {
+		if !slices.Contains(now.Scratchpads, pad) {
+			now.Scratchpads = append(now.Scratchpads, pad)
+		}
 	}
 	now.Version = version
 	now.Transcript, now.Offset, now.Recent = sf.Transcript, read.To, read.Recent

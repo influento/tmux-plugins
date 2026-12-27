@@ -200,32 +200,41 @@ func scratchpads(transcript string) []string {
 	defer func() { _ = f.Close() }() // read only
 	var pads []string
 	_ = eachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) { // a pad read before an error still counts
-		if !bytes.Contains(line, []byte("scratchpadDirectory")) {
-			return
-		}
-		var row struct {
-			Type       string `json:"type"`
-			Attachment struct {
-				Type     string          `json:"type"`
-				Snapshot json.RawMessage `json:"snapshot"`
-			} `json:"attachment"`
-		}
-		if json.Unmarshal(line, &row) != nil || row.Type != "attachment" || row.Attachment.Type != "environment" {
-			return
-		}
-		snapshot := []byte(row.Attachment.Snapshot)
-		var text string
-		if json.Unmarshal(snapshot, &text) == nil { // a JSON text in a string
-			snapshot = []byte(text)
-		}
-		var env struct {
-			Dir string `json:"scratchpadDirectory"`
-		}
-		if json.Unmarshal(snapshot, &env) == nil && filepath.IsAbs(env.Dir) && !slices.Contains(pads, filepath.Clean(env.Dir)) {
-			pads = append(pads, filepath.Clean(env.Dir))
+		if pad := scratchpadIn(line); pad != "" && !slices.Contains(pads, pad) {
+			pads = append(pads, pad)
 		}
 	})
 	return pads
+}
+
+// scratchpadIn is the scratchpad that a transcript's line names, "" when
+// the line is no environment row.
+func scratchpadIn(line []byte) string {
+	if !bytes.Contains(line, []byte("scratchpadDirectory")) {
+		return ""
+	}
+	var row struct {
+		Type       string `json:"type"`
+		Attachment struct {
+			Type     string          `json:"type"`
+			Snapshot json.RawMessage `json:"snapshot"`
+		} `json:"attachment"`
+	}
+	if json.Unmarshal(line, &row) != nil || row.Type != "attachment" || row.Attachment.Type != "environment" {
+		return ""
+	}
+	snapshot := []byte(row.Attachment.Snapshot)
+	var text string
+	if json.Unmarshal(snapshot, &text) == nil { // a JSON text in a string
+		snapshot = []byte(text)
+	}
+	var env struct {
+		Dir string `json:"scratchpadDirectory"`
+	}
+	if json.Unmarshal(snapshot, &env) != nil || !filepath.IsAbs(env.Dir) {
+		return ""
+	}
+	return filepath.Clean(env.Dir)
 }
 
 // ScratchPaths are the paths in text below the scratchpad of any session.

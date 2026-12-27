@@ -27,6 +27,9 @@ type Usage struct {
 	ParentAgent string `json:"parent_agent,omitempty"`
 	Title       string `json:"title,omitempty"` // the session's title
 	TitleSure   bool   `json:"title_sure,omitempty"`
+	// Scratchpads are the folders the agent made for the session's own
+	// files, as its transcript names them: a run in one is the session's.
+	Scratchpads []string `json:"scratchpads,omitempty"`
 	// Offset is how far the transcript is read; Recent the ids of the last
 	// model calls read, which a later line can repeat.
 	Offset int64    `json:"offset"`

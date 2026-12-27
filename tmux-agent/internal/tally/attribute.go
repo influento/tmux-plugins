@@ -10,7 +10,8 @@ import (
 // Most sessions are runs that other sessions start (claude -p in an eval
 // or a workbench item). A run's parent is, first, the session its tally
 // names (the hook read it from the process tree while both ran); else the
-// session whose own folder holds the run's (Claude Code's scratchpad).
+// session whose own folder holds the run's (Claude Code's scratchpad): the
+// one the folder's path names, else the one whose tally lists the folder.
 // A parent's parent is followed up to the first session with none.
 //
 // A session's folder is where it started, with two rules, since the
@@ -45,14 +46,18 @@ func repoOf(dir string) string {
 type resolver struct {
 	agent       string
 	tallies     map[string]store.Usage
-	interactive map[string]bool // the folders interactive sessions started in
+	interactive map[string]bool   // the folders interactive sessions started in
+	pads        map[string]string // each tally's scratchpads, to its session
 	at          Attribution
 }
 
 func newResolver(agent string, tallies []store.Usage, at Attribution) *resolver {
-	r := &resolver{agent: agent, tallies: map[string]store.Usage{}, interactive: map[string]bool{}, at: at}
+	r := &resolver{agent: agent, tallies: map[string]store.Usage{}, interactive: map[string]bool{}, pads: map[string]string{}, at: at}
 	for _, u := range tallies {
 		r.tallies[u.Session] = u
+		for _, pad := range u.Scratchpads {
+			r.pads[pad] = u.Session
+		}
 		if !u.OneShot && filepath.IsAbs(u.Cwd) {
 			r.interactive[repoOf(filepath.Clean(u.Cwd))] = true
 		}
@@ -70,7 +75,23 @@ func (r *resolver) parentOf(session string) string {
 		return u.Parent
 	}
 	if r.at.Owner != nil {
-		return r.at.Owner(r.agent, u.Cwd)
+		if owner := r.at.Owner(r.agent, u.Cwd); owner != "" {
+			return owner
+		}
+	}
+	return r.padOwner(u.Cwd)
+}
+
+// padOwner is the session whose tally lists the innermost scratchpad that
+// holds the folder, or "".
+func (r *resolver) padOwner(cwd string) string {
+	if !filepath.IsAbs(cwd) {
+		return ""
+	}
+	for d := filepath.Clean(cwd); d != "/"; d = filepath.Dir(d) {
+		if s := r.pads[d]; s != "" {
+			return s
+		}
 	}
 	return ""
 }

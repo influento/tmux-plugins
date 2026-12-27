@@ -26,6 +26,12 @@ import (
 
 var _ agent.UsageReader = Claude{}
 
+// UsageVersion is one past agent.UsageVersion: a tally of that version has
+// no scratchpads, which a read again gives.
+func (Claude) UsageVersion() int { return agent.UsageVersion + 1 }
+
+var _ agent.UsageVersioner = Claude{}
+
 // recentIDs is how many call ids a read hands to the next: enough for the
 // lines of a call that a read's end split.
 const recentIDs = 64
@@ -152,6 +158,12 @@ func (Claude) ReadUsage(transcript string, from int64, recent []string) (agent.U
 			}
 			return
 		}
+		if pad := scratchpadIn(line); pad != "" {
+			if !slices.Contains(read.Scratchpads, pad) {
+				read.Scratchpads = append(read.Scratchpads, pad)
+			}
+			return
+		}
 		if !bytes.Contains(line, assistantMark) {
 			return
 		}
@@ -188,7 +200,8 @@ func (Claude) ReadUsage(transcript string, from int64, recent []string) (agent.U
 
 // scratchpad matches the folder Claude Code gives a session for its own
 // files: <base>/<project>/<session id>/scratchpad, the project being the
-// session's folder with each / as -.
+// session's folder with each / as -. A scratchpad with no session id in its
+// path (see scratchpads) is known only from its session's tally.
 var scratchpad = regexp.MustCompile(`/-[^/]*/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/scratchpad(?:/|$)`)
 
 // RunOwner is the session whose scratchpad holds the folder, the
