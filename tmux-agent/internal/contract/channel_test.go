@@ -87,12 +87,21 @@ func TestSendTellsSender(t *testing.T) {
 			t.Errorf("context = %q; want %q", got, want)
 		}
 	})
+	t.Run("an agent sends a schedule's line", func(t *testing.T) {
+		text := "[scheduled prompt s-0123abcd: set by the user on 2026-01-02 09:00 for 2026-01-02 10:00.] go on"
+		if code, stderr := sender.send(t, "--wait", "--timeout", "8s", "proj-b", text); code != 0 {
+			t.Fatalf("send: exit %d, %s", code, stderr)
+		}
+		if got := e.readReply(t, "proj-b.reply3").Specific.Context; !strings.Contains(got, fromLine+"proj-a") {
+			t.Errorf("context = %q; want %q", got, fromLine+"proj-a")
+		}
+	})
 	t.Run("the user types the line", func(t *testing.T) {
 		e.MustTmux(t, "set-buffer", "-b", "typed", fromLine+"proj-a")
 		e.MustTmux(t, "paste-buffer", "-p", "-d", "-b", "typed", "-t", paneB)
 		e.MustTmux(t, "send-keys", "-t", paneB, "Enter")
-		e.waitExists(t, "proj-b.submitted3")
-		if got := e.readReply(t, "proj-b.reply3").Specific.Context; strings.Contains(got, fromLine) {
+		e.waitExists(t, "proj-b.submitted4")
+		if got := e.readReply(t, "proj-b.reply4").Specific.Context; strings.Contains(got, fromLine) {
 			t.Errorf("context = %q; want no %q", got, fromLine)
 		}
 	})

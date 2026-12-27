@@ -75,3 +75,22 @@ func TestNextRun(t *testing.T) {
 		}
 	}
 }
+
+// A schedule's prompt is known by its sender, not by its text alone.
+func TestSentBySchedule(t *testing.T) {
+	t.Parallel()
+	pr := SchedulePrompt(store.Schedule{ID: "s-0123abcd", Text: "go on"})
+	for _, c := range []struct {
+		name, from, prompt string
+		want               bool
+	}{
+		{"the schedule", pr.From, pr.Text, true},
+		{"an agent with a schedule's text", "proj-a", pr.Text, false},
+		{"another schedule", "schedule s-89abcdef", pr.Text, false},
+		{"a window named as a schedule", pr.From, "go on", false},
+	} {
+		if got := sentBySchedule(c.from, c.prompt); got != c.want {
+			t.Errorf("%s: %t, want %t", c.name, got, c.want)
+		}
+	}
+}

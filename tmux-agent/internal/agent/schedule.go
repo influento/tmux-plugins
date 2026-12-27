@@ -134,6 +134,13 @@ func ScheduleText(sc store.Schedule) string {
 // scheduleFrom names a schedule as the sender of its prompt.
 func scheduleFrom(id string) string { return "schedule " + id }
 
+// sentBySchedule reports whether from is the schedule that prompt names. The
+// prompt alone does not tell: an agent can send a schedule's first line.
+func sentBySchedule(from, prompt string) bool {
+	m := scheduleMark.FindStringSubmatch(prompt)
+	return m != nil && from == scheduleFrom(m[1])
+}
+
 // SchedulePrompt is sc as the prompt ClaimForPrompt takes.
 func SchedulePrompt(sc store.Schedule) Prompt {
 	return Prompt{Text: ScheduleText(sc), From: scheduleFrom(sc.ID), Schedule: sc.ID}

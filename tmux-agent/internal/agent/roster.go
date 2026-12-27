@@ -211,7 +211,7 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 	// A prompt the user sent through send names no sender, and is the
 	// user's as one they typed.
 	sent := ev.Submitted && PromptKey(ev.Prompt) == ar.sent && ar.from != ""
-	if sent && !scheduleMark.MatchString(ev.Prompt) { // a schedule's prompt says it itself
+	if sent && !sentBySchedule(ar.from, ev.Prompt) { // a schedule's prompt says it itself
 		parts = append(parts, fromLine+ar.from)
 	}
 	list := rosterText(ar.peers)
