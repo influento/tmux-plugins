@@ -444,7 +444,7 @@ func (e *Env) KillBox(ctx context.Context, box string) error {
 
 // GiveBox moves every non-agent process from srcBox into dstBox and returns
 // the processes that were moved.
-func (e *Env) GiveBox(ctx context.Context, srcBox, dstBox string) ([]BoxProcess, error) {
+func (e *Env) GiveBox(srcBox, dstBox string) ([]BoxProcess, error) {
 	sliceDir := e.boxSliceDir()
 	if sliceDir == "" {
 		return nil, fmt.Errorf("box: no agents.slice on this machine")

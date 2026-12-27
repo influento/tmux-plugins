@@ -204,7 +204,7 @@ func (a *app) boxGiveCommand(args []string) error {
 	if !ok || dstBox == "" {
 		return exitWith(exitNoAgent, "no box for target %s", dst)
 	}
-	moved, err := a.env.GiveBox(ctx, srcBox, dstBox)
+	moved, err := a.env.GiveBox(srcBox, dstBox)
 	if err != nil {
 		return err
 	}

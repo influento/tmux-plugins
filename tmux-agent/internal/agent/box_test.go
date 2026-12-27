@@ -248,7 +248,7 @@ func TestBoxGive(t *testing.T) {
 		Registry: NewRegistry(boxTestAgent{name: "claude"}),
 		BoxSlice: slice,
 	}
-	moved, err := env.GiveBox(context.Background(), "agent-100.scope", "agent-200.scope")
+	moved, err := env.GiveBox("agent-100.scope", "agent-200.scope")
 	if err != nil {
 		t.Fatal(err)
 	}
