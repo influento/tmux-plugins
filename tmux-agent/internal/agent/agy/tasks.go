@@ -52,26 +52,27 @@ func callOf(name string, args fields) taskCall {
 		return taskCall{kind: noTask}
 	case args.str("IsDaemon") == "true":
 		return taskCall{kind: daemonTask}
-	case name == "schedule" && args.str("CronExpression") != "":
-		return taskCall{
-			kind:     watcherTask,
-			summary:  truncRunes(firstLineOf(args.str("Prompt")), 64),
-			schedule: args.str("CronExpression"),
-		}
 	case name == "schedule":
+		if cron := args.arg("CronExpression"); cron != "" {
+			return taskCall{
+				kind:     watcherTask,
+				summary:  truncRunes(firstLineOf(args.arg("Prompt")), 64),
+				schedule: cron,
+			}
+		}
 		sched := ""
 		if d := args.str("DurationSeconds"); d != "" {
 			sched = d + "s"
 		}
 		return taskCall{
 			kind:     timerTask,
-			summary:  truncRunes(firstLineOf(args.str("Prompt")), 64),
+			summary:  truncRunes(firstLineOf(args.arg("Prompt")), 64),
 			schedule: sched,
 		}
 	}
 	return taskCall{
 		kind:    awaitedTask,
-		summary: truncRunes(firstLineOf(args.str("CommandLine")), 64),
+		summary: truncRunes(firstLineOf(args.arg("CommandLine")), 64),
 	}
 }
 
