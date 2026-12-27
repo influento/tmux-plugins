@@ -436,3 +436,14 @@ func TestPartialProcRead(t *testing.T) {
 		assertNoStartLoad(t, sb, events)
 	})
 }
+
+func TestCapOffDetailRoundsToSeconds(t *testing.T) {
+	t.Parallel()
+	got := detail(gate.Event{
+		Event: gate.EventCapOff, OffReason: gate.OffEnd,
+		Boxes: []string{"agent-2.scope"}, LengthMS: 61_600, ThrottledMS: 1_400,
+	})
+	if want := "end after 1m2s, 1 box throttled 1s"; got != want {
+		t.Errorf("detail = %q, want %q", got, want)
+	}
+}

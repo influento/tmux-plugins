@@ -597,3 +597,11 @@ func TestCapWriteErrorDropsUncappedBox(t *testing.T) {
 		t.Errorf("ReadCaps after Uncap: ok=%v err=%v, want ok=false", ok, err)
 	}
 }
+
+func TestCapsBoxNames(t *testing.T) {
+	t.Parallel()
+	c := Caps{Boxes: []Capped{{Box: "agent-2.scope"}, {Box: "agent-3.scope", Carried: true}}}
+	if got, want := c.BoxNames(), []string{"agent-2.scope", "agent-3.scope"}; !slices.Equal(got, want) {
+		t.Errorf("BoxNames = %q, want %q", got, want)
+	}
+}

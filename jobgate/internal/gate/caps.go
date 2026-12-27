@@ -96,6 +96,14 @@ type Caps struct {
 	Ended bool `json:"ended,omitempty"`
 }
 
+func (c Caps) BoxNames() []string {
+	names := make([]string, 0, len(c.Boxes))
+	for _, b := range c.Boxes {
+		names = append(names, b.Box)
+	}
+	return names
+}
+
 // Sample is the last sample's end: the next exclusive run waits a gap as
 // long as it, if it held a job or throttled a box.
 type Sample struct {

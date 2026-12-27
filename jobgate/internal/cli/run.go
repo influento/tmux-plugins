@@ -361,11 +361,7 @@ func (a *App) capOthers(job gate.Job, boxes gate.Boxes, now time.Time) {
 	if caps.Holder == "" {
 		return // no record, so no cap went on: nothing to log or guard
 	}
-	names := make([]string, 0, len(caps.Boxes))
-	for _, c := range caps.Boxes {
-		names = append(names, c.Box)
-	}
-	a.emit(gate.Event{Event: gate.EventCapOn, JobID: job.ID, Boxes: names})
+	a.emit(gate.Event{Event: gate.EventCapOn, JobID: job.ID, Boxes: caps.BoxNames()})
 	exe, err := os.Executable()
 	if err != nil {
 		a.fail(job.ID, "start the guard", err)
@@ -419,12 +415,8 @@ func (a *App) uncapNow(caps gate.Caps, why gate.OffReason) {
 	if caps.Ended {
 		return
 	}
-	names := make([]string, 0, len(caps.Boxes))
-	for _, c := range caps.Boxes {
-		names = append(names, c.Box)
-	}
 	a.emit(gate.Event{
-		Event: gate.EventCapOff, JobID: caps.Holder, OffReason: why, Boxes: names,
+		Event: gate.EventCapOff, JobID: caps.Holder, OffReason: why, Boxes: caps.BoxNames(),
 		LengthMS: s.Length.Milliseconds(), ThrottledMS: s.Throttled.Milliseconds(), Held: s.Held,
 	})
 }

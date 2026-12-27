@@ -270,21 +270,24 @@ func (a *App) stats(args []string) int {
 	return 0
 }
 
+func roundMS(ms int64) string {
+	return (time.Duration(ms) * time.Millisecond).Round(time.Second).String()
+}
+
 // writeStats prints the text summary of runs, samples and errors.
 func writeStats(out io.Writer, sum gate.Summary) error {
-	ms := func(v int64) string { return (time.Duration(v) * time.Millisecond).Round(time.Second).String() }
 	class := func(name string, c gate.ClassStats, target string) {
 		fmt.Fprintf(out, "%s: %d runs, wait p50 %s, p90 %s, worst %s%s\n",
-			name, c.Runs, ms(c.Wait.P50), ms(c.Wait.P90), ms(c.Wait.Max), target)
+			name, c.Runs, roundMS(c.Wait.P50), roundMS(c.Wait.P90), roundMS(c.Wait.Max), target)
 	}
 	class("SHORT JOBS (expected "+gate.ShortMax.String()+" or less, or new)", sum.Short,
-		", target "+ms(sum.TargetMS))
+		", target "+roundMS(sum.TargetMS))
 	fmt.Fprintf(out, "RAN LONG: %d short %s and %d new %s ran over %s\n",
 		sum.ShortRanLong, gate.Plural(sum.ShortRanLong, "job", "jobs"), sum.NewRanLong, gate.Plural(sum.NewRanLong, "job", "jobs"), gate.ShortMax)
 	class("LONG JOBS", sum.Long, "")
 	sm := sum.Samples
 	fmt.Fprintf(out, "SAMPLES: %d, length p50 %s, worst %s; %d %s capped, throttled %s; %d held a job; %d %s waited; %d recovered\n",
-		sm.Count, ms(sm.Length.P50), ms(sm.Length.Max), sm.Boxes, gate.Plural(sm.Boxes, "box", "boxes"), ms(sm.ThrottledMS),
+		sm.Count, roundMS(sm.Length.P50), roundMS(sm.Length.Max), sm.Boxes, gate.Plural(sm.Boxes, "box", "boxes"), roundMS(sm.ThrottledMS),
 		sm.Held, sm.Gaps, gate.Plural(sm.Gaps, "gap", "gaps"), sm.Recovered)
 	errs := "none"
 	if len(sum.Errors) > 0 {
@@ -299,7 +302,7 @@ func writeStats(out io.Writer, sum gate.Summary) error {
 	fmt.Fprintln(w, "RUNS\tWAIT p50\tp90\tworst\tRUN p50\tp90\tworst\tKEY")
 	for _, s := range sum.Keys {
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Runs,
-			ms(s.Wait.P50), ms(s.Wait.P90), ms(s.Wait.Max), ms(s.Run.P50), ms(s.Run.P90), ms(s.Run.Max), s.Key)
+			roundMS(s.Wait.P50), roundMS(s.Wait.P90), roundMS(s.Wait.Max), roundMS(s.Run.P50), roundMS(s.Run.P90), roundMS(s.Run.Max), s.Key)
 	}
 	return w.Flush()
 }
@@ -371,18 +374,17 @@ func (a *App) log(args []string) int {
 
 // detail is an event's line in words.
 func detail(e gate.Event) string {
-	d := func(ms int64) string { return (time.Duration(ms) * time.Millisecond).Round(time.Second).String() }
 	switch e.Event {
 	case gate.EventAsk:
 		box := "no box"
 		if e.Box != "" {
 			box = e.Box
 		}
-		return fmt.Sprintf("%s %s, expected %s, %s (%s): %s", e.Kind, e.Class, d(e.ExpectMS), e.Window, box, e.Key)
+		return fmt.Sprintf("%s %s, expected %s, %s (%s): %s", e.Kind, e.Class, roundMS(e.ExpectMS), e.Window, box, e.Key)
 	case gate.EventWait:
 		return fmt.Sprintf("%s: %s", e.Reason, e.Why)
 	case gate.EventStart:
-		s := "waited " + d(e.WaitedMS)
+		s := "waited " + roundMS(e.WaitedMS)
 		if e.Load != nil {
 			s += fmt.Sprintf(", CPU stall %.0f%%, %d MiB free", e.Load.CPUStall, e.Load.MemAvailMB)
 		}
@@ -394,15 +396,15 @@ func detail(e gate.Event) string {
 		}
 		return s
 	case gate.EventEnd:
-		s := "ran " + d(e.RunMS)
+		s := "ran " + roundMS(e.RunMS)
 		if e.WaitedMS > 0 {
-			s = "waited " + d(e.WaitedMS)
+			s = "waited " + roundMS(e.WaitedMS)
 		}
 		if e.Exit != nil {
 			s = fmt.Sprintf("exit %d, %s", *e.Exit, s)
 		}
 		if e.CPUMS > 0 {
-			s += ", CPU " + d(e.CPUMS)
+			s += ", CPU " + roundMS(e.CPUMS)
 		}
 		if e.Released {
 			s += ", released"
@@ -413,8 +415,8 @@ func detail(e gate.Event) string {
 	case gate.EventCapOn:
 		return fmt.Sprintf("capped %d %s: %s", len(e.Boxes), gate.Plural(len(e.Boxes), "box", "boxes"), strings.Join(e.Boxes, ", "))
 	case gate.EventCapOff:
-		s := fmt.Sprintf("%s after %s, %d %s throttled %s", e.OffReason, d(e.LengthMS),
-			len(e.Boxes), gate.Plural(len(e.Boxes), "box", "boxes"), d(e.ThrottledMS))
+		s := fmt.Sprintf("%s after %s, %d %s throttled %s", e.OffReason, roundMS(e.LengthMS),
+			len(e.Boxes), gate.Plural(len(e.Boxes), "box", "boxes"), roundMS(e.ThrottledMS))
 		if e.Held {
 			s += ", held a job"
 		}
