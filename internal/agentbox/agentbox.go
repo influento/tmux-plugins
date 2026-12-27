@@ -47,8 +47,8 @@ const killGrace = 500 * time.Millisecond
 // killPoll is how often Kill checks whether the box emptied after SIGTERM.
 const killPoll = 25 * time.Millisecond
 
-// Name is the box of the process pid.
-func Name(pid int) string { return prefix + strconv.Itoa(pid) + ".scope" }
+// boxName is the box of the process pid.
+func boxName(pid int) string { return prefix + strconv.Itoa(pid) + ".scope" }
 
 // Valid reports whether name is a box unit name (agent-<pid>.scope).
 func Valid(name string) bool {
@@ -73,13 +73,13 @@ func BoxPID(name string) (int, bool) {
 	return pid, true
 }
 
-// Create makes the box Name(pid) and moves pid into it, through systemd's
+// Create makes the box agent-<pid>.scope and moves pid into it, through systemd's
 // D-Bus interface: systemd-run starts a process of its own, and cannot move
 // a running one. It returns once the process is in the box, or ctx ends,
 // with the cgroup the process left, for Leave. proc is the proc folder
 // (/proc).
 func Create(ctx context.Context, proc string, pid int) (name, from string, err error) {
-	name = Name(pid)
+	name = boxName(pid)
 	from, err = CgroupOf(proc, strconv.Itoa(pid))
 	if err != nil {
 		return "", "", err

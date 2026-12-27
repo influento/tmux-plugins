@@ -40,6 +40,20 @@ func TestInCgroup(t *testing.T) {
 	}
 }
 
+func TestBoxName(t *testing.T) {
+	t.Parallel()
+	got := boxName(1234)
+	if got != "agent-1234.scope" {
+		t.Fatalf("boxName(1234) = %q, want %q", got, "agent-1234.scope")
+	}
+	if !Valid(got) {
+		t.Errorf("Valid(%q) = false, want true", got)
+	}
+	if pid, ok := BoxPID(got); !ok || pid != 1234 {
+		t.Errorf("BoxPID(%q) = (%d, %v), want (1234, true)", got, pid, ok)
+	}
+}
+
 func TestValidAndBoxPID(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
