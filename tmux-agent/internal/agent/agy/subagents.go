@@ -27,7 +27,9 @@ const (
 var (
 	createdSubagentMark = []byte(`Created the following subagent:`)
 	invokeSubagentMark  = []byte(`"invoke_subagent"`)
-	msgHeaderRe         = regexp.MustCompile(`\[Message\] timestamp=\S+ sender=([0-9a-f-]{36})\b[^\n]* content=(.*)`)
+	// msgHeaderRe matches a message between agents: its sender and its text,
+	// without the closing tag of the element agy wraps it in.
+	msgHeaderRe = regexp.MustCompile(`(?s)\[Message\] timestamp=\S+ sender=([0-9a-f-]{36})\b[^\n]* content=(.*?)(?:\n</SYSTEM_MESSAGE>\s*)?$`)
 )
 
 // childTranscriptPath resolves a child subagent's transcript.jsonl beside its

@@ -388,3 +388,60 @@ func TestSubagentTruncUTF8(t *testing.T) {
 		t.Errorf("len(sub.Result) = %d, want %d", len(sub.Result), len(want))
 	}
 }
+
+func TestSubagentMultilineMessages(t *testing.T) {
+	t.Parallel()
+	const (
+		parentID = "11111111-2222-4333-8444-aaaaaaaaaaaa"
+		childID  = "22222222-3333-4444-8555-bbbbbbbbbbbb"
+		prompt   = "Count the tests.\n\nReport the total."
+		result   = "42 tests:\n\n- 40 pass\n- 2 fail"
+	)
+	brain := t.TempDir()
+	parentPath := filepath.Join(brain, parentID, ".system_generated", "logs", "transcript.jsonl")
+	childPath := filepath.Join(brain, childID, ".system_generated", "logs", "transcript.jsonl")
+	write := func(path string, lines ...map[string]any) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		for _, line := range lines {
+			if err := json.NewEncoder(&b).Encode(line); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// agy wraps each message in a SYSTEM_MESSAGE element.
+	message := func(sender, text string) map[string]any {
+		return map[string]any{
+			"type": "SYSTEM_MESSAGE",
+			"content": "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n<SYSTEM_MESSAGE>\n" +
+				"[Message] timestamp=2026-12-10T11:12:39Z sender=" + sender +
+				" priority=MESSAGE_PRIORITY_HIGH content=" + text + "\n</SYSTEM_MESSAGE>",
+		}
+	}
+	// With no invoke_subagent call, the prompt comes from the child's message.
+	write(parentPath,
+		map[string]any{"type": "GENERIC", "content": "Created the following subagent:\n{\"conversationId\": \"" + childID + "\"}"},
+		message(childID, result),
+	)
+	write(childPath,
+		message(parentID, prompt),
+		map[string]any{"type": "PLANNER_RESPONSE", "content": "done"},
+	)
+
+	sub, err := agy.Agy{}.ReadSubagent(parentPath, childID)
+	if err != nil {
+		t.Fatalf("ReadSubagent: %v", err)
+	}
+	if sub.Result != result {
+		t.Errorf("Result = %q, want %q", sub.Result, result)
+	}
+	if sub.Prompt != prompt {
+		t.Errorf("Prompt = %q, want %q", sub.Prompt, prompt)
+	}
+}
