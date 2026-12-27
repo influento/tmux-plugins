@@ -111,14 +111,14 @@ func NewScheduleID() string {
 	return "s-" + hex.EncodeToString(b)
 }
 
-// scheduleMark finds the id in the first line of ScheduleText.
+// scheduleMark finds the id in the first line of scheduleText.
 var scheduleMark = regexp.MustCompile(`\[scheduled prompt (s-[0-9a-f]{8}): set by `)
 
-// ScheduleText is what the agent gets for sc: a line that tells it from a
+// scheduleText is what the agent gets for sc: a line that tells it from a
 // prompt the user types, then the prompt. The line is in the text, not in
 // the hook's context, so all that read the transcript see it: a schedule
 // that an agent set must never pass for the user's yes.
-func ScheduleText(sc store.Schedule) string {
+func scheduleText(sc store.Schedule) string {
 	by := "the user"
 	if sc.By != "" {
 		by = "agent " + sc.By
@@ -143,7 +143,7 @@ func sentBySchedule(from, prompt string) bool {
 
 // SchedulePrompt is sc as the prompt ClaimForPrompt takes.
 func SchedulePrompt(sc store.Schedule) Prompt {
-	return Prompt{Text: ScheduleText(sc), From: scheduleFrom(sc.ID), Schedule: sc.ID}
+	return Prompt{Text: scheduleText(sc), From: scheduleFrom(sc.ID), Schedule: sc.ID}
 }
 
 // scheduleTaken removes the schedule whose prompt the pane's agent took,

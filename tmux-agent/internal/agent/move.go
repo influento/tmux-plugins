@@ -128,13 +128,13 @@ const noPromptID = "-"
 // moveFile is the record's file, in the old session's handoff folder.
 const moveFile = "move.json"
 
-// HandoffDir is the folder of a session's handoff, which the handoff skill
+// handoffDir is the folder of a session's handoff, which the handoff skill
 // copies into when the user types it: ~/.local/state/handoff/<session>.
-func HandoffDir(getenv func(string) string, session string) string {
+func handoffDir(getenv func(string) string, session string) string {
 	return filepath.Join(getenv("HOME"), ".local", "state", "handoff", session)
 }
 
-func (e *Env) dirOf(session string) string { return HandoffDir(e.getenv, session) }
+func (e *Env) dirOf(session string) string { return handoffDir(e.getenv, session) }
 
 func (e *Env) movePath(m move) string { return filepath.Join(e.dirOf(m.Old), moveFile) }
 

@@ -23,7 +23,7 @@ func TestMoveDataIgnoresEmptyNewSession(t *testing.T) {
 
 	writeMoveRecord := func(session string, m move) {
 		t.Helper()
-		dir := HandoffDir(getenv, session)
+		dir := handoffDir(getenv, session)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}

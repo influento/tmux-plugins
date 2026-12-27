@@ -1162,7 +1162,7 @@ Rules:
     them, else they wait again. A held prompt of the user's that Claude Code
     put back in its input box is cleared from there.
   - One record per move, `move.json` in the old session's handoff folder
-    (`HandoffDir`), says all that is known; `@agent_move` names it. A move
+    (`handoffDir`), says all that is known; `@agent_move` names it. A move
     counts only while its process lives and its deadline is ahead, so a
     watcher that dies leaves none behind; the sweep ends those
     (`SweepMoves`). While one is under way the pane takes no rename, and
