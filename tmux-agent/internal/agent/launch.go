@@ -388,9 +388,6 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	}
 	channel := e.startChannel()
 	_, hooks := a.(HookReader)
-	if !hooks {
-		_, hooks = a.(HookEnvReader)
-	}
 	switch {
 	case !hooks:
 		defer e.signalStart(ctx, channel) // no hook tells more than this

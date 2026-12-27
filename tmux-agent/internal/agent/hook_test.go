@@ -147,6 +147,7 @@ type apiRenamerAgent struct {
 func (a *apiRenamerAgent) ReadHook(context.Context, []byte, func(string) string) (Event, bool, error) {
 	return a.ev, true, nil
 }
+
 func (a *apiRenamerAgent) RenameSession(_ context.Context, session, name string, _ func(string) string) (bool, error) {
 	a.renamed = append(a.renamed, session+":"+name)
 	return true, nil
