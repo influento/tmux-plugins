@@ -200,7 +200,13 @@ func (s *Store) SaveUsage(u Usage) error {
 		return err
 	}
 	u.Updated = time.Now().Unix()
-	return writeJSON(p, u)
+	// Compact: a report reads every tally whole, and indented, each of a
+	// tally's contexts takes a line of its own.
+	data, err := json.Marshal(u)
+	if err != nil {
+		return err
+	}
+	return writeFile(p, data)
 }
 
 // AllUsage returns the tally of every session of an agent. A damaged

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -40,6 +41,26 @@ func TestUsageSaveOmitsLegacyHours(t *testing.T) {
 	got, ok, err := s.LoadUsage("fakeagent", "s1")
 	if err != nil || !ok || got.Version != 1 || got.Hours["2026-01-05T10"]["model-a"]["high"].Output != 5 || got.Hours["2026-01-05T10"]["model-a"]["low"].Output != 2 || len(got.Hours["2026-01-05T10"]["model-a"]) != 2 {
 		t.Fatalf("loaded = %+v, ok=%v, err=%v", got, ok, err)
+	}
+}
+
+func TestUsageSaveIsCompact(t *testing.T) {
+	t.Parallel()
+	s := &Store{Dir: t.TempDir()}
+	u := Usage{Agent: "fakeagent", Session: "s1", Contexts: map[string][]int64{"2026-01-05T10": {1000, 2000, 3000}}}
+	if err := s.SaveUsage(u); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.usagePath("fakeagent", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"contexts":{"2026-01-05T10":[1000,2000,3000]}`; !strings.Contains(string(data), want) {
+		t.Errorf("tally = %s, want it to contain %s", data, want)
 	}
 }
 

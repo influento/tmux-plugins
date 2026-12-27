@@ -155,15 +155,20 @@ func IsDamagedJSON(err error) bool {
 	return ok
 }
 
-// writeJSON writes v to p through a synced temp file and a rename, so a reader
-// sees the old file or the new one and a crash leaves no empty record. Folders
-// are made 0700, the file 0600.
+// writeJSON writes v to p, indented, as writeFile does.
 func writeJSON(p string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
+		return err
+	}
+	return writeFile(p, data)
+}
+
+// writeFile writes data and a newline to p through a synced temp file and a
+// rename, so a reader sees the old file or the new one and a crash leaves no
+// empty record. Folders are made 0700, the file 0600.
+func writeFile(p string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(filepath.Dir(p), ".tmp-*")
