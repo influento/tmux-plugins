@@ -272,6 +272,49 @@ func TestOtherHooks(t *testing.T) {
 			t.Errorf("otherHooks = %v, want [21]", got)
 		}
 	})
+	t.Run("prefetched tree reused and rechecked", func(t *testing.T) {
+		table := maps.Clone(table)
+		table[21] = []string{"12", "S", "bash", "bash", ".claude/hooks/review"}
+		table[24] = []string{"12", "S", "bash", "bash", ".claude/hooks/fast"}
+		table[25] = []string{"12", "S", "bash", "bash", ".claude/hooks/zombie"}
+		table[26] = []string{"12", "S", "bash", "bash", ".claude/hooks/reused"}
+		fakeProcs(t, table)
+		starts := maps.Clone(starts)
+		starts[21], starts[24], starts[25], starts[26] = 5001, 5001, 5001, 5001
+		fakeStarts(t, starts)
+
+		snap := processTree()
+		calls := 0
+		tree := func() map[int][]proc {
+			calls++
+			return snap
+		}
+
+		// Simulate processes changing while waiting for the lock:
+		// 24 exited, 25 became a zombie, 26's PID was reused with a new start time.
+		if err := os.RemoveAll(filepath.Join(procRoot, "24")); err != nil {
+			t.Fatal(err)
+		}
+		fakeProcsEntry := func(pid int, state string, start int) {
+			t.Helper()
+			dir := filepath.Join(procRoot, strconv.Itoa(pid))
+			stat := fmt.Sprintf("%d (bash) %s 12 1 1 0 -1", pid, state)
+			if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			fakeStarts(t, map[int]int{pid: start})
+		}
+		fakeProcsEntry(25, "Z", 5001)
+		fakeProcsEntry(26, "S", 6000)
+
+		got := otherHooksIn(20, names, fixtureServer, tree)
+		if calls != 1 {
+			t.Errorf("tree called %d times, want 1", calls)
+		}
+		if !slices.Equal(got, []int{21}) {
+			t.Errorf("otherHooksIn = %v, want [21]", got)
+		}
+	})
 }
 
 // A hook finds its agents only in a pane of its server: one sent from

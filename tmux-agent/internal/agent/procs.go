@@ -311,12 +311,18 @@ const hookSpread = clockTicks
 // the hook's pane of server has them: a hook run below some other agent
 // (a test's, under that agent's Stop hook) is not one of its hooks.
 func OtherHooksRun(names []string, server int) bool {
-	return len(otherHooks(os.Getppid(), names, server)) > 0
+	return len(otherHooksIn(os.Getppid(), names, server, nil)) > 0
 }
 
 // otherHooks is OtherHooksRun for a hook whose parent is pid: the pids of
 // the other hooks.
 func otherHooks(pid int, names []string, server int) []int {
+	return otherHooksIn(pid, names, server, nil)
+}
+
+// otherHooksIn is otherHooks using tree when non-nil (read ahead before
+// the lock, so each match is checked again in /proc).
+func otherHooksIn(pid int, names []string, server int, tree func() map[int][]proc) []int {
 	var own proc // the child of the agent the calling hook runs in
 	chain := inPane(pid, server)
 	for i := 0; i+1 < len(chain); i++ {
@@ -329,11 +335,21 @@ func otherHooks(pid int, names []string, server int) []int {
 	if own.pid == 0 || err != nil {
 		return nil
 	}
+	recheck := tree != nil
+	if tree == nil {
+		tree = processTree
+	}
 	var out []int
-	for _, c := range processTree()[own.ppid] {
+	for _, c := range tree()[own.ppid] {
 		at, err := strconv.ParseInt(c.start, 10, 64)
 		if c.pid == own.pid || c.state == 'Z' || err != nil || at < started-hookSpread || at > started+hookSpread {
 			continue
+		}
+		if recheck {
+			now, err := readProc(c.pid)
+			if err != nil || now.start != c.start || now.state == 'Z' {
+				continue
+			}
 		}
 		out = append(out, c.pid)
 	}

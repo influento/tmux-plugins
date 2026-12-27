@@ -984,7 +984,7 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 		// The handoff turn's end is no news for the user.
 		l.asks = e.asksOf(ctx, a, ev, l)
 	}
-	if !ev.Canceled && !l.subagentWaits(ev) && e.otherHooks(a) {
+	if !ev.Canceled && !l.subagentWaits(ev) && e.otherHooks(a, ev) {
 		// The agent's other turn-end hooks still run (a review that
 		// runs an agent of its own, say), and one can take the turn on:
 		// the turn ends when the agent goes idle (wentIdle).
@@ -1046,15 +1046,14 @@ func jobsLabel(n int) attention.Label {
 // otherHooks reports whether hooks of agent a for the calling hook's event
 // still run beside it. Only an agent that tells when it went idle can
 // be held by them: nothing else would tell when they ended the turn.
-func (e *Env) otherHooks(a Agent) bool {
+func (e *Env) otherHooks(a Agent, ev Event) bool {
 	if id, ok := a.(Idler); !ok || id.StatusFile(0, e.getenv) == "" {
 		return false
 	}
-	other := e.OtherHooks
-	if other == nil {
-		other = OtherHooksRun
+	if e.OtherHooks != nil {
+		return e.OtherHooks(e.Registry.ProcessNames(), e.server())
 	}
-	return other(e.Registry.ProcessNames(), e.server())
+	return len(otherHooksIn(os.Getppid(), e.Registry.ProcessNames(), e.server(), ev.procs)) > 0
 }
 
 // dropKeptAsks drops a needs-you that waits for the turn's end, unless it
