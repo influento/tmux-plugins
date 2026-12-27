@@ -573,11 +573,9 @@ func TestAppConcurrentRun(t *testing.T) {
 	var wg sync.WaitGroup
 	codes := make([]int, 2)
 	for i := range codes {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			codes[i] = a.Main([]string{"run", "--", "true"})
-		}()
+		})
 	}
 	wg.Wait()
 	for i, code := range codes {
