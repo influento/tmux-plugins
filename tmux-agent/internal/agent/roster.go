@@ -252,7 +252,9 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 	list := rosterText(ar.peers)
 	key := PromptKey(list)
 	changed := key != ar.roster && (ar.roster != "" || len(ar.peers) > 0)
+	rosterIdx := -1
 	if changed {
+		rosterIdx = len(parts)
 		parts = append(parts, list)
 	}
 	if ev.Submitted && !ev.Delivered && !sent {
@@ -277,8 +279,23 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 	if text == "" {
 		return e.paneOpts(ctx, opts) // an agent that worked again leaves the list
 	}
-	if err := e.tell(t, ev, text, "roster"); err != nil || !e.replied {
+	if len(text) > t.ContextMax() && rosterIdx >= 0 {
+		budget := len(list) - (len(text) - t.ContextMax())
+		if short, ok := rosterFit(ar.peers, budget); ok {
+			parts[rosterIdx] = short
+			text = strings.Join(parts, "\n\n")
+		}
+	}
+	if err := e.tell(t, ev, text, "roster"); err != nil {
 		return err
+	}
+	if !e.replied {
+		if changed {
+			if _, ok := rosterFit(ar.peers, t.ContextMax()); !ok {
+				return e.paneOpts(ctx, map[string]string{optRoster: key})
+			}
+		}
+		return nil
 	}
 	return e.paneOpts(ctx, opts)
 }
@@ -319,12 +336,25 @@ const (
 	rosterHead = "tmux-agent: the other agents that run now, by window name (this list replaces any earlier one). " +
 		"`tmux-agent send NAME` reaches one; it holds the text while the agent is busy."
 	rosterNone = "tmux-agent: no other agent runs now (this replaces any earlier list)."
+	rosterMore = "\n- ... and %d more (`tmux-agent list` shows all)"
 	// nearLine: a name the prompt uses, and the live agent's name near it.
 	nearLine = "tmux-agent: no agent is named `%s`; `%s` is near it. Ask the user which one they mean before you reach either."
 	// startLine: the name after "agent" that no agent has, and the
 	// command that starts it.
 	startLine = "tmux-agent: no agent named `%s` runs. If the user wants a new agent %s, `%s` starts it and gives it TEXT."
 )
+
+func peerLine(p peer) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n- `%s`", p.name)
+	if p.repo != "" {
+		fmt.Fprintf(&b, " (repo %s)", p.repo)
+	}
+	if p.mark != "" {
+		b.WriteString(", " + p.mark)
+	}
+	return b.String()
+}
 
 func rosterText(peers []peer) string {
 	if len(peers) == 0 {
@@ -333,15 +363,44 @@ func rosterText(peers []peer) string {
 	var b strings.Builder
 	b.WriteString(rosterHead)
 	for _, p := range peers {
-		fmt.Fprintf(&b, "\n- `%s`", p.name)
-		if p.repo != "" {
-			fmt.Fprintf(&b, " (repo %s)", p.repo)
-		}
-		if p.mark != "" {
-			b.WriteString(", " + p.mark)
-		}
+		b.WriteString(peerLine(p))
 	}
 	return b.String()
+}
+
+// rosterFit returns the roster of peers shortened to at most budget bytes.
+// When peers do not all fit, it keeps as many leading lines as fit plus a
+// count of the rest; ok is false when even the header and count exceed budget.
+func rosterFit(peers []peer, budget int) (string, bool) {
+	full := rosterText(peers)
+	if len(full) <= budget {
+		return full, true
+	}
+	if len(peers) == 0 {
+		return "", false
+	}
+	if len(rosterHead)+len(fmt.Sprintf(rosterMore, len(peers))) > budget {
+		return "", false
+	}
+	var b strings.Builder
+	b.WriteString(rosterHead)
+	kept := 0
+	for i, p := range peers {
+		line := peerLine(p)
+		tailLen := 0
+		if rem := len(peers) - i - 1; rem > 0 {
+			tailLen = len(fmt.Sprintf(rosterMore, rem))
+		}
+		if b.Len()+len(line)+tailLen > budget {
+			break
+		}
+		b.WriteString(line)
+		kept = i + 1
+	}
+	if kept < len(peers) {
+		fmt.Fprintf(&b, rosterMore, len(peers)-kept)
+	}
+	return b.String(), true
 }
 
 // The words a name stands next to, as the user reaches an agent: after

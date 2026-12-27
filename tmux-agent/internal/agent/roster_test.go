@@ -1,10 +1,14 @@
 package agent
 
 import (
+	"bytes"
+	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
@@ -127,4 +131,157 @@ func TestAroundMarksOwnerInAnyOrder(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRosterFit(t *testing.T) {
+	peers := []peer{
+		{name: "alpha", repo: "proj-a"},
+		{name: "bravo", repo: "proj-b"},
+		{name: "charlie", repo: "proj-c"},
+		{name: "delta", repo: "proj-d"},
+	}
+	full := rosterText(peers)
+
+	t.Run("fits whole", func(t *testing.T) {
+		got, ok := rosterFit(peers, len(full))
+		if !ok || got != full {
+			t.Errorf("rosterFit = (%q, %v), want (%q, true)", got, ok, full)
+		}
+	})
+
+	t.Run("shortens to budget", func(t *testing.T) {
+		budget := len(rosterHead) + len(peerLine(peers[0])) + len(peerLine(peers[1])) + len(fmt.Sprintf(rosterMore, 2))
+		got, ok := rosterFit(peers, budget)
+		if !ok {
+			t.Fatal("rosterFit returned ok = false, want true")
+		}
+		if len(got) > budget {
+			t.Errorf("len(got) = %d, want <= %d", len(got), budget)
+		}
+		if !strings.Contains(got, "`alpha`") || !strings.Contains(got, "`bravo`") || strings.Contains(got, "`charlie`") {
+			t.Errorf("unexpected peers in %q", got)
+		}
+		if !strings.HasSuffix(got, fmt.Sprintf(rosterMore, 2)) {
+			t.Errorf("got = %q, want suffix %q", got, fmt.Sprintf(rosterMore, 2))
+		}
+	})
+
+	t.Run("header and count only", func(t *testing.T) {
+		budget := len(rosterHead) + len(fmt.Sprintf(rosterMore, len(peers)))
+		got, ok := rosterFit(peers, budget)
+		if !ok || got != rosterHead+fmt.Sprintf(rosterMore, len(peers)) {
+			t.Errorf("rosterFit = (%q, %v)", got, ok)
+		}
+	})
+
+	t.Run("budget too small", func(t *testing.T) {
+		if got, ok := rosterFit(peers, len(rosterHead)); ok || got != "" {
+			t.Errorf("rosterFit = (%q, %v), want (\"\", false)", got, ok)
+		}
+		if got, ok := rosterFit(nil, len(rosterNone)-1); ok || got != "" {
+			t.Errorf("rosterFit(nil) = (%q, %v), want (\"\", false)", got, ok)
+		}
+	})
+}
+
+type fakeTeller struct {
+	fakeAgent
+	max int
+}
+
+func (fakeTeller) Tells(Event) bool                            { return true }
+func (fakeTeller) TellReply(_ Event, s string) ([]byte, error) { return []byte(s), nil }
+func (f fakeTeller) ContextMax() int                           { return f.max }
+
+func TestTellAroundOversizedRoster(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	ctx := context.Background()
+
+	var peers []peer
+	for i := range 20 {
+		peers = append(peers, peer{name: fmt.Sprintf("agent-%02d", i), repo: "proj-a"})
+	}
+	wantKey := PromptKey(rosterText(peers))
+
+	newEnv := func(pane string, reply, logs *bytes.Buffer) *Env {
+		return &Env{
+			Tmux:  s.Client,
+			Pane:  pane,
+			Reply: func(b []byte) { reply.Write(b) },
+			Log:   func(format string, args ...any) { fmt.Fprintf(logs, format+"\n", args...) },
+		}
+	}
+
+	t.Run("shortens oversized list and records optRoster", func(t *testing.T) {
+		pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
+		maxLen := len(rosterHead) + 3*len(peerLine(peers[0])) + len(fmt.Sprintf(rosterMore, len(peers)-3))
+		teller := fakeTeller{max: maxLen}
+
+		var reply, logs bytes.Buffer
+		e := newEnv(pane, &reply, &logs)
+		ar := around{ok: true, ownName: "own", peers: peers}
+		if err := e.tellAround(ctx, teller, Event{Submitted: true, Prompt: "hi"}, ar); err != nil {
+			t.Fatalf("first tellAround: %v", err)
+		}
+		if reply.Len() == 0 || reply.Len() > maxLen {
+			t.Fatalf("reply len = %d, want in (0, %d]", reply.Len(), maxLen)
+		}
+		if !strings.Contains(reply.String(), "`agent-00`") || !strings.Contains(reply.String(), "more") {
+			t.Errorf("reply = %q, want shortened roster", reply.String())
+		}
+		if logs.Len() != 0 {
+			t.Errorf("unexpected logs: %q", logs.String())
+		}
+		gotKey := s.Display(t, pane, "#{"+optRoster+"}")
+		if gotKey != wantKey {
+			t.Fatalf("optRoster = %q, want %q", gotKey, wantKey)
+		}
+
+		// Second eligible hook with the same peers sends and logs nothing.
+		reply.Reset()
+		logs.Reset()
+		e2 := newEnv(pane, &reply, &logs)
+		ar.roster = gotKey
+		if err := e2.tellAround(ctx, teller, Event{ToolEnd: true}, ar); err != nil {
+			t.Fatalf("second tellAround: %v", err)
+		}
+		if reply.Len() != 0 || logs.Len() != 0 {
+			t.Errorf("second hook reply=%q logs=%q, want both empty", reply.String(), logs.String())
+		}
+	})
+
+	t.Run("records optRoster when even header exceeds ContextMax", func(t *testing.T) {
+		pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
+		teller := fakeTeller{max: 50}
+
+		var reply, logs bytes.Buffer
+		e := newEnv(pane, &reply, &logs)
+		ar := around{ok: true, ownName: "own", peers: peers}
+		if err := e.tellAround(ctx, teller, Event{Submitted: true, Prompt: "hi"}, ar); err != nil {
+			t.Fatalf("first tellAround: %v", err)
+		}
+		if reply.Len() != 0 {
+			t.Errorf("reply = %q, want empty", reply.String())
+		}
+		if !strings.Contains(logs.String(), "more than the agent takes from a hook") {
+			t.Errorf("logs = %q, want oversized warning", logs.String())
+		}
+		gotKey := s.Display(t, pane, "#{"+optRoster+"}")
+		if gotKey != wantKey {
+			t.Fatalf("optRoster = %q, want %q", gotKey, wantKey)
+		}
+
+		// Second eligible hook does not retry or log again.
+		reply.Reset()
+		logs.Reset()
+		e2 := newEnv(pane, &reply, &logs)
+		ar.roster = gotKey
+		if err := e2.tellAround(ctx, teller, Event{ToolEnd: true}, ar); err != nil {
+			t.Fatalf("second tellAround: %v", err)
+		}
+		if reply.Len() != 0 || logs.Len() != 0 {
+			t.Errorf("second hook reply=%q logs=%q, want both empty", reply.String(), logs.String())
+		}
+	})
 }
