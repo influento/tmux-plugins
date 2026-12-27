@@ -83,7 +83,7 @@ func ChildPIDs(root string, pid int) ([]int, bool) {
 			return nil, false
 		}
 		readAny = true
-		for _, field := range strings.Fields(string(data)) {
+		for field := range strings.FieldsSeq(string(data)) {
 			cpid, err := strconv.Atoi(field)
 			if err != nil {
 				continue
