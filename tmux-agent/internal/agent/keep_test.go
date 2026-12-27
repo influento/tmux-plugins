@@ -330,6 +330,46 @@ func TestCompactWithoutOwn(t *testing.T) {
 	}
 }
 
+// compactNow returns the saved keep record directly from startKeep,
+// matching what was stored in OptKeep.
+func TestCompactNowReturnsSavedKeep(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	s, e := keepPane(t, now)
+	a := compacter{keeper: keeper{Generic: "fakeagent", expiry: now.Add(2 * time.Hour)}}
+	l := liveNow(t, e, a, "40", now)
+	timeout := 2 * time.Minute
+
+	got, c, transcript, err := e.compactNow(context.Background(), &watchState{a: a, process: os.Getpid()}, l, timeout)
+	if err != nil {
+		t.Fatalf("compactNow: %v", err)
+	}
+	if c == nil {
+		t.Fatal("compactNow returned nil Compactor")
+	}
+	if transcript != l.transcript {
+		t.Errorf("transcript = %q, want %q", transcript, l.transcript)
+	}
+	waitTyped(t, s, e.Pane, "compact-now")
+
+	stored, ok := readKeep(s.Display(t, e.Pane, "#{"+OptKeep+"}"))
+	if !ok {
+		t.Fatal("OptKeep was not saved")
+	}
+	if got != stored {
+		t.Errorf("returned keep = %+v, want stored %+v", got, stored)
+	}
+	if got.Kind != keepCompact || got.Step != keepIsTyped || !got.ByCommand {
+		t.Errorf("returned keep = %+v, want compact/typed/ByCommand", got)
+	}
+	if got.Typed != now.UnixMilli() || got.Deadline != now.Add(timeout).UnixMilli() {
+		t.Errorf("Typed=%d Deadline=%d, want %d and %d", got.Typed, got.Deadline, now.UnixMilli(), now.Add(timeout).UnixMilli())
+	}
+	if got.Pid != os.Getpid() || got.Session != "s-1" || got.Agent != a.Name() || got.Before != 200_000 {
+		t.Errorf("returned keep = %+v, unexpected metadata", got)
+	}
+}
+
 // compacterOnly compacts its own context without implementing Handoffer.
 type compacterOnly struct {
 	Generic

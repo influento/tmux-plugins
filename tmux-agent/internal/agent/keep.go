@@ -200,14 +200,14 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h HandoffTurner, l 
 	}
 	switch wr, warms := w.a.(Warmer); {
 	case full && compacts:
-		why, err = e.startKeep(ctx, w, l, keep{Kind: keepCompact, Before: m.Before}, c.CompactInput())
+		_, why, err = e.startKeep(ctx, w, l, keep{Kind: keepCompact, Before: m.Before}, c.CompactInput())
 	case goalOpen && (warms || h != nil):
 		return whyGoal, coldGoal, nil
 	case !full && warms:
 		if !l.turnEnded.IsZero() && !e.now().Before(l.turnEnded.Add(warmFor)) {
 			return "kept warm for " + warmFor.String(), warmForShown(warmFor) + " over", nil
 		}
-		why, err = e.startKeep(ctx, w, l, keep{Kind: keepWarm, Before: m.Before}, wr.WarmPrompt())
+		_, why, err = e.startKeep(ctx, w, l, keep{Kind: keepWarm, Before: m.Before}, wr.WarmPrompt())
 	case h != nil:
 		why, err = e.fire(ctx, w, h, l, o, m)
 	default:
@@ -301,27 +301,27 @@ func coldOf(why string) string {
 	return coldNotTyped
 }
 
-// startKeep types text in for k, its record set first.
-func (e *Env) startKeep(ctx context.Context, w *watchState, l live, k keep, text string) (why string, err error) {
+// startKeep types text in for k, its record set first, and returns the saved record.
+func (e *Env) startKeep(ctx context.Context, w *watchState, l live, k keep, text string) (saved keep, why string, err error) {
 	p, err := readProc(w.process)
 	if err != nil {
-		return "the agent is gone", nil
+		return keep{}, "the agent is gone", nil
 	}
 	now := e.now()
 	k.Step, k.Typed, k.Deadline = keepIsTyped, now.UnixMilli(), now.Add(l.handoff.timeout).UnixMilli()
 	k.Pid, k.Start, k.Session, k.Agent = w.process, p.start, l.session, w.a.Name()
 	args, err := e.keepArgs(k)
 	if err != nil {
-		return "", err
+		return keep{}, "", err
 	}
 	if why, err := e.typeIn(ctx, w.a, w.process, l, text, nil, args...); err != nil || why != "" {
-		return why, err
+		return keep{}, why, err
 	}
 	e.keptStep(k)
 	e.logf("keep %s: typed %q (session %s, context %s%%)", e.Pane, text, l.session, l.context)
 	e.changed(ctx)
 	w.in(l.handoff.timeout)
-	return "", nil
+	return k, "", nil
 }
 
 // keepStep takes the record k under way on, at a look of the pane's
@@ -733,20 +733,15 @@ func (e *Env) compactNow(ctx context.Context, w *watchState, l live, timeout tim
 		return keep{}, nil, "", ErrAgentBusy
 	}
 	if c, ok := a.(Compactor); ok {
-		k = keep{Kind: keepCompact, ByCommand: true, Before: e.contextOf(a, l)}
 		l.handoff.timeout = timeout
-		why, err := e.startKeep(ctx, w, l, k, c.CompactInput())
+		var why string
+		k, why, err = e.startKeep(ctx, w, l, keep{Kind: keepCompact, ByCommand: true, Before: e.contextOf(a, l)}, c.CompactInput())
 		if err != nil {
 			return keep{}, nil, "", err
 		}
 		if why != "" {
 			return keep{}, nil, "", fmt.Errorf("%w: %s", ErrAgentBusy, why)
 		}
-		v, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+OptKeep+"}")
-		if err != nil {
-			return keep{}, nil, "", err
-		}
-		k, _ = readKeep(v)
 		return k, c, l.transcript, nil
 	}
 	h, ok := a.(Handoffer)
