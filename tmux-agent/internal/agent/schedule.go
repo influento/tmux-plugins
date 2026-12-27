@@ -293,7 +293,10 @@ func (e *Env) RemoveSchedule(ctx context.Context, id string) (sc store.Schedule,
 	if err != nil {
 		return sc, true, err
 	}
-	ps := readHeldPrompts(path)
+	ps, err := e.loadHeldPrompts(path)
+	if err != nil {
+		return sc, true, err
+	}
 	left := slices.DeleteFunc(slices.Clone(ps), func(p heldPrompt) bool { return p.ID == id && p.Typed == 0 })
 	if len(left) == len(ps) {
 		return sc, true, nil
@@ -319,7 +322,11 @@ func (e *Env) ScheduleHeld(ctx context.Context, sc store.Schedule) (waits bool, 
 	if err != nil {
 		return false, time.Time{}, err
 	}
-	for _, p := range readHeldPrompts(path) {
+	ps, err := readHeldPrompts(path)
+	if err != nil {
+		return false, time.Time{}, err
+	}
+	for _, p := range ps {
 		if p.ID == sc.ID {
 			if p.Typed == 0 {
 				return true, time.Time{}, nil

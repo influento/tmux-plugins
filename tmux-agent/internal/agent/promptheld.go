@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -131,16 +132,43 @@ func parseHeldFile(name string) (server int, pane string, ok bool) {
 	return srv, "%" + paneNum, true
 }
 
-func readHeldPrompts(path string) []heldPrompt {
+// errHeldDamaged tells a hold file that is no list of prompts: unlike a
+// failed read, no later try gets it.
+var errHeldDamaged = errors.New("damaged")
+
+// readHeldPrompts reads the hold file at path; a missing one holds none.
+func readHeldPrompts(path string) ([]heldPrompt, error) {
 	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("held prompts: %w", err)
 	}
 	var ps []heldPrompt
-	if json.Unmarshal(b, &ps) != nil {
-		return nil
+	if err := json.Unmarshal(b, &ps); err != nil {
+		return nil, fmt.Errorf("held prompts: %s: %w: %w", path, errHeldDamaged, err)
 	}
-	return ps
+	return ps, nil
+}
+
+// heldDamagedSuffix ends the name a damaged hold file is kept under.
+const heldDamagedSuffix = ".damaged"
+
+// loadHeldPrompts is readHeldPrompts for a caller that writes the file
+// next: a damaged one is moved aside and logged, so the pane can hold
+// prompts again. The caller holds the lock.
+func (e *Env) loadHeldPrompts(path string) ([]heldPrompt, error) {
+	ps, err := readHeldPrompts(path)
+	if !errors.Is(err, errHeldDamaged) {
+		return ps, err
+	}
+	aside := path + heldDamagedSuffix
+	if rerr := os.Rename(path, aside); rerr != nil {
+		return nil, errors.Join(err, rerr)
+	}
+	e.logf("%v; kept as %s", err, aside)
+	return nil, nil
 }
 
 // writeHeld writes ps to path, or removes it for none, and the count of
@@ -225,8 +253,12 @@ func (e *Env) holdPrompt(ctx context.Context, pane string, a Agent, pr Prompt, b
 	if err != nil {
 		return "", err
 	}
+	ps, err := e.loadHeldPrompts(path)
+	if err != nil {
+		return "", err
+	}
 	now := e.now()
-	ps := keepTyped(readHeldPrompts(path), now)
+	ps = keepTyped(ps, now)
 	if pr.Schedule != "" {
 		if slices.ContainsFunc(ps, func(p heldPrompt) bool { return p.ID == pr.Schedule && p.Typed == 0 }) {
 			return pr.Schedule, nil
@@ -340,11 +372,16 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	if err != nil {
 		return false, err
 	}
+	all, err := e.loadHeldPrompts(path)
+	if err != nil {
+		w.heldNext = heldLookEvery
+		return false, err
+	}
 	now := e.now()
 	hold := duration(e.globalOpt(ctx, optPromptHold), defaultPromptHold)
 	var ps []heldPrompt
 	between := false // a schedule's prompt waits for the pane's next session
-	for _, p := range keepTyped(readHeldPrompts(path), now) {
+	for _, p := range keepTyped(all, now) {
 		if p.Typed == 0 && !p.Schedule && now.Sub(time.UnixMilli(p.At)) >= hold {
 			e.logf("prompt %s: dropped a prompt from %s, held %s", e.Pane, p.From, hold)
 			e.emitFor(l, events.Event{Kind: events.SendDropped, From: p.From, To: l.windowName, Reason: "held " + hold.String()})
@@ -520,7 +557,11 @@ func (e *Env) HeldPrompt(ctx context.Context, pane, id string) (typed time.Time,
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	for _, p := range readHeldPrompts(path) {
+	ps, err := readHeldPrompts(path)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	for _, p := range ps {
 		if p.ID == id {
 			if p.Typed != 0 {
 				e.consumeTyped(ctx, path, id)
@@ -536,7 +577,12 @@ func (e *Env) HeldPrompt(ctx context.Context, pane, id string) (typed time.Time,
 // deleting the hold file if nothing remains.
 func (e *Env) consumeTyped(ctx context.Context, path, id string) {
 	defer e.lock(ctx)()
-	ps := keepTyped(readHeldPrompts(path), e.now())
+	ps, err := e.loadHeldPrompts(path)
+	if err != nil {
+		e.logf("%v", err)
+		return
+	}
+	ps = keepTyped(ps, e.now())
 	ps = slices.DeleteFunc(ps, func(p heldPrompt) bool { return p.ID == id && p.Typed != 0 })
 	if len(ps) == 0 {
 		_ = removeFile(path)
@@ -555,7 +601,10 @@ func (e *Env) UnwaitHeld(ctx context.Context, pane, id string) error {
 	if err != nil {
 		return err
 	}
-	ps := readHeldPrompts(path)
+	ps, err := e.loadHeldPrompts(path)
+	if err != nil {
+		return err
+	}
 	for i := range ps {
 		if ps[i].ID == id && ps[i].Typed == 0 {
 			ps[i].Wait = ""
@@ -568,7 +617,10 @@ func (e *Env) UnwaitHeld(ctx context.Context, pane, id string) error {
 // dropHeldFile removes pane's hold file and records any waiting prompts in
 // it as dropped. The caller holds the lock.
 func (e *Env) dropHeldFile(pane, path, why string) error {
-	ps := readHeldPrompts(path)
+	ps, err := readHeldPrompts(path)
+	if err != nil {
+		e.logf("prompt %s: dropped a hold file: %s: %v", pane, why, err)
+	}
 	if n := len(waitingOf(ps)); n > 0 {
 		e.logf("prompt %s: dropped %d held: %s", pane, n, why)
 	}
@@ -624,7 +676,9 @@ func (e *Env) pruneHeldFiles(ctx context.Context, server int, livePanes map[stri
 		case server > 0 && srv == server && !livePanes[pane]:
 			todo = append(todo, stale{path: path, pane: pane})
 		case server > 0 && srv == server:
-			if ps := readHeldPrompts(path); len(keepTyped(ps, now)) < len(ps) {
+			// A failed read is for the file's users to tell: it must not
+			// stop the sweep.
+			if ps, err := readHeldPrompts(path); errors.Is(err, errHeldDamaged) || len(keepTyped(ps, now)) < len(ps) {
 				todo = append(todo, stale{path: path, pane: pane, pruneTyped: true})
 			}
 		case srv != server:
@@ -643,7 +697,11 @@ func (e *Env) pruneHeldFiles(ctx context.Context, server int, livePanes map[stri
 		case s.deadServer:
 			errs = append(errs, removeFile(s.path))
 		case s.pruneTyped:
-			ps := readHeldPrompts(s.path)
+			ps, err := e.loadHeldPrompts(s.path)
+			if err != nil {
+				e.logf("%v", err)
+				continue
+			}
 			kept := keepTyped(ps, e.now())
 			if len(kept) == len(ps) {
 				continue

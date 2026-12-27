@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -561,4 +562,104 @@ func TestFlagHeldKeepsTheNoticeItReplaces(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A hold file that cannot be read is not taken for an empty one: a damaged
+// one is kept aside and logged, and one whose read fails stays as it is.
+func TestHoldFileUnreadable(t *testing.T) {
+	t.Parallel()
+	const damaged = `[{"id":"id-old","text":"do not lose`
+	setup := func(t *testing.T) (e *Env, s *tmuxtest.Server, pane, path string, logged *strings.Builder) {
+		t.Helper()
+		s = tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+		pane = s.MustTmux(t, "display-message", "-p", "#{pane_id}")
+		e = newPromptHeldTestEnv(t, s, pane, apiOnlyIdler{})
+		logged = &strings.Builder{}
+		e.Log = func(format string, args ...any) { fmt.Fprintf(logged, format+"\n", args...) }
+		path, err := e.heldPath(context.Background(), pane)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return e, s, pane, path, logged
+	}
+	keptAside := func(t *testing.T, path, logged string) {
+		t.Helper()
+		if b, err := os.ReadFile(path + ".damaged"); err != nil || string(b) != damaged {
+			t.Errorf("file kept aside = %q, %v; want %q", b, err, damaged)
+		}
+		if !strings.Contains(logged, path+".damaged") {
+			t.Errorf("log = %q, want it to name the file kept aside", logged)
+		}
+	}
+
+	t.Run("damaged, a prompt is held", func(t *testing.T) {
+		t.Parallel()
+		e, _, pane, path, logged := setup(t)
+		if err := os.WriteFile(path, []byte(damaged), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		id, err := e.holdPrompt(ctx, pane, apiOnlyIdler{}, Prompt{Text: "new", From: "peer-a"}, "")
+		if err != nil {
+			t.Fatalf("holdPrompt: %v", err)
+		}
+		if _, waits, err := e.HeldPrompt(ctx, pane, id); err != nil || !waits {
+			t.Errorf("HeldPrompt = %v, %v; want the new prompt to wait", waits, err)
+		}
+		keptAside(t, path, logged.String())
+	})
+
+	t.Run("damaged, the watcher looks", func(t *testing.T) {
+		t.Parallel()
+		e, s, pane, path, logged := setup(t)
+		if err := os.WriteFile(path, []byte(damaged), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		w := &watchState{a: apiOnlyIdler{}, process: os.Getpid()}
+		if typed, err := e.heldStep(context.Background(), w, live{promptsHeld: 1}); err != nil || typed {
+			t.Errorf("heldStep = %v, %v; want nothing typed and no error", typed, err)
+		}
+		if got := s.Display(t, pane, "#{"+OptPromptHeld+"}"); got != "" {
+			t.Errorf("%s = %q, want empty", OptPromptHeld, got)
+		}
+		keptAside(t, path, logged.String())
+	})
+
+	t.Run("damaged, the sweep looks", func(t *testing.T) {
+		t.Parallel()
+		e, _, _, path, logged := setup(t)
+		if err := os.WriteFile(path, []byte(damaged), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.SweepAgents(context.Background()); err != nil {
+			t.Fatalf("SweepAgents: %v", err)
+		}
+		keptAside(t, path, logged.String())
+	})
+
+	t.Run("the read fails", func(t *testing.T) {
+		t.Parallel()
+		e, _, pane, path, _ := setup(t)
+		// A folder in the file's place: its read fails, also for root.
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		if _, err := e.holdPrompt(ctx, pane, apiOnlyIdler{}, Prompt{Text: "new", From: "peer-a"}, ""); err == nil {
+			t.Error("holdPrompt = nil, want the read's error")
+		}
+		if _, _, err := e.HeldPrompt(ctx, pane, "id-old"); err == nil {
+			t.Error("HeldPrompt = nil, want the read's error")
+		}
+		w := &watchState{a: apiOnlyIdler{}, process: os.Getpid()}
+		if _, err := e.heldStep(ctx, w, live{promptsHeld: 1}); err == nil || w.heldNext <= 0 {
+			t.Errorf("heldStep = %v, looks again in %v; want the read's error and another look", err, w.heldNext)
+		}
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("the unreadable file is gone: %v", err)
+		}
+	})
 }

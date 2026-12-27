@@ -36,8 +36,8 @@ func TestRemoveScheduleOfClosedPane(t *testing.T) {
 	if _, ok, err := e.Store.LoadSchedule(sc.ID); err != nil || ok {
 		t.Errorf("the schedule is still there: %v, %v", ok, err)
 	}
-	if ps := readHeldPrompts(path); len(ps) != 0 {
-		t.Errorf("held prompts = %+v, want none", ps)
+	if ps, err := readHeldPrompts(path); err != nil || len(ps) != 0 {
+		t.Errorf("held prompts = %+v, %v; want none", ps, err)
 	}
 }
 
