@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/jobgate/internal/gate"
 )
 
 // labelServer is a tmux server with windows proj-a and proj-b, and a
@@ -146,6 +149,10 @@ func TestWaitLabelUpdatesOnlyOnReasonChange(t *testing.T) {
 		return false
 	})
 
+	// Change the CPU stall while still over the limit: same Reason, different numeric Why.
+	writeFile(filepath.Join("pressure", "cpu"), "some avg10=75.00 avg60=75.00 avg300=75.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+	time.Sleep(500 * time.Millisecond)
+
 	// Clear CPU pressure so the job starts and finishes.
 	writeFile(filepath.Join("pressure", "cpu"), "some avg10=1.00 avg60=1.00 avg300=1.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
 	if out, code := h.wait(t, 5*time.Second); code != 0 {
@@ -160,5 +167,112 @@ func TestWaitLabelUpdatesOnlyOnReasonChange(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("tmux-agent calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestWaitLabelUpdatesOnHolderChange(t *testing.T) {
+	t.Parallel()
+	srv, paneA, paneB := labelServer(t)
+	paneC := srv.MustTmux(t, "new-window", "-d", "-n", "proj-c", "-P", "-F", "#{pane_id}")
+
+	beganA, endA := srv.Dir+"/began-a", srv.Dir+"/end-a"
+	beganB, endB := srv.Dir+"/began-b", srv.Dir+"/end-b"
+	waitForFile := func(began, end string) string {
+		return "touch " + began + "; while [ ! -f " + end + " ]; do sleep 0.05; done"
+	}
+
+	exA := startCmd(t, srv.Command(t, paneA, "jobgate", "run", "--exclusive", "--", "sh", "-c", waitForFile(beganA, endA)))
+	tmuxtest.WaitFor(t, 3*time.Second, "proj-a exclusive command", exists(beganA))
+
+	exB := startCmd(t, srv.Command(t, paneB, "jobgate", "run", "--exclusive", "--", "sh", "-c", waitForFile(beganB, endB)))
+	tmuxtest.WaitFor(t, 3*time.Second, "proj-b waiting behind proj-a", func() bool {
+		return len(reports(srv, paneB)) == 1
+	})
+
+	exC := startCmd(t, srv.Command(t, paneC, "jobgate", "run", "--exclusive", "--", "true"))
+	wantA := "report --source jobgate --pane " + paneC + " --text waiting for resources: proj-a runs exclusive --ttl 31m0s"
+	tmuxtest.WaitFor(t, 3*time.Second, "proj-c label naming proj-a", func() bool {
+		return slices.Contains(reports(srv, paneC), wantA)
+	})
+
+	// Finish proj-a so proj-b runs exclusive while proj-c still waits.
+	if err := os.WriteFile(endA, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := exA.wait(t, 5*time.Second); code != 0 {
+		t.Fatalf("proj-a exited %d: %s", code, out)
+	}
+	tmuxtest.WaitFor(t, 3*time.Second, "proj-b exclusive command", exists(beganB))
+
+	wantB := "report --source jobgate --pane " + paneC + " --text waiting for resources: proj-b runs exclusive --ttl 31m0s"
+	tmuxtest.WaitFor(t, 3*time.Second, "proj-c label naming proj-b", func() bool {
+		return slices.Contains(reports(srv, paneC), wantB)
+	})
+
+	// Verify jobgate status reports proj-c waiting for proj-b.
+	statusOut, err := srv.Command(t, paneC, "jobgate", "status", "--json").Output()
+	if err != nil {
+		t.Fatalf("jobgate status --json: %v", err)
+	}
+	var jobs []gate.Job
+	if err := json.Unmarshal(statusOut, &jobs); err != nil {
+		t.Fatalf("jobgate status JSON %q: %v", statusOut, err)
+	}
+	var jobC *gate.Job
+	for i := range jobs {
+		if jobs[i].Name == "proj-c" {
+			jobC = &jobs[i]
+			break
+		}
+	}
+	if jobC == nil || jobC.State != gate.Waiting || jobC.Why != "proj-b runs exclusive" {
+		t.Errorf("status for proj-c = %+v, want waiting with why %q", jobC, "proj-b runs exclusive")
+	}
+
+	// Finish proj-b so proj-c runs and clears its label.
+	if err := os.WriteFile(endB, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := exB.wait(t, 5*time.Second); code != 0 {
+		t.Fatalf("proj-b exited %d: %s", code, out)
+	}
+	if out, code := exC.wait(t, 5*time.Second); code != 0 {
+		t.Fatalf("proj-c exited %d: %s", code, out)
+	}
+
+	got := reports(srv, paneC)
+	wantFirstB := "report --source jobgate --pane " + paneC + " --text waiting for resources: proj-b is first to run exclusive --ttl 31m0s"
+	wantClear := "report --source jobgate --pane " + paneC + " --clear"
+	if len(got) < 3 || got[0] != wantA || got[len(got)-1] != wantClear || !slices.Contains(got, wantB) {
+		t.Errorf("tmux-agent calls for proj-c:\n%s\nwant %q, then %q, ending with %q", strings.Join(got, "\n"), wantA, wantB, wantClear)
+	}
+	for _, r := range got[1 : len(got)-1] {
+		if r != wantB && r != wantFirstB {
+			t.Errorf("unexpected intermediate report for proj-c: %q", r)
+		}
+	}
+
+	// EventWait must still be emitted only once for proj-c since Reason stayed exclusive.
+	logOut, err := srv.Command(t, paneC, "jobgate", "log", "--json").Output()
+	if err != nil {
+		t.Fatalf("jobgate log --json: %v", err)
+	}
+	var projCID string
+	var waits []gate.Event
+	dec := json.NewDecoder(bytes.NewReader(logOut))
+	for dec.More() {
+		var e gate.Event
+		if err := dec.Decode(&e); err != nil {
+			t.Fatalf("jobgate log JSON: %v", err)
+		}
+		if e.Event == gate.EventAsk && e.Window == "proj-c" {
+			projCID = e.JobID
+		}
+		if e.Event == gate.EventWait && e.JobID == projCID {
+			waits = append(waits, e)
+		}
+	}
+	if len(waits) != 1 || waits[0].Reason != gate.ReasonExclusive {
+		t.Errorf("proj-c wait events = %+v, want 1 with reason exclusive", waits)
 	}
 }
