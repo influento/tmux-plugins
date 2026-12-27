@@ -910,3 +910,41 @@ func TestNestedSubagents(t *testing.T) {
 		}
 	}
 }
+
+func TestReadSubagentDedupAfterRewind(t *testing.T) {
+	t.Parallel()
+	const (
+		parentID = "11111111-4444-4333-8444-000000000001"
+		childID  = "aaaaaaaa-4444-4333-8444-000000000002"
+	)
+	brain := t.TempDir()
+	parentPath := filepath.Join(brain, parentID, ".system_generated", "logs", "transcript.jsonl")
+	childPath := filepath.Join(brain, childID, ".system_generated", "logs", "transcript.jsonl")
+	for _, p := range []string{parentPath, childPath} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(parentPath, []byte(`{"step_index":0,"type":"GENERIC","content":"Created the following subagent:\n{\"conversationId\": \"`+childID+`\"}"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dup := `{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-16T11:00:15Z","model":"gemini-3.5-flash-lite","input_tokens":1000,"cache_read_tokens":200,"output_tokens":10,"tool_calls":[{"name":"read_file","args":{"Path":"/a"}}]}`
+	childLines := []string{
+		`{"step_index":0,"type":"SYSTEM_MESSAGE","created_at":"2026-12-16T11:00:10Z","content":"[Message] timestamp=2026-12-16T11:00:10Z sender=` + parentID + ` content=check"}`,
+		dup,
+		dup,
+		// Same step_index with a newer created_at (reused after rewind) counts.
+		`{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-16T11:05:15Z","model":"gemini-3.5-flash-lite","input_tokens":500,"cache_read_tokens":300,"output_tokens":20,"content":"done"}`,
+	}
+	if err := os.WriteFile(childPath, []byte(strings.Join(childLines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sub, err := agy.Agy{}.ReadSubagent(parentPath, childID)
+	if err != nil {
+		t.Fatalf("ReadSubagent: %v", err)
+	}
+	if sub.Tokens == nil || sub.Tokens.Input != 1500 || sub.Tokens.CacheRead != 500 || sub.Tokens.Output != 30 {
+		t.Errorf("sub.Tokens = %+v, want Input=1500 CacheRead=500 Output=30", sub.Tokens)
+	}
+}

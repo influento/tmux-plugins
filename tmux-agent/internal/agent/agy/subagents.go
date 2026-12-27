@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -586,7 +585,7 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 			if e.InputTokens != 0 || e.CacheReadTokens != 0 || e.OutputTokens != 0 {
 				dup := false
 				if e.StepIndex != nil {
-					k := strconv.Itoa(*e.StepIndex)
+					k := stepKey(*e.StepIndex, e.CreatedAt)
 					if seen[k] {
 						dup = true
 					} else {

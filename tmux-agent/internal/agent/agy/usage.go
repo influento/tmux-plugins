@@ -147,9 +147,7 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 			return
 		}
 		if l.StepIndex != nil {
-			// Include created_at: after /rewind agy appends the next turn reusing
-			// the rewound turn's step_index.
-			id := strconv.Itoa(*l.StepIndex) + ":" + l.CreatedAt
+			id := stepKey(*l.StepIndex, l.CreatedAt)
 			if seen[id] {
 				return
 			}
@@ -188,6 +186,12 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 	}
 	read.To, read.Recent = end, ids
 	return read, nil
+}
+
+// stepKey identifies a PLANNER_RESPONSE line: after /rewind agy appends the
+// next turn reusing the rewound turn's step_index with a new created_at.
+func stepKey(stepIndex int, createdAt string) string {
+	return strconv.Itoa(stepIndex) + ":" + createdAt
 }
 
 // lastLineEnd finds the offset just past the file's last newline at or after
