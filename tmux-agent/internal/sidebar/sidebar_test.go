@@ -2,6 +2,7 @@ package sidebar_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -879,4 +880,115 @@ func TestKeepNeeded(t *testing.T) {
 	must(t, e.side.Keep(e.ctx()))
 	e.wantPanel(t, w1)
 	needed("put back", w1, false)
+}
+
+type failOnce struct {
+	sidebar.Tmux
+	match  func(args []string) bool
+	err    error
+	failed bool
+}
+
+func (f *failOnce) Run(ctx context.Context, args ...string) (string, error) {
+	if !f.failed && f.match(args) {
+		f.failed = true
+		return "", f.err
+	}
+	return f.Tmux.Run(ctx, args...)
+}
+
+// A failure after open's split-window kills the newly created pane and
+// restores the window and global options instead of leaving an orphaned
+// panel behind.
+func TestOpenRollback(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("boom")
+
+	for _, tc := range []struct {
+		name string
+		opt  string
+	}{
+		{name: "config", opt: sidebar.OptOpen},
+		{name: "mark", opt: sidebar.OptMark},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			w := e.Display(t, "=proj-a:", "#{window_id}")
+			e.MustTmux(t, "split-window", "-h", "-t", w)
+			e.MustTmux(t, "set-option", "-w", "-t", w, "pane-border-status", "top")
+			before := e.Display(t, w, "#{window_layout}")
+			origin := e.Display(t, w, "#{pane_id}")
+
+			plain := e.side.Tmux
+			e.side.Tmux = &failOnce{
+				Tmux:  plain,
+				match: func(args []string) bool { return slices.Contains(args, tc.opt) },
+				err:   boom,
+			}
+			err := e.side.Toggle(e.ctx(), e.client)
+			e.side.Tmux = plain
+			if !errors.Is(err, boom) {
+				t.Fatalf("Toggle error = %v, want %v", err, boom)
+			}
+			if p := e.panel(t); p != "" {
+				t.Errorf("orphaned panel %s left behind", p)
+			}
+			if panes := strings.Fields(e.MustTmux(t, "list-panes", "-t", w, "-F", "#{pane_id}")); len(panes) != 2 {
+				t.Errorf("panes in %s = %v, want 2", w, panes)
+			}
+			if got := e.MustTmux(t, "show-options", "-gqv", sidebar.OptOpen); got != "" {
+				t.Errorf("%s = %q, want unset", sidebar.OptOpen, got)
+			}
+			for _, opt := range []string{sidebar.OptMain, sidebar.OptSize, sidebar.OptMark, sidebar.OptLast} {
+				if got := e.MustTmux(t, "show-options", "-wqv", "-t", w, opt); got != "" {
+					t.Errorf("%s = %q, want unset", opt, got)
+				}
+			}
+			if after := e.Display(t, w, "#{window_layout}"); after != before {
+				t.Errorf("layout after rollback =\n%s\nwant\n%s", after, before)
+			}
+			if got := e.lines(t, w); got != "top" {
+				t.Errorf("pane-border-status = %q, want top", got)
+			}
+			if got := e.Display(t, w, "#{pane_id}"); got != origin {
+				t.Errorf("active pane = %s, want %s", got, origin)
+			}
+		})
+	}
+
+	t.Run("keeps_open_for_other_client", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		wb := e.MustTmux(t, "new-session", "-d", "-s", "proj-b", "-P", "-F", "#{window_id}")
+		e.Attach(t, "proj-b", 120, 31)
+		b := strings.TrimSpace(e.MustTmux(t, "list-clients", "-F",
+			"#{?#{==:#{session_name},proj-b},#{client_name},}"))
+		must(t, e.side.Toggle(e.ctx(), e.client))
+		pa := e.panel(t)
+
+		plain := e.side.Tmux
+		e.side.Tmux = &failOnce{
+			Tmux:  plain,
+			match: func(args []string) bool { return slices.Contains(args, sidebar.OptOpen) },
+			err:   boom,
+		}
+		err := e.side.Toggle(e.ctx(), b)
+		e.side.Tmux = plain
+		if !errors.Is(err, boom) {
+			t.Fatalf("Toggle error = %v, want %v", err, boom)
+		}
+		if pb, err := e.side.PanelOf(e.ctx(), b); err != nil || pb != "" {
+			t.Errorf("second client panel = %q (err %v), want none", pb, err)
+		}
+		if panes := strings.Fields(e.MustTmux(t, "list-panes", "-t", wb, "-F", "#{pane_id}")); len(panes) != 1 {
+			t.Errorf("panes in %s = %v, want 1", wb, panes)
+		}
+		if got := e.MustTmux(t, "show-options", "-gqv", sidebar.OptOpen); got != "1" {
+			t.Errorf("%s = %q, want 1 (other client still has panel %s)", sidebar.OptOpen, got, pa)
+		}
+		if got := e.panel(t); got != pa {
+			t.Errorf("first client panel = %q, want %q", got, pa)
+		}
+	})
 }

@@ -289,10 +289,10 @@ func (s *Sidebar) Toggle(ctx context.Context, clientName string) error {
 	if !ok {
 		return fmt.Errorf("sidebar: no client %q", clientName)
 	}
-	return s.open(ctx, clientName, c.pane)
+	return s.open(ctx, clientName, c.pane, len(ps) == 0)
 }
 
-func (s *Sidebar) open(ctx context.Context, clientName, origin string) error {
+func (s *Sidebar) open(ctx context.Context, clientName, origin string, firstPanel bool) error {
 	if s.Command == nil {
 		return errors.New("sidebar: no panel command")
 	}
@@ -328,9 +328,10 @@ func (s *Sidebar) open(ctx context.Context, clientName, origin string) error {
 	if err != nil {
 		return err
 	}
+	mainLayout := main.String()
 	args := []string{
 		"select-pane", "-t", pane, "-T", "panel", ";",
-		"set-option", "-w", "-t", w.id, OptMain, main.String(), ";",
+		"set-option", "-w", "-t", w.id, OptMain, mainLayout, ";",
 		"set-option", "-w", "-t", w.id, OptSize, size(w.width, w.height), ";",
 		"set-option", "-w", "-t", w.id, OptLast, origin, ";",
 		"set-option", "-g", OptOpen, "1", ";",
@@ -341,9 +342,33 @@ func (s *Sidebar) open(ctx context.Context, clientName, origin string) error {
 		"set-option", "-p", "-t", pane, "window-active-style", "bg="+colours.Base+",fg="+colours.Text, ";",
 		"select-layout", "-t", w.id, craft(main, w.width, w.height, pane, width, true).String())
 	if _, err := s.Tmux.Run(ctx, args...); err != nil {
+		s.rollbackOpen(ctx, pane, w.id, origin, mainLayout, firstPanel)
 		return err
 	}
-	return s.setMark(ctx, w.id)
+	if err := s.setMark(ctx, w.id); err != nil {
+		s.rollbackOpen(ctx, pane, w.id, origin, mainLayout, firstPanel)
+		return err
+	}
+	return nil
+}
+
+// rollbackOpen undoes the split and any window or global state left by a
+// failed open. kill-pane runs separately so an already-exited pane does not
+// stop the window cleanup.
+func (s *Sidebar) rollbackOpen(ctx context.Context, pane, wid, origin, mainLayout string, firstPanel bool) {
+	rctx := context.WithoutCancel(ctx)
+	_, _ = s.Tmux.Run(rctx, "kill-pane", "-t", pane)
+	var undo []string
+	if firstPanel {
+		undo = append(undo, "set-option", "-gu", OptOpen, ";")
+	}
+	undo = append(undo, forget(wid)...)
+	undo = append(undo, s.labels(wid)...)
+	undo = append(undo, "select-layout", "-t", wid, mainLayout)
+	if origin != "" {
+		undo = append(undo, ";", "select-pane", "-t", origin)
+	}
+	_, _ = s.Tmux.Run(rctx, undo...)
 }
 
 // Close closes the client's panel, if it has one.
