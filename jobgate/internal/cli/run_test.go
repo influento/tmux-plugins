@@ -313,6 +313,13 @@ func TestFailOpen(t *testing.T) {
 	if lines := strings.Split(out, "\n"); strings.TrimSpace(lines[len(lines)-1]) != "19" || code != 0 {
 		t.Errorf("output %q, exit %d; want niceness 19 last, exit 0", out, code)
 	}
+	var kinds []string
+	for _, e := range logged(t, sb) {
+		kinds = append(kinds, string(e.Event))
+	}
+	if got := strings.Join(kinds, " "); got != "ask error start end" {
+		t.Errorf("events = %s, want ask error start end", got)
+	}
 }
 
 func TestStatus(t *testing.T) {

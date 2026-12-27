@@ -87,28 +87,11 @@ func (a *App) run(args []string) int {
 	if nested {
 		return a.exec(gate.Job{Cmd: cmd}, nil, false, 0, sigs).code
 	}
-	runs, err := a.runs()
-	if err != nil {
-		a.fail("", "read runs", err)
-	}
-	class, expect := gate.Classify(runs, *key)
-	now := time.Now()
-	self, err := agentbox.CgroupOf(a.Proc, "self")
-	if err != nil {
-		a.logf("read the box: %v", err)
-	}
-	boxes := gate.FindBoxes(a.Cgroup, self)
-	job := gate.Job{
-		ID: fmt.Sprintf("%d-%d", os.Getpid(), now.UnixNano()), PID: os.Getpid(),
-		Kind: kind, State: gate.Waiting, Key: *key, Cmd: cmd,
-		Name: a.name(cmd), Pane: a.Getenv("TMUX_PANE"), Asked: now,
-		Expect: expect, Class: class, WaitMax: *waitMax, Box: agentbox.InCgroup(self),
-	}
+	job, boxes := a.newJob(kind, *key, cmd, *waitMax)
 	a.emit(gate.Event{
-		Event: gate.EventAsk, JobID: job.ID, Key: job.Key, Kind: kind, Class: class,
-		ExpectMS: expect.Milliseconds(), Window: job.Name, Pane: job.Pane, Box: job.Box, Boxed: new(job.Box != ""),
+		Event: gate.EventAsk, JobID: job.ID, Key: job.Key, Kind: kind, Class: job.Class,
+		ExpectMS: job.Expect.Milliseconds(), Window: job.Name, Pane: job.Pane, Box: job.Box, Boxed: new(job.Box != ""),
 	})
-	rec := gate.Run{Key: job.Key, Kind: kind, Asked: now, Class: class, ExpectMS: expect.Milliseconds()}
 	if nestErr != nil && kind == gate.Exclusive {
 		// The job it would wait for may be its own parent, and --wait-max
 		// does not end that wait.
@@ -121,21 +104,54 @@ func (a *App) run(args []string) int {
 	if err != nil {
 		a.failOpen(job.ID, err)
 		a.emit(gate.Event{Event: gate.EventStart, JobID: job.ID})
-		return a.ended(job, rec, now, a.exec(job, nil, true, 0, sigs))
+		return a.ended(job, newRecord(job), job.Asked, a.exec(job, nil, true, 0, sigs))
 	}
 	defer lease.Leave()
+	return a.runJoined(job, lease, boxes, *maxRun, sigs)
+}
 
+// newJob is the waiting job of a command asked for now, with the agents'
+// boxes around it. What it cannot read is logged and holds no job back.
+func (a *App) newJob(kind gate.Kind, key string, cmd []string, waitMax time.Duration) (gate.Job, gate.Boxes) {
+	runs, err := a.runs()
+	if err != nil {
+		a.fail("", "read runs", err)
+	}
+	class, expect := gate.Classify(runs, key)
+	now := time.Now()
+	self, err := agentbox.CgroupOf(a.Proc, "self")
+	if err != nil {
+		a.logf("read the box: %v", err)
+	}
+	return gate.Job{
+		ID: fmt.Sprintf("%d-%d", os.Getpid(), now.UnixNano()), PID: os.Getpid(),
+		Kind: kind, State: gate.Waiting, Key: key, Cmd: cmd,
+		Name: a.name(cmd), Pane: a.Getenv("TMUX_PANE"), Asked: now,
+		Expect: expect, Class: class, WaitMax: waitMax, Box: agentbox.InCgroup(self),
+	}, gate.FindBoxes(a.Cgroup, self)
+}
+
+// newRecord is the job's run record before its wait and its run.
+func newRecord(job gate.Job) gate.Run {
+	return gate.Run{Key: job.Key, Kind: job.Kind, Asked: job.Asked, Class: job.Class, ExpectMS: job.Expect.Milliseconds()}
+}
+
+// runJoined waits until the job may start, runs its command and returns
+// the exit code.
+func (a *App) runJoined(job gate.Job, lease *gate.Lease, boxes gate.Boxes, maxRun time.Duration, sigs <-chan os.Signal) int {
 	w := a.wait(&job, lease, boxes, sigs)
 	if w.err != nil {
 		return a.noExclusive(job.ID, w.err)
 	}
-	rec.Why, rec.Forced = w.verdict.Why, w.verdict.Forced
 	if w.sig != 0 {
-		a.emit(gate.Event{Event: gate.EventEnd, JobID: job.ID, Exit: new(128 + int(w.sig)), WaitedMS: time.Since(now).Milliseconds()})
-		return 128 + int(w.sig)
+		code := 128 + int(w.sig)
+		a.emit(gate.Event{Event: gate.EventEnd, JobID: job.ID, Exit: new(code), WaitedMS: time.Since(job.Asked).Milliseconds()})
+		return code
 	}
 	start := time.Now()
-	rec.WaitMS = start.Sub(now).Milliseconds()
+	rec := newRecord(job)
+	rec.Why, rec.Forced = w.verdict.Why, w.verdict.Forced
+	rec.WaitMS = start.Sub(job.Asked).Milliseconds()
 	ev := gate.Event{
 		Event: gate.EventStart, JobID: job.ID, WaitedMS: rec.WaitMS,
 		Load: gate.Seen(w.load), Running: new(w.running), Forced: w.verdict.Forced,
@@ -144,7 +160,7 @@ func (a *App) run(args []string) int {
 		ev.Reason, ev.Why = w.verdict.Reason, w.verdict.Why
 	}
 	a.emit(ev)
-	return a.ended(job, rec, start, a.exec(job, lease, kind == gate.Heavy, *maxRun, sigs))
+	return a.ended(job, rec, start, a.exec(job, lease, job.Kind == gate.Heavy, maxRun, sigs))
 }
 
 // ended writes the run's record and its end event, and returns its exit
