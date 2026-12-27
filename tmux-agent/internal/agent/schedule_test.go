@@ -111,30 +111,40 @@ func TestFollowSchedulesLazyLoad(t *testing.T) {
 		}
 	}
 
-	t.Run("no matching schedule skips session load", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		writeCorruptSession(t, dir, roleAgent{}.Name(), "old-sess")
-		var logs []string
-		e := &Env{
-			Store: &store.Store{Dir: dir},
-			Log:   func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },
-		}
-		other := store.Schedule{ID: NewScheduleID(), Agent: roleAgent{}.Name(), Session: "other-sess", Text: "stay"}
-		if err := e.Store.SaveSchedule(other); err != nil {
-			t.Fatal(err)
-		}
+	for _, tc := range []struct {
+		name        string
+		session     string
+		wantLogs    int
+		wantSession string
+	}{
+		{"no matching schedule skips session load", "other-sess", 0, "other-sess"},
+		{"matching schedule logs session load error", "old-sess", 1, "new-sess"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeCorruptSession(t, dir, roleAgent{}.Name(), "old-sess")
+			var logs []string
+			e := &Env{
+				Store: &store.Store{Dir: dir},
+				Log:   func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },
+			}
+			sc := store.Schedule{ID: NewScheduleID(), Agent: roleAgent{}.Name(), Session: tc.session, Text: "prompt"}
+			if err := e.Store.SaveSchedule(sc); err != nil {
+				t.Fatal(err)
+			}
 
-		e.followSchedules(roleAgent{}, "old-sess", "new-sess")
+			e.followSchedules(roleAgent{}, "old-sess", "new-sess")
 
-		if len(logs) != 0 {
-			t.Errorf("unexpected logs: %v", logs)
-		}
-		got, ok, err := e.Store.LoadSchedule(other.ID)
-		if err != nil || !ok || got.Session != "other-sess" || got.Before != "" {
-			t.Errorf("other schedule = %+v, %v, %v; want unchanged", got, ok, err)
-		}
-	})
+			if len(logs) != tc.wantLogs {
+				t.Errorf("logs = %v; want %d", logs, tc.wantLogs)
+			}
+			got, ok, err := e.Store.LoadSchedule(sc.ID)
+			if err != nil || !ok || got.Session != tc.wantSession || got.Before != "" {
+				t.Errorf("schedule = %+v, %v, %v; want Session=%s Before=\"\"", got, ok, err, tc.wantSession)
+			}
+		})
+	}
 
 	t.Run("matching schedules follow and set Before", func(t *testing.T) {
 		t.Parallel()
@@ -170,31 +180,6 @@ func TestFollowSchedulesLazyLoad(t *testing.T) {
 		gotOther, ok, err := e.Store.LoadSchedule(other.ID)
 		if err != nil || !ok || gotOther.Session != "old-sess" || gotOther.Before != "" {
 			t.Errorf("other schedule = %+v, %v, %v; want unchanged", gotOther, ok, err)
-		}
-	})
-
-	t.Run("matching schedule logs session load error", func(t *testing.T) {
-		t.Parallel()
-		dir := t.TempDir()
-		writeCorruptSession(t, dir, roleAgent{}.Name(), "old-sess")
-		var logs []string
-		e := &Env{
-			Store: &store.Store{Dir: dir},
-			Log:   func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },
-		}
-		sc := store.Schedule{ID: NewScheduleID(), Agent: roleAgent{}.Name(), Session: "old-sess", Text: "move"}
-		if err := e.Store.SaveSchedule(sc); err != nil {
-			t.Fatal(err)
-		}
-
-		e.followSchedules(roleAgent{}, "old-sess", "new-sess")
-
-		if len(logs) != 1 {
-			t.Errorf("logs = %v; want 1 error log", logs)
-		}
-		got, ok, err := e.Store.LoadSchedule(sc.ID)
-		if err != nil || !ok || got.Session != "new-sess" || got.Before != "" {
-			t.Errorf("schedule = %+v, %v, %v; want Session=new-sess Before=\"\"", got, ok, err)
 		}
 	})
 }
