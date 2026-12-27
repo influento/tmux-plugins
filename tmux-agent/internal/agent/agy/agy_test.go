@@ -264,6 +264,37 @@ func TestReplies(t *testing.T) {
 	}
 }
 
+// Outside tmux, and for a payload that does not parse, a hook must not print
+// "{}" for a tool call: agy reads that as deny.
+func TestEmptyReplyOutsideTmux(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, payload, want string
+		wantErr             bool
+	}{
+		{"tool call", `{"hookEventName":"PreToolUse","toolCall":{"name":"run_command"}}`, "", false},
+		{"question", `{"hookEventName":"PreToolUse","toolCall":{"name":"ask_question"}}`, `{"decision":"allow"}`, false},
+		{"other event", `{"hookEventName":"PostToolUse","toolCall":{"name":"run_command"}}`, "{}", false},
+		{"dropped event", `{"hookEventName":"PostInvocation"}`, "{}", false},
+		{"broken payload", `{"hookEventName":"PreToolUse",`, "", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var got string
+			e := &agent.Env{
+				Registry: agent.NewRegistry(agy.Agy{}),
+				Reply:    func(b []byte) { got += string(b) },
+			}
+			if err := e.Hook(context.Background(), agy.Agy{}, []byte(c.payload)); (err != nil) != c.wantErr {
+				t.Errorf("Hook error = %v, want an error: %v", err, c.wantErr)
+			}
+			if got != c.want {
+				t.Errorf("reply = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // A session's start tells agy its tmux-agent commands and, after them,
 // to run them outside its sandbox.
 func TestToolNote(t *testing.T) {

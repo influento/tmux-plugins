@@ -30,7 +30,7 @@ type Agent interface {
 // HookReader turns the agent's hook payload into a neutral event, with
 // access to the hook's context and environment (for example to resolve child
 // subagent conversations via a local API). ok is false for an event that
-// means nothing to the pane.
+// means nothing to the pane. With a nil getenv it asks no such API.
 type HookReader interface {
 	ReadHook(ctx context.Context, payload []byte, getenv func(string) string) (ev Event, ok bool, err error)
 }
@@ -153,7 +153,8 @@ type ToolNoter interface {
 
 // EmptyReplyer gives the hook stdout an agent expects when the hook has
 // nothing else to say (for example "{}" when the agent parses every hook's
-// stdout as JSON). Without it, a hook prints nothing unless it replies.
+// stdout as JSON). Without it, a hook prints nothing unless it replies. ev is
+// the zero Event for a payload that could not be read.
 type EmptyReplyer interface {
 	EmptyReply(ev Event) []byte
 }

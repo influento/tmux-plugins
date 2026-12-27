@@ -215,7 +215,9 @@ func (e *Env) holdChanged() func(context.Context) {
 // does nothing.
 func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 	var ev Event
-	if er, ok := a.(EmptyReplyer); ok && e.Reply != nil {
+	er, replies := a.(EmptyReplyer)
+	replies = replies && e.Reply != nil
+	if replies {
 		defer func() {
 			if !e.replied {
 				if out := er.EmptyReply(ev); len(out) > 0 {
@@ -224,11 +226,18 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 			}
 		}()
 	}
-	if e.Pane == "" {
-		return nil
-	}
 	hr, has := a.(HookReader)
 	if !has {
+		return nil
+	}
+	if e.Pane == "" {
+		if replies {
+			// The empty reply depends on the event. With no getenv the
+			// adapter asks nothing of the agent's process.
+			var err error
+			ev, _, err = hr.ReadHook(ctx, payload, nil)
+			return err
+		}
 		return nil
 	}
 	ev, ok, err := hr.ReadHook(ctx, payload, e.getenv)

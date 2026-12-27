@@ -201,8 +201,12 @@ func (Agy) TellReply(_ agent.Event, text string) ([]byte, error) {
 // EmptyReply returns the default hook stdout when no Teller reply was emitted.
 // For PreToolUse, agy treats "{}" (empty decision) as deny: allow ask_question
 // (which prompts the user itself) and return nil for any other PreToolUse so
-// agy fails open without auto-allowing. All other events take "{}".
+// agy fails open without auto-allowing. A payload that could not be read (no
+// name) may be a PreToolUse, so it gets nil too. All other events take "{}".
 func (Agy) EmptyReply(ev agent.Event) []byte {
+	if ev.Name == "" {
+		return nil
+	}
 	if strings.HasPrefix(ev.Name, "PreToolUse") {
 		if ev.Kind == agent.NeedsInput {
 			return []byte(`{"decision":"allow"}`)
