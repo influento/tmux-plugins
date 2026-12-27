@@ -107,6 +107,31 @@ func subagentRoot(transcript string) string {
 	return root
 }
 
+// subagentStarter is the transcript of the conversation that started child
+// subagent id, and the subagent's depth below the session whose transcript is
+// given: 1 for one the session's own agent started. A child that names no
+// parent counts as started by the session.
+func subagentStarter(transcript, id string) (string, int) {
+	path := childTranscriptPath(transcript, id)
+	starter, depth := transcript, 1
+	for level := 1; level <= maxSubagentDepth; level++ {
+		parent := subagentParent(path)
+		if parent == "" {
+			break
+		}
+		path = childTranscriptPath(transcript, parent)
+		depth = level
+		// The session's transcript can be transcript_full.jsonl.
+		if filepath.Dir(path) == filepath.Dir(transcript) {
+			break
+		}
+		if level == 1 {
+			starter = path
+		}
+	}
+	return starter, depth
+}
+
 type subagentMeta struct {
 	id, typ, role, prompt, result string
 }
@@ -332,13 +357,32 @@ func extractCreatedSubagentID(content string) string {
 	return obj.ConversationID
 }
 
-// SubagentIDs lists the child subagent conversation IDs spawned from transcript.
+// SubagentIDs lists the conversation IDs of the subagents below transcript:
+// its children first, then theirs, level by level.
 func (Agy) SubagentIDs(transcript string) ([]string, error) {
 	ps, err := cachedParentSubagents(transcript)
 	if err != nil {
 		return nil, err
 	}
-	return slices.Clone(ps.order), nil
+	ids := slices.Clone(ps.order)
+	// Transcripts that name each other must not list a conversation twice.
+	seen := map[string]bool{filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(transcript)))): true}
+	for _, id := range ids {
+		seen[id] = true
+	}
+	for i := 0; i < len(ids); i++ {
+		child, err := cachedParentSubagents(childTranscriptPath(transcript, ids[i]))
+		if err != nil {
+			continue // ReadSubagent reports it; the other subagents still count
+		}
+		for _, id := range child.order {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids, nil
 }
 
 // SubagentSessions lists every top-level agy session whose transcript spawned
@@ -473,16 +517,17 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 	if outcome == "" {
 		return agent.Subagent{ID: id}, nil
 	}
+	starter, depth := subagentStarter(transcript, id)
 	sub := agent.Subagent{
 		ID:         id,
 		Transcript: childPath,
-		Depth:      1,
+		Depth:      depth,
 		Outcome:    outcome,
 		Size:       st.Size(),
 	}
 
 	// Merge parent invoke_subagent metadata if available.
-	if ps, err := cachedParentSubagents(transcript); err == nil {
+	if ps, err := cachedParentSubagents(starter); err == nil {
 		if m, ok := ps.byID[id]; ok {
 			sub.Type = m.typ
 			sub.Description = m.role

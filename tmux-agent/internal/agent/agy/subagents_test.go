@@ -851,3 +851,62 @@ func TestSubagentPositionalMatching(t *testing.T) {
 		t.Errorf("subC = %+v, want Type=self Description='Role C' Prompt='prompt C'", subC)
 	}
 }
+
+func TestNestedSubagents(t *testing.T) {
+	t.Parallel()
+	const (
+		rootID     = "11111111-3333-4333-8444-000000000001"
+		child      = "aaaaaaaa-3333-4333-8444-000000000002"
+		grandchild = "bbbbbbbb-3333-4333-8444-000000000003"
+	)
+	brain := t.TempDir()
+	write := func(id, name string, lines ...string) string {
+		t.Helper()
+		path := filepath.Join(brain, id, ".system_generated", "logs", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	invoke := func(role string) string {
+		return `{"step_index":1,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"invoke_subagent","args":{"Prompt":"task","Role":"` + role + `","TypeName":"research"}}]}`
+	}
+	created := func(id string) string {
+		return `{"step_index":2,"type":"GENERIC","content":"Created the following subagent:\n{\"conversationId\": \"` + id + `\"}"}`
+	}
+	message := func(sender, text string) string {
+		return `{"step_index":0,"type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-12-10T11:12:38Z sender=` + sender + ` content=` + text + `"}`
+	}
+	const done = `{"step_index":9,"type":"PLANNER_RESPONSE","model":"gemini-3.5-flash-lite","input_tokens":70,"output_tokens":7,"content":"done"}`
+
+	// The hooks name transcript_full.jsonl, the scans transcript.jsonl.
+	rootLines := []string{`{"step_index":0,"type":"USER_INPUT","content":"go"}`, invoke("Child"), created(child)}
+	root := write(rootID, "transcript.jsonl", rootLines...)
+	rootFull := write(rootID, "transcript_full.jsonl", rootLines...)
+	// The grandchild's transcript names the child and the root as its own
+	// subagents: the walk must still end, with each listed once.
+	write(child, "transcript.jsonl", message(rootID, "task"), invoke("Grandchild"), created(grandchild), message(grandchild, "deep answer"), done)
+	write(grandchild, "transcript.jsonl", message(child, "task"), created(child), created(rootID), done)
+
+	var a agy.Agy
+	for _, transcript := range []string{root, rootFull} {
+		ids, err := a.SubagentIDs(transcript)
+		if err != nil || !slices.Equal(ids, []string{child, grandchild}) {
+			t.Fatalf("SubagentIDs = %v, %v; want [%s %s]", ids, err, child, grandchild)
+		}
+		sub, err := a.ReadSubagent(transcript, child)
+		if err != nil || sub.Depth != 1 || sub.Description != "Child" {
+			t.Errorf("ReadSubagent(child) = %+v, %v; want depth 1, role Child", sub, err)
+		}
+		sub, err = a.ReadSubagent(transcript, grandchild)
+		if err != nil || sub.Depth != 2 || sub.Description != "Grandchild" || sub.Result != "deep answer" {
+			t.Errorf("ReadSubagent(grandchild) = %+v, %v; want depth 2, role Grandchild, result from the child", sub, err)
+		}
+		if sub.Tokens == nil || sub.Tokens.Input != 70 || sub.Tokens.Output != 7 {
+			t.Errorf("grandchild tokens = %+v, want Input=70 Output=7", sub.Tokens)
+		}
+	}
+}
