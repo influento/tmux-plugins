@@ -225,6 +225,51 @@ func TestKilledSampleUncaps(t *testing.T) {
 	}
 }
 
+// systemdMoves is a busctl that answers as systemd does, and shows the
+// process it was asked to move ($14) in its new scope ($8).
+const systemdMoves = "#!/bin/sh\n" + tmuxtest.RecordCall + `
+mkdir -p "$` + procEnv + `/${14}"
+echo "0::/app.slice/$8" > "$` + procEnv + `/${14}/cgroup"
+echo 'o "/org/freedesktop/systemd1/job/1"'
+`
+
+// A sample's guard leaves the box of its holder, whose kill stops every
+// process in it, and then still lifts the caps of a holder that died.
+func TestGuardLeavesTheBox(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	sb.Stub(t, "busctl", systemdMoves)
+	b := newBoxTree(t, sb, "agent-1.scope", "agent-2.scope")
+	began := filepath.Join(sb.Dir, "began")
+	x := b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--", "sh", "-c", "touch "+began+"; sleep 30")
+	tmuxtest.WaitFor(t, 3*time.Second, "the exclusive command", exists(began))
+	tmuxtest.WaitFor(t, 3*time.Second, "a call to systemd", func() bool { return len(sb.Calls("busctl")) > 0 })
+	args := sb.Calls("busctl")[0].Args
+	i := slices.Index(args, "PIDs")
+	if i < 0 || len(args) < i+7 {
+		t.Fatalf("busctl got %q, want a scope with a process in it", args)
+	}
+	pid, slice := args[i+3], args[i+6]
+	cmdline, err := os.ReadFile(filepath.Join("/proc", pid, "cmdline"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cmdline), "\x00guard\x00") || slice != "app.slice" {
+		t.Errorf("moved %q to %s, want the guard to app.slice", cmdline, slice)
+	}
+	if err := x.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	tmuxtest.WaitFor(t, 5*time.Second, "the caps to go", func() bool {
+		return b.cpuMax(t, "agent-2.scope") == uncapped
+	})
+	for _, e := range logged(t, sb) {
+		if e.Event == gate.EventError {
+			t.Errorf("error at %q: %s", e.Where, e.Err)
+		}
+	}
+}
+
 // stats counts the samples: their lengths, the boxes they capped and how
 // long those waited under the caps, the gaps waited, and the caps lifted
 // for a holder that died.

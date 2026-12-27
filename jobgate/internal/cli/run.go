@@ -48,6 +48,9 @@ const (
 	// guardEvery is how often a sample's guard looks whether its holder
 	// still lives.
 	guardEvery = 500 * time.Millisecond
+	// detachTimeout bounds the guard's move out of its holder's box: past
+	// it the guard works from inside.
+	detachTimeout = 2 * time.Second
 )
 
 func (a *App) run(args []string) int {
@@ -337,7 +340,7 @@ func (a *App) capOthers(job gate.Job, now time.Time) {
 		return
 	}
 	g := exec.CommandContext(context.Background(), exe, "guard", job.ID)
-	g.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // the holder's kill must not reach it
+	g.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // a kill of the holder's process group must not reach it
 	if err := g.Start(); err != nil {
 		a.fail(job.ID, "start the guard", err)
 		return
@@ -429,7 +432,8 @@ func unreadErr(unread []gate.Unread) error {
 
 // guard lifts the caps of the sample of job id once its holder dies, and
 // ends when the caps are gone or another sample's. The holder's kill
-// leaves it: it runs in a session of its own.
+// leaves it: it runs in a session of its own, and outside the holder's box,
+// as a kill of the box stops every process in it.
 func (a *App) guard(args []string) int {
 	if len(args) != 1 {
 		fmt.Fprintln(a.Stderr, "jobgate guard: one job id")
@@ -439,6 +443,14 @@ func (a *App) guard(args []string) int {
 	self, err := agentbox.CgroupOf(a.Proc, "self")
 	if err != nil {
 		a.logf("guard: read the box: %v", err)
+	}
+	if agentbox.InCgroup(self) != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), detachTimeout)
+		pid := os.Getpid()
+		if err := agentbox.Detach(ctx, a.Proc, pid, fmt.Sprintf("jobgate-guard-%d.scope", pid)); err != nil {
+			a.fail(id, "move the guard out of the box", err)
+		}
+		cancel()
 	}
 	a.boxes = gate.FindBoxes(a.Cgroup, self)
 	d := a.dir()

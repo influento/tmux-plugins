@@ -24,6 +24,9 @@ import (
 // Slice is the systemd slice the boxes are in.
 const Slice = "agents.slice"
 
+// appSlice is the systemd slice of the user's own programs.
+const appSlice = "app.slice"
+
 // CgroupRoot is where the cgroup v2 tree is mounted.
 const CgroupRoot = "/sys/fs/cgroup"
 
@@ -102,6 +105,12 @@ func Leave(ctx context.Context, proc, from string, pid int) error {
 		return fmt.Errorf("leave: %s is in no slice", from)
 	}
 	return scope(ctx, proc, pid, "tmux-shell-"+strconv.Itoa(pid)+".scope", slice)
+}
+
+// Detach moves the process pid into the scope name in the user's app slice,
+// outside every box: Kill of the box it was in does not reach it.
+func Detach(ctx context.Context, proc string, pid int, name string) error {
+	return scope(ctx, proc, pid, name, appSlice)
 }
 
 // scope starts the systemd scope name in slice with the process pid in
