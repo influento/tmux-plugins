@@ -211,7 +211,9 @@ func (a *app) boxGiveCommand(args []string) error {
 	_ = a.reloadPanels(ctx)
 
 	msg := formatGivenProcesses(fromName, moved)
-	a.deliverJobText(ctx, target.Pane, "box:"+fromName, msg)
+	if err := a.deliverPrompt(ctx, target.Pane, "box:"+fromName, msg); err != nil {
+		fmt.Fprintf(a.stderr, "tmux-agent box give: warning: moved processes, but failed to notify %s: %v\n", target.WindowName, err)
+	}
 
 	if *asJSON {
 		return json.NewEncoder(a.stdout).Encode(boxGivenJSON{

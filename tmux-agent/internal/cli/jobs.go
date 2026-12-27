@@ -33,10 +33,7 @@ func (a *app) lockJobs(ctx context.Context) (func(), error) {
 	return lockfile.Lock(ctx, filepath.Join(filepath.Dir(a.env.LockPath), "jobs.lock"))
 }
 
-const (
-	jobOutputLimit    = 2048
-	jobDeliverTimeout = 30 * time.Second
-)
+const jobOutputLimit = 2048
 
 type jobsListJSON struct {
 	Version int             `json:"version"`
@@ -451,7 +448,7 @@ func (a *app) runWatchWorker(sigCtx context.Context, j store.ManagedJob) error {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 			break
 		}
-		a.deliverJobText(sigCtx, cur.Pane, "job:"+j.ID, jobTag(cur)+" "+line)
+		_ = a.deliverPrompt(sigCtx, cur.Pane, "job:"+j.ID, jobTag(cur)+" "+line)
 	}
 	_ = cmd.Wait()
 	close(done)
@@ -506,33 +503,7 @@ func (a *app) finishJobAndDeliver(parent context.Context, j store.ManagedJob, ms
 		return // already cancelled
 	}
 	_ = a.env.SyncPaneJobsLabel(ctx, cur.Pane)
-	a.deliverJobText(parent, cur.Pane, "job:"+cur.ID, msg)
-}
-
-func (a *app) deliverJobText(parent context.Context, pane, from, text string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), jobDeliverTimeout)
-	defer cancel()
-	p, err := a.agentTarget(ctx, pane)
-	if err != nil {
-		a.logf("job %s: target %s gone: %v", from, pane, err)
-		return
-	}
-	claimedAt := time.Now()
-	claim, _, err := a.env.ClaimForPrompt(ctx, p.Pane, agent.Prompt{Text: text, From: from})
-	if err != nil {
-		a.logf("job %s: claim %s: %v", from, pane, err)
-		return
-	}
-	if claim == agent.PromptHeld {
-		return
-	}
-	if err := a.typePrompt(ctx, a.reg.Get(p.Agent), p.Pane, text, ""); err != nil {
-		a.logf("job %s: type %s: %v", from, pane, err)
-		return
-	}
-	if _, _, err := a.receipt(ctx, p, text, from, claimedAt, ""); err != nil {
-		a.logf("job %s: receipt %s: %v", from, pane, err)
-	}
+	_ = a.deliverPrompt(parent, cur.Pane, "job:"+cur.ID, msg)
 }
 
 func (a *app) panelJobs(ctx context.Context, now int64) map[string][]attention.PaneJob {

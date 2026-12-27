@@ -65,7 +65,7 @@ func TestBoxCLI(t *testing.T) {
 	}
 
 	// Mark pane as running a live claude agent in dstBox, currently working
-	// so deliverJobText holds the transfer notice cleanly.
+	// so deliverPrompt holds the transfer notice cleanly.
 	s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent", "claude")
 	s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent_session", "sess-target")
 	s.MustTmux(t, "set-option", "-p", "-t", pane, attention.OptBox, dstBox)
@@ -103,8 +103,12 @@ func TestBoxCLI(t *testing.T) {
 
 	// 2. box give moves the process to dstBox and holds a prompt for agent-target.
 	out.Reset()
+	errb.Reset()
 	if err := a.boxGiveCommand([]string{"--json", srcBox, "agent-target"}); err != nil {
 		t.Fatalf("box give: %v", err)
+	}
+	if errb.Len() != 0 {
+		t.Errorf("unexpected stderr on successful give: %q", errb.String())
 	}
 	var given boxGivenJSON
 	if err := json.Unmarshal(out.Bytes(), &given); err != nil {
@@ -133,6 +137,89 @@ func TestBoxCLI(t *testing.T) {
 	case <-bgDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("bg process did not exit after box kill")
+	}
+}
+
+func TestBoxGiveNoticeFailure(t *testing.T) {
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	binDir := t.TempDir()
+	claudeBin := filepath.Join(binDir, "claude")
+	if err := os.Symlink("/usr/bin/sleep", claudeBin); err != nil {
+		t.Fatal(err)
+	}
+	pane := strings.TrimSpace(s.MustTmux(t, "new-window", "-P", "-F", "#{pane_id}", "-t", "proj-a", "-n", "agent-target", claudeBin, "60"))
+	s.InPane(t, pane)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if s.Display(t, pane, "#{pane_current_command}") == "claude" {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	bg := exec.CommandContext(t.Context(), "sleep", "60")
+	if err := bg.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = bg.Process.Kill()
+		_ = bg.Wait()
+	})
+
+	slice := t.TempDir()
+	srcBox := "agent-11111.scope"
+	dstBox := "agent-22222.scope"
+	for _, b := range []string{srcBox, dstBox} {
+		if err := os.MkdirAll(filepath.Join(slice, b), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(slice, srcBox, "cgroup.procs"), []byte(strconv.Itoa(bg.Process.Pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(slice, dstBox, "cgroup.procs"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mark target pane as closing so ClaimForPrompt fails immediately after GiveBox moves the process.
+	s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent", "claude")
+	s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent_session", "sess-target")
+	s.MustTmux(t, "set-option", "-p", "-t", pane, attention.OptBox, dstBox)
+	s.MustTmux(t, "set-option", "-p", "-t", pane, attention.OptClosing, "1")
+
+	var out, errb bytes.Buffer
+	a := newApp("tmux-agent", &out, &errb, os.Getenv)
+	a.env.BoxSlice = slice
+	a.logPath = filepath.Join(t.TempDir(), "agent.log")
+	if err := a.env.Store.SaveBox(store.BoxMeta{
+		Box: srcBox, Agent: "claude", Window: "old-win", WindowID: "@99", Cwd: "/work/old", Started: time.Now().Unix() - 120,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.boxGiveCommand([]string{srcBox, "agent-target"}); err != nil {
+		t.Fatalf("box give: %v", err)
+	}
+	dstProcs, err := os.ReadFile(filepath.Join(slice, dstBox, "cgroup.procs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(dstProcs)) != strconv.Itoa(bg.Process.Pid) {
+		t.Errorf("dstBox cgroup.procs = %q, want %d", string(dstProcs), bg.Process.Pid)
+	}
+	if !strings.Contains(errb.String(), "warning:") || !strings.Contains(errb.String(), "agent-target") {
+		t.Errorf("stderr = %q, want warning naming agent-target", errb.String())
+	}
+	logBytes, err := os.ReadFile(a.logPath)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	logText := string(logBytes)
+	if !strings.Contains(logText, "deliver box:old-win:") {
+		t.Errorf("log = %q, want neutral prefix %q", logText, "deliver box:old-win:")
+	}
+	if strings.Contains(logText, "job box:") {
+		t.Errorf("log = %q, must not use job prefix for box transfer", logText)
 	}
 }
 

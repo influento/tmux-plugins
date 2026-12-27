@@ -54,6 +54,9 @@ const answerWait = 5 * time.Second
 // answerPoll is how often it looks.
 const answerPoll = 100 * time.Millisecond
 
+// promptDeliverTimeout bounds a background prompt delivery (claim, type, receipt).
+const promptDeliverTimeout = 30 * time.Second
+
 // codeError is an error with the exit code it ends the command with.
 type codeError struct {
 	code int
@@ -417,6 +420,37 @@ func (a *app) typePrompt(ctx context.Context, ag agent.Agent, pane, text, channe
 		first = append(first, ";", "set-option", "-p", "-t", pane, attention.OptWait, channel)
 	}
 	return a.env.SendText(ctx, ag, pane, text, first...)
+}
+
+// deliverPrompt claims pane, types text (or holds it if the agent is busy),
+// and waits for a receipt when typed. Failures are logged under from and
+// returned so callers can warn.
+func (a *app) deliverPrompt(parent context.Context, pane, from, text string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), promptDeliverTimeout)
+	defer cancel()
+	p, err := a.agentTarget(ctx, pane)
+	if err != nil {
+		a.logf("deliver %s: target %s gone: %v", from, pane, err)
+		return fmt.Errorf("target %s gone: %w", pane, err)
+	}
+	claimedAt := time.Now()
+	claim, _, err := a.env.ClaimForPrompt(ctx, p.Pane, agent.Prompt{Text: text, From: from})
+	if err != nil {
+		a.logf("deliver %s: claim %s: %v", from, pane, err)
+		return fmt.Errorf("claim %s: %w", pane, err)
+	}
+	if claim == agent.PromptHeld {
+		return nil
+	}
+	if err := a.typePrompt(ctx, a.reg.Get(p.Agent), p.Pane, text, ""); err != nil {
+		a.logf("deliver %s: type %s: %v", from, pane, err)
+		return fmt.Errorf("type %s: %w", pane, err)
+	}
+	if _, _, err := a.receipt(ctx, p, text, from, claimedAt, ""); err != nil {
+		a.logf("deliver %s: receipt %s: %v", from, pane, err)
+		return fmt.Errorf("receipt %s: %w", pane, err)
+	}
+	return nil
 }
 
 // receipt waits for the agent's receipt of the prompt claimed at claimed,
