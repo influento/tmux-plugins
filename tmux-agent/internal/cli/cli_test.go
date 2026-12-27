@@ -315,7 +315,7 @@ func TestSpawnedReaped(t *testing.T) {
 	if err != nil {
 		t.Skip("no true on PATH")
 	}
-	a := newApp("test", io.Discard, io.Discard, func(string) string { return "" })
+	a := newApp(io.Discard, io.Discard, func(string) string { return "" })
 	a.self = self
 	claude := a.reg.Get("claude")
 	spawns := []struct {

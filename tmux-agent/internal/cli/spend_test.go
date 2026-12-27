@@ -43,7 +43,7 @@ func spendApp(t *testing.T) (*app, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
 	env := map[string]string{"HOME": t.TempDir(), "XDG_STATE_HOME": t.TempDir(), "XDG_RUNTIME_DIR": t.TempDir()}
 	var stdout, stderr bytes.Buffer
-	return newApp("test", &stdout, &stderr, func(k string) string { return env[k] }), &stdout, &stderr
+	return newApp(&stdout, &stderr, func(k string) string { return env[k] }), &stdout, &stderr
 }
 
 // spendSession writes the transcript of a session in cwd.

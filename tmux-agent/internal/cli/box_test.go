@@ -72,7 +72,7 @@ func TestBoxCLI(t *testing.T) {
 	s.MustTmux(t, "set-option", "-p", "-t", pane, "@attention", "working")
 
 	var out, errb bytes.Buffer
-	a := newApp("tmux-agent", &out, &errb, os.Getenv)
+	a := newApp(&out, &errb, os.Getenv)
 	a.env.BoxSlice = slice
 	if err := a.env.Store.SaveBox(store.BoxMeta{
 		Box: srcBox, Agent: "claude", Window: "old-win", WindowID: "@99", Cwd: "/work/old", Started: time.Now().Unix() - 120,
@@ -188,7 +188,7 @@ func TestBoxGiveNoticeFailure(t *testing.T) {
 	s.MustTmux(t, "set-option", "-p", "-t", pane, attention.OptClosing, "1")
 
 	var out, errb bytes.Buffer
-	a := newApp("tmux-agent", &out, &errb, os.Getenv)
+	a := newApp(&out, &errb, os.Getenv)
 	a.env.BoxSlice = slice
 	a.logPath = filepath.Join(t.TempDir(), "agent.log")
 	if err := a.env.Store.SaveBox(store.BoxMeta{
@@ -255,7 +255,7 @@ func TestPanelDetached(t *testing.T) {
 	}
 
 	var out, errb bytes.Buffer
-	a := newApp("tmux-agent", &out, &errb, os.Getenv)
+	a := newApp(&out, &errb, os.Getenv)
 	a.env.BoxSlice = slice
 	if err := a.env.Store.SaveBox(store.BoxMeta{
 		Box: detBox, Agent: "claude", Window: "orig-win", WindowID: winID, Server: server, Cwd: "/work/proj-a", Started: time.Now().Unix() - 60,
@@ -381,7 +381,7 @@ wait`
 	s.MustTmux(t, "set-option", "-p", "-t", pane, attention.OptBox, lb.box)
 
 	lb.out = &bytes.Buffer{}
-	lb.a = newApp("tmux-agent", lb.out, &bytes.Buffer{}, os.Getenv)
+	lb.a = newApp(lb.out, &bytes.Buffer{}, os.Getenv)
 	lb.a.env.BoxSlice = slice
 	return lb
 }

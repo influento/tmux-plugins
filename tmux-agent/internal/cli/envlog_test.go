@@ -23,7 +23,7 @@ func TestEnvLogs(t *testing.T) {
 			t.Parallel()
 			state := t.TempDir()
 			env := map[string]string{"XDG_STATE_HOME": state, "XDG_RUNTIME_DIR": t.TempDir(), "TMUX_AGENT_DEBUG": tc.debug}
-			a := newApp("test", io.Discard, io.Discard, func(k string) string { return env[k] })
+			a := newApp(io.Discard, io.Discard, func(k string) string { return env[k] })
 			if a.env.Log == nil || a.env.Debug == nil {
 				t.Fatal("newApp left the agent layer without a log")
 			}

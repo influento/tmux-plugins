@@ -24,7 +24,7 @@ import (
 func TestLockJobsExcludes(t *testing.T) {
 	t.Parallel()
 	env := map[string]string{"XDG_RUNTIME_DIR": t.TempDir(), "HOME": t.TempDir()}
-	a := newApp("test", io.Discard, io.Discard, func(k string) string { return env[k] })
+	a := newApp(io.Discard, io.Discard, func(k string) string { return env[k] })
 	path := filepath.Join(env["XDG_RUNTIME_DIR"], "tmux-agent", "jobs.lock")
 
 	unlock, err := a.lockJobs(t.Context())
@@ -61,7 +61,7 @@ func TestRunWatchWorkerLongLineDoesNotHang(t *testing.T) {
 		"XDG_RUNTIME_DIR": runtimeDir,
 		"HOME":            t.TempDir(),
 	}
-	a := newApp("test", io.Discard, io.Discard, func(k string) string { return env[k] })
+	a := newApp(io.Discard, io.Discard, func(k string) string { return env[k] })
 
 	j := store.ManagedJob{
 		ID:      "j-longline",
@@ -129,7 +129,7 @@ func TestRunWatchWorkerCancelDuringDelivery(t *testing.T) {
 		"XDG_STATE_HOME":  s.StateHome,
 		"HOME":            s.Home,
 	}
-	a := newApp("test", io.Discard, io.Discard, func(k string) string { return env[k] })
+	a := newApp(io.Discard, io.Discard, func(k string) string { return env[k] })
 	a.tmux, a.core.Tmux, a.env.Tmux = s.Client, s.Client, s.Client
 
 	j := store.ManagedJob{
@@ -221,7 +221,7 @@ func startWorkingWatchPane(t *testing.T) (*tmuxtest.Server, *app, string, string
 		"XDG_STATE_HOME":  s.StateHome,
 		"HOME":            s.Home,
 	}
-	a := newApp("test", io.Discard, io.Discard, func(k string) string { return env[k] })
+	a := newApp(io.Discard, io.Discard, func(k string) string { return env[k] })
 	a.tmux, a.core.Tmux, a.env.Tmux = s.Client, s.Client, s.Client
 	return s, a, pane, serverPID
 }
@@ -559,7 +559,7 @@ func TestRunShellWorkerCancelPastDaemon(t *testing.T) {
 		"XDG_RUNTIME_DIR": t.TempDir(),
 		"HOME":            t.TempDir(),
 	}
-	a := newApp("test", io.Discard, io.Discard, func(k string) string { return env[k] })
+	a := newApp(io.Discard, io.Discard, func(k string) string { return env[k] })
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	killLeftBehind(t, pidFile)
 

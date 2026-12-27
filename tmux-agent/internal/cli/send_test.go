@@ -96,7 +96,7 @@ sleep 5
 				}[k]
 			}
 			var out, errb bytes.Buffer
-			a := newApp("test", &out, &errb, getenv)
+			a := newApp(&out, &errb, getenv)
 			a.tmux = s.Client
 			a.core.Tmux = s.Client
 			a.env.Tmux = s.Client
@@ -159,7 +159,7 @@ func TestTypingFails(t *testing.T) {
 				"XDG_STATE_HOME":  s.StateHome,
 				"HOME":            s.Home,
 			}
-			a := newApp("test", io.Discard, io.Discard, func(k string) string { return env[k] })
+			a := newApp(io.Discard, io.Discard, func(k string) string { return env[k] })
 			a.tmux, a.core.Tmux, a.env.Tmux = s.Client, s.Client, s.Client
 
 			var claimed atomic.Value // the pane's flag as the typing starts

@@ -31,7 +31,7 @@ func newStartTestApp(t *testing.T, s *tmuxtest.Server, caller string) *app {
 		}[k]
 	}
 	var out, errb bytes.Buffer
-	a := newApp("test", &out, &errb, getenv)
+	a := newApp(&out, &errb, getenv)
 	a.tmux = s.Client
 	a.core.Tmux = s.Client
 	a.env.Tmux = s.Client

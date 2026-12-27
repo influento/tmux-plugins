@@ -34,7 +34,7 @@ func tokensApp(t *testing.T) (*app, *bytes.Buffer, *bytes.Buffer) {
 	}
 	env := map[string]string{"HOME": home, "XDG_STATE_HOME": state, "XDG_RUNTIME_DIR": t.TempDir()}
 	var stdout, stderr bytes.Buffer
-	return newApp("test", &stdout, &stderr, func(k string) string { return env[k] }), &stdout, &stderr
+	return newApp(&stdout, &stderr, func(k string) string { return env[k] }), &stdout, &stderr
 }
 
 var tokensNow = time.Date(2026, 1, 6, 12, 0, 0, 0, time.UTC)

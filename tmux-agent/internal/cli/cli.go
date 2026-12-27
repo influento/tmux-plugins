@@ -289,7 +289,6 @@ const thenShellFlag = "--then-shell"
 
 // app is one run of the command.
 type app struct {
-	version string
 	stdin   io.Reader // the panel's terminal; nil: none
 	stdout  io.Writer
 	stderr  io.Writer
@@ -340,12 +339,12 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return exitUsage
 	}
 	if args[0] == hookjob.Arg {
-		a := newApp(version, io.Discard, io.Discard, os.Getenv)
+		a := newApp(io.Discard, io.Discard, os.Getenv)
 		return hookjob.Run(args[1:], a.logPath, func(out io.Writer) int {
 			return Main(version, append([]string{self[0]}, args[1:]...), stdin, out, out)
 		}, func(line string) { a.logf("%s", line) })
 	}
-	a := newApp(version, stdout, stderr, serverEnv(context.Background(), &tmux.Client{}, os.Getenv))
+	a := newApp(stdout, stderr, serverEnv(context.Background(), &tmux.Client{}, os.Getenv))
 	cmd, rest := args[0], args[1:]
 	a.by, a.stdin = cmd, stdin
 	switch cmd {
@@ -427,8 +426,8 @@ var errUsage = errors.New("usage")
 // left out.
 const commandTimeout = 30 * time.Second
 
-func newApp(version string, stdout, stderr io.Writer, getenv func(string) string) *app {
-	a := &app{version: version, stdout: stdout, stderr: stderr, getenv: getenv, reg: Registry()}
+func newApp(stdout, stderr io.Writer, getenv func(string) string) *app {
+	a := &app{stdout: stdout, stderr: stderr, getenv: getenv, reg: Registry()}
 	a.self, _ = os.Executable() // unknown: the name on PATH
 	if a.self == "" {
 		a.self = "tmux-agent"

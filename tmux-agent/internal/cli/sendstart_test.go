@@ -65,7 +65,7 @@ read -r _'
 	const look = 8 * time.Second
 	synctest.Test(t, func(t *testing.T) {
 		var errb bytes.Buffer
-		a := newApp("test", io.Discard, &errb, func(k string) string { return env[k] })
+		a := newApp(io.Discard, &errb, func(k string) string { return env[k] })
 		a.getenv = func(k string) string {
 			if k == "TMUX_PANE" {
 				time.Sleep(look)

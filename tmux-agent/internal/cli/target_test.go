@@ -20,7 +20,7 @@ func TestTargetArg(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			a := newApp("test", io.Discard, io.Discard, func(k string) string {
+			a := newApp(io.Discard, io.Discard, func(k string) string {
 				return map[string]string{"TMUX_PANE": tc.own}[k]
 			})
 			got, err := a.targetArg(tc.args)
