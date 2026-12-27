@@ -353,7 +353,7 @@ func TestWakeFullQueueDoesNotBlock(t *testing.T) {
 
 	// Fill the receiver's datagram queue without reading from it. Use a
 	// fresh sender whenever one fills its own send buffer, stopping once a
-	// fresh sender cannot enqueue even one datagram.
+	// fresh sender gets EAGAIN on its first non-blocking send.
 	addr := &net.UnixAddr{Name: path, Net: "unixgram"}
 	filled := false
 	for range 64 {
@@ -361,16 +361,27 @@ func TestWakeFullQueueDoesNotBlock(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		raw, err := c.SyscallConn()
+		if err != nil {
+			_ = c.Close()
+			t.Fatal(err)
+		}
 		sent := 0
-		for range 100000 {
-			_ = c.SetWriteDeadline(time.Now().Add(time.Millisecond))
-			if _, err := c.Write([]byte("x")); err != nil {
-				break
+		var sendErr error
+		if err := raw.Control(func(fd uintptr) {
+			for range 100000 {
+				if err := syscall.Sendto(int(fd), []byte("x"), syscall.MSG_DONTWAIT, nil); err != nil {
+					sendErr = err
+					return
+				}
+				sent++
 			}
-			sent++
+		}); err != nil {
+			_ = c.Close()
+			t.Fatal(err)
 		}
 		_ = c.Close()
-		if sent == 0 {
+		if sent == 0 && (errors.Is(sendErr, syscall.EAGAIN) || errors.Is(sendErr, syscall.EWOULDBLOCK)) {
 			filled = true
 			break
 		}

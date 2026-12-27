@@ -350,7 +350,8 @@ Rules:
   transcript, or its folder until Claude Code writes it at the first
   prompt; the adapter's `WatchedFiles`; the git folder's HEAD), pidfds
   (the runs, and the agent when it watches one the launcher did not
-  start) and a datagram socket the hooks wake it on; it never polls, and
+  start) and a datagram socket the hooks wake it on; it has no steady
+  poll loop, only short timers for what only the screen shows, and
   gathers a burst into one look after 100 ms. Stop and SessionStart
   `compact` fire before Claude Code writes what they mean, so only a
   watcher sees it. One per pane (a lock beside the socket): the launcher
