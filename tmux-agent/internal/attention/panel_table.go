@@ -212,17 +212,12 @@ func (c cell) moveLine(p Panel) string {
 		padRight(draw.Cut(c.window, room), room) + " " + c.move + "\x1b[0m"
 }
 
-// render lays the cell out. Line one stays identical when the row opens;
-// model details, tokens and a cut name appear below line two.
-func (c cell) render(p Panel) PickRow {
-	return c.layout(p)
-}
-
-// layout lays the cell out: the lead, the name and its tag, then in their
+// render lays the cell out: the lead, the name and its tag, then in their
 // columns the role or the model (blank for neither), the share and the age.
 // A name too long for its column is cut with an ellipsis in place so the
-// columns never move to a line of their own.
-func (c cell) layout(p Panel) PickRow {
+// columns never move to a line of their own. Line one stays identical when
+// the row opens; model details, tokens and a cut name appear below line two.
+func (c cell) render(p Panel) PickRow {
 	start := max(p.Width-endGap-ageW-1-shareW, c.leadLen+4) // where the share starts
 	modelArea := 0
 	if p.modelW > 0 && c.role == "" {
