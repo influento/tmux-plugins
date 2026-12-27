@@ -405,7 +405,7 @@ func (e *Env) skip(ctx context.Context, l live, m move, why, cold string) error 
 
 // fire starts the move m: its record is there before the prompt is, so that
 // the hook holds what comes from then on. why is why none started.
-func (e *Env) fire(ctx context.Context, w *watchState, h Handoffer, l live, o handoffOpts, m move) (why string, err error) {
+func (e *Env) fire(ctx context.Context, w *watchState, h HandoffTurner, l live, o handoffOpts, m move) (why string, err error) {
 	p, err := readProc(w.process)
 	if err != nil {
 		return "the agent is gone", nil
@@ -452,7 +452,7 @@ func (e *Env) idle(w *watchState, l live) bool {
 // same at the start of a move and at its switch. passes tells what ends by
 // itself. A ping or compaction stays in the session, so the background jobs
 // that a move cannot take along keep neither off.
-func (e *Env) hindrance(w *watchState, h Handoffer, l live, stays bool) (why string, passes bool) {
+func (e *Env) hindrance(w *watchState, h HandoffTurner, l live, stays bool) (why string, passes bool) {
 	switch {
 	case l.inTurn():
 		return "the agent is " + string(l.flag), true
@@ -549,7 +549,7 @@ var paneEnv = []string{"TMUX", "TMUX_PANE", "TMUX_AGENT_RUN", StartEnv}
 
 // turnOver stops a move whose handoff turn is over with no end: the user
 // cut it short, or the usage limit did.
-func (e *Env) turnOver(ctx context.Context, w *watchState, h Handoffer, l live, m move) error {
+func (e *Env) turnOver(ctx context.Context, w *watchState, h HandoffTurner, l live, m move) error {
 	id, ok := w.a.(Idler)
 	if !ok || m.PromptID == "" {
 		return nil
@@ -584,7 +584,7 @@ type prepRun struct {
 	over                chan struct{}
 }
 
-func (w *watchState) runPrep(ctx context.Context, h Handoffer, m move, record string, p Preparation) {
+func (w *watchState) runPrep(ctx context.Context, h SessionPreparer, m move, record string, p Preparation) {
 	ctx, cancel := context.WithTimeout(ctx, prepareTimeout)
 	run := &prepRun{session: m.New, transcript: m.NewTranscript, record: record, cancel: cancel, over: make(chan struct{})}
 	w.prep = run
@@ -680,7 +680,7 @@ func (e *Env) prepareAgain(w *watchState, m move) error {
 
 // clearLeft empties the input box of a prompt of hs, all held, that the
 // agent put back there, and of nothing else: a session is given it.
-func (e *Env) clearLeft(ctx context.Context, w *watchState, h Handoffer, l live, hs []held) (cleared bool, err error) {
+func (e *Env) clearLeft(ctx context.Context, w *watchState, h InputClearer, l live, hs []held) (cleared bool, err error) {
 	if len(hs) == 0 || l.inMode {
 		return false, nil
 	}
@@ -714,7 +714,7 @@ func NewUUID() string {
 // process says it is in, which no hook has to tell: the new one, and the
 // watcher does what a start hook that failed did not; the old one, until
 // the wait is over; another one, and the user went there.
-func (e *Env) switchingStep(ctx context.Context, w *watchState, h Handoffer, l live, m move) error {
+func (e *Env) switchingStep(ctx context.Context, w *watchState, h SessionTeller, l live, m move) error {
 	now, ok := h.SessionOf(w.process, e.getenv)
 	left := time.UnixMilli(m.Deadline).Sub(e.now())
 	switch {
@@ -804,7 +804,7 @@ const (
 // rewritten to copies kept beside it, what was not kept, and the jobs that
 // move; it returns the text for the new session. The file starts with a header, one
 // "key: value" line each, and a blank line.
-func (e *Env) saveHandoff(h Handoffer, m move, body string) (text, shown string, err error) {
+func (e *Env) saveHandoff(h HandoffSaver, m move, body string) (text, shown string, err error) {
 	dir := e.dirOf(m.Old)
 	if err := privateDir(dir); err != nil {
 		return "", "", err

@@ -177,7 +177,7 @@ func (e *Env) logKeep(k keep, what store.HandoffWhat, why string) {
 // adapter's way, or moves it; warmFor is the pane's, for a ping. why is
 // why nothing started, and cold what the session shows for it once its
 // cache went cold.
-func (e *Env) keepOrMove(ctx context.Context, w *watchState, h Handoffer, l live, m move, warmFor time.Duration) (why, cold string, err error) {
+func (e *Env) keepOrMove(ctx context.Context, w *watchState, h HandoffTurner, l live, m move, warmFor time.Duration) (why, cold string, err error) {
 	o := l.handoff
 	g, goals := w.a.(GoalReader)
 	goalOpen := goals && g.GoalOpen(l.transcript)
@@ -324,7 +324,7 @@ func (e *Env) startKeep(ctx context.Context, w *watchState, l live, k keep, text
 
 // keepStep takes the record k under way on, at a look of the pane's
 // watcher, who holds the lock.
-func (e *Env) keepStep(ctx context.Context, w *watchState, h Handoffer, l live, k keep) error {
+func (e *Env) keepStep(ctx context.Context, w *watchState, h HandoffTurner, l live, k keep) error {
 	left := time.UnixMilli(k.Deadline).Sub(e.now())
 	alive := k.processLives()
 	if !alive || k.ByCommand && left <= 0 {
@@ -575,7 +575,7 @@ func (e *Env) compacted(ctx context.Context, k keep) error {
 
 // compactFailed ends a compaction that did not end, and moves the session
 // when the adapter hands off.
-func (e *Env) compactFailed(ctx context.Context, w *watchState, h Handoffer, l live, k keep, why string) error {
+func (e *Env) compactFailed(ctx context.Context, w *watchState, h HandoffTurner, l live, k keep, why string) error {
 	if err := e.paneOpts(ctx, map[string]string{OptKeep: ""}); err != nil {
 		return err
 	}

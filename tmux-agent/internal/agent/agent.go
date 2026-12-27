@@ -432,13 +432,9 @@ type Rewinder interface {
 	RewindKey(screen, prompt string) string
 }
 
-// Handoffer moves an idle session to a new one before its prompt cache goes
-// cold (handoff.go): a prompt that makes the agent write what the next
-// session needs, a new session prepared beside the old one that holds it,
-// then one switch to that session in the same process (ResumeInput). The
-// shared code asks it for results; how the agent gets there is its own.
-type Handoffer interface {
-	ResumeInputer
+// CacheReader reads when an idle session's prompt cache goes cold, which is
+// when its move is due.
+type CacheReader interface {
 	// CacheExpiry reads, from the transcript, the main agent's last model
 	// call (last) and when the cache it used goes cold; short is a cache
 	// kept for minutes, not an hour. ok is false when no call tells.
@@ -446,11 +442,27 @@ type Handoffer interface {
 	// LastCallWritten reports whether the transcript has the last model
 	// call of the main agent's turn that ended at ended.
 	LastCallWritten(transcript string, ended time.Time) bool
+}
+
+// HandoffTurner starts the turn that writes the handoff, and tells what
+// keeps it from starting or spoils it.
+type HandoffTurner interface {
 	// HandoffPrompt is the text typed in to start the handoff turn.
 	HandoffPrompt() string
 	// BackgroundWork reports whether work the agent process pid started
 	// in session runs on in the background (a shell).
 	BackgroundWork(pid int, session string, getenv func(string) string) bool
+	// Joined reports whether a message joined a running turn since.
+	Joined(transcript string, since time.Time) bool
+	// UsageLimited reports whether the main agent's last answer, at or
+	// after since, says that the account's usage limit was reached.
+	UsageLimited(transcript string, since time.Time) bool
+}
+
+// HandoffSaver is what turns the handoff the agent wrote into the text for
+// the new session, of at most the Teller's ContextMax bytes.
+type HandoffSaver interface {
+	Teller
 	// ScratchFiles are the paths in text that lie in a folder the agent
 	// gave the session of the transcript for its own files, ScratchPaths
 	// those in any session's. SpellPaths is text with those that it names
@@ -458,18 +470,13 @@ type Handoffer interface {
 	ScratchFiles(text, transcript string) []string
 	ScratchPaths(text string) []string
 	SpellPaths(text string) string
-	// HoldReply is what a prompt's hook prints so that the agent drops the
-	// prompt, with no model asked; why is shown to the user.
-	HoldReply(why string) ([]byte, error)
-	Teller
-	// Joined reports whether a message joined a running turn since.
-	Joined(transcript string, since time.Time) bool
-	// UsageLimited reports whether the main agent's last answer, at or
-	// after since, says that the account's usage limit was reached.
-	UsageLimited(transcript string, since time.Time) bool
 	// SessionHint is what a prepared session must know of the agent's own
 	// ways: how to answer a message, and what a move loses.
 	SessionHint() string
+}
+
+// SessionPreparer makes the new session on disk, beside the old one.
+type SessionPreparer interface {
 	// SameProject reports whether a session started in dir is kept beside
 	// transcript, where the agent finds it; TranscriptOf is the transcript
 	// of session there.
@@ -484,15 +491,44 @@ type Handoffer interface {
 	// ended (ids), once it is resumed; from is the transcript of the session
 	// that has them now.
 	CarryJobs(from, to string, jobs []Job, ended []string) error
+}
+
+// SessionTeller tells which session a running agent process is in.
+type SessionTeller interface {
+	// SessionOf is the session the agent process pid is in now.
+	SessionOf(pid int, getenv func(string) string) (session string, ok bool)
+}
+
+// PromptHolder keeps prompts from a session that moves, and gives them to
+// the agent afterwards, as a hook's context (Teller).
+type PromptHolder interface {
+	Teller
+	// HoldReply is what a prompt's hook prints so that the agent drops the
+	// prompt, with no model asked; why is shown to the user.
+	HoldReply(why string) ([]byte, error)
 	// HoldsContext reports whether the transcript holds text whole as what
 	// a hook gave the agent.
 	HoldsContext(transcript, text string) bool
-	// SessionOf is the session the agent process pid is in now.
-	SessionOf(pid int, getenv func(string) string) (session string, ok bool)
+}
+
+// Handoffer moves an idle session to a new one before its prompt cache goes
+// cold (handoff.go): a prompt that makes the agent write what the next
+// session needs, a new session prepared beside the old one that holds it,
+// then one switch to that session in the same process (ResumeInput). The
+// shared code asks it for results; how the agent gets there is its own. A
+// move needs every part; a step takes only the part that it uses.
+type Handoffer interface {
+	CacheReader
+	HandoffTurner
+	HandoffSaver
+	SessionPreparer
+	ResumeInputer
+	SessionTeller
+	PromptHolder
 	InputClearer
 }
 
-// Preparation is the session a Handoffer prepares.
+// Preparation is the session a SessionPreparer prepares.
 type Preparation struct {
 	Session    string
 	Transcript string   // where the agent keeps the session (TranscriptOf)

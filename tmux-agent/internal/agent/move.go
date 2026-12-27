@@ -973,7 +973,7 @@ func readDelivering(dir string) (d delivering, ok bool) {
 // its session, as context; the watcher checks that they arrived. A held
 // prompt that the user sends again, as the agent left it in the input box,
 // is not given twice.
-func (e *Env) deliver(h Handoffer, ev Event, session string) {
+func (e *Env) deliver(h PromptHolder, ev Event, session string) {
 	if e.Reply == nil || !store.ValidName(session) {
 		return
 	}
@@ -997,7 +997,7 @@ func (e *Env) deliver(h Handoffer, ev Event, session string) {
 	}
 }
 
-func (e *Env) give(h Handoffer, ev Event, dir string, d delivering) error {
+func (e *Env) give(h PromptHolder, ev Event, dir string, d delivering) error {
 	held := filepath.Join(dir, heldFile)
 	if len(d.Held) == 0 {
 		return removeFile(held)
