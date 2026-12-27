@@ -236,14 +236,7 @@ func (e *Env) ListJobs(ctx context.Context, filterPane string) ([]JobView, error
 		if filterPane != "" && m.Pane != filterPane {
 			continue
 		}
-		info, ok := panes[m.Pane]
-		if !ok {
-			// Target pane no longer exists; clean up if process is gone.
-			if m.PID > 0 && !JobProcessAlive(m.PID, m.StartTicks) {
-				_, _ = e.Store.DeleteJob(m.ID)
-				continue
-			}
-		}
+		info := panes[m.Pane]
 		views = append(views, JobView{
 			ActiveJob: managedToActive(m),
 			Pane:      m.Pane,

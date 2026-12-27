@@ -199,3 +199,42 @@ func TestListJobsOfLinkedWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestListJobsManagedMissingPane(t *testing.T) {
+	fakeProcs(t, map[int][]string{
+		30: {"1", "S", "tmux-agent", "tmux-agent"},
+	})
+	setStarts(t, 1700000000, map[int]int64{30: 100})
+
+	st := &store.Store{Dir: t.TempDir()}
+	for _, j := range []store.ManagedJob{
+		{ID: "j-live-pane", Pane: "%1", PID: 30, StartTicks: "100"},
+		{ID: "j-live-gone", Pane: "%99", PID: 30, StartTicks: "100"},
+		{ID: "j-dead-gone", Pane: "%99", PID: 31, StartTicks: "200"},
+	} {
+		if err := st.SaveJob(j); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	env := &Env{
+		Tmux:  fakeBoxTmux{listPanesOut: "%1\x1fproj-a\x1fwin-a\x1fclaude\x1f"},
+		Store: st,
+	}
+	views, err := env.ListJobs(t.Context(), "")
+	if err != nil {
+		t.Fatalf("ListJobs: %v", err)
+	}
+	if len(views) != 2 {
+		t.Fatalf("ListJobs = %+v, want 2 live jobs", views)
+	}
+	if views[0].ID != "j-live-pane" || views[0].Window != "win-a" || views[0].Session != "proj-a" || views[0].Agent != "claude" {
+		t.Errorf("views[0] = %+v, want j-live-pane with pane metadata", views[0])
+	}
+	if views[1].ID != "j-live-gone" || views[1].Pane != "%99" || views[1].Window != "" || views[1].Session != "" || views[1].Agent != "" {
+		t.Errorf("views[1] = %+v, want j-live-gone with empty pane metadata", views[1])
+	}
+	if _, ok, err := st.LoadJob("j-dead-gone"); err != nil || ok {
+		t.Errorf("dead job j-dead-gone still in store (ok=%v, err=%v)", ok, err)
+	}
+}
