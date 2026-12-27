@@ -43,42 +43,49 @@ func TestUsageSaveOmitsLegacyHours(t *testing.T) {
 	}
 }
 
-func TestUsageLoadLegacyVersion0(t *testing.T) {
-	s := &Store{Dir: t.TempDir()}
-	p, err := s.usagePath("fakeagent", "s1")
-	if err != nil {
-		t.Fatal(err)
+func TestUsageLoadCompatibility(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		raw     string
+		version int
+		effort  string
+		output  int64
+	}{
+		{
+			name:    "legacy version 0 hours",
+			raw:     `{"agent":"fakeagent","session_id":"s1","hours":{"2026-01-05T10":{"model-a":{"output":8}}}}`,
+			version: 0,
+			effort:  "",
+			output:  8,
+		},
+		{
+			name:    "versioned tally ignores legacy hours",
+			raw:     `{"agent":"fakeagent","session_id":"s1","version":1,"by_hour":{"2026-01-05T10":{"model-a":{"high":{"output":5}}}},"hours":{"2026-01-05T10":{"model-a":{"output":99}}}}`,
+			version: 1,
+			effort:  "high",
+			output:  5,
+		},
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	legacy := `{"agent":"fakeagent","session_id":"s1","hours":{"2026-01-05T10":{"model-a":{"output":8}}}}`
-	if err := os.WriteFile(p, []byte(legacy), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := &Store{Dir: t.TempDir()}
+			p, err := s.usagePath("fakeagent", "s1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte(tc.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
 
-	got, ok, err := s.LoadUsage("fakeagent", "s1")
-	if err != nil || !ok || got.Version != 0 || got.Hours["2026-01-05T10"]["model-a"][""].Output != 8 || len(got.Hours["2026-01-05T10"]["model-a"]) != 1 {
-		t.Fatalf("loaded legacy tally = %+v, ok=%v, err=%v", got, ok, err)
-	}
-}
-
-func TestUsageLoadIgnoresLegacyHoursOnVersionedTally(t *testing.T) {
-	s := &Store{Dir: t.TempDir()}
-	p, err := s.usagePath("fakeagent", "s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	both := `{"agent":"fakeagent","session_id":"s1","version":1,"by_hour":{"2026-01-05T10":{"model-a":{"high":{"output":5}}}},"hours":{"2026-01-05T10":{"model-a":{"output":99}}}}`
-	if err := os.WriteFile(p, []byte(both), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	got, ok, err := s.LoadUsage("fakeagent", "s1")
-	if err != nil || !ok || got.Version != 1 || got.Hours["2026-01-05T10"]["model-a"]["high"].Output != 5 || len(got.Hours["2026-01-05T10"]["model-a"]) != 1 {
-		t.Fatalf("loaded versioned tally = %+v, ok=%v, err=%v", got, ok, err)
+			got, ok, err := s.LoadUsage("fakeagent", "s1")
+			if err != nil || !ok || got.Version != tc.version || got.Hours["2026-01-05T10"]["model-a"][tc.effort].Output != tc.output || len(got.Hours["2026-01-05T10"]["model-a"]) != 1 {
+				t.Fatalf("loaded tally = %+v, ok=%v, err=%v", got, ok, err)
+			}
+		})
 	}
 }
