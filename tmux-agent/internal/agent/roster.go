@@ -86,6 +86,44 @@ var aroundFormat = strings.Join([]string{
 
 const aroundFields = 18
 
+// aroundRow is one pane's aroundFormat line.
+type aroundRow struct {
+	pane, window, windowName string
+	session                  string
+	roster                   string
+	oneShot                  bool
+	promptSent, promptFrom   string
+	labels                   string
+	run                      string
+	owner                    string
+	flag, flagAt, flagReason string
+	idleAt, started          string
+	nudged                   string
+	closing                  string
+}
+
+// parseAroundRow reads an aroundFormat line, whose fields it takes in that
+// order; ok is false for a line that is not whole.
+func parseAroundRow(line string) (r aroundRow, ok bool) {
+	f := strings.SplitN(line, "\x1f", aroundFields)
+	if len(f) < aroundFields {
+		return aroundRow{}, false
+	}
+	return aroundRow{
+		pane: f[0], window: f[1], windowName: f[2], session: f[3], roster: f[4],
+		oneShot: f[5] == "1", promptSent: f[6], labels: f[7], promptFrom: f[8],
+		run: f[9], owner: f[10], flag: f[11], flagAt: f[12],
+		idleAt: f[13], started: f[14], nudged: f[15], flagReason: f[16],
+		closing: f[17],
+	}, true
+}
+
+// live reports whether the pane holds an agent another one can reach. One
+// whose window closes at its turn's end is done: no peer.
+func (r aroundRow) live() bool {
+	return r.closing == "" && (r.session != "" || (r.run != "" && !r.oneShot))
+}
+
 // tells reports whether the hook of ev can tell the agent text, and so
 // reads the live agents (aroundOf).
 func (e *Env) tells(a Agent, ev Event) bool {
@@ -96,16 +134,19 @@ func (e *Env) tells(a Agent, ev Event) bool {
 // aroundOf reads the live agents and the pane's own record from the
 // panes' aroundFormat lines.
 func (e *Env) aroundOf(lines []string) around {
-	var rows [][]string
+	var rows []aroundRow
 	var ar around
 	for _, line := range lines {
-		f := strings.SplitN(line, "\x1f", aroundFields)
-		if len(f) < aroundFields {
+		r, ok := parseAroundRow(line)
+		if !ok {
 			continue
 		}
-		rows = append(rows, f)
-		if f[0] == e.Pane {
-			ar = around{ok: true, ownWin: f[1], ownName: f[2], roster: f[4], oneShot: f[5] == "1", sent: f[6], from: f[8], nudged: f[15]}
+		rows = append(rows, r)
+		if r.pane == e.Pane {
+			ar = around{
+				ok: true, ownWin: r.window, ownName: r.windowName, roster: r.roster, oneShot: r.oneShot,
+				sent: r.promptSent, from: r.promptFrom, nudged: r.nudged,
+			}
 		}
 	}
 	if !ar.ok {
@@ -113,39 +154,37 @@ func (e *Env) aroundOf(lines []string) around {
 	}
 	now := e.now().Unix()
 	ar.now = now
-	// An agent whose window closes at its turn's end is done: no peer.
-	live := func(f []string) bool { return f[17] == "" && (f[3] != "" || (f[9] != "" && f[5] != "1")) }
 	marks := map[string]string{} // by window
 	var ownOwner string
-	for _, f := range rows {
-		if f[0] == e.Pane {
-			ownOwner = f[10]
+	for _, r := range rows {
+		if r.pane == e.Pane {
+			ownOwner = r.owner
 		}
 	}
 	counted := map[string]bool{} // a pane in a window of two sessions is listed twice
-	for _, f := range rows {
-		if !live(f) || f[1] == ar.ownWin || counted[f[0]] {
+	for _, r := range rows {
+		if !r.live() || r.window == ar.ownWin || counted[r.pane] {
 			continue
 		}
-		counted[f[0]] = true
+		counted[r.pane] = true
 		switch {
-		case f[0] == ownOwner:
-			marks[f[1]] = markOwner
-		case f[10] == e.Pane:
-			marks[f[1]] = markOwned
-			if o, ok := idleSince(f, now); ok {
+		case r.pane == ownOwner:
+			marks[r.window] = markOwner
+		case r.owner == e.Pane:
+			marks[r.window] = markOwned
+			if o, ok := idleSince(r, now); ok {
 				ar.idle = append(ar.idle, o)
 			}
 		}
 	}
 	seen := map[string]bool{ar.ownWin: true} // a window in two sessions is one
-	for _, f := range rows {
-		if !live(f) || seen[f[1]] {
+	for _, r := range rows {
+		if !r.live() || seen[r.window] {
 			continue
 		}
-		seen[f[1]] = true
-		p := peer{name: f[2], mark: marks[f[1]]}
-		for _, l := range attention.ParseLabels(f[7], now) {
+		seen[r.window] = true
+		p := peer{name: r.windowName, mark: marks[r.window]}
+		for _, l := range attention.ParseLabels(r.labels, now) {
 			if v := l.Tokens["repo"]; v != "" {
 				p.repo = v
 				break
@@ -161,22 +200,22 @@ func (e *Env) aroundOf(lines []string) around {
 // idleSince reads an agent the caller started from its list-panes row:
 // ok when it has not worked for ownedIdle. Its time counts from its last
 // flag (a cleared one's too), else from its run's start.
-func idleSince(f []string, now int64) (idleOwned, bool) {
-	state := f[11]
+func idleSince(r aroundRow, now int64) (idleOwned, bool) {
+	state := r.flag
 	if state == string(attention.Working) {
 		return idleOwned{}, false
 	}
-	at := f[12]
+	at := r.flagAt
 	if state == "" {
-		at = f[13]
+		at = r.idleAt
 	}
 	since, err := strconv.ParseInt(at, 10, 64)
 	if err != nil || since <= 0 {
-		if since, err = strconv.ParseInt(f[14], 10, 64); err != nil || since <= 0 {
+		if since, err = strconv.ParseInt(r.started, 10, 64); err != nil || since <= 0 {
 			return idleOwned{}, false // not started by the launcher: no time known
 		}
 	}
-	o := idleOwned{name: f[2], pane: f[0], since: since, waits: state == string(attention.NeedsYou), reason: f[16]}
+	o := idleOwned{name: r.windowName, pane: r.pane, since: since, waits: state == string(attention.NeedsYou), reason: r.flagReason}
 	return o, now-since >= int64(ownedIdle/time.Second)
 }
 

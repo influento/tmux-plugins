@@ -3,6 +3,8 @@ package agent
 import (
 	"strings"
 	"testing"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
 // A prompt's names where a name goes: a live agent's (any case, separators
@@ -73,5 +75,30 @@ func TestRosterText(t *testing.T) {
 	}
 	if got := rosterText(nil); got != rosterNone {
 		t.Errorf("no agents = %q", got)
+	}
+}
+
+// Each field of a row holds what aroundFormat asks tmux for it.
+func TestAroundRowMatchesFormat(t *testing.T) {
+	opt := func(name string) string { return "#{" + name + "}" }
+	line := strings.Replace(aroundFormat, opt(optOneShot), "1", 1)
+	got, ok := parseAroundRow(line)
+	if !ok {
+		t.Fatalf("a line of every field of aroundFormat is not whole: %q", line)
+	}
+	want := aroundRow{
+		pane: "#{pane_id}", window: "#{window_id}", windowName: "#{window_name}",
+		session: opt(optSession), roster: opt(optRoster), oneShot: true,
+		promptSent: opt(optPromptSent), promptFrom: opt(optPromptFrom),
+		labels: opt(attention.OptLabels), run: opt(optRun), owner: opt(attention.OptOwner),
+		flag: "#{@attention}", flagAt: "#{@attention_at}", flagReason: "#{@attention_reason}",
+		idleAt: opt(attention.OptIdleAt), started: opt(optStarted), nudged: opt(optNudged),
+		closing: opt(attention.OptClosing),
+	}
+	if got != want {
+		t.Errorf("parseAroundRow:\n got %+v\nwant %+v", got, want)
+	}
+	if _, ok := parseAroundRow(line[:strings.LastIndex(line, "\x1f")]); ok {
+		t.Error("a line with a field missing is read as whole")
 	}
 }
