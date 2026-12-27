@@ -537,7 +537,9 @@ Rules:
   session start and a compaction clear it. The list marks the agents it
   started (`started by you`, their `@agent_owner` is its pane) and its own
   owner (`your owner`): no state or age, which would change the list each
-  minute. An agent it started that has not worked for 10 min (no flag,
+  minute. A list past the agent's hook limit (`ContextMax`) is shortened
+  (marked peers first) with a count of the rest, and idle lines that do
+  not fit wait for the next hook. An agent it started that has not worked for 10 min (no flag,
   done, or waiting on the user; from its last flag, else its run's start)
   gets a line of its own, once each time it stops working
   (`@agent_nudged`). An idle agent gets these with its

@@ -174,6 +174,32 @@ func TestRosterFit(t *testing.T) {
 		}
 	})
 
+	t.Run("prioritizes marked peers when shortening", func(t *testing.T) {
+		mixed := []peer{
+			{name: "alpha", repo: "proj-a"},
+			{name: "bravo", repo: "proj-b"},
+			{name: "mike", repo: "proj-m", mark: markOwned},
+			{name: "zulu", repo: "proj-z", mark: markOwner},
+		}
+		budget := len(rosterHead) + len(peerLine(mixed[3])) + len(peerLine(mixed[2])) + len(fmt.Sprintf(rosterMore, 2))
+		got, ok := rosterFit(mixed, budget)
+		if !ok {
+			t.Fatal("rosterFit returned ok = false, want true")
+		}
+		if len(got) > budget {
+			t.Errorf("len(got) = %d, want <= %d", len(got), budget)
+		}
+		if !strings.Contains(got, "`zulu`") || !strings.Contains(got, "`mike`") {
+			t.Errorf("got = %q, want marked peers kept", got)
+		}
+		if strings.Contains(got, "`alpha`") || strings.Contains(got, "`bravo`") {
+			t.Errorf("got = %q, want unmarked peers dropped first", got)
+		}
+		if !strings.HasSuffix(got, fmt.Sprintf(rosterMore, 2)) {
+			t.Errorf("got = %q, want suffix %q", got, fmt.Sprintf(rosterMore, 2))
+		}
+	})
+
 	t.Run("budget too small", func(t *testing.T) {
 		if got, ok := rosterFit(peers, len(rosterHead)); ok || got != "" {
 			t.Errorf("rosterFit = (%q, %v), want (\"\", false)", got, ok)
@@ -282,6 +308,91 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 		}
 		if reply.Len() != 0 || logs.Len() != 0 {
 			t.Errorf("second hook reply=%q logs=%q, want both empty", reply.String(), logs.String())
+		}
+	})
+
+	t.Run("many idle entries send roster and only fitting idle lines", func(t *testing.T) {
+		pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
+		shortPeers := peers[:3]
+		shortKey := PromptKey(rosterText(shortPeers))
+		var idle []idleOwned
+		for i := range 10 {
+			idle = append(idle, idleOwned{
+				name:  fmt.Sprintf("kid-%02d", i),
+				pane:  fmt.Sprintf("%%%d", 10+i),
+				since: 1000,
+			})
+		}
+		now := int64(2000)
+		// Fit the full 3-peer roster plus exactly 2 idle lines; all 10 idle
+		// lines together far exceed maxLen and leave negative budget for roster.
+		sampleIdle := idleLine(idle[0], now)
+		maxLen := len(rosterText(shortPeers)) + 2 + len(sampleIdle) + 2 + len(sampleIdle)
+		teller := fakeTeller{max: maxLen}
+
+		var reply, logs bytes.Buffer
+		e := newEnv(pane, &reply, &logs)
+		ar := around{ok: true, ownName: "own", peers: shortPeers, idle: idle, now: now}
+		if err := e.tellAround(ctx, teller, Event{Submitted: true, Prompt: "hi"}, ar); err != nil {
+			t.Fatalf("first tellAround: %v", err)
+		}
+		if reply.Len() == 0 || reply.Len() > maxLen {
+			t.Fatalf("first reply len = %d, want in (0, %d]", reply.Len(), maxLen)
+		}
+		if logs.Len() != 0 {
+			t.Errorf("first hook unexpected logs: %q", logs.String())
+		}
+		if !strings.Contains(reply.String(), "`agent-00`") {
+			t.Errorf("first reply missing roster: %q", reply.String())
+		}
+		if !strings.Contains(reply.String(), "`kid-00`") || !strings.Contains(reply.String(), "`kid-01`") || strings.Contains(reply.String(), "`kid-02`") {
+			t.Errorf("first reply idle lines mismatch: %q", reply.String())
+		}
+		gotKey := s.Display(t, pane, "#{"+optRoster+"}")
+		if gotKey != shortKey {
+			t.Fatalf("optRoster = %q, want %q", gotKey, shortKey)
+		}
+		gotNudged := strings.Fields(s.Display(t, pane, "#{"+optNudged+"}"))
+		wantFirst := []string{idle[0].key(), idle[1].key()}
+		if !slices.Equal(gotNudged, wantFirst) {
+			t.Fatalf("optNudged = %v, want %v", gotNudged, wantFirst)
+		}
+
+		// Subsequent hooks deliver remaining idle lines in batches without logging.
+		ar.roster = gotKey
+		ar.nudged = strings.Join(gotNudged, " ")
+		for step := 0; len(gotNudged) < len(idle) && step < len(idle); step++ {
+			reply.Reset()
+			logs.Reset()
+			en := newEnv(pane, &reply, &logs)
+			if err := en.tellAround(ctx, teller, Event{ToolEnd: true}, ar); err != nil {
+				t.Fatalf("hook %d tellAround: %v", step+2, err)
+			}
+			if reply.Len() == 0 || reply.Len() > maxLen {
+				t.Fatalf("hook %d reply len = %d, want in (0, %d]", step+2, reply.Len(), maxLen)
+			}
+			if logs.Len() != 0 {
+				t.Errorf("hook %d unexpected logs: %q", step+2, logs.String())
+			}
+			if strings.Contains(reply.String(), "`agent-00`") {
+				t.Errorf("hook %d re-sent roster: %q", step+2, reply.String())
+			}
+			gotNudged = strings.Fields(s.Display(t, pane, "#{"+optNudged+"}"))
+			ar.nudged = strings.Join(gotNudged, " ")
+		}
+		if len(gotNudged) != len(idle) {
+			t.Fatalf("final optNudged count = %d, want %d", len(gotNudged), len(idle))
+		}
+
+		// Once all idle lines are sent, another hook sends and logs nothing.
+		reply.Reset()
+		logs.Reset()
+		eLast := newEnv(pane, &reply, &logs)
+		if err := eLast.tellAround(ctx, teller, Event{ToolEnd: true}, ar); err != nil {
+			t.Fatalf("final tellAround: %v", err)
+		}
+		if reply.Len() != 0 || logs.Len() != 0 {
+			t.Errorf("final hook reply=%q logs=%q, want both empty", reply.String(), logs.String())
 		}
 	})
 }

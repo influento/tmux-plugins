@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -261,12 +262,74 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 		parts = append(parts, nameLines(ev.Prompt, ar.ownName, ar.peers)...)
 	}
 	told := strings.Fields(ar.nudged)
-	var nudged []string // the idle times told, of the agents idle now
+	type pendingIdle struct {
+		key  string
+		line string
+	}
+	var pending []pendingIdle
 	for _, o := range ar.idle {
 		if !slices.Contains(told, o.key()) {
-			parts = append(parts, idleLine(o, ar.now))
+			pending = append(pending, pendingIdle{key: o.key(), line: idleLine(o, ar.now)})
 		}
-		nudged = append(nudged, o.key())
+	}
+	maxLen := t.ContextMax()
+	sentIdle := map[string]bool{}
+	allParts := slices.Clone(parts)
+	for _, p := range pending {
+		allParts = append(allParts, p.line)
+	}
+	text := strings.Join(allParts, "\n\n")
+	if len(text) <= maxLen {
+		for _, p := range pending {
+			sentIdle[p.key] = true
+		}
+	} else {
+		fitted := false
+		if rosterIdx >= 0 {
+			budget := len(list) - (len(text) - maxLen)
+			if short, ok := rosterFit(ar.peers, budget); ok {
+				allParts[rosterIdx] = short
+				text = strings.Join(allParts, "\n\n")
+				for _, p := range pending {
+					sentIdle[p.key] = true
+				}
+				fitted = true
+			}
+		}
+		if !fitted {
+			// Combined text cannot fit with all idle lines: fit the base
+			// parts (shortening the roster if needed), then include as many
+			// idle lines as fit in the remaining budget.
+			base := strings.Join(parts, "\n\n")
+			if len(base) > maxLen && rosterIdx >= 0 {
+				budget := len(list) - (len(base) - maxLen)
+				if short, ok := rosterFit(ar.peers, budget); ok {
+					parts[rosterIdx] = short
+					base = strings.Join(parts, "\n\n")
+				}
+			}
+			for _, p := range pending {
+				sep := 0
+				if len(base) > 0 {
+					sep = 2 // "\n\n"
+				}
+				if len(base)+sep+len(p.line) > maxLen {
+					continue
+				}
+				if sep > 0 {
+					base += "\n\n"
+				}
+				base += p.line
+				sentIdle[p.key] = true
+			}
+			text = base
+		}
+	}
+	var nudged []string // the idle times told, of the agents idle now
+	for _, o := range ar.idle {
+		if slices.Contains(told, o.key()) || sentIdle[o.key()] {
+			nudged = append(nudged, o.key())
+		}
 	}
 	opts := map[string]string{}
 	if n := strings.Join(nudged, " "); n != ar.nudged {
@@ -275,23 +338,15 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 	if changed {
 		opts[optRoster] = key
 	}
-	text := strings.Join(parts, "\n\n")
 	if text == "" {
 		return e.paneOpts(ctx, opts) // an agent that worked again leaves the list
-	}
-	if len(text) > t.ContextMax() && rosterIdx >= 0 {
-		budget := len(list) - (len(text) - t.ContextMax())
-		if short, ok := rosterFit(ar.peers, budget); ok {
-			parts[rosterIdx] = short
-			text = strings.Join(parts, "\n\n")
-		}
 	}
 	if err := e.tell(t, ev, text, "roster"); err != nil {
 		return err
 	}
 	if !e.replied {
 		if changed {
-			if _, ok := rosterFit(ar.peers, t.ContextMax()); !ok {
+			if _, ok := rosterFit(ar.peers, maxLen); !ok {
 				return e.paneOpts(ctx, map[string]string{optRoster: key})
 			}
 		}
@@ -368,9 +423,21 @@ func rosterText(peers []peer) string {
 	return b.String()
 }
 
+func peerPriority(p peer) int {
+	switch p.mark {
+	case markOwner:
+		return 0
+	case markOwned:
+		return 1
+	default:
+		return 2
+	}
+}
+
 // rosterFit returns the roster of peers shortened to at most budget bytes.
-// When peers do not all fit, it keeps as many leading lines as fit plus a
-// count of the rest; ok is false when even the header and count exceed budget.
+// When peers do not all fit, it keeps marked peers (owner, then started by
+// you) first, then as many remaining lines as fit plus a count of the rest;
+// ok is false when even the header and count exceed budget.
 func rosterFit(peers []peer, budget int) (string, bool) {
 	full := rosterText(peers)
 	if len(full) <= budget {
@@ -382,13 +449,17 @@ func rosterFit(peers []peer, budget int) (string, bool) {
 	if len(rosterHead)+len(fmt.Sprintf(rosterMore, len(peers))) > budget {
 		return "", false
 	}
+	ordered := slices.Clone(peers)
+	slices.SortStableFunc(ordered, func(a, b peer) int {
+		return cmp.Compare(peerPriority(a), peerPriority(b))
+	})
 	var b strings.Builder
 	b.WriteString(rosterHead)
 	kept := 0
-	for i, p := range peers {
+	for i, p := range ordered {
 		line := peerLine(p)
 		tailLen := 0
-		if rem := len(peers) - i - 1; rem > 0 {
+		if rem := len(ordered) - i - 1; rem > 0 {
 			tailLen = len(fmt.Sprintf(rosterMore, rem))
 		}
 		if b.Len()+len(line)+tailLen > budget {
@@ -397,8 +468,8 @@ func rosterFit(peers []peer, budget int) (string, bool) {
 		b.WriteString(line)
 		kept = i + 1
 	}
-	if kept < len(peers) {
-		fmt.Fprintf(&b, rosterMore, len(peers)-kept)
+	if kept < len(ordered) {
+		fmt.Fprintf(&b, rosterMore, len(ordered)-kept)
 	}
 	return b.String(), true
 }
