@@ -40,6 +40,9 @@ func (j Job) due(listed, now time.Time) (time.Time, bool) {
 		}
 		n[i] = v
 	}
+	if n[0] < 0 || n[0] > 59 || n[1] < 0 || n[1] > 23 {
+		return time.Time{}, false
+	}
 	if noDay {
 		t := time.Date(listed.Year(), listed.Month(), listed.Day(), n[1], n[0], 0, 0, listed.Location())
 		if t.Before(listed.Truncate(time.Minute)) {
@@ -47,12 +50,16 @@ func (j Job) due(listed, now time.Time) (time.Time, bool) {
 		}
 		return t, true
 	}
-	for year := now.Year() - 1; ; year++ {
+	if n[2] < 1 || n[2] > 31 || n[3] < 1 || n[3] > 12 {
+		return time.Time{}, false
+	}
+	for year := now.Year() - 1; year <= now.Year()+1; year++ {
 		t := time.Date(year, time.Month(n[3]), n[2], n[1], n[0], 0, 0, now.Location())
 		if t.After(now.Add(-jobPast)) {
 			return t, true
 		}
 	}
+	return time.Time{}, false
 }
 
 // came reports whether a one-shot's time is past, or about to be.

@@ -68,6 +68,31 @@ func TestJobsMissingWakeup(t *testing.T) {
 	}
 }
 
+func TestJobDueMalformed(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name     string
+		schedule string
+	}{
+		{"negative minute", "-1 12 1 6 *"},
+		{"minute over 59", "60 12 1 6 *"},
+		{"negative hour", "0 -1 1 6 *"},
+		{"hour over 23", "0 24 1 6 *"},
+		{"negative minute noDay", "-1 12 * * *"},
+		{"hour over 23 noDay", "0 24 * * *"},
+		{"day zero", "0 12 0 6 *"},
+		{"day over 31", "0 12 32 6 *"},
+		{"negative day", "0 12 -5 6 *"},
+		{"month zero", "0 12 1 0 *"},
+		{"month over 12", "0 12 1 13 *"},
+		{"negative month", "0 12 1 -100000 *"},
+	} {
+		if at, ok := (Job{ID: "bad", Schedule: tc.schedule}).due(now, now); ok {
+			t.Errorf("%s (%q): due = %v, true; want false", tc.name, tc.schedule, at)
+		}
+	}
+}
+
 // A move of another version, one past its time, and one whose process is
 // gone or another by now hold nothing.
 func TestUnderWay(t *testing.T) {
