@@ -18,6 +18,11 @@ section the entry to take first is first.
 
 ## Tests
 
+- `TestLookReadsGitUnlocked/no_session_yet` (`tmux-agent/internal/agent`)
+  fails intermittently when parallel tests spawn subprocesses (bug):
+  `internal/lockfile` unlocks only by closing the fd, so a child process
+  forked concurrently can briefly hold a duplicated fd and keep the flock
+  until exec; explicit `LOCK_UN` before `Close` avoids the race.
 - `TestTmuxHookDeathShowsNothing` (`tmux-revive/internal/revive/revive_test.go`)
   fails under load (bug): it renames the test binary away and then writes a
   stub, leaving a gap where a hook finds no binary (`returned 127`).
