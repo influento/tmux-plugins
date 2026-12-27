@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -30,9 +31,21 @@ type reportSpec struct {
 	build    func(d tally.Data, since time.Time, path string) (reportWriter, error)
 }
 
-// runTokenReport handles the flags, tally refresh, and JSON/table output
-// shared by `tokens` and its report subcommands.
+// runTokenReport runs `tokens` or one of its report subcommands. A report
+// that printed exits with its scan's code.
 func (a *app) runTokenReport(spec reportSpec, args []string, now time.Time) int {
+	var scanned int
+	failed := a.runCode(spec.cmd, func() (err error) {
+		scanned, err = a.printTokenReport(spec, args, now)
+		return err
+	})
+	return cmp.Or(failed, scanned)
+}
+
+// printTokenReport handles the flags, tally refresh, and JSON/table output
+// shared by the reports, and returns the code of the scan, which prints its
+// own errors.
+func (a *app) printTokenReport(spec reportSpec, args []string, now time.Time) (int, error) {
 	fs := flag.NewFlagSet(spec.cmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sinceArg := fs.String("since", "7d", "")
@@ -46,40 +59,32 @@ func (a *app) runTokenReport(spec reportSpec, args []string, now time.Time) int 
 		spec.addFlags(fs)
 	}
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *top < 0 || (spec.valid != nil && !spec.valid()) {
-		fmt.Fprint(a.stderr, usage)
-		return exitUsage
-	}
-	fail := func(code int, err error) int {
-		fmt.Fprintf(a.stderr, "tmux-agent %s: %v\n", spec.cmd, err)
-		return code
+		return 0, errUsage
 	}
 	since, err := tally.Since(*sinceArg, now, time.Local)
 	if err != nil {
-		return fail(exitUsage, err)
+		return 0, exitWith(exitUsage, "%v", err)
 	}
 	if pathArg != "" {
 		if pathArg, err = filepath.Abs(expandHome(pathArg, a.getenv("HOME"))); err != nil {
-			return fail(exitUsage, err)
+			return 0, exitWith(exitUsage, "%v", err)
 		}
 	}
 	code := a.scanTokens(true) // a failed read leaves the tallies as they were
 	d, err := a.tokenData()
 	if err != nil {
-		return fail(1, err)
+		return 0, err
 	}
 	r, err := spec.build(d, since, pathArg)
 	if err != nil {
-		return fail(1, err)
+		return 0, err
 	}
 	if *asJSON {
 		err = r.WriteJSON(a.stdout)
 	} else {
 		err = r.WriteTable(a.stdout, *top)
 	}
-	if err != nil {
-		return fail(1, err)
-	}
-	return code
+	return code, err
 }
 
 // tokenReport brings the token tallies up to date and, unless it runs as

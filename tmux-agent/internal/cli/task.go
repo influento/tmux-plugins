@@ -108,31 +108,20 @@ func (a *app) boundPanes(ctx context.Context, key string) ([]boundPane, error) {
 
 // taskCommand runs `task end` and `task list`.
 func (a *app) taskCommand(args []string) int {
-	if len(args) == 0 {
-		fmt.Fprint(a.stderr, usage)
-		return exitUsage
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	defer cancel()
-	var code int
-	var err error
-	switch args[0] {
-	case "end":
-		code, err = a.taskEnd(ctx, args[1:])
-	case "list":
-		err = a.taskList(ctx, args[1:])
-	default:
-		err = errUsage
-	}
-	switch {
-	case errors.Is(err, errUsage):
-		fmt.Fprint(a.stderr, usage)
-		return exitUsage
-	case err != nil:
-		fmt.Fprintf(a.stderr, "tmux-agent task %s: %v\n", args[0], err)
-		return 1
-	}
-	return code
+	return a.runCode("task "+first(args), func() error {
+		if len(args) == 0 {
+			return errUsage
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+		defer cancel()
+		switch args[0] {
+		case "end":
+			return a.taskEnd(ctx, args[1:])
+		case "list":
+			return a.taskList(ctx, args[1:])
+		}
+		return errUsage
+	})
 }
 
 // endedJSON is what `task end --json` prints.
@@ -145,7 +134,7 @@ type endedJSON struct {
 // taskEnd forgets a task, then with --close closes its windows, the
 // caller's own last (merge and drop run in the task's window). An unknown
 // task exits 4 and closes nothing.
-func (a *app) taskEnd(ctx context.Context, args []string) (int, error) {
+func (a *app) taskEnd(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("task end", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	source := fs.String("source", "", "")
@@ -156,30 +145,29 @@ func (a *app) taskEnd(ctx context.Context, args []string) (int, error) {
 		id, rest = args[0], args[1:] // the id may come before the flags
 	}
 	if err := fs.Parse(rest); err != nil {
-		return 0, errUsage
+		return errUsage
 	}
 	if id == "" && fs.NArg() == 1 {
 		id = fs.Arg(0)
 	} else if fs.NArg() > 0 {
-		return 0, errUsage
+		return errUsage
 	}
 	if !store.ValidName(id) || !store.ValidName(*source) {
-		return 0, errUsage
+		return errUsage
 	}
 	t, ok, err := a.env.Store.LoadTask(*source, id)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if !ok {
-		fmt.Fprintf(a.stderr, "tmux-agent task end: no open task %s/%s\n", *source, id)
-		return exitNoTask, nil
+		return exitWith(exitNoTask, "no open task %s/%s", *source, id)
 	}
 	bound, err := a.boundPanes(ctx, t.Key())
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if _, err := a.env.Store.DeleteTask(t.Source, t.ID); err != nil {
-		return 0, err
+		return err
 	}
 	var panes []string
 	var wins []window
@@ -190,7 +178,7 @@ func (a *app) taskEnd(ctx context.Context, args []string) (int, error) {
 		}
 	}
 	if err := a.env.UnbindTask(ctx, t.Key(), panes); err != nil {
-		return 0, err
+		return err
 	}
 	print := func(closed []window) error {
 		if *asJSON {
@@ -203,9 +191,9 @@ func (a *app) taskEnd(ctx context.Context, args []string) (int, error) {
 		return a.printClosed(closed, false)
 	}
 	if !*closeWins {
-		return 0, print(nil)
+		return print(nil)
 	}
-	return 0, a.closeThese(ctx, wins, print)
+	return a.closeThese(ctx, wins, print)
 }
 
 // listJSON is what `task list --json` prints.

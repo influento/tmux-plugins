@@ -409,9 +409,8 @@ func TestCloseLinkedOrGroupedWindow(t *testing.T) {
 			if bound, err := a.boundPanes(t.Context(), task.Key()); err != nil || len(bound) != 1 {
 				t.Fatalf("boundPanes = (%+v, %v), want 1 pane", bound, err)
 			}
-			code, err := a.taskEnd(t.Context(), []string{"t-1", "--source", "tool-a", "--close", "--json"})
-			if err != nil || code != 0 {
-				t.Fatalf("taskEnd = (%d, %v), want (0, nil)", code, err)
+			if err := a.taskEnd(t.Context(), []string{"t-1", "--source", "tool-a", "--close", "--json"}); err != nil {
+				t.Fatalf("taskEnd: %v", err)
 			}
 			var got endedJSON
 			if err := json.Unmarshal(a.stdout.(*bytes.Buffer).Bytes(), &got); err != nil {

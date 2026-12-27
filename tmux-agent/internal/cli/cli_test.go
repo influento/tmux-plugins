@@ -29,6 +29,19 @@ func run(t *testing.T, args ...string) (stdout string, code int) {
 	return out.String(), code
 }
 
+// kill of a schedule that is not open exits as `schedule rm` does.
+func TestKillUnknownScheduleExitCode(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	for _, id := range []string{"sc-none", "not/a/name"} {
+		for _, args := range [][]string{{"schedule", "rm", id}, {"kill", "schedule:" + id}} {
+			if _, code := run(t, args...); code != 4 {
+				t.Errorf("%q exits %d, want 4", args, code)
+			}
+		}
+	}
+}
+
 // tmux-init sets one hook per event at [10], and running it again replaces
 // them: no duplicates, and other indexes, such as tmux-revive's [20] and the
 // user's own, stay. It also redraws the marks in the theme's colours, as

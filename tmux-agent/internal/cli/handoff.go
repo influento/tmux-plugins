@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"time"
 
@@ -13,11 +12,12 @@ import (
 
 // handoffCommand runs `handoff undo [PANE]`.
 func (a *app) handoffCommand(args []string) int {
-	if len(args) == 0 || args[0] != "undo" {
-		fmt.Fprint(a.stderr, usage)
-		return exitUsage
-	}
-	return a.runCode("handoff undo", func() error { return a.handoffUndo(args[1:]) })
+	return a.runCode("handoff undo", func() error {
+		if len(args) == 0 || args[0] != "undo" {
+			return errUsage
+		}
+		return a.handoffUndo(args[1:])
+	})
 }
 
 // handoffUndo takes PANE (as prompt names it; the caller's own pane by

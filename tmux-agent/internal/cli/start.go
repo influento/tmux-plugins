@@ -45,7 +45,7 @@ type startedJSON struct {
 // start opens a window that runs an agent through the launcher, and
 // returns once the agent is ready. It prints the new pane, or with --json
 // what it opened.
-func (a *app) start(args []string) int {
+func (a *app) start(args []string) error {
 	fs := flag.NewFlagSet("start", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var o startOpts
@@ -61,27 +61,23 @@ func (a *app) start(args []string) int {
 	err := fs.Parse(args)
 	badRepo := o.repo != "" && (o.cwd != "" || !validRepoName(o.repo))
 	if err != nil || fs.NArg() == 0 || *timeout <= 0 || badRepo {
-		fmt.Fprint(a.stderr, usage)
-		return exitUsage
+		return errUsage
 	}
 	if o.task, o.bind, err = tf.task(); err != nil {
-		fmt.Fprintf(a.stderr, "tmux-agent start: %v\n", err)
-		return exitUsage
+		return exitWith(exitUsage, "%v", err)
 	}
 	o.agent, o.args = fs.Arg(0), fs.Args()[1:]
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	return a.runCode("start", func() error {
-		opened, err := a.startAgent(ctx, o, *timeout)
-		if err != nil {
-			return err
-		}
-		if *asJSON {
-			return json.NewEncoder(a.stdout).Encode(opened)
-		}
-		_, err = fmt.Fprintln(a.stdout, opened.Pane)
+	opened, err := a.startAgent(ctx, o, *timeout)
+	if err != nil {
 		return err
-	})
+	}
+	if *asJSON {
+		return json.NewEncoder(a.stdout).Encode(opened)
+	}
+	_, err = fmt.Fprintln(a.stdout, opened.Pane)
+	return err
 }
 
 // startOpts is what start opens: the agent, its arguments, and the

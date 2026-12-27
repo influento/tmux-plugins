@@ -364,7 +364,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		a.env.Log, a.env.Debug = a.logf, a.debugf // the terminal belongs to the agent
 		return a.env.Launch(a.reg.Get(rest[0]), rest[1:], self, stderr)
 	case "start":
-		return a.start(rest)
+		return a.runCode(cmd, func() error { return a.start(rest) })
 	case "send":
 		return a.runCode(cmd, func() error { return a.sendCommand(rest, stdin) })
 	case "read":
@@ -393,7 +393,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 	case "subagents":
 		return a.subagents(rest)
 	case "limits":
-		return a.limits(rest)
+		return a.runCode(cmd, func() error { return a.limits(rest) })
 	case "dashboard":
 		return a.dashboard(rest, os.Stdin)
 	case "tokens":
@@ -419,16 +419,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	err := a.command(ctx, cmd, rest)
-	if errors.Is(err, errUsage) {
-		fmt.Fprint(stderr, usage)
-		return exitUsage
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "tmux-agent %s: %v\n", cmd, err)
-		return 1
-	}
-	return 0
+	return a.runCode(cmd, func() error { return a.command(ctx, cmd, rest) })
 }
 
 var errUsage = errors.New("usage")
@@ -598,7 +589,7 @@ func (a *app) spawnLimits(ag agent.Agent) { a.spawn("limits", ag.Name(), strconv
 
 // limits logs how much of an agent's limits is used (Env.KeepLimits),
 // once process pid, if any, exited.
-func (a *app) limits(args []string) int {
+func (a *app) limits(args []string) error {
 	var pid int
 	if len(args) == 2 {
 		var err error
@@ -609,8 +600,7 @@ func (a *app) limits(args []string) int {
 	}
 	ag, ok := a.reg.Lookup(strings.Join(args, " "))
 	if len(args) != 1 || !ok || pid < 0 {
-		fmt.Fprint(a.stderr, usage)
-		return exitUsage
+		return errUsage
 	}
 	a.env.Log, a.env.Debug = a.logf, a.debugf
 	if pid > 0 {
@@ -619,11 +609,10 @@ func (a *app) limits(args []string) int {
 		cancel()
 	}
 	if err := a.env.KeepLimits(context.Background(), ag); err != nil {
-		fmt.Fprintf(a.stderr, "tmux-agent limits: %v\n", err)
 		a.logf("limits %s: %v", ag.Name(), err)
-		return 1
+		return err
 	}
-	return 0
+	return nil
 }
 
 // limitsHookWait is how long limits waits for the hook that started it.
