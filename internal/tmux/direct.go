@@ -156,6 +156,7 @@ func identify(env []string, inTmux bool) []byte {
 func converse(ctx context.Context, conn net.Conn) (stdout, stderr string, err error) {
 	var o, e bytes.Buffer
 	head := make([]byte, msgHeader)
+	buf := make([]byte, maxMsg-msgHeader)
 	for {
 		if _, err := io.ReadFull(conn, head); err != nil {
 			return o.String(), cmp.Or(e.String(), "server exited unexpectedly"), lost(ctx)
@@ -164,7 +165,7 @@ func converse(ctx context.Context, conn net.Conn) (stdout, stderr string, err er
 		if n < msgHeader || n > maxMsg {
 			return o.String(), e.String(), fmt.Errorf("a message of %d bytes from the server", n)
 		}
-		data := make([]byte, n-msgHeader)
+		data := buf[:n-msgHeader]
 		if _, err := io.ReadFull(conn, data); err != nil {
 			return o.String(), cmp.Or(e.String(), "server exited unexpectedly"), lost(ctx)
 		}
