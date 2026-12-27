@@ -88,20 +88,28 @@ func TestIdleSince(t *testing.T) {
 	}
 
 	t.Run("idle returns updateTime", func(t *testing.T) {
-		got, ok := a.IdleSince(42, "sess-idle", directEnv)
+		got, ok := a.IdleSince(t.Context(), 42, "sess-idle", directEnv)
 		if !ok || !got.Equal(idleAt) {
 			t.Errorf("IdleSince = (%v, %v), want (%v, true)", got, ok, idleAt)
 		}
 	})
 
+	t.Run("ends with the caller's context", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if got, ok := a.IdleSince(ctx, 42, "sess-idle", directEnv); ok {
+			t.Errorf("IdleSince(canceled) = (%v, true), want false", got)
+		}
+	})
+
 	t.Run("running returns false", func(t *testing.T) {
-		if got, ok := a.IdleSince(42, "sess-running", directEnv); ok {
+		if got, ok := a.IdleSince(t.Context(), 42, "sess-running", directEnv); ok {
 			t.Errorf("IdleSince(running) = (%v, true), want false", got)
 		}
 	})
 
 	t.Run("cancelling returns false", func(t *testing.T) {
-		if got, ok := a.IdleSince(42, "sess-cancelling", directEnv); ok {
+		if got, ok := a.IdleSince(t.Context(), 42, "sess-cancelling", directEnv); ok {
 			t.Errorf("IdleSince(cancelling) = (%v, true), want false", got)
 		}
 	})
@@ -117,14 +125,14 @@ func TestIdleSince(t *testing.T) {
 			}
 			return ""
 		}
-		got, ok := a.IdleSince(42, session, watcherEnv)
+		got, ok := a.IdleSince(t.Context(), 42, session, watcherEnv)
 		if !ok || !got.Equal(idleAt) {
 			t.Errorf("IdleSince(cached) = (%v, %v), want (%v, true)", got, ok, idleAt)
 		}
 	})
 
 	t.Run("missing env returns false", func(t *testing.T) {
-		if got, ok := a.IdleSince(42, "sess-idle", func(string) string { return "" }); ok {
+		if got, ok := a.IdleSince(t.Context(), 42, "sess-idle", func(string) string { return "" }); ok {
 			t.Errorf("IdleSince(empty env) = (%v, true), want false", got)
 		}
 	})

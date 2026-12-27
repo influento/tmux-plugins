@@ -365,7 +365,7 @@ func (e *Env) readyFor(ctx context.Context, a Agent, pid int, l live) (why strin
 		}
 	} else {
 		if id, ok := a.(Idler); ok && !waits && id.StatusFile(pid, e.getenv) != "" {
-			if _, idle := id.IdleSince(pid, l.session, e.getenv); !idle {
+			if _, idle := id.IdleSince(ctx, pid, l.session, e.getenv); !idle {
 				return whyReady, nil
 			}
 		}

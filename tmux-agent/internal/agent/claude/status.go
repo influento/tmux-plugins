@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -67,7 +68,7 @@ var idleStatuses = []string{"idle", "shell"}
 // IdleSince reports when Claude Code's process pid went idle in session:
 // ok is false while it works or waits on a dialog, or when its file is
 // missing, unreadable or of another session.
-func (c Claude) IdleSince(pid int, session string, getenv func(string) string) (time.Time, bool) {
+func (c Claude) IdleSince(_ context.Context, pid int, session string, getenv func(string) string) (time.Time, bool) {
 	f, ok := c.process(pid, session, getenv)
 	if !ok || !slices.Contains(idleStatuses, f.Status) || f.Since <= 0 {
 		return time.Time{}, false

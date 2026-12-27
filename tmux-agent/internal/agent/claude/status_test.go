@@ -38,13 +38,13 @@ func TestIdleSince(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "42.json"), []byte(tt.body), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			got, ok := Claude{}.IdleSince(42, session, getenv)
+			got, ok := Claude{}.IdleSince(t.Context(), 42, session, getenv)
 			if ok != tt.ok || (ok && !got.Equal(at)) {
 				t.Errorf("IdleSince = %v, %v; want ok %v at %v", got, ok, tt.ok, at)
 			}
 		})
 	}
-	if _, ok := (Claude{}).IdleSince(43, session, getenv); ok {
+	if _, ok := (Claude{}).IdleSince(t.Context(), 43, session, getenv); ok {
 		t.Error("IdleSince of a process with no file: ok")
 	}
 	if got, want := (Claude{}).StatusFile(42, getenv), filepath.Join(dir, "42.json"); got != want {

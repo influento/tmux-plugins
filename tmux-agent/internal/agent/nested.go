@@ -177,11 +177,16 @@ func (e *Env) endHooksHeldIdle(ctx context.Context, pane string, pid int) error 
 	if pid <= 0 {
 		return nil
 	}
-	defer e.lock(ctx)()
 	pe := *e
 	pe.Pane = pane
+	before, err := pe.readLive(ctx)
+	if err != nil || before.heldBy != heldHooks {
+		return err
+	}
+	asked := e.askIdle(ctx, e.Registry.Get(before.agent), pid, before)
+	defer e.lock(ctx)()
 	l, err := pe.readLive(ctx)
-	if err != nil || l.heldBy != heldHooks {
+	if err != nil || l.heldBy != heldHooks || l.agent != before.agent {
 		return err
 	}
 	a := e.Registry.Get(l.agent)
@@ -189,7 +194,7 @@ func (e *Env) endHooksHeldIdle(ctx context.Context, pane string, pid int) error 
 	if !ok {
 		return nil
 	}
-	_, err = e.endHooksHeld(ctx, pane, a, l, func() (time.Time, bool) { return e.idleSince(a, id, pid, l) })
+	_, err = e.endHooksHeld(ctx, pane, a, l, func() (time.Time, bool) { return e.idleSince(ctx, a, id, pid, l, asked) })
 	return err
 }
 

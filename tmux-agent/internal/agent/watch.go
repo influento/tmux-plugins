@@ -199,8 +199,9 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 // watchState is what a watcher follows now.
 type watchState struct {
 	a              Agent
-	process        int       // the agent's process, once known: its status file
-	processAt      time.Time // when the watcher first knew it
+	process        int        // the agent's process, once known: its status file
+	processAt      time.Time  // when the watcher first knew it
+	asked          idleAnswer // this look's, from before the lock
 	files          *fileWatch
 	exits          *exitWatch
 	transcript     string // the session's transcript the files follow
@@ -317,6 +318,10 @@ func (e *Env) reportGit(ctx context.Context, label *attention.Label) error {
 // followed.
 func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 	before, label := e.readCheckout(ctx, w, git)
+	w.asked = idleAnswer{}
+	if before.agent == w.a.Name() {
+		w.asked = e.askIdle(ctx, w.a, w.process, before)
+	}
 	l, hasSession, err := e.lookLocked(ctx, w, before, label)
 	if err != nil || !hasSession || !scan {
 		return err
@@ -500,7 +505,7 @@ func (e *Env) wentIdle(ctx context.Context, w *watchState, l live) error {
 	if !ok || w.process <= 0 || l.flag != attention.Working {
 		return nil
 	}
-	idle := func() (time.Time, bool) { return e.idleSince(w.a, id, w.process, l) }
+	idle := func() (time.Time, bool) { return e.idleSince(ctx, w.a, id, w.process, l, w.asked) }
 	switch l.heldBy {
 	case "":
 		if len(l.subagents) > 0 {
@@ -520,13 +525,41 @@ func (e *Env) wentIdle(ctx context.Context, w *watchState, l live) error {
 	return nil
 }
 
+// idleAnswer is what an Idler with no StatusFile said of session.
+type idleAnswer struct {
+	session string
+	at      time.Time
+	ok      bool
+}
+
+// askIdle asks an Idler with no StatusFile when agent a's process pid went
+// idle, if the pane, as before says, has a turn that its answer can end. The
+// caller does not hold the lock: a server that stalls would keep every hook
+// waiting. An answer that a new turn makes old ends nothing, as it is from
+// before that turn's flag.
+func (e *Env) askIdle(ctx context.Context, a Agent, pid int, before live) idleAnswer {
+	id, ok := a.(Idler)
+	if !ok || pid <= 0 || before.flag != attention.Working || id.StatusFile(pid, e.getenv) != "" {
+		return idleAnswer{}
+	}
+	if before.heldBy != heldHooks && (before.heldBy != "" || len(before.subagents) > 0) {
+		return idleAnswer{}
+	}
+	at, ok := id.IdleSince(ctx, pid, before.session, e.getenv)
+	return idleAnswer{session: before.session, at: at, ok: ok}
+}
+
 // idleSince is when agent a's process pid went idle in the pane's session,
-// also one that idles while its subagents run.
-func (e *Env) idleSince(a Agent, id Idler, pid int, l live) (time.Time, bool) {
+// also one that idles while its subagents run. asked is askIdle's answer,
+// which counts for an agent with no StatusFile. The caller holds the lock.
+func (e *Env) idleSince(ctx context.Context, a Agent, id Idler, pid int, l live, asked idleAnswer) (time.Time, bool) {
 	if at, ok := awaitsSubagents(a, l); ok {
 		return at, true
 	}
-	return id.IdleSince(pid, l.session, e.getenv)
+	if id.StatusFile(pid, e.getenv) == "" {
+		return asked.at, asked.ok && asked.session == l.session
+	}
+	return id.IdleSince(ctx, pid, l.session, e.getenv)
 }
 
 // awaitsSubagents reports since when the pane's agent idles at its prompt

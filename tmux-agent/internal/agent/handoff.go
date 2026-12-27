@@ -344,7 +344,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 			return nil
 		}
 	}
-	if !e.idle(w, l) {
+	if !e.idle(ctx, w, l) {
 		return nil // its other turn-end hooks run; its status file looks again
 	}
 	if why, _ := e.hindrance(w, h, l, keeps); why != "" {
@@ -439,12 +439,12 @@ func (e *Env) fire(ctx context.Context, w *watchState, h HandoffTurner, l live, 
 // idle reports whether the agent says that it idles. The flag can tell a
 // turn's end too early: a turn-end hook the agent started last is not there
 // yet when ours looks for it, and it can take the turn on.
-func (e *Env) idle(w *watchState, l live) bool {
+func (e *Env) idle(ctx context.Context, w *watchState, l live) bool {
 	id, ok := w.a.(Idler)
 	if !ok || id.StatusFile(w.process, e.getenv) == "" {
 		return true
 	}
-	_, idle := id.IdleSince(w.process, l.session, e.getenv)
+	_, idle := id.IdleSince(ctx, w.process, l.session, e.getenv)
 	return idle
 }
 
@@ -554,7 +554,7 @@ func (e *Env) turnOver(ctx context.Context, w *watchState, h HandoffTurner, l li
 	if !ok || m.PromptID == "" {
 		return nil
 	}
-	since, idle := id.IdleSince(w.process, l.session, e.getenv)
+	since, idle := id.IdleSince(ctx, w.process, l.session, e.getenv)
 	if !idle || since.UnixMilli() <= m.Typed {
 		w.idleAt = time.Time{}
 		return nil
@@ -640,7 +640,7 @@ func (e *Env) preparingStep(ctx context.Context, w *watchState, h Handoffer, l l
 	} else if why != "" {
 		return e.stopMove(ctx, m, why)
 	}
-	if !e.idle(w, l) {
+	if !e.idle(ctx, w, l) {
 		return nil // its status file looks again
 	}
 	if slices.ContainsFunc(m.Jobs, func(j Job) bool { return j.came(time.UnixMilli(m.Answered), e.now()) }) {

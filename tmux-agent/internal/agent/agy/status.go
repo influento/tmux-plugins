@@ -9,11 +9,11 @@ import (
 // reports when it became idle (state.runState == "RUN_STATE_IDLE").
 // ok is false while running/cancelling or when the language server is
 // unreachable.
-func (Agy) IdleSince(_ int, session string, getenv func(string) string) (time.Time, bool) {
+func (Agy) IdleSince(ctx context.Context, _ int, session string, getenv func(string) string) (time.Time, bool) {
 	if session == "" {
 		return time.Time{}, false
 	}
-	conv, ok := getConversation(context.Background(), session, lsEnv(session, getenv))
+	conv, ok := getConversation(ctx, session, lsEnv(session, getenv))
 	if !ok || conv.State.RunState != "RUN_STATE_IDLE" {
 		return time.Time{}, false
 	}

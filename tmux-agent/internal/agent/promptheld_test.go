@@ -26,7 +26,7 @@ func (apiOnlyIdler) Name() string                               { return "api-id
 func (apiOnlyIdler) Command() string                            { return "api-idler" }
 func (apiOnlyIdler) ProcessNames() []string                     { return []string{"api-idler"} }
 func (apiOnlyIdler) StatusFile(int, func(string) string) string { return "" }
-func (apiOnlyIdler) IdleSince(int, string, func(string) string) (time.Time, bool) {
+func (apiOnlyIdler) IdleSince(context.Context, int, string, func(string) string) (time.Time, bool) {
 	return time.Time{}, false
 }
 func (apiOnlyIdler) Draft(string) (draft, ok bool) { return false, true }
@@ -118,7 +118,7 @@ func TestPromptQueuedDoesNotFlagDraft(t *testing.T) {
 	} else if by != "" {
 		t.Fatalf("holdsPrompt = %q on empty box with queued prompt; want none (queueing is separate from user draft)", by)
 	}
-	if !e.idle(&watchState{a: a, process: os.Getpid()}, l) {
+	if !e.idle(t.Context(), &watchState{a: a, process: os.Getpid()}, l) {
 		t.Errorf("idle = false for Idler with no StatusFile, want true")
 	}
 }

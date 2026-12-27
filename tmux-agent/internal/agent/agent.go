@@ -188,9 +188,10 @@ type Interrupter interface {
 // hook and writes nothing to the transcript (Esc before the first token).
 // ok is false while the process works or waits on the user, or when its
 // file says nothing of that session. StatusFile is the file the watcher
-// follows for it.
+// follows for it; "" for an agent that keeps none, whose IdleSince asks a
+// server and so is not called under the lock (askIdle).
 type Idler interface {
-	IdleSince(pid int, session string, getenv func(string) string) (at time.Time, ok bool)
+	IdleSince(ctx context.Context, pid int, session string, getenv func(string) string) (at time.Time, ok bool)
 	StatusFile(pid int, getenv func(string) string) string
 }
 

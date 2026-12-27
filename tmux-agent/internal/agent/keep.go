@@ -386,7 +386,7 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h HandoffTurner, l li
 	case keepIsTyped:
 		return nil // the ping's turn end
 	case keepIsAnswered:
-		if !e.idle(w, l) {
+		if !e.idle(ctx, w, l) {
 			return nil // its status file looks again
 		}
 		k.Step = keepIsRewinding
@@ -439,7 +439,7 @@ func (e *Env) pingStays(ctx context.Context, k keep) error {
 // the rewind was typed: the agent takes that prompt first, and opens the
 // rewind only after its turn, however long that is.
 func (e *Env) leaveRewind(ctx context.Context, w *watchState, rw Rewinder, ping string, l live, k keep) error {
-	if l.inTurn() || !e.idle(w, l) {
+	if l.inTurn() || !e.idle(ctx, w, l) {
 		k.Deadline = e.now().Add(l.handoff.timeout).UnixMilli()
 		w.in(l.handoff.timeout / 2) // before the record's time is over
 		return e.saveKeep(ctx, k)

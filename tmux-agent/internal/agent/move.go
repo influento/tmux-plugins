@@ -1096,7 +1096,7 @@ func (e *Env) wakeStep(ctx context.Context, w *watchState, h Handoffer, l live) 
 	if l.flag == attention.Working {
 		return n > 0, nil // its turn end looks again
 	}
-	if e.idle(w, l) && !l.inMode {
+	if e.idle(ctx, w, l) && !l.inMode {
 		if cleared, err := e.clearLeft(ctx, w, h, l, append(w.given, waiting...)); err != nil || cleared {
 			return true, err
 		}

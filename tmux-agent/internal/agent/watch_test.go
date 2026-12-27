@@ -79,7 +79,7 @@ func (fileAgent) StatusFile(pid int, getenv func(string) string) string {
 	return filepath.Join(getenv("XDG_RUNTIME_DIR"), "status-"+strconv.Itoa(pid)+".json")
 }
 
-func (f fileAgent) IdleSince(pid int, session string, getenv func(string) string) (time.Time, bool) {
+func (f fileAgent) IdleSince(_ context.Context, pid int, session string, getenv func(string) string) (time.Time, bool) {
 	var s fileStatus
 	data, err := os.ReadFile(f.StatusFile(pid, getenv))
 	if err != nil || json.Unmarshal(data, &s) != nil || s.Session != session || s.Idle.IsZero() {
@@ -847,8 +847,107 @@ func TestWatchKeepsTasksHold(t *testing.T) {
 type noStatusIdler struct{ fileAgent }
 
 func (noStatusIdler) StatusFile(int, func(string) string) string { return "" }
-func (noStatusIdler) IdleSince(int, string, func(string) string) (time.Time, bool) {
+func (noStatusIdler) IdleSince(context.Context, int, string, func(string) string) (time.Time, bool) {
 	return time.Time{}, false
+}
+
+// serverIdler asks a server when it went idle, as agy does: ask stands for
+// the call.
+type serverIdler struct {
+	fileAgent
+	ask func(context.Context) time.Time
+}
+
+func (serverIdler) StatusFile(int, func(string) string) string { return "" }
+func (a serverIdler) IdleSince(ctx context.Context, _ int, _ string, _ func(string) string) (time.Time, bool) {
+	return a.ask(ctx), true
+}
+
+// A server that stalls must not keep the hooks waiting: the watcher and the
+// sweep ask it before they take the lock. What a hook changed meanwhile
+// stands.
+func TestIdleAskedWithoutTheLock(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	look := func(ctx context.Context, t *testing.T, e *Env, a Agent) error {
+		files, err := newFileWatch()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer files.close()
+		timer := func() *time.Timer {
+			tm := time.NewTimer(time.Hour)
+			t.Cleanup(func() { tm.Stop() })
+			return tm
+		}
+		w := &watchState{a: a, process: os.Getpid(), files: files, again: timer(), handoff: timer(), heldLook: timer(), gitAgain: timer()}
+		return e.look(ctx, w, false, false)
+	}
+	sweep := func(ctx context.Context, _ *testing.T, e *Env, _ Agent) error {
+		return e.endHooksHeldIdle(ctx, e.Pane, os.Getpid())
+	}
+	for _, tc := range []struct {
+		name      string
+		held      string
+		run       func(context.Context, *testing.T, *Env, Agent) error
+		meanwhile map[string]string // pane options a hook sets during the call
+		want      attention.State
+	}{
+		{name: "look, turn cut short", run: look, want: ""},
+		{name: "look, turn held by hooks", held: heldHooks, run: look, want: attention.Done},
+		{name: "look, new session meanwhile", run: look, meanwhile: map[string]string{optSession: sessionB}, want: attention.Working},
+		{name: "sweep", held: heldHooks, run: sweep, want: attention.Done},
+		{name: "sweep, new session meanwhile", held: heldHooks, run: sweep, meanwhile: map[string]string{optSession: sessionB}, want: attention.Working},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			dir := t.TempDir()
+			e := &Env{
+				Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Pane: agentWindow(t, s),
+				Store:    &store.Store{Dir: t.TempDir()},
+				Nested:   func([]string, int) bool { return false },
+				Getenv:   func(string) string { return "" },
+				LockPath: filepath.Join(dir, "lock"),
+			}
+			asks := 0
+			a := serverIdler{ask: func(ctx context.Context) time.Time {
+				asks++
+				// Not TryLock: see unlockedGitEnv.
+				lctx, cancel := context.WithTimeout(ctx, time.Second)
+				defer cancel()
+				unlock, err := lockfile.Lock(lctx, e.LockPath)
+				if err != nil {
+					t.Errorf("the server was asked under the lock: %v", err)
+					return time.Time{}
+				}
+				unlock()
+				if tc.meanwhile != nil {
+					if err := e.paneOpts(ctx, tc.meanwhile); err != nil {
+						t.Error(err)
+					}
+				}
+				return time.Now().Add(time.Second)
+			}}
+			e.Registry = NewRegistry(a)
+			transcript := filepath.Join(dir, sessionA+".jsonl")
+			write(t, transcript, "{}")
+			if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA, Transcript: transcript}); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.paneOpts(ctx, map[string]string{optHeld: tc.held}); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.run(ctx, t, e, a); err != nil {
+				t.Fatal(err)
+			}
+			if asks != 1 {
+				t.Errorf("the server was asked %d times, want 1", asks)
+			}
+			if got := s.Display(t, e.Pane, "#{@attention}"); got != string(tc.want) {
+				t.Errorf("flag = %q, want %q", got, tc.want)
+			}
+		})
+	}
 }
 
 func TestWentIdleHeldHooks(t *testing.T) {
