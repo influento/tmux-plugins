@@ -96,45 +96,19 @@ type IdleReturn struct {
 // the idle returns and which cache writes last an hour.
 const UsageCalls = 2
 
-// usageFile is a tally as written: Hours, and the same without efforts
-// as hours, the shape a tmux-agent before efforts reads and writes. Such
-// a one drops by_hour and version when it writes a tally back, but keeps
-// hours whole, so the tally loads as version 0 with every effort unknown,
-// and nothing is lost when its transcript is gone.
-type usageFile struct {
-	usageFields
-	Legacy map[string]map[string]Tokens `json:"hours,omitempty"`
-}
-
-type usageFields Usage
-
-// MarshalJSON writes the tally with hours beside by_hour.
-func (u Usage) MarshalJSON() ([]byte, error) {
-	f := usageFile{usageFields: usageFields(u)}
-	for h, models := range u.Hours {
-		for m, efforts := range models {
-			for _, tok := range efforts {
-				if f.Legacy == nil {
-					f.Legacy = map[string]map[string]Tokens{}
-				}
-				if f.Legacy[h] == nil {
-					f.Legacy[h] = map[string]Tokens{}
-				}
-				f.Legacy[h][m] = f.Legacy[h][m].Plus(tok)
-			}
-		}
-	}
-	return json.Marshal(f)
-}
-
-// UnmarshalJSON reads a tally; one of version 0 from its hours.
+// UnmarshalJSON reads a tally; a version-0 tally from before efforts
+// holds its counts in hours with no effort.
 func (u *Usage) UnmarshalJSON(data []byte) error {
-	var f usageFile
+	type usageFields Usage
+	var f struct {
+		usageFields
+		Legacy map[string]map[string]Tokens `json:"hours,omitempty"`
+	}
 	if err := json.Unmarshal(data, &f); err != nil {
 		return err
 	}
 	*u = Usage(f.usageFields)
-	if u.Version == 0 {
+	if u.Version == 0 && len(f.Legacy) > 0 {
 		u.Hours = nil
 		for h, models := range f.Legacy {
 			for m, tok := range models {

@@ -974,10 +974,8 @@ Rules:
   `perTurnEffort`, else `effort`, since 2.1.296) is kept beside its model.
   A tally or complete subagent record that an older reader made
   (`UsageVersion`, an adapter's own `UsageVersioner`, `SubagentVersion`)
-  is read again once while its files last; one whose files are gone stays, its effort unknown. A tally also
-  keeps its tokens without efforts in the old `hours` shape: a tmux-agent
-  from before efforts (a release beside a dev build) drops the rest when
-  it writes a tally back, and the tally then loads as version 0. A subagent
+  is read again once while its files last; one whose files are gone stays,
+  its effort unknown. A subagent
   counts at its start, from its record. Compactions and Claude Code's
   side calls are in no transcript. A report reads the subagents' files
   first: no hook tells of a `claude -p` run's.
