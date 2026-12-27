@@ -341,6 +341,58 @@ func TestWarmForAgent(t *testing.T) {
 	}
 }
 
+type errWarmForTmux struct {
+	err  error
+	runs int
+}
+
+func (f *errWarmForTmux) Run(context.Context, ...string) (string, error) {
+	f.runs++
+	return "", nil
+}
+func (f *errWarmForTmux) Output(context.Context, ...string) (string, error) { return "", f.err }
+func (f *errWarmForTmux) Option(context.Context, string, string, string) (string, bool, error) {
+	return "", false, f.err
+}
+func (f *errWarmForTmux) LoadBuffer(context.Context, string, []byte) error {
+	f.runs++
+	return nil
+}
+
+// Failing to read @agent_warm_for_<agent> returns the error instead of falling
+// back to the general or adapter default, so an agent set to off is not pinged.
+func TestWarmForOptionError(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	wantErr := errors.New("tmux output failed")
+	ft := &errWarmForTmux{err: wantErr}
+	a := warmer{keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}}
+	e := &Env{
+		Tmux:  ft,
+		Pane:  "%1",
+		Store: &store.Store{Dir: t.TempDir()},
+		Core:  &attention.Core{Tmux: ft},
+		Now:   func() time.Time { return now },
+	}
+	o := handoffOpts{on: true, lead: 2 * time.Minute, warmFor: 10 * time.Hour, warmForSet: true}
+	if d, err := e.warmFor(context.Background(), a, a, o); !errors.Is(err, wantErr) || d != 0 {
+		t.Fatalf("warmFor = (%v, %v), want (0, %v)", d, err, wantErr)
+	}
+	l := live{
+		agent: a.Name(), session: "s-1", context: "40", turnEnded: now.Add(-time.Hour),
+		transcript: "t.jsonl", handoff: o,
+	}
+	if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); !errors.Is(err, wantErr) {
+		t.Fatalf("armed = %v, want %v", err, wantErr)
+	}
+	if ft.runs != 0 {
+		t.Errorf("tmux Run/LoadBuffer called %d times, want 0", ft.runs)
+	}
+	if got := handoffLog(t, e); len(got) != 0 {
+		t.Errorf("logged %+v, want none", got)
+	}
+}
+
 // compact on an agent that does not compact its own context moves it.
 func TestCompactWithoutOwn(t *testing.T) {
 	t.Parallel()

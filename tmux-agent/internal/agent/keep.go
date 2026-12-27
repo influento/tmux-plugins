@@ -214,15 +214,18 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h HandoffTurner, l 
 
 // warmFor is how long after its last real turn the pane's idle session
 // is kept warm; 0 for not at all.
-func (e *Env) warmFor(ctx context.Context, a Agent, wr Warmer, o handoffOpts) time.Duration {
+func (e *Env) warmFor(ctx context.Context, a Agent, wr Warmer, o handoffOpts) (time.Duration, error) {
 	v, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+optWarmFor+"_"+a.Name()+"}")
-	if d, ok := warmForOf(v); err == nil && ok {
-		return d
+	if err != nil {
+		return 0, err
+	}
+	if d, ok := warmForOf(v); ok {
+		return d, nil
 	}
 	if o.warmForSet {
-		return o.warmFor
+		return o.warmFor, nil
 	}
-	return wr.WarmFor()
+	return wr.WarmFor(), nil
 }
 
 // warmForOf reads a value of optWarmFor: off and 0 are 0; ok is false when

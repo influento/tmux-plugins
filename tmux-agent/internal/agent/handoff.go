@@ -310,7 +310,11 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	var warmFor time.Duration
 	if wr, ok := w.a.(Warmer); p.pings && ok {
 		// Before the other skips: their reasons would hide that it is off.
-		if warmFor = e.warmFor(ctx, w.a, wr, o); warmFor <= 0 {
+		warmFor, err = e.warmFor(ctx, w.a, wr, o)
+		if err != nil {
+			return err
+		}
+		if warmFor <= 0 {
 			return skip(whyWarmOff, coldOff)
 		}
 	}
