@@ -1,11 +1,13 @@
 package ui_test
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -157,4 +159,132 @@ func TestRowWidthFallback(t *testing.T) {
 	if got := ui.RowWidth(r); got != want {
 		t.Errorf("non-terminal file: got %d, want %d", got, want)
 	}
+}
+
+func writeNotifyStub(t *testing.T, dir, logPath string, withAction bool) {
+	t.Helper()
+	var body string
+	if withAction {
+		body = `case "$1" in
+--help)
+	printf '  -A, --action=[NAME=]Text...\n'
+	exit 0
+	;;
+esac
+for a in "$@"; do
+	if [ "$a" = "-A" ]; then
+		printf 'default\n'
+		exit 0
+	fi
+done
+`
+	} else {
+		body = `case "$1" in
+--help)
+	exit 1
+	;;
+esac
+`
+	}
+	script := fmt.Sprintf(`#!/bin/sh
+first=1
+for a in "$@"; do
+	if [ "$first" = 1 ]; then first=0; else printf '\t'; fi
+	printf '%%s' "$a"
+done >> %q
+printf '\n' >> %q
+%s`, logPath, logPath, body)
+	if err := os.WriteFile(filepath.Join(dir, "notify-send"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readStubCalls(t *testing.T, logPath string) [][]string {
+	t.Helper()
+	b, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls [][]string
+	for line := range strings.SplitSeq(strings.TrimSuffix(string(b), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		calls = append(calls, strings.Split(line, "\t"))
+	}
+	return calls
+}
+
+func TestNotifyCachesProbeAndTerminatesOptions(t *testing.T) {
+	t.Run("with_action", func(t *testing.T) {
+		dir := t.TempDir()
+		logPath := filepath.Join(dir, "calls.log")
+		writeNotifyStub(t, dir, logPath, true)
+		t.Setenv("PATH", dir)
+
+		for i := range 2 {
+			clicked, err := ui.Notify(t.Context(), "-win needs you", "-body")
+			if err != nil {
+				t.Fatalf("call %d: Notify: %v", i, err)
+			}
+			if !clicked {
+				t.Fatalf("call %d: clicked = false, want true", i)
+			}
+		}
+
+		calls := readStubCalls(t, logPath)
+		want := [][]string{
+			{"--help"},
+			{"-a", "tmux", "-A", "default=Open", "--", "-win needs you", "-body"},
+			{"-a", "tmux", "-A", "default=Open", "--", "-win needs you", "-body"},
+		}
+		if len(calls) != len(want) {
+			t.Fatalf("calls = %q, want %q", calls, want)
+		}
+		for i := range want {
+			if !slices.Equal(calls[i], want[i]) {
+				t.Errorf("call %d = %q, want %q", i, calls[i], want[i])
+			}
+		}
+	})
+
+	t.Run("without_action", func(t *testing.T) {
+		dir := t.TempDir()
+		logPath := filepath.Join(dir, "calls.log")
+		writeNotifyStub(t, dir, logPath, false)
+		t.Setenv("PATH", dir)
+
+		for i := range 2 {
+			clicked, err := ui.Notify(t.Context(), "-win is done", "turn ended")
+			if err != nil {
+				t.Fatalf("call %d: Notify: %v", i, err)
+			}
+			if clicked {
+				t.Fatalf("call %d: clicked = true, want false", i)
+			}
+		}
+
+		calls := readStubCalls(t, logPath)
+		want := [][]string{
+			{"--help"},
+			{"-a", "tmux", "--", "-win is done", "turn ended"},
+			{"-a", "tmux", "--", "-win is done", "turn ended"},
+		}
+		if len(calls) != len(want) {
+			t.Fatalf("calls = %q, want %q", calls, want)
+		}
+		for i := range want {
+			if !slices.Equal(calls[i], want[i]) {
+				t.Errorf("call %d = %q, want %q", i, calls[i], want[i])
+			}
+		}
+	})
+
+	t.Run("missing_binary", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		clicked, err := ui.Notify(t.Context(), "title", "body")
+		if err != nil || clicked {
+			t.Fatalf("Notify = (%v, %v), want (false, nil)", clicked, err)
+		}
+	})
 }
