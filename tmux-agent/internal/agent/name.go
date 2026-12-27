@@ -405,8 +405,11 @@ func (e *Env) SendText(ctx context.Context, a Agent, pane, text string, first ..
 	args = append(args,
 		"paste-buffer", "-p", "-r", "-d", "-b", buf, "-t", pane, ";",
 		"send-keys", "-t", pane, "Enter")
-	_, err := e.Tmux.Run(ctx, args...)
-	return err
+	if _, err := e.Tmux.Run(ctx, args...); err != nil {
+		_, _ = e.Tmux.Run(context.WithoutCancel(ctx), "delete-buffer", "-b", buf)
+		return err
+	}
+	return nil
 }
 
 // screen is pane's screen, with its colours.
