@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 )
 
 // An agent runs under its window's name (Namer). The launcher starts it
@@ -95,12 +95,12 @@ func (t nameTable) held(pane, window string) bool {
 
 // nameRun picks the name the launcher starts the pane's agent under: the
 // one its arguments give, else its window's, else the name the session it
-// resumes gave its window, else `<repo>-<agent>`, made free. The pane's
+// resumes gave its window, else `<project>-<agent>`, made free. The pane's
 // window takes it, unless another agent's pane holds the window. When
 // givenAtStart is true (Namer), OptNameGiven is set immediately; otherwise
 // (SessionRenamer) it is left empty until a hook syncs the name to the
 // agent. The caller holds the lock.
-func (e *Env) nameRun(ctx context.Context, a Agent, given, resume string, givenAtStart bool) (string, error) {
+func (e *Env) nameRun(ctx context.Context, a Agent, given, resume, project string, givenAtStart bool) (string, error) {
 	l, err := e.readLive(ctx)
 	if err != nil {
 		return "", err
@@ -121,7 +121,7 @@ func (e *Env) nameRun(ctx context.Context, a Agent, given, resume string, givenA
 		want = e.recordedTitle(a.Name(), resume)
 	}
 	if want == "" {
-		want = e.projectName(ctx) + "-" + a.Name()
+		want = project + "-" + a.Name()
 	}
 	name := t.free(want, e.Pane, r.window)
 	opts := map[string]string{OptName: name}
@@ -165,15 +165,15 @@ func (e *Env) AgentNamed(ctx context.Context, name string) (string, error) {
 	return "", nil
 }
 
-// projectName is the repository the launcher runs in, the main
-// checkout's name in a worktree too; outside git, its folder's name.
-func (e *Env) projectName(ctx context.Context) string {
-	dir, err := os.Getwd()
-	if err != nil {
-		return "agent"
-	}
-	if h, err := e.headOf(ctx, dir); err == nil && h.Repo != "" {
+// projectName is the repository of the checkout h in the folder dir the
+// launcher runs in, the main checkout's name in a worktree too; outside git,
+// its folder's name.
+func projectName(dir string, h git.Head) string {
+	if h.Repo != "" {
 		return h.Repo
+	}
+	if dir == "" {
+		return "agent"
 	}
 	return filepath.Base(dir)
 }

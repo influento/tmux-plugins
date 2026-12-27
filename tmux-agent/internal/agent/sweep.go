@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -109,11 +110,7 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	type pane struct {
-		id, agent, session string
-		pid                int
-	}
-	var maybe, direct []pane
+	var maybe, direct []sweepPane
 	livePanes := map[string]bool{}
 	server := e.server()
 	for _, l := range strings.Split(out, "\n") {
@@ -134,11 +131,11 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		}
 		if f[2] == "" {
 			if a, ok := e.byCommand(f[5]); ok && pid > 0 {
-				direct = append(direct, pane{id: f[0], pid: pid, agent: a.Name()})
+				direct = append(direct, sweepPane{id: f[0], pid: pid, agent: a.Name()})
 			}
 			continue
 		}
-		maybe = append(maybe, pane{id: f[0], pid: pid, agent: f[2], session: f[4]})
+		maybe = append(maybe, sweepPane{id: f[0], pid: pid, agent: f[2], session: f[4]})
 	}
 	if err := e.pruneHeldFiles(ctx, server, livePanes); err != nil {
 		return err
@@ -146,17 +143,41 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 	if len(maybe) == 0 && len(direct) == 0 {
 		return nil
 	}
+	adopted, err := e.sweepLocked(ctx, maybe, direct)
+	for _, p := range adopted {
+		if gerr := e.labelAdopted(ctx, p); gerr != nil && !isGone(gerr) {
+			err = errors.Join(err, gerr)
+		}
+	}
+	return err
+}
+
+// sweepPane is a pane SweepAgents looks at.
+type sweepPane struct {
+	id, agent, session string
+	pid                int
+	dir                string // the folder of an adopted pane's agent
+}
+
+// sweepLocked is the part of SweepAgents that holds the lock: it lets go of
+// the sessions in maybe whose agent is gone, and returns the panes of direct
+// that became their agent's, which still need their git label.
+func (e *Env) sweepLocked(ctx context.Context, maybe, direct []sweepPane) (adopted []sweepPane, err error) {
 	// The processes are read under the lock: an agent that starts in the
 	// pane now is there before its first hook can write.
 	defer e.lock(ctx)()
 	tree := processTree()
 	if tree == nil {
-		return nil // no process table to tell a gone agent by
+		return nil, nil // no process table to tell a gone agent by
 	}
 	names := e.Registry.ProcessNames()
 	for _, p := range direct {
-		if err := e.adoptDirect(ctx, p.id, p.agent, firstAgentBelow(p.pid, names, tree)); err != nil && !isGone(err) {
-			return err
+		p.dir, err = e.adoptDirect(ctx, p.id, p.agent, firstAgentBelow(p.pid, names, tree))
+		if err != nil && !isGone(err) {
+			return adopted, err
+		}
+		if p.dir != "" {
+			adopted = append(adopted, p)
 		}
 	}
 	for _, p := range maybe {
@@ -168,35 +189,35 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 			if isGone(err) {
 				continue
 			}
-			return err
+			return adopted, err
 		}
 		if l.agent == "" || l.run != "" {
 			continue // a run started meanwhile
 		}
 		if err := e.releaseTitle(ctx, p.id, l); err != nil && !isGone(err) {
-			return err
+			return adopted, err
 		}
 		if err := e.dropMove(ctx, p.id); err != nil && !isGone(err) {
-			return err
+			return adopted, err
 		}
 		if err := e.dropHeldPrompts(ctx, p.id, "the agent is gone"); err != nil && !isGone(err) {
-			return err
+			return adopted, err
 		}
 		opts := clearOpts(runOpts, sessionOpts, afterTurnOpts)
 		if err := e.optsOf(ctx, p.id, opts); err != nil && !isGone(err) {
-			return err
+			return adopted, err
 		}
 		if err := e.dropSessionLabels(ctx, p.id); err != nil && !isGone(err) {
-			return err
+			return adopted, err
 		}
 		e.markEnded(e.Registry.Get(p.agent), l, p.session, EndUnknown, "")
 		e.notifyLeftover(e.Registry.Get(p.agent), l, l.box)
 		e.notifySchedules(ctx, e.Registry.Get(p.agent), p.id, p.session, e.now())
 		if err := e.Core.CloseMarked(ctx, p.id); err != nil {
-			return err
+			return adopted, err
 		}
 	}
-	return nil
+	return adopted, nil
 }
 
 // byCommand is the agent whose command tmux names a pane after.
@@ -210,27 +231,41 @@ func (e *Env) byCommand(cmd string) (Agent, bool) {
 }
 
 // adoptDirect makes pane, where an agent started without the launcher runs
-// as process pid, the agent's, as the launcher makes its own pane: with
-// the git label of the folder it runs in, the panel groups it under its
-// repository before its first hook, which an agent such as agy sends only
-// at the first prompt. Its end, a hook's or the sweep's, lets both go.
-// The caller holds the lock.
-func (e *Env) adoptDirect(ctx context.Context, pane, agent string, pid int) error {
+// as process pid, the agent's, as the launcher makes its own pane, and
+// returns the folder it runs in, "" when it did not. With that folder's git
+// label, which the caller sets once it let go of the lock (labelAdopted), the
+// panel groups it under its repository before its first hook, which an agent
+// such as agy sends only at the first prompt. Its end, a hook's or the
+// sweep's, lets both go. The caller holds the lock.
+func (e *Env) adoptDirect(ctx context.Context, pane, agent string, pid int) (dir string, err error) {
 	if pid <= 0 {
-		return nil
+		return "", nil
 	}
 	l, err := e.liveOf(ctx, pane)
 	if err != nil || l.agent != "" || l.run != "" {
-		return err // a hook or a launcher came first
+		return "", err // a hook or a launcher came first
 	}
-	dir := startFolder(pid)
+	dir = startFolder(pid)
 	if dir == "" {
-		return nil // the process is gone
+		return "", nil // the process is gone
 	}
 	if err := e.optsOf(ctx, pane, map[string]string{optAgent: agent, optCwd: dir}); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// labelAdopted reads the checkout of p's agent, then sets the pane's git
+// label, unless the pane went to another agent or folder during the read.
+// The caller does not hold the lock: every hook would wait for git.
+func (e *Env) labelAdopted(ctx context.Context, p sweepPane) error {
+	label := e.gitLabelOf(ctx, p.dir, func() string { return p.dir })
+	defer e.lock(ctx)()
+	l, err := e.liveOf(ctx, p.id)
+	if err != nil || l.agent != p.agent || l.cwd != p.dir {
 		return err
 	}
-	return e.Core.Report(ctx, pane, e.gitLabelOf(ctx, dir, func() string { return dir }))
+	return e.Core.Report(ctx, p.id, label)
 }
 
 // wasKilled reports whether the session's record says its run was killed,

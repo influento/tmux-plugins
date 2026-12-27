@@ -3,12 +3,16 @@ package agent
 import (
 	"context"
 	"maps"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
@@ -152,5 +156,102 @@ func callsNaming(t *testing.T, s *tmuxtest.Server, command string, opts ...strin
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Clone(calls)
+	}
+}
+
+// unlockedGitEnv is an Env on pane whose git fails the test when it runs
+// while the lock is held, then calls during, when not nil. reads counts its
+// runs.
+func unlockedGitEnv(t *testing.T, s *tmuxtest.Server, a Agent, pane string, during func()) (e *Env, reads *int) {
+	t.Helper()
+	reads = new(int)
+	lock := filepath.Join(s.RuntimeDir, "lock")
+	return &Env{
+		Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: pane,
+		LockPath: lock,
+		Getenv:   func(string) string { return "" },
+		Git: func(ctx context.Context, _ string) (git.Head, error) {
+			*reads++
+			// Not TryLock: a process another test forks holds a lock let go
+			// until its exec. A caller that holds it does so until git ends.
+			ctx, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			unlock, err := lockfile.Lock(ctx, lock)
+			if err != nil {
+				t.Errorf("git read %d ran under the lock: %v", *reads, err)
+				return git.Head{}, git.ErrNotARepo
+			}
+			unlock()
+			if during != nil {
+				during()
+			}
+			return git.Head{Branch: "main", Repo: "proj-a"}, nil
+		},
+	}, reads
+}
+
+// namedAgent is a fileAgent that takes a name at its start.
+type namedAgent struct{ fileAgent }
+
+func (namedAgent) Named([]string) string                               { return "" }
+func (namedAgent) WithName(args []string, _ string) []string           { return args }
+func (namedAgent) RenameInput(string) string                           { return "" }
+func (namedAgent) Ready(int, string, string, func(string) string) bool { return false }
+
+// Git is slow beside the lock's wait, past which hooks go ahead unlocked:
+// the launcher and the sweep read a checkout without the lock.
+func TestGitRunsWithoutTheLock(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	t.Run("register", func(t *testing.T) {
+		pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+		a := namedAgent{}
+		e, reads := unlockedGitEnv(t, s, a, pane, nil)
+		if got, want := e.register(a, nil, false), "proj-a-"+a.Name(); got != want {
+			t.Errorf("name = %q, want %q", got, want)
+		}
+		if got := s.Display(t, pane, "#{@labels}"); *reads == 0 || !strings.Contains(got, `"branch":"main"`) {
+			t.Errorf("after %d reads labels = %q, want branch main", *reads, got)
+		}
+	})
+
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(s.Dir, "fakeagent")
+	write(t, bin, sleep+" 600\n")
+	for _, tc := range []struct {
+		name  string
+		moved bool // the pane goes to another folder while git reads
+		want  string
+	}{
+		{name: "sweep", want: `"branch":"main"`},
+		{name: "sweep, folder left meanwhile", moved: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := fileAgent{}
+			pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "exec bash -c 'exec -a fakeagent sh "+bin+"'")
+			pid, err := strconv.Atoi(s.Display(t, pane, "#{pane_pid}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tmuxtest.WaitFor(t, 5*time.Second, "the agent", func() bool {
+				return firstAgentBelow(pid, a.ProcessNames(), processTree()) > 0 &&
+					s.Display(t, pane, "#{pane_current_command}") == "fakeagent"
+			})
+			e, reads := unlockedGitEnv(t, s, a, "", func() {
+				if tc.moved {
+					s.MustTmux(t, "set-option", "-p", "-t", pane, optCwd, "/new")
+				}
+			})
+			if err := e.SweepAgents(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			got := s.Display(t, pane, "#{@labels}")
+			if *reads == 0 || tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+				t.Errorf("after %d reads labels = %q, want %q", *reads, got, tc.want)
+			}
+		})
 	}
 }

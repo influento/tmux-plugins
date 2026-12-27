@@ -19,6 +19,7 @@ import (
 	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -356,6 +357,15 @@ const launchWorkTimeout = 2 * time.Second
 // pane's last agent left. It returns the name to start an interactive
 // agent under; "" for none.
 func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
+	cwd, _ := os.Getwd()
+	var head git.Head
+	label := attention.Label{Source: GitSource}
+	if !oneShot && cwd != "" {
+		// Before the lock, which other agents' hooks wait for.
+		if h, err := e.headOf(context.Background(), cwd); err == nil {
+			head, label = h, gitLabel(h)
+		}
+	}
 	defer e.lock(context.Background())()
 	ctx, cancel := context.WithTimeout(context.Background(), launchWorkTimeout)
 	defer cancel()
@@ -370,7 +380,6 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	if err := errors.Join(e.dropMove(ctx, e.Pane), e.Core.Report(ctx, e.Pane, attention.Label{Source: HandoffSource})); err != nil {
 		e.logf("move: %v", err)
 	}
-	cwd, _ := os.Getwd()
 	opts := clearOpts(sessionOpts, afterTurnOpts)
 	opts[optAgent] = a.Name()
 	opts[optRun] = strconv.Itoa(os.Getpid())
@@ -410,7 +419,7 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 		e.recordBox(ctx, e.runBox, a.Name(), resume, e.Pane, cwd)
 	}
 	if !oneShot && cwd != "" {
-		if err := e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, cwd, func() string { return cwd })); err != nil {
+		if err := e.Core.Report(ctx, e.Pane, label); err != nil {
 			e.logf("git label: %v", err)
 		}
 	}
@@ -426,11 +435,11 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	if !oneShot {
 		if n, ok := a.(Namer); ok {
 			var err error
-			if name, err = e.nameRun(ctx, a, n.Named(args), resume, true); err != nil {
+			if name, err = e.nameRun(ctx, a, n.Named(args), resume, projectName(cwd, head), true); err != nil {
 				e.logf("name run: %v", err)
 			}
 		} else if _, ok := a.(SessionRenamer); ok {
-			if _, err := e.nameRun(ctx, a, "", resume, false); err != nil {
+			if _, err := e.nameRun(ctx, a, "", resume, projectName(cwd, head), false); err != nil {
 				e.logf("name run: %v", err)
 			}
 		}
