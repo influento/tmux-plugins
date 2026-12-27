@@ -259,7 +259,8 @@ func (t *tailed) read() ([]Line, error) {
 	})
 	// A line that is no JSON has no text.
 	out := slices.DeleteFunc(read, func(l Line) bool { return l.Raw == "" })
-	t.partial = append(t.partial[:0], t.partial[end+1:]...)
+	// A copy: a slice of partial would keep the whole read, up to Limit, in memory.
+	t.partial = bytes.Clone(t.partial[end+1:])
 	return out, nil
 }
 

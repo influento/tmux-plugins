@@ -3,6 +3,7 @@ package events
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -131,4 +132,37 @@ func TestFollowAcrossMoves(t *testing.T) {
 	if got := next(t, fl); got != "f" {
 		t.Fatalf("Next after a second move = %q, want f", got)
 	}
+}
+
+// A follower keeps the start of a line not yet written whole, not the
+// memory of the log it read. Not parallel: it measures the process's heap.
+func TestFollowFreesWhatItRead(t *testing.T) {
+	const logSize = 4 << 20
+	dir := t.TempDir()
+	half := line("done")
+	for _, name := range []string{File + ".old", File} {
+		// Text that is no JSON gives no line, so the caller holds none of it.
+		appendRaw(t, dir, name, strings.Repeat("x", logSize)+"\n"+half[:10])
+	}
+	before := heapInUse()
+	fl, lines, err := Log{Dir: dir}.Follow()
+	if err != nil || len(lines) != 0 {
+		t.Fatalf("Follow = %d lines, %v; want none", len(lines), err)
+	}
+	defer fl.Close()
+	if kept := heapInUse() - before; kept > logSize/4 {
+		t.Errorf("the follower keeps %d bytes after reading two logs of %d", kept, logSize)
+	}
+	appendRaw(t, dir, File, half[10:])
+	if got := next(t, fl); got != "done" {
+		t.Errorf("Next = %q, want done", got)
+	}
+}
+
+// heapInUse is the size of the objects the process still reaches.
+func heapInUse() int64 {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return int64(m.HeapAlloc)
 }
