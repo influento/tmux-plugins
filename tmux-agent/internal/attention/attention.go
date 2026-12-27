@@ -254,6 +254,9 @@ type Flag struct {
 	GoesOn bool
 	// At is when the flag was set; now when zero.
 	At time.Time
+	// Unset are pane options that go when the state changes, in the same
+	// tmux command: a flag that is not set leaves them.
+	Unset []string
 }
 
 // FailedGlyph marks a failed done flag where done shows its own glyph.
@@ -578,6 +581,9 @@ func (c *Core) Set(ctx context.Context, pane string, f Flag) (prev State, change
 	if f.State == Working && r.closing {
 		// Before the sweep that Status runs below.
 		args = append(args, "set-option", "-p", "-t", pane, OptClosing, strconv.FormatInt(now.UnixMilli(), 10), ";")
+	}
+	for _, o := range f.Unset {
+		args = append(args, "set-option", "-pu", "-t", pane, o, ";")
 	}
 	if f.Owner != "" {
 		args = append(args, "set-option", "-p", "-t", pane, "@attention_owner", f.Owner)

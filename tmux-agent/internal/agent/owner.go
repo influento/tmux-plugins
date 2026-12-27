@@ -25,8 +25,8 @@ const OrphanPrefix = "orphaned: "
 // ErrOwnerNoAgent is an owner pane where no agent runs.
 var ErrOwnerNoAgent = errors.New("no agent runs in the owner's pane")
 
-// ErrOwnCycle is an adopt of an agent that owns the adopter, through any
-// number of owners.
+// ErrOwnCycle is an adopt of the adopter itself, or of an agent that owns
+// it, through any number of owners.
 var ErrOwnCycle = errors.New("the agent owns the adopter")
 
 // optOwnerSession holds, on a pane resumed after a restart, its owner's
@@ -239,21 +239,23 @@ func (e *Env) orphan(ctx context.Context, p ownedPane) error {
 	if p.agent != "" {
 		f.Owner = CommandName(e.Registry.Get(p.agent))
 	}
-	opts := map[string]string{attention.OptOwner: "", attention.OptOwnerName: ""}
 	st, _, err := e.Core.FlagOf(ctx, p.id)
 	if err != nil {
 		return err
 	}
 	if st == attention.Working || st == attention.NeedsYou {
-		opts[attention.OptAfterTurn], opts[attention.OptAfterTurnOwner] = f.Reason, f.Owner
+		err = e.optsOf(ctx, p.id, map[string]string{
+			attention.OptOwner: "", attention.OptOwnerName: "",
+			attention.OptAfterTurn: f.Reason, attention.OptAfterTurnOwner: f.Owner,
+		})
+	} else {
+		// The owner goes with the flag: while the flag is not set, the next
+		// sweep still finds the pane owned.
+		f.Unset = []string{attention.OptOwner, attention.OptOwnerName}
+		_, _, err = e.Core.Set(ctx, p.id, f)
 	}
-	if err := e.optsOf(ctx, p.id, opts); err != nil {
+	if err != nil {
 		return err
-	}
-	if opts[attention.OptAfterTurn] == "" {
-		if _, _, err = e.Core.Set(ctx, p.id, f); err != nil {
-			return err
-		}
 	}
 	e.emit(events.Event{Kind: events.AgentOrphaned, Pane: p.id, Window: p.window, Agent: p.agent, Session: p.session, From: cmp.Or(p.ownerName, p.owner)})
 	return nil
@@ -263,6 +265,9 @@ func (e *Env) orphan(ctx context.Context, p ownedPane) error {
 // flag its last owner's end left, or the one that waits for its turn's
 // end.
 func (e *Env) Adopt(ctx context.Context, owner, pane string) error {
+	if owner == pane {
+		return ErrOwnCycle
+	}
 	defer e.lock(ctx)()
 	all, _, err := e.ownerPanes(ctx)
 	if err != nil {
