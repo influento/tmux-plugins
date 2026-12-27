@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -304,59 +305,77 @@ func TestCloseLinkedOrGroupedWindow(t *testing.T) {
 	t.Parallel()
 	type setup struct {
 		name string
-		make func(t *testing.T, s *tmuxtest.Server) (caller, paneID, winID string)
+		make func(t *testing.T, s *tmuxtest.Server) (caller, paneID, winID string, keep []string)
 	}
 	setups := []setup{
 		{
 			name: "group",
-			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string) {
+			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string, []string) {
 				caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+				otherWin := s.Display(t, "proj-a:0.0", "#{window_id}")
 				paneID := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "win-a")
 				winID := s.Display(t, paneID, "#{window_id}")
 				s.MustTmux(t, "new-session", "-d", "-t", "proj-a", "-s", "proj-b")
-				return caller, paneID, winID
+				return caller, paneID, winID, []string{"proj-a:" + otherWin, "proj-b:" + otherWin}
 			},
 		},
 		{
 			name: "link",
-			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string) {
+			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string, []string) {
 				caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+				otherA := s.Display(t, "proj-a:0.0", "#{window_id}")
 				paneID := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "win-a")
 				winID := s.Display(t, paneID, "#{window_id}")
-				s.MustTmux(t, "new-session", "-d", "-s", "proj-b")
+				otherB := s.MustTmux(t, "new-session", "-d", "-P", "-F", "#{window_id}", "-s", "proj-b")
 				s.MustTmux(t, "link-window", "-s", "=proj-a:win-a", "-t", "=proj-b:")
-				return caller, paneID, winID
+				return caller, paneID, winID, []string{"proj-a:" + otherA, "proj-b:" + otherB}
 			},
 		},
 		{
 			name: "group-only-window",
-			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string) {
+			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string, []string) {
 				s.MustTmux(t, "rename-window", "-t", "=proj-a:0", "win-a")
 				paneID := s.Display(t, "=proj-a:win-a.0", "#{pane_id}")
 				winID := s.Display(t, paneID, "#{window_id}")
 				caller := s.MustTmux(t, "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "main")
+				mainWin := s.Display(t, caller, "#{window_id}")
 				s.MustTmux(t, "new-session", "-d", "-t", "proj-a", "-s", "proj-c")
-				return caller, paneID, winID
+				return caller, paneID, winID, []string{"main:" + mainWin}
 			},
 		},
 		{
 			name: "link-only-window",
-			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string) {
+			make: func(t *testing.T, s *tmuxtest.Server) (string, string, string, []string) {
 				s.MustTmux(t, "rename-window", "-t", "=proj-a:0", "win-a")
 				paneID := s.Display(t, "=proj-a:win-a.0", "#{pane_id}")
 				winID := s.Display(t, paneID, "#{window_id}")
 				caller := s.MustTmux(t, "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "main")
-				s.MustTmux(t, "new-session", "-d", "-s", "proj-c")
+				mainWin := s.Display(t, caller, "#{window_id}")
+				otherC := s.MustTmux(t, "new-session", "-d", "-P", "-F", "#{window_id}", "-s", "proj-c")
 				s.MustTmux(t, "link-window", "-s", "=proj-a:win-a", "-t", "=proj-c:")
-				return caller, paneID, winID
+				return caller, paneID, winID, []string{"main:" + mainWin, "proj-c:" + otherC}
 			},
 		},
+	}
+	assertAfterClose := func(t *testing.T, s *tmuxtest.Server, winID string, keep []string) {
+		t.Helper()
+		live := strings.Split(strings.TrimSpace(s.MustTmux(t, "list-windows", "-a", "-F", "#{session_name}:#{window_id}")), "\n")
+		for _, entry := range live {
+			if strings.HasSuffix(entry, ":"+winID) {
+				t.Errorf("window %s still open (%s)", winID, entry)
+			}
+		}
+		for _, want := range keep {
+			if !slices.Contains(live, want) {
+				t.Errorf("expected %s to survive, live windows = %v", want, live)
+			}
+		}
 	}
 	for _, tc := range setups {
 		t.Run("close/"+tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
-			caller, _, winID := tc.make(t, s)
+			caller, _, winID, keep := tc.make(t, s)
 			a := newStartTestApp(t, s, caller)
 			if err := a.closeWindows(t.Context(), []string{"--json", "win-a"}); err != nil {
 				t.Fatalf("closeWindows: %v", err)
@@ -368,19 +387,13 @@ func TestCloseLinkedOrGroupedWindow(t *testing.T) {
 			if len(got.Closed) != 1 || got.Closed[0].Window != winID || got.Closed[0].Name != "win-a" {
 				t.Fatalf("closed = %+v, want one window %s (win-a)", got.Closed, winID)
 			}
-			ws, err := a.windows(t.Context())
-			if err != nil {
-				t.Fatalf("windows: %v", err)
-			}
-			if slices.ContainsFunc(ws, func(w window) bool { return w.id == winID }) {
-				t.Errorf("window %s still open after closeWindows", winID)
-			}
+			assertAfterClose(t, s, winID, keep)
 		})
 
 		t.Run("task-end/"+tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
-			caller, paneID, winID := tc.make(t, s)
+			caller, paneID, winID, keep := tc.make(t, s)
 			a := newStartTestApp(t, s, caller)
 			task := store.Task{Source: "tool-a", ID: "t-1", Title: "one"}
 			if err := a.env.Store.SaveTask(task); err != nil {
@@ -403,13 +416,7 @@ func TestCloseLinkedOrGroupedWindow(t *testing.T) {
 			if len(got.Closed) != 1 || got.Closed[0].Window != winID || got.Closed[0].Name != "win-a" {
 				t.Fatalf("closed = %+v, want one window %s (win-a)", got.Closed, winID)
 			}
-			ws, err := a.windows(t.Context())
-			if err != nil {
-				t.Fatalf("windows: %v", err)
-			}
-			if slices.ContainsFunc(ws, func(w window) bool { return w.id == winID }) {
-				t.Errorf("window %s still open after taskEnd", winID)
-			}
+			assertAfterClose(t, s, winID, keep)
 		})
 	}
 }

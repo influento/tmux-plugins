@@ -578,12 +578,27 @@ func (a *app) windowSessions(ctx context.Context, id string) ([]string, error) {
 }
 
 func (a *app) closeWindow(ctx context.Context, w window) error {
-	sessions, err := a.windowSessions(ctx, w.id)
-	if err != nil {
-		return err
-	}
-	for _, s := range sessions {
-		target := "=" + s + ":" + w.id
+	// Re-check which sessions still hold w.id before each pass: kill-window
+	// destroys a shared window everywhere, and targeting a missing window ID
+	// in another session falls back to that session's current window.
+	attempted := map[string]bool{}
+	for {
+		sessions, err := a.windowSessions(ctx, w.id)
+		if err != nil {
+			return err
+		}
+		next := ""
+		for _, s := range sessions {
+			if !attempted[s] {
+				next = s
+				break
+			}
+		}
+		if next == "" {
+			return nil
+		}
+		attempted[next] = true
+		target := "=" + next + ":" + w.id
 		if err := a.evacuate(ctx, target); err != nil {
 			if attention.IsGone(err) {
 				continue
@@ -597,7 +612,6 @@ func (a *app) closeWindow(ctx context.Context, w window) error {
 			return err
 		}
 	}
-	return nil
 }
 
 func (a *app) printClosed(ws []window, asJSON bool) error {
