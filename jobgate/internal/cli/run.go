@@ -328,24 +328,34 @@ func (a *App) capOthers(job gate.Job, now time.Time) {
 }
 
 // uncap lifts the caps of holder's sample, if they are still its own,
-// under the decision lock, and logs the sample's end.
-func (a *App) uncap(holder string, why gate.OffReason) {
+// under the decision lock, and logs the sample's end. Its error says it did
+// not get the lock and changed nothing: without it, it would race the
+// decisions that write the same files. The caps are then the guard's to
+// lift, or the next decision's.
+func (a *App) uncap(holder string, why gate.OffReason) error {
 	d := a.dir()
 	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
 	defer cancel()
 	unlock, err := lockfile.Lock(ctx, d.LockPath())
 	if err != nil {
-		a.fail(holder, "uncap", err)
-	} else {
-		defer unlock()
+		return err
 	}
+	defer unlock()
 	caps, ok, err := d.ReadCaps()
 	if err != nil {
 		a.fail(holder, "uncap", err)
-		return
+		return nil
 	}
 	if ok && caps.Holder == holder {
 		a.uncapNow(caps, why)
+	}
+	return nil
+}
+
+// endSample lifts the caps of the holder's own sample.
+func (a *App) endSample(holder string, why gate.OffReason) {
+	if err := a.uncap(holder, why); err != nil {
+		a.fail(holder, "uncap", err)
 	}
 }
 
@@ -401,19 +411,20 @@ func (a *App) guard(args []string) int {
 	for range tick.C {
 		jobs, err := d.Jobs()
 		if err == nil && !slices.ContainsFunc(jobs, func(j gate.Job) bool { return j.ID == id && j.State == gate.Running }) {
-			a.uncap(id, gate.OffRecovered) // nothing when the caps are gone or another's
-			return 0
+			// Lifts nothing when the caps are gone or another's.
+			if err = a.uncap(id, gate.OffRecovered); err == nil {
+				return 0
+			}
 		}
 		caps, ok, cerr := d.ReadCaps()
+		if cerr == nil && (!ok || caps.Holder != id) {
+			return 0
+		}
 		if err = errors.Join(err, cerr); err != nil {
 			if err.Error() != lastErr {
 				lastErr = err.Error()
 				a.fail(id, "guard", err)
 			}
-			continue
-		}
-		if !ok || caps.Holder != id {
-			return 0
 		}
 	}
 	return 0
@@ -457,7 +468,7 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 	if job.Kind == gate.Exclusive && lease != nil {
 		// A command that never started ends the sample too; one released
 		// at its --max lifted the caps then, and this finds none.
-		defer a.uncap(job.ID, gate.OffEnd)
+		defer a.endSample(job.ID, gate.OffEnd)
 	}
 	argv := job.Cmd
 	if nice {
@@ -494,7 +505,7 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 			case <-release:
 				// Caps first: a decision that saw it released with its
 				// caps on would take it for dead.
-				a.uncap(job.ID, gate.OffReleased)
+				a.endSample(job.ID, gate.OffReleased)
 				job.State = gate.Released
 				if err := lease.Update(job); err != nil {
 					a.fail(job.ID, "update the job", err)

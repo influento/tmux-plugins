@@ -307,3 +307,63 @@ func TestReleaseUncapsFirst(t *testing.T) {
 		}
 	}
 }
+
+// A sample that ends while another process holds the decision lock past the
+// lock's timeout changes nothing without it: its caps and their record stay,
+// and the guard tries again until it gets the lock and lifts them, once.
+func TestStuckLockLeavesCapsToGuard(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	b := newBoxTree(t, sb, "agent-1.scope", "agent-2.scope")
+	jobs := filepath.Join(sb.RuntimeDir, "jobgate")
+	began, end := filepath.Join(sb.Dir, "began"), filepath.Join(sb.Dir, "end")
+	x := b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--", "sh", "-c",
+		"touch "+began+"; until test -e "+end+"; do sleep 0.05; done")
+	tmuxtest.WaitFor(t, 3*time.Second, "the sample", exists(began))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	unlock, err := lockfile.Lock(ctx, filepath.Join(jobs, "gate.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { unlock() }()
+	if err := os.WriteFile(end, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failed := func(where string) func() bool {
+		return func() bool {
+			return slices.ContainsFunc(logged(t, sb), func(e gate.Event) bool {
+				return e.Event == gate.EventError && e.Where == where
+			})
+		}
+	}
+	x.wait(t, 5*time.Second)
+	if !failed("uncap")() {
+		t.Error("the holder logged no error for the lock it did not get")
+	}
+	if v := b.cpuMax(t, "agent-2.scope"); v != gate.CapValue {
+		t.Errorf("agent-2's cpu.max with the lock held by another: %q, want %q", v, gate.CapValue)
+	}
+	if !exists(filepath.Join(jobs, "gate.caps"))() {
+		t.Error("the caps' record went with the lock held by another")
+	}
+	tmuxtest.WaitFor(t, 5*time.Second, "the guard's first try to time out", failed("guard"))
+	unlock()
+	unlock = func() {}
+	var offs []gate.OffReason
+	tmuxtest.WaitFor(t, 5*time.Second, "the cap_off line", func() bool {
+		offs = nil
+		for _, e := range logged(t, sb) {
+			if e.Event == gate.EventCapOff {
+				offs = append(offs, e.OffReason)
+			}
+		}
+		return len(offs) > 0
+	})
+	if want := []gate.OffReason{gate.OffRecovered}; !slices.Equal(offs, want) {
+		t.Errorf("cap_off lines say %q, want %q", offs, want)
+	}
+	if v := b.cpuMax(t, "agent-2.scope"); v != uncapped {
+		t.Errorf("agent-2's cpu.max once the lock was free: %q, want %q", v, uncapped)
+	}
+}
