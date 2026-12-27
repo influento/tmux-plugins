@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/influento/tmux-plugins/internal/foreground"
 	"github.com/influento/tmux-plugins/internal/layout"
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/theme"
@@ -1099,9 +1100,9 @@ func (s *Sidebar) keep(ctx context.Context, p panel, open int) error {
 
 // adopt moves the panes split off the panel (a split key pressed with the
 // focus in it: tmux splits the active pane) to the main pane that had the
-// focus last, split the same way, at half its size. A new pane that runs
-// the default shell starts again in that pane's folder. It reports
-// whether it moved any.
+// focus last, split the same way, at half its size. A pane started with
+// the default shell and at its prompt starts again in that pane's folder.
+// It reports whether it moved any.
 func (s *Sidebar) adopt(ctx context.Context, w window, p panel) (bool, error) {
 	saved, err := layout.Parse(w.main)
 	if err != nil {
@@ -1109,7 +1110,7 @@ func (s *Sidebar) adopt(ctx context.Context, w window, p panel) (bool, error) {
 	}
 	known := saved.Panes()
 	out, err := s.Tmux.Output(ctx, "list-panes", "-t", w.id, "-F",
-		strings.Join([]string{"#{pane_id}", "#{pane_left}", "#{pane_start_command}", "#{pane_current_path}"}, sep))
+		strings.Join([]string{"#{pane_id}", "#{pane_left}", "#{pane_start_command}", "#{pane_current_path}", "#{pane_pid}"}, sep))
 	if err != nil {
 		return false, err
 	}
@@ -1118,12 +1119,14 @@ func (s *Sidebar) adopt(ctx context.Context, w window, p panel) (bool, error) {
 		left  int
 		start string
 		cwd   string
+		pid   int
 	}
 	var mains, fresh []live
 	for _, l := range lines(out) {
-		f := split(l, 4)
+		f := split(l, 5)
 		left, _ := strconv.Atoi(f[1])
-		pn := live{id: f[0], left: left, start: f[2], cwd: f[3]}
+		pid, _ := strconv.Atoi(f[4])
+		pn := live{id: f[0], left: left, start: f[2], cwd: f[3], pid: pid}
 		switch {
 		case pn.id == p.pane:
 		case slices.Contains(known, pn.id):
@@ -1143,14 +1146,22 @@ func (s *Sidebar) adopt(ctx context.Context, w window, p panel) (bool, error) {
 		}
 	}
 	var args []string
+	var defaultShell string
+	var shellLoaded bool
 	for _, pn := range fresh {
 		dir := "-h" // beside the panel: a split side by side
 		if pn.left == 0 {
 			dir = "-v" // below it, at the same left edge: one above the other
 		}
 		args = append(args, "move-pane", dir, "-l", "50%", "-s", pn.id, "-t", target.id, ";")
-		if pn.start == "" {
-			args = append(args, "respawn-pane", "-k", "-t", pn.id, "-c", target.cwd, ";")
+		if pn.start == "" && target.cwd != "" && pn.cwd != target.cwd && pn.pid > 0 {
+			if !shellLoaded {
+				defaultShell, _ = s.Tmux.Output(ctx, "show-options", "-gv", "default-shell")
+				shellLoaded = true
+			}
+			if foreground.IsShell("/proc", pn.pid, defaultShell) {
+				args = append(args, "respawn-pane", "-k", "-t", pn.id, "-c", target.cwd, ";")
+			}
 		}
 	}
 	if _, err := s.Tmux.Run(ctx, args[:len(args)-1]...); err != nil {

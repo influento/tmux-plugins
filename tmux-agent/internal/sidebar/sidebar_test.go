@@ -430,6 +430,35 @@ func TestSplitFromThePanel(t *testing.T) {
 	}
 }
 
+// An existing shell pane moved into the panel's column while running a
+// foreground program is moved to the main area without killing the program.
+func TestAdoptKeepsLiveProgram(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	w := e.Display(t, "=proj-a:", "#{window_id}")
+	other := e.MustTmux(t, "new-window", "-d", "-t", "=proj-a:", "-c", "/", "-P", "-F", "#{pane_id}")
+	e.MustTmux(t, "send-keys", "-t", other, "sleep 600", "Enter")
+	tmuxtest.WaitFor(t, 5*time.Second, "sleep to run in the other pane", func() bool {
+		return e.Display(t, other, "#{pane_current_command}") == "sleep"
+	})
+	pidBefore := e.Display(t, other, "#{pane_pid}")
+
+	must(t, e.side.Toggle(e.ctx(), e.client))
+	p := e.panel(t)
+	e.MustTmux(t, "join-pane", "-h", "-s", other, "-t", p)
+	must(t, e.side.Keep(e.ctx()))
+	e.wantPanel(t, w)
+	if got := e.Display(t, other, "#{pane_pid}"); got != pidBefore {
+		t.Errorf("pane_pid = %s, want %s (pane was respawned)", got, pidBefore)
+	}
+	if got := e.Display(t, other, "#{pane_current_command}"); got != "sleep" {
+		t.Errorf("pane_current_command = %q, want sleep", got)
+	}
+	if got := e.Display(t, other, "#{pane_current_path}"); got != "/" {
+		t.Errorf("pane_current_path = %q, want /", got)
+	}
+}
+
 // The README's | and - keys split the main pane that had the focus last
 // when the focus is in the panel, in that pane's folder, with no hook
 // after: the panel never splits, so tmux draws once. With the focus in a
