@@ -301,6 +301,49 @@ func TestKeep(t *testing.T) {
 	}
 }
 
+// A failed Preset rejoins the panel into its window instead of leaving it
+// stranded in the detached window break-pane created.
+func TestPresetErrorRejoinsPanel(t *testing.T) {
+	t.Parallel()
+	for _, panelActive := range []bool{true, false} {
+		name := "main_active"
+		if panelActive {
+			name = "panel_active"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t)
+			w := e.Display(t, "=proj-a:", "#{window_id}")
+			must(t, e.side.Toggle(e.ctx(), e.client))
+			p := e.panel(t)
+			main := strings.TrimSpace(e.MustTmux(t, "list-panes", "-t", w, "-F", "#{?#{"+sidebar.OptClient+"},,#{pane_id}}"))
+			e.MustTmux(t, "split-window", "-h", "-t", main)
+			must(t, e.side.Keep(e.ctx()))
+			if panelActive {
+				e.MustTmux(t, "select-pane", "-t", p)
+			} else {
+				e.MustTmux(t, "select-pane", "-t", main)
+			}
+			activeBefore := e.Display(t, w, "#{pane_id}")
+			before := e.Display(t, w, "#{window_layout}")
+
+			if err := e.side.Preset(e.ctx(), e.client, "no-such-layout"); err == nil {
+				t.Fatal("Preset(no-such-layout) = nil, want error")
+			}
+			e.wantPanel(t, w)
+			if ws := strings.Fields(e.MustTmux(t, "list-windows", "-a", "-F", "#{window_id}")); !slices.Equal(ws, []string{w}) {
+				t.Errorf("windows = %v, want [%s]", ws, w)
+			}
+			if after := e.Display(t, w, "#{window_layout}"); after != before {
+				t.Errorf("layout after failed Preset =\n%s\nwant\n%s", after, before)
+			}
+			if got := e.Display(t, w, "#{pane_id}"); got != activeBefore {
+				t.Errorf("active pane = %s, want %s", got, activeBefore)
+			}
+		})
+	}
+}
+
 // A panel left alone in its window, its last other pane closed, moves to
 // another window with its client; the empty window goes.
 func TestAlonePanelMoves(t *testing.T) {

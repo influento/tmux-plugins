@@ -156,6 +156,19 @@ func (s *Sidebar) Preset(ctx context.Context, clientName, what string) error {
 	args := append([]string{"break-pane", "-d", "-s", p.pane, ";"}, step...)
 	args = append(append(args, ";"), join...)
 	_, err = s.Tmux.Run(ctx, args...)
+	if err != nil {
+		// tmux stops a command list at the first error; if break-pane already
+		// moved the panel out before step failed, rejoin it and restore the
+		// window's previous layout.
+		rctx := context.WithoutCancel(ctx)
+		if cur, perr := s.Tmux.Output(rctx, "display-message", "-p", "-t", p.pane, "#{window_id}"); perr == nil && cur != "" && cur != c.window {
+			rejoin := slices.Clone(join)
+			if w.layout != "" {
+				rejoin = append(rejoin, ";", "select-layout", "-t", c.window, w.layout)
+			}
+			_, _ = s.Tmux.Run(rctx, rejoin...)
+		}
+	}
 	return err
 }
 
