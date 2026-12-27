@@ -221,3 +221,83 @@ func TestKill(t *testing.T) {
 		t.Fatal("child did not exit after Kill")
 	}
 }
+
+// stubBusctl puts a busctl first on PATH that runs the shell command move,
+// with the process's cgroup file as $CGROUP, and answers with a job as
+// systemd does. It returns the proc folder and that file.
+func stubBusctl(t *testing.T, pid int, move string) (proc, cgroup string) {
+	t.Helper()
+	proc, bin := t.TempDir(), t.TempDir()
+	cgroup = filepath.Join(proc, strconv.Itoa(pid), "cgroup")
+	if err := os.Mkdir(filepath.Dir(cgroup), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cgroup, []byte("0::/app.slice/tmux.scope\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stub := "#!/bin/sh\n" + move + "\necho 'o \"/org/freedesktop/systemd1/job/1\"'\n"
+	if err := os.WriteFile(filepath.Join(bin, "busctl"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CGROUP", cgroup)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return proc, cgroup
+}
+
+func TestCreateFailsWhenTheProcessIsGone(t *testing.T) {
+	proc, _ := stubBusctl(t, 42, `rm "$CGROUP"`)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if _, _, err := Create(ctx, proc, 42); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Create = %v, want fs.ErrNotExist", err)
+	}
+}
+
+func TestCreateSeesAMoveAsTheContextEnds(t *testing.T) {
+	// The FIFO holds Create inside its look at the cgroup, which gives the
+	// old one, while the process moves and the context ends.
+	proc, cgroup := stubBusctl(t, 42, `rm "$CGROUP" && mkfifo "$CGROUP.fifo" && ln -s "$CGROUP.fifo" "$CGROUP"`)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	type result struct {
+		name, from string
+		err        error
+	}
+	created := make(chan result, 1)
+	go func() {
+		name, from, err := Create(ctx, proc, 42)
+		created <- result{name, from, err}
+	}()
+
+	moved := cgroup + ".moved"
+	if err := os.WriteFile(moved, []byte("0::/agents.slice/agent-42.scope\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var w *os.File
+	for w == nil {
+		var err error
+		w, err = os.OpenFile(cgroup+".fifo", os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENXIO) {
+			t.Fatal(err)
+		}
+		select {
+		case r := <-created:
+			t.Fatalf("Create ended before its look: %+v", r)
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if err := os.Rename(moved, cgroup); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if _, err := w.WriteString("0::/app.slice/tmux.scope\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := result{name: "agent-42.scope", from: "/app.slice/tmux.scope"}
+	if got := <-created; got != want {
+		t.Errorf("Create = %+v, want %+v", got, want)
+	}
+}

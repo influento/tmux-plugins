@@ -126,12 +126,21 @@ func scope(ctx context.Context, proc string, pid int, name, slice string, props 
 	tick := time.NewTicker(movePoll)
 	defer tick.Stop()
 	for {
-		if path, _ := CgroupOf(proc, strconv.Itoa(pid)); filepath.Base(path) == name {
+		// Read before the look, so that one look follows the end of ctx: the
+		// process can have moved since the last one.
+		ended := ctx.Err()
+		path, err := CgroupOf(proc, strconv.Itoa(pid))
+		if err != nil {
+			return fmt.Errorf("start %s: %w", name, err)
+		}
+		if filepath.Base(path) == name {
 			return nil
+		}
+		if ended != nil {
+			return fmt.Errorf("start %s: the process was not moved: %w", name, ended)
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("start %s: the process was not moved: %w", name, ctx.Err())
 		case <-tick.C:
 		}
 	}
