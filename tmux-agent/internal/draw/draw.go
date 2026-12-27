@@ -1,5 +1,5 @@
-// Package draw lays out lines of coloured text, cell by cell, for what
-// tmux-agent draws on a whole terminal: the dashboard and the resume popup.
+// Package draw lays out lines of coloured text, cell by cell, for the
+// dashboard, the resume popup and the panel.
 package draw
 
 import (

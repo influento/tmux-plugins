@@ -240,7 +240,7 @@ Packages in `tmux-agent/internal/`:
 - `events`: the event log, `events.jsonl` (see below).
 - `theme`: the colours, from the palette in tmux.conf.
 - `draw`: lines of coloured text by the cell (wide characters, cuts,
-  wraps), for `dashboard` and `resume`.
+  wraps), for `dashboard`, `resume` and the panel.
 - `resume`: the resume popup's list, search and drawing, as text (the
   sessions are `agent/resume.go`'s, the terminal and the keys `cli`'s).
 - `dashboard`: draws `tmux-agent dashboard` as text (its numbers and acts
