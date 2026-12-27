@@ -298,7 +298,7 @@ func readHistoryFile(path string, seen map[string]bool) (history, error) {
 	if err != nil {
 		return history{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return readHistory(f, seen)
 }
 

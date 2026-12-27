@@ -123,7 +123,7 @@ func (Claude) ReadUsage(transcript string, from int64, recent []string) (agent.U
 	if err != nil {
 		return read, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	end, err := lastLineEnd(f, from)
 	if err != nil || end <= from {
 		return read, err
