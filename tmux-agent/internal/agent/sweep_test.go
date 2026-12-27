@@ -243,3 +243,65 @@ func TestSweepTitlesReadsAgain(t *testing.T) {
 		})
 	}
 }
+
+type cleanerAgent struct {
+	fileAgent
+	cleaned []string
+	pruned  map[string]bool
+}
+
+func (c *cleanerAgent) CleanSession(session string, _ func(string) string) {
+	c.cleaned = append(c.cleaned, session)
+}
+
+func (c *cleanerAgent) PruneSessions(live map[string]bool, _ time.Time, _ func(string) string) error {
+	c.pruned = map[string]bool{}
+	for k, v := range live {
+		c.pruned[k] = v
+	}
+	return nil
+}
+
+func TestSweepAndEndCleanSessions(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.MustTmux(t, "display-message", "-p", "#{pane_id}")
+	a := &cleanerAgent{}
+	e := &Env{
+		Tmux:     s.Client,
+		Core:     &attention.Core{Tmux: s.Client},
+		Registry: NewRegistry(a),
+		Pane:     pane,
+		LockPath: filepath.Join(s.RuntimeDir, "lock"),
+		Getenv: func(k string) string {
+			if k == "XDG_RUNTIME_DIR" {
+				return s.RuntimeDir
+			}
+			return ""
+		},
+	}
+
+	// Set a live session on pane and run SweepAgents: PruneSessions sees it in
+	// live, and since no agent process runs below the pane, sweepLocked ends it
+	// and calls CleanSession.
+	s.MustTmux(t, "set-option", "-p", "-t", pane, optAgent, a.Name())
+	s.MustTmux(t, "set-option", "-p", "-t", pane, optSession, "sess-1")
+	if err := e.SweepAgents(t.Context()); err != nil {
+		t.Fatalf("SweepAgents: %v", err)
+	}
+	if !a.pruned["sess-1"] {
+		t.Errorf("PruneSessions live = %v, want sess-1", a.pruned)
+	}
+	if len(a.cleaned) != 1 || a.cleaned[0] != "sess-1" {
+		t.Errorf("CleanSession calls = %v, want [sess-1]", a.cleaned)
+	}
+
+	// After the pane's session was cleared, the next SweepAgents passes an empty
+	// live set to PruneSessions.
+	if err := e.SweepAgents(t.Context()); err != nil {
+		t.Fatalf("second SweepAgents: %v", err)
+	}
+	if len(a.pruned) != 0 {
+		t.Errorf("second PruneSessions live = %v, want empty", a.pruned)
+	}
+}

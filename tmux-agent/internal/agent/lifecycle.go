@@ -523,6 +523,11 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 // surer word wins: the launcher's killed or exited over a hook's unknown.
 // The event log has each word.
 func (e *Env) markEnded(a Agent, l live, session string, end End, exit string) {
+	if session != "" {
+		if c, ok := a.(SessionCleaner); ok {
+			c.CleanSession(session, e.getenv)
+		}
+	}
 	e.emitFor(l, events.Event{Kind: events.SessionEnd, Agent: a.Name(), Session: session, Reason: strings.TrimSpace(string(end) + " " + exit)})
 	now := e.now().Unix()
 	e.remember(a, session, func(s *store.Session) {

@@ -129,6 +129,7 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 	}
 	var maybe, direct []sweepPane
 	livePanes := map[string]bool{}
+	liveSessions := map[string]bool{}
 	server := e.server()
 	for _, l := range strings.Split(out, "\n") {
 		f := strings.SplitN(l, "\x1f", 7)
@@ -136,6 +137,9 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 			continue
 		}
 		livePanes[f[0]] = true
+		if f[4] != "" {
+			liveSessions[f[4]] = true
+		}
 		if server == 0 {
 			server = atoi(f[6])
 		}
@@ -157,6 +161,9 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 	if err := e.pruneHeldFiles(ctx, server, livePanes); err != nil {
 		return err
 	}
+	if err := e.pruneSessionFiles(liveSessions); err != nil {
+		return err
+	}
 	if len(maybe) == 0 && len(direct) == 0 {
 		return nil
 	}
@@ -167,6 +174,22 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+func (e *Env) pruneSessionFiles(liveSessions map[string]bool) error {
+	if e.Registry == nil {
+		return nil
+	}
+	now := e.now()
+	var errs []error
+	for _, a := range e.Registry.Agents() {
+		if c, ok := a.(SessionCleaner); ok {
+			if err := c.PruneSessions(liveSessions, now, e.getenv); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // sweepPane is a pane SweepAgents looks at.

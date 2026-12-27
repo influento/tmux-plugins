@@ -4,17 +4,25 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
-const apiTimeout = 500 * time.Millisecond
+const (
+	apiTimeout          = 500 * time.Millisecond
+	lsEndpointPrefix    = "agy-ls-"
+	lsEndpointSuffix    = ".json"
+	lsEndpointTmpPrefix = ".agy-ls-"
+	lsEndpointGrace     = time.Minute
+)
 
 // lsHTTPClient talks only to the local Antigravity language server; Proxy is
 // nil so proxy env vars cannot redirect local IPC calls, and its transport is
@@ -32,7 +40,71 @@ func lsEndpointPath(session string, getenv func(string) string) string {
 	if getenv == nil || !store.ValidName(session) {
 		return ""
 	}
-	return filepath.Join(store.RuntimeDir(getenv), "agy-ls-"+session+".json")
+	return filepath.Join(store.RuntimeDir(getenv), lsEndpointPrefix+session+lsEndpointSuffix)
+}
+
+func parseLSEndpointFile(name string) (session string, ok bool) {
+	s, ok := strings.CutPrefix(name, lsEndpointPrefix)
+	if !ok {
+		return "", false
+	}
+	s, ok = strings.CutSuffix(s, lsEndpointSuffix)
+	if !ok || s == "" {
+		return "", false
+	}
+	return s, true
+}
+
+// CleanSession removes the cached language server endpoint file for session.
+func (Agy) CleanSession(session string, getenv func(string) string) {
+	if path := lsEndpointPath(session, getenv); path != "" {
+		_ = os.Remove(path)
+	}
+}
+
+// PruneSessions removes cached language server endpoint files (and leftover
+// temp files) in RuntimeDir whose sessions are not in live and whose
+// modification time is at least lsEndpointGrace before now.
+func (Agy) PruneSessions(live map[string]bool, now time.Time, getenv func(string) string) error {
+	if getenv == nil {
+		return nil
+	}
+	dir := store.RuntimeDir(getenv)
+	des, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, de := range des {
+		if de.IsDir() {
+			continue
+		}
+		name := de.Name()
+		if session, ok := parseLSEndpointFile(name); ok {
+			if live[session] {
+				continue
+			}
+		} else if !strings.HasPrefix(name, lsEndpointTmpPrefix) {
+			continue
+		}
+		info, err := de.Info()
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		if now.Sub(info.ModTime()) < lsEndpointGrace {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // saveLSEndpoint caches ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN for
@@ -63,7 +135,7 @@ func saveLSEndpoint(session string, getenv func(string) string) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return
 	}
-	tmp, err := os.CreateTemp(dir, ".agy-ls-*")
+	tmp, err := os.CreateTemp(dir, lsEndpointTmpPrefix+"*")
 	if err != nil {
 		return
 	}

@@ -129,6 +129,13 @@ type SessionClearer interface {
 	ClearSessionInput() string
 }
 
+// SessionCleaner removes per-session runtime files an adapter cached on disk
+// once the session ends, and prunes stale files whose sessions no longer run.
+type SessionCleaner interface {
+	CleanSession(session string, getenv func(string) string)
+	PruneSessions(live map[string]bool, now time.Time, getenv func(string) string) error
+}
+
 // PrePasteKeyer gives tmux key names (for send-keys) to send before
 // paste-buffer when typing into the agent's input box.
 type PrePasteKeyer interface {

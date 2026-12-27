@@ -36,6 +36,7 @@ import (
 type Agy struct{}
 
 var (
+<<<<<<< HEAD
 	_ agent.Agent            = Agy{}
 	_ agent.HookReader       = Agy{}
 	_ agent.OneShotter       = Agy{}
@@ -49,6 +50,7 @@ var (
 	_ agent.ApprovalReader   = Agy{}
 	_ agent.InputCommander   = Agy{}
 	_ agent.SessionClearer   = Agy{}
+	_ agent.SessionCleaner   = Agy{}
 	_ agent.PrePasteKeyer    = Agy{}
 	_ agent.Teller           = Agy{}
 	_ agent.ToolNoter        = Agy{}

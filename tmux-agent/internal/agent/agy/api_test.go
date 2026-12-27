@@ -4,8 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 func TestLSHTTPClientIsolatedAndNoProxy(t *testing.T) {
@@ -57,5 +62,120 @@ func TestCallConversationServiceIgnoresProxyEnv(t *testing.T) {
 	}
 	if got := proxyHits.Load(); got != 0 {
 		t.Fatalf("stub proxy received %d request(s), want 0", got)
+	}
+}
+
+func TestCleanSessionRemovesEndpoint(t *testing.T) {
+	t.Parallel()
+	runtimeDir := t.TempDir()
+	hookEnv := func(k string) string {
+		switch k {
+		case "XDG_RUNTIME_DIR":
+			return runtimeDir
+		case "ANTIGRAVITY_LS_ADDRESS":
+			return "127.0.0.1:41234"
+		case "ANTIGRAVITY_CSRF_TOKEN":
+			return "tok-secret"
+		}
+		return ""
+	}
+	watcherEnv := func(k string) string {
+		if k == "XDG_RUNTIME_DIR" {
+			return runtimeDir
+		}
+		return ""
+	}
+
+	const session = "11111111-2222-4333-8444-555555555555"
+	saveLSEndpoint(session, hookEnv)
+
+	path := lsEndpointPath(session, watcherEnv)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("endpoint file missing after saveLSEndpoint: %v", err)
+	}
+	if got := lsEnv(session, watcherEnv)("ANTIGRAVITY_LS_ADDRESS"); got != "127.0.0.1:41234" {
+		t.Fatalf("lsEnv addr = %q, want cached address", got)
+	}
+
+	var a Agy
+	a.CleanSession(session, watcherEnv)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("endpoint file still exists after CleanSession (err=%v)", err)
+	}
+	if got := lsEnv(session, watcherEnv)("ANTIGRAVITY_LS_ADDRESS"); got != "" {
+		t.Fatalf("lsEnv addr after CleanSession = %q, want empty", got)
+	}
+
+	// Safe no-ops for missing file, invalid session, and nil getenv.
+	a.CleanSession(session, watcherEnv)
+	a.CleanSession("../bad", watcherEnv)
+	a.CleanSession(session, nil)
+}
+
+func TestPruneSessions(t *testing.T) {
+	t.Parallel()
+	runtimeDir := t.TempDir()
+	getenv := func(k string) string {
+		if k == "XDG_RUNTIME_DIR" {
+			return runtimeDir
+		}
+		return ""
+	}
+	dir := store.RuntimeDir(getenv)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 27, 21, 0, 0, 0, time.UTC)
+	oldTime := now.Add(-2 * lsEndpointGrace)
+	freshTime := now.Add(-lsEndpointGrace / 2)
+
+	writeAt := func(name string, mod time.Time) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(`{"addr":"127.0.0.1:1","token":"t"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	liveFile := writeAt("agy-ls-sess-live.json", oldTime)
+	staleFile := writeAt("agy-ls-sess-stale.json", oldTime)
+	freshFile := writeAt("agy-ls-sess-fresh.json", freshTime)
+	staleTmp := writeAt(".agy-ls-12345", oldTime)
+	freshTmp := writeAt(".agy-ls-67890", freshTime)
+	otherFile := writeAt("lock", oldTime)
+
+	var a Agy
+	if err := a.PruneSessions(map[string]bool{"sess-live": true}, now, getenv); err != nil {
+		t.Fatalf("PruneSessions: %v", err)
+	}
+
+	for _, kept := range []string{liveFile, freshFile, freshTmp, otherFile} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("expected %s to be kept, got err=%v", filepath.Base(kept), err)
+		}
+	}
+	for _, gone := range []string{staleFile, staleTmp} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Errorf("expected %s to be removed, got err=%v", filepath.Base(gone), err)
+		}
+	}
+
+	// Nonexistent runtime dir and nil getenv are no-ops.
+	missingEnv := func(k string) string {
+		if k == "XDG_RUNTIME_DIR" {
+			return filepath.Join(runtimeDir, "nonexistent")
+		}
+		return ""
+	}
+	if err := a.PruneSessions(nil, now, missingEnv); err != nil {
+		t.Errorf("PruneSessions(nonexistent) = %v, want nil", err)
+	}
+	if err := a.PruneSessions(nil, now, nil); err != nil {
+		t.Errorf("PruneSessions(nil getenv) = %v, want nil", err)
 	}
 }
