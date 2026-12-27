@@ -35,6 +35,17 @@ func (a *app) lockJobs(ctx context.Context) (func(), error) {
 
 const jobOutputLimit = 2048
 
+const (
+	// jobKillGrace is how long a cancelled job's processes have between
+	// SIGTERM and SIGKILL.
+	jobKillGrace = 2 * time.Second
+	// jobOutputWait is how long a shell job waits, after its command exits,
+	// for a process the command left behind to close its output. Past
+	// jobKillGrace, or a cancel would end before the SIGKILL that such a
+	// process may need.
+	jobOutputWait = jobKillGrace + time.Second
+)
+
 type jobsListJSON struct {
 	Version int             `json:"version"`
 	Jobs    []agent.JobView `json:"jobs"`
@@ -369,7 +380,8 @@ func (a *app) jobWorker(args []string) error {
 }
 
 func exitCode(err error) int {
-	if err == nil {
+	// ErrWaitDelay: the command exited 0, and only its output stayed open.
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return 0
 	}
 	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
@@ -385,6 +397,7 @@ func (a *app) runShellWorker(sigCtx context.Context, j store.ManagedJob) error {
 	out := &tailBuffer{limit: jobOutputLimit}
 	cmd.Stdout = out
 	cmd.Stderr = out
+	cmd.WaitDelay = jobOutputWait
 	if err := cmd.Start(); err != nil {
 		a.finishJobAndDeliver(sigCtx, j, fmt.Sprintf("%s failed to start: %v", jobTag(j), err))
 		return nil
@@ -398,7 +411,7 @@ func (a *app) runShellWorker(sigCtx context.Context, j store.ManagedJob) error {
 		select {
 		case err := <-done:
 			_ = err
-		case <-time.After(2 * time.Second):
+		case <-time.After(jobKillGrace):
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			err := <-done
 			_ = err
@@ -442,7 +455,7 @@ func (a *app) runWatchWorker(sigCtx context.Context, j store.ManagedJob) error {
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 			select {
 			case <-done:
-			case <-time.After(2 * time.Second):
+			case <-time.After(jobKillGrace):
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			}
 		}

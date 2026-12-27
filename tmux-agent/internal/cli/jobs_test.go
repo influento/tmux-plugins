@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -282,5 +284,108 @@ func TestRunWatchWorkerExitReportsToAgent(t *testing.T) {
 		if texts[i] != want[i] {
 			t.Errorf("held prompt[%d] = %q, want %q", i, texts[i], want[i])
 		}
+	}
+}
+
+// killLeftBehind kills, at the test's end, the process whose id a job's
+// command wrote to pidFile.
+func killLeftBehind(t *testing.T, pidFile string) {
+	t.Helper()
+	t.Cleanup(func() {
+		data, err := os.ReadFile(pidFile)
+		if err != nil {
+			t.Errorf("read pid of the process left behind: %v", err)
+			return
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		if err != nil {
+			t.Errorf("pid of the process left behind: %v", err)
+			return
+		}
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	})
+}
+
+// TestRunShellWorkerReportsExitPastDaemon: a command that exits 0 and leaves a
+// process holding its output still reports that exit and its output.
+func TestRunShellWorkerReportsExitPastDaemon(t *testing.T) {
+	t.Parallel()
+	s, a, pane, serverPID := startWorkingWatchPane(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	killLeftBehind(t, pidFile)
+
+	j := store.ManagedJob{
+		ID:      "j-daemon",
+		Kind:    agent.JobKindShell,
+		Pane:    pane,
+		Command: []string{"sh", "-c", `sleep 60 & echo $! > "$0"; echo started`, pidFile},
+		Cwd:     s.Home,
+	}
+	if err := a.env.Store.SaveJob(j); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- a.runShellWorker(t.Context(), j) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runShellWorker: %v", err)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("runShellWorker waits on a process its command left behind")
+	}
+
+	texts := readHeldPromptTexts(t, s.RuntimeDir, serverPID, pane)
+	if want := "[job j-daemon] exited 0\nstarted"; len(texts) != 1 || texts[0] != want {
+		t.Fatalf("held prompts = %q, want %q", texts, want)
+	}
+}
+
+// TestRunShellWorkerCancelPastDaemon: a cancelled job ends though a process
+// outside its process group, which no signal reaches, holds its output.
+func TestRunShellWorkerCancelPastDaemon(t *testing.T) {
+	t.Parallel()
+	env := map[string]string{
+		"XDG_STATE_HOME":  t.TempDir(),
+		"XDG_RUNTIME_DIR": t.TempDir(),
+		"HOME":            t.TempDir(),
+	}
+	a := newApp("test", io.Discard, io.Discard, func(k string) string { return env[k] })
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	killLeftBehind(t, pidFile)
+
+	j := store.ManagedJob{
+		ID:      "j-cancel-daemon",
+		Kind:    agent.JobKindShell,
+		Command: []string{"sh", "-c", `setsid sh -c 'echo $$ > "$0"; exec sleep 60' "$0" & sleep 60`, pidFile},
+		Cwd:     t.TempDir(),
+	}
+	if err := a.env.Store.SaveJob(j); err != nil {
+		t.Fatal(err)
+	}
+
+	sigCtx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- a.runShellWorker(sigCtx, j) }()
+	tmuxtest.WaitFor(t, 5*time.Second, "the daemon's pid", func() bool {
+		data, _ := os.ReadFile(pidFile)
+		return strings.HasSuffix(string(data), "\n")
+	})
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runShellWorker: %v", err)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("cancelled runShellWorker waits on a process its command left behind")
+	}
+	if _, ok, err := a.env.Store.LoadJob(j.ID); err != nil {
+		t.Fatalf("LoadJob: %v", err)
+	} else if ok {
+		t.Fatalf("job %s still present in store after cancel", j.ID)
 	}
 }
