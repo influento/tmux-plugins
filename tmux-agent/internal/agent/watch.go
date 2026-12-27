@@ -29,8 +29,8 @@ import (
 // its transcript in pieces.
 const watchDelay = 100 * time.Millisecond
 
-// gitRetryDelay is long beside git.Timeout: the read holds the lock, and a
-// folder on a disk that hangs times out each time.
+// gitRetryDelay is long beside git.Timeout: the read holds up the watcher's
+// look, and a folder on a disk that hangs times out each time.
 const gitRetryDelay = 30 * time.Second
 
 // startupPoll is how often the watcher checks a LazyStarter's screen while
@@ -269,8 +269,44 @@ func (e *Env) moveLookStep(ctx context.Context, w *watchState, l live) error {
 	return err
 }
 
-func (e *Env) reportGit(ctx context.Context, w *watchState, cwd string) error {
-	return e.Core.Report(ctx, e.Pane, e.gitLabelOf(ctx, cwd, func() string { return w.start }))
+// readCheckout follows the pane's folder to its git folder and, with git,
+// reads its label, for a look that has yet to take the lock: git can take
+// git.Timeout for each read, and every hook would wait for it. The git
+// folder is watched before the label is read, so a branch switched during
+// the read wakes the next look. It returns the pane as it was before the
+// reads; one it cannot read is left to the locked half.
+func (e *Env) readCheckout(ctx context.Context, w *watchState, git bool) (before live, label *attention.Label) {
+	before, err := e.readLive(ctx)
+	if err != nil {
+		return live{}, nil
+	}
+	cwd := w.folderOf(before)
+	if cwd != w.cwd {
+		w.follow(e, ctx, w.transcript, cwd)
+	}
+	if git && cwd != "" {
+		l := e.gitLabelOf(ctx, cwd, func() string { return w.start })
+		label = &l
+	}
+	return before, label
+}
+
+// folderOf is the folder whose checkout the watcher follows: none in a pane
+// that is not its agent's.
+func (w *watchState) folderOf(l live) string {
+	if l.agent != w.a.Name() {
+		return ""
+	}
+	return l.cwd
+}
+
+// reportGit sets the git label readCheckout read, if any. The caller holds
+// the lock.
+func (e *Env) reportGit(ctx context.Context, label *attention.Label) error {
+	if label == nil {
+		return nil
+	}
+	return e.Core.Report(ctx, e.Pane, *label)
 }
 
 // look brings the pane up to date with its agent's files: a turn cut
@@ -282,7 +318,8 @@ func (e *Env) reportGit(ctx context.Context, w *watchState, cwd string) error {
 // next change is the next try. A pane it cannot read keeps what it
 // followed.
 func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
-	l, hasSession, err := e.lookLocked(ctx, w, git)
+	before, label := e.readCheckout(ctx, w, git)
+	l, hasSession, err := e.lookLocked(ctx, w, before, label)
 	if err != nil || !hasSession || !scan {
 		return err
 	}
@@ -298,45 +335,52 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 }
 
 // lookLocked runs the locked half of look and reports whether the pane has
-// an active session whose nested runs may be scanned after unlocking.
-func (e *Env) lookLocked(ctx context.Context, w *watchState, git bool) (live, bool, error) {
+// an active session whose nested runs may be scanned after unlocking. before
+// and label are readCheckout's.
+func (e *Env) lookLocked(ctx context.Context, w *watchState, before live, label *attention.Label) (live, bool, error) {
 	defer e.lock(ctx)()
 	l, err := e.readLive(ctx)
 	if err != nil {
-		w.follow(e, ctx, w.transcript, w.cwd) // a file put in place of one is watched again
+		w.followFiles(e, w.transcript) // a file put in place of one is watched again
 		return live{}, false, err
 	}
+	if cwd := w.folderOf(l); cwd == "" {
+		w.cwd, w.gitDir, label = "", "", nil
+	} else if cwd != w.cwd || label != nil && l.labels != before.labels {
+		// A hook moved the pane, or set a label that can be newer than the
+		// one read, meanwhile: read again, without the lock.
+		label = nil
+		w.gitAgain.Reset(time.Millisecond)
+	}
 	if l.agent != w.a.Name() || l.transcript == "" {
-		return live{}, false, e.lookNoSession(ctx, w, l, git)
+		return live{}, false, e.lookNoSession(ctx, w, l, label)
 	}
 	w.record = l.move
 	if ended, err := e.newChat(ctx, w, l); err != nil || ended {
-		w.follow(e, ctx, "", l.cwd)
+		w.followFiles(e, "")
 		return live{}, false, err
 	}
-	l, err = e.lookSession(ctx, w, l, git)
+	l, err = e.lookSession(ctx, w, l, label)
 	return l, true, err
 }
 
 // lookNoSession handles a pane with no session of this agent yet, or no more,
 // or on its way to a new one (which only the process's file tells when the
 // start hook fails). The caller holds the lock.
-func (e *Env) lookNoSession(ctx context.Context, w *watchState, l live, git bool) error {
+func (e *Env) lookNoSession(ctx context.Context, w *watchState, l live, label *attention.Label) error {
 	var err error
 	if l.agent == w.a.Name() {
-		w.follow(e, ctx, "", l.cwd)
+		w.followFiles(e, "")
 		if l.starting != "" {
 			err = e.checkStartup(ctx, w, l)
 		}
-		if git && l.cwd != "" {
-			err = errors.Join(err, e.reportGit(ctx, w, l.cwd))
-		}
+		err = errors.Join(err, e.reportGit(ctx, label))
 		// agy sends its first hook only at its first prompt: a
 		// prompt held behind its trust dialog waits for none.
 		_, herr := e.heldLookStep(ctx, w, l)
 		err = errors.Join(err, herr)
 	} else {
-		w.follow(e, ctx, "", "")
+		w.followFiles(e, "")
 		w.heldLook.Stop()
 		w.heldTyped = false
 		w.noBoxSince = time.Time{}
@@ -349,8 +393,8 @@ func (e *Env) lookNoSession(ctx context.Context, w *watchState, l live, git bool
 
 // lookSession brings a pane with an active transcript up to date. The caller
 // holds the lock.
-func (e *Env) lookSession(ctx context.Context, w *watchState, l live, git bool) (live, error) {
-	w.follow(e, ctx, l.transcript, l.cwd)
+func (e *Env) lookSession(ctx context.Context, w *watchState, l live, label *attention.Label) (live, error) {
+	w.followFiles(e, l.transcript)
 	err := errors.Join(
 		e.checkStartup(ctx, w, l), // a resume's launcher gave the pane its transcript
 		e.cutShort(ctx, e.Pane, w.a, l.session, l.transcript),
@@ -377,18 +421,12 @@ func (e *Env) lookSession(ctx context.Context, w *watchState, l live, git bool) 
 	}
 	warm, cerr := e.cacheStep(ctx, w, l)
 	l.warm = warm
-	err = errors.Join(err, cerr, e.moveLookStep(ctx, w, l))
-	if git && l.cwd != "" {
-		err = errors.Join(err, e.reportGit(ctx, w, l.cwd))
-	}
+	err = errors.Join(err, cerr, e.moveLookStep(ctx, w, l), e.reportGit(ctx, label))
 	return l, err
 }
 
-// follow points the file watch at the session's transcript and the
-// agent's other files for it, and at the git folder of cwd. A transcript
-// or status file not there yet (an agent can write the first at the first
-// prompt, the second after its start hook) is watched through its folder,
-// for its name alone, until a look finds it.
+// follow points the file watch at the git folder of cwd, and at the files
+// followFiles does. It runs git when cwd is new: never under the lock.
 func (w *watchState) follow(e *Env, ctx context.Context, transcript, cwd string) {
 	if cwd != w.cwd {
 		w.cwd, w.gitDir = cwd, ""
@@ -409,6 +447,15 @@ func (w *watchState) follow(e *Env, ctx context.Context, transcript, cwd string)
 			}
 		}
 	}
+	w.followFiles(e, transcript)
+}
+
+// followFiles points the file watch at the session's transcript and the
+// agent's other files for it, and at the git folder follow found. A
+// transcript or status file not there yet (an agent can write the first at
+// the first prompt, the second after its start hook) is watched through its
+// folder, for its name alone, until a look finds it.
+func (w *watchState) followFiles(e *Env, transcript string) {
 	w.transcript = transcript
 	paths := map[string]func(string) bool{}
 	// entry watches dir for name, beside what dir is watched for already.

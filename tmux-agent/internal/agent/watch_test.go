@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
@@ -936,5 +937,100 @@ func TestLookPaths(t *testing.T) {
 	assertUnlocked("readLive error")
 	if w.transcript != filepath.Join(dir, "keep.jsonl") || w.cwd != dir {
 		t.Errorf("watched after error = (%q, %q), want kept", w.transcript, w.cwd)
+	}
+}
+
+// The watcher reads the checkout before it takes the lock, which hooks wait
+// for. What a hook changed meanwhile stands, and the checkout is read again.
+func TestLookReadsGitUnlocked(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	hookLabel := attention.Label{Source: GitSource, Text: "from-hook"}
+	for _, tc := range []struct {
+		name       string
+		transcript bool
+		meanwhile  func(ctx context.Context, e *Env) error // a hook's work during the read
+		want       string                                  // in the pane's labels
+		again      bool
+	}{
+		{name: "no session yet", want: "from-watcher"},
+		{name: "a session", transcript: true, want: "from-watcher"},
+		{
+			name: "label set meanwhile", transcript: true, want: "from-hook", again: true,
+			meanwhile: func(ctx context.Context, e *Env) error { return e.Report(ctx, e.Pane, hookLabel) },
+		},
+		{
+			name: "folder changed meanwhile", transcript: true, again: true,
+			meanwhile: func(ctx context.Context, e *Env) error {
+				return e.paneOpts(ctx, map[string]string{optCwd: "/elsewhere"})
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
+			dir := t.TempDir()
+			files, err := newFileWatch()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer files.close()
+			timer := func() *time.Timer {
+				tm := time.NewTimer(time.Hour)
+				t.Cleanup(func() { tm.Stop() })
+				return tm
+			}
+			a := fileAgent{}
+			w := &watchState{a: a, files: files, again: timer(), handoff: timer(), heldLook: timer(), gitAgain: timer()}
+			reads := 0
+			e := &Env{
+				Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: pane,
+				Store:    &store.Store{Dir: t.TempDir()},
+				Getenv:   func(string) string { return "" },
+				LockPath: filepath.Join(dir, "lock"),
+			}
+			e.Git = func(ctx context.Context, _ string) (git.Head, error) {
+				reads++
+				unlock, ok, err := lockfile.TryLock(e.LockPath)
+				if err != nil || !ok {
+					t.Errorf("git read %d ran under the lock (%v)", reads, err)
+					return git.Head{}, git.ErrNotARepo
+				}
+				unlock()
+				if reads == 2 && tc.meanwhile != nil { // the label's read, after the git folder's
+					if err := tc.meanwhile(ctx, e); err != nil {
+						t.Error(err)
+					}
+				}
+				return git.Head{Branch: "from-watcher", Dir: dir}, nil
+			}
+			opts := map[string]string{optAgent: a.Name(), optCwd: dir}
+			if tc.transcript {
+				opts[optSession], opts[optTranscript] = sessionA, filepath.Join(dir, sessionA+".jsonl")
+				write(t, opts[optTranscript], "{}")
+			}
+			if err := e.paneOpts(ctx, opts); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.look(ctx, w, false, true); err != nil {
+				t.Fatal(err)
+			}
+			if reads != 2 {
+				t.Errorf("%d git reads, want 2", reads)
+			}
+			got := s.Display(t, pane, "#{@labels}")
+			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+				t.Errorf("labels %q, want %q", got, tc.want)
+			}
+			if tc.again {
+				select {
+				case <-w.gitAgain.C:
+				case <-time.After(2 * time.Second):
+					t.Error("no other read asked for")
+				}
+			} else if !w.gitAgain.Stop() {
+				t.Error("another read asked for")
+			}
+		})
 	}
 }
