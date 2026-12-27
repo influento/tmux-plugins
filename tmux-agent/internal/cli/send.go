@@ -162,6 +162,9 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 	started := false
 	if ce, ok := errors.AsType[*codeError](err); ok && ce.code == exitNoAgent && *start {
 		p, started, err = a.startFor(sigCtx, fs.Arg(0), *repo)
+		// The start may have used all of ctx's time; the delivery gets its own.
+		ctx, cancel = context.WithTimeout(context.Background(), commandTimeout)
+		defer cancel()
 	}
 	if err != nil {
 		return err
@@ -371,7 +374,10 @@ func (a *app) startFor(ctx context.Context, name, repo string) (p agent.AgentPan
 	if err != nil {
 		return p, false, err
 	}
-	p, err = a.agentTarget(ctx, name)
+	// The agent runs now: a start that used its time must not fail the lookup.
+	readCtx, cancelRead := context.WithTimeout(context.WithoutCancel(ctx), readTimeout)
+	defer cancelRead()
+	p, err = a.agentTarget(readCtx, name)
 	return p, true, err
 }
 
