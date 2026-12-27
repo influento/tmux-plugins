@@ -193,19 +193,7 @@ func agentName(p proc, names []string) string {
 // other agent process between them and it count; what runs inside one of
 // them is its own.
 func nestedProcs(pid int, names []string, tree map[int][]proc) []proc {
-	top := 0
-	if p, err := readProc(pid); err == nil && isAgentProc(p, names) {
-		top = pid
-	}
-	for queue := []int{pid}; top == 0 && len(queue) > 0; queue = queue[1:] {
-		for _, c := range tree[queue[0]] {
-			if isAgentProc(c, names) {
-				top = c.pid
-				break
-			}
-			queue = append(queue, c.pid)
-		}
-	}
+	top := firstAgentBelow(pid, names, tree)
 	if top == 0 {
 		return nil
 	}

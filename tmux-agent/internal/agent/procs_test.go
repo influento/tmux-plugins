@@ -88,6 +88,44 @@ func TestIsAgentProc(t *testing.T) {
 	}
 }
 
+// The runs of the pane's agent are found from the pane's shell as from the
+// agent itself; an agent inside a run is the run's own.
+func TestNestedProcs(t *testing.T) {
+	fakeProcs(t, map[int][]string{
+		10: {"1", "S", "zsh", "zsh"},
+		11: {"10", "S", "tmux-agent", "fakeagent", "run"},
+		12: {"11", "S", "fakeagent", "fakeagent"},
+		13: {"12", "S", "bash", "bash"},
+		14: {"13", "S", "fakeagent", "fakeagent", "-p", "a"},
+		15: {"14", "S", "fakeagent", "fakeagent", "-p", "b"},
+		16: {"12", "S", "fakeagent", "fakeagent", "-p", "c"},
+		20: {"1", "S", "zsh", "zsh"},
+		21: {"20", "S", "vim", "vim"},
+	})
+	tree := processTree()
+	for _, c := range []struct {
+		name string
+		pid  int
+		want []int
+	}{
+		{"from the agent", 12, []int{14, 16}},
+		{"from the shell above it", 10, []int{14, 16}},
+		{"an agent with no runs", 16, nil},
+		{"no agent", 20, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var got []int
+			for _, p := range nestedProcs(c.pid, []string{"fakeagent"}, tree) {
+				got = append(got, p.pid)
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, c.want) {
+				t.Errorf("nestedProcs(%d) = %v, want %v", c.pid, got, c.want)
+			}
+		})
+	}
+}
+
 // The process table of a nested run: an outer claude under its launcher
 // runs a shell for a tool call, and the shell runs claude -p, whose hook
 // runs in sh.
