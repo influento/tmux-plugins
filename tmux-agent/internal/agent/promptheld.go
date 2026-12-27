@@ -455,7 +455,8 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 		return giveBack(err)
 	}
 	if first.Wait != "" {
-		if _, err := e.Tmux.Run(ctx, "wait-for", "-S", first.Wait); err != nil {
+		// Also past the end of ctx, which can be why SendText gave errPasted.
+		if _, err := e.Tmux.Run(context.WithoutCancel(ctx), "wait-for", "-S", first.Wait); err != nil {
 			return true, err
 		}
 	}

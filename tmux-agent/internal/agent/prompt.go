@@ -217,8 +217,10 @@ func (e *Env) unclaimPrompt(ctx context.Context, pane string, a Agent, session s
 	if err := e.optsOf(ctx, pane, map[string]string{optPromptSent: "", optPromptFrom: ""}); err != nil {
 		return err
 	}
-	now := e.now()
-	return e.endTurnAt(ctx, pane, a, session, func() (time.Time, bool) { return now, true }, attention.Working)
+	// The flag's time is in whole milliseconds, and an end must be after it:
+	// the claim can be from this very millisecond.
+	ended := e.now().Add(time.Millisecond)
+	return e.endTurnAt(ctx, pane, a, session, func() (time.Time, bool) { return ended, true }, attention.Working)
 }
 
 // ReleasePrompt gives back the claim of a prompt that got no receipt since

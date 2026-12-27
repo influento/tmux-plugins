@@ -338,11 +338,13 @@ func TestHeldPromptFileRemoved(t *testing.T) {
 }
 
 // failingTmux fails the first command that has the argument at: before tmux
-// runs it, or, with ran, after, as when only its reply is lost.
+// runs it, or, with ran, after, as when only its reply is lost. onFail, if
+// set, is called as it fails.
 type failingTmux struct {
 	attention.Tmux
 	at     string
 	ran    bool
+	onFail func()
 	failed bool
 }
 
@@ -358,6 +360,9 @@ func (f *failingTmux) Run(ctx context.Context, args ...string) (string, error) {
 			return "", err
 		}
 	}
+	if f.onFail != nil {
+		f.onFail()
+	}
 	return "", errFailingTmux
 }
 
@@ -366,11 +371,15 @@ func TestHeldPromptTypingFails(t *testing.T) {
 	for _, c := range []struct {
 		name, wait, at string
 		ran            bool // tmux did it, so the prompt is typed
+		cancel         bool // the look's context ends with the failure
+		fixedClock     bool // all happens in one instant, on a whole millisecond
 	}{
 		{name: "paste", at: "paste-buffer"},
 		{name: "paste with a wait", at: "paste-buffer", wait: "chan-w"},
 		{name: "claim", at: optPromptSent, wait: "chan-w"},
 		{name: "reply lost after the paste", at: "paste-buffer", wait: "chan-w", ran: true},
+		{name: "context ends after the paste", at: "paste-buffer", wait: "chan-w", ran: true, cancel: true},
+		{name: "paste within the claim's millisecond", at: "paste-buffer", fixedClock: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -379,7 +388,13 @@ func TestHeldPromptTypingFails(t *testing.T) {
 			a := apiOnlyIdler{}
 			e := newPromptHeldTestEnv(t, s, pane, a)
 			e.Core.OwnerRuns = func(int, string) bool { return true } // no sweep of the flag: the pane runs a shell
-			ctx := context.Background()
+			if c.fixedClock {
+				now := time.Now().Truncate(time.Millisecond)
+				e.Now = func() time.Time { return now }
+				e.Core.Now = e.Now
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			if err := e.optsOf(ctx, pane, map[string]string{optAgent: a.Name(), optSession: "sess-1", optState: string(attention.Done)}); err != nil {
 				t.Fatalf("optsOf: %v", err)
 			}
@@ -400,7 +415,11 @@ func TestHeldPromptTypingFails(t *testing.T) {
 			}
 			claimed := "working|" + PromptKey("hello") + "|" + c.wait + "|"
 
-			e.Tmux = &failingTmux{Tmux: s.Client, at: c.at, ran: c.ran}
+			failing := &failingTmux{Tmux: s.Client, at: c.at, ran: c.ran}
+			if c.cancel {
+				failing.onFail = cancel
+			}
+			e.Tmux = failing
 			typed, err := step()
 			if c.ran {
 				if err != nil || !typed {
@@ -408,6 +427,11 @@ func TestHeldPromptTypingFails(t *testing.T) {
 				}
 				if got := state(); got != claimed {
 					t.Errorf("pane = %q, want %q", got, claimed)
+				}
+				waitCtx, cancelWait := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancelWait()
+				if err := s.Client.WaitFor(waitCtx, c.wait); err != nil {
+					t.Errorf("the send that waits got no signal: %v", err)
 				}
 				return
 			}
