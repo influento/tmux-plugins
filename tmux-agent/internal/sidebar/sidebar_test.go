@@ -806,6 +806,64 @@ func TestLastPanelStopsHooks(t *testing.T) {
 	})
 }
 
+// exitsAsCloseCounts makes pane exit just before the close's own read of
+// the open panels, the second read of all panes.
+type exitsAsCloseCounts struct {
+	sidebar.Tmux
+	pane  string
+	reads int
+}
+
+func (x *exitsAsCloseCounts) Output(ctx context.Context, args ...string) (string, error) {
+	if args[0] == "list-panes" && slices.Contains(args, "-a") {
+		if x.reads++; x.reads == 2 {
+			if _, err := x.Run(ctx, "kill-pane", "-t", x.pane); err != nil {
+				return "", err
+			}
+		}
+	}
+	return x.Tmux.Output(ctx, args...)
+}
+
+// A panel that exits while it is closed: the hooks go on for another
+// client's panel, and stop when it was the last.
+func TestPanelExitsWhileClosed(t *testing.T) {
+	t.Parallel()
+	closeGone := func(t *testing.T, e *env) {
+		t.Helper()
+		x := &exitsAsCloseCounts{Tmux: e.side.Tmux, pane: e.panel(t)}
+		e.side.Tmux = x
+		// The kill of a pane that is gone fails; what counts is the option.
+		_ = e.side.Close(e.ctx(), e.client)
+		if x.reads != 2 {
+			t.Fatalf("%d reads of the panels, want 2: the panel's exit was not between them", x.reads)
+		}
+	}
+	t.Run("another open", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		e.MustTmux(t, "new-session", "-d", "-s", "proj-b")
+		e.Attach(t, "proj-b", 120, 31)
+		b := strings.TrimSpace(e.MustTmux(t, "list-clients", "-F",
+			"#{?#{==:#{session_name},proj-b},#{client_name},}"))
+		must(t, e.side.Toggle(e.ctx(), e.client))
+		must(t, e.side.Toggle(e.ctx(), b))
+		closeGone(t, e)
+		if got := e.MustTmux(t, "show-options", "-gqv", sidebar.OptOpen); got != "1" {
+			t.Errorf("%s = %q with a panel open, want 1", sidebar.OptOpen, got)
+		}
+	})
+	t.Run("last", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t)
+		must(t, e.side.Toggle(e.ctx(), e.client))
+		closeGone(t, e)
+		if got := e.MustTmux(t, "show-options", "-gqv", sidebar.OptOpen); got != "" {
+			t.Errorf("%s = %q with no panel open, want it unset", sidebar.OptOpen, got)
+		}
+	})
+}
+
 // splitWithLines is a new window of proj-a, split, with the label lines
 // tmux-agent's borders gives a split window.
 func (e *env) splitWithLines(t *testing.T) string {

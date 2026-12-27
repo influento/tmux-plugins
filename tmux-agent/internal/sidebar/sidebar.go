@@ -427,12 +427,13 @@ func (s *Sidebar) close(ctx context.Context, p panel, focus string) error {
 		return err
 	}
 	// Read now: the caller's pass can have closed others since its read.
+	// p itself can have exited meanwhile, so only the others count.
 	open, err := s.panels(ctx)
 	if err != nil {
 		return err
 	}
 	var args []string
-	if len(open) == 1 {
+	if !slices.ContainsFunc(open, func(o panel) bool { return o.pane != p.pane }) {
 		args = append(args, "set-option", "-gu", OptOpen, ";")
 	}
 	args = append(args, forget(w.id)...)
