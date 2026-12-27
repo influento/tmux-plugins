@@ -184,13 +184,15 @@ func TestReadHookFailedLookup(t *testing.T) {
 				Parent string `json:"parentConversationId"`
 				Root   string `json:"rootConversationId"`
 			}
-			_ = json.NewEncoder(w).Encode(struct {
+			if err := json.NewEncoder(w).Encode(struct {
 				History  string `json:"history"`
 				Metadata meta   `json:"metadata"`
 			}{
 				History:  strings.Repeat("x", 1<<20),
 				Metadata: meta{Parent: rootID, Root: rootID},
-			})
+			}); err != nil {
+				t.Errorf("encode response: %v", err)
+			}
 		},
 	}
 	hooks := []struct {
