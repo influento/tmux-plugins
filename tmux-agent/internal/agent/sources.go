@@ -34,6 +34,7 @@ type fileWatch struct {
 	fd      int
 	f       *os.File
 	mu      sync.Mutex
+	closed  bool           // fd's number may be another file's
 	byPath  map[string]int // path → watch descriptor
 	byWd    map[int]watched
 	changes chan string // the path whose watch fired
@@ -58,10 +59,14 @@ func newFileWatch() (*fileWatch, error) {
 }
 
 // set makes the watched paths exactly those given, with their filters. A
-// path that does not exist yet is left out; a later set adds it.
+// path that does not exist yet is left out; a later set adds it. After a
+// close it does nothing.
 func (w *fileWatch) set(paths map[string]func(string) bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.closed {
+		return
+	}
 	for path, wd := range w.byPath {
 		if _, ok := paths[path]; !ok {
 			_, _ = syscall.InotifyRmWatch(w.fd, uint32(wd)) // gone already: nothing to remove
@@ -150,7 +155,15 @@ func (w *fileWatch) reportAll() {
 	}
 }
 
-func (w *fileWatch) close() { _ = w.f.Close() }
+func (w *fileWatch) close() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return
+	}
+	w.closed = true
+	_ = w.f.Close()
+}
 
 // WatchFolder sends on changes when an entry of dir that keep passes is
 // written, made, renamed into place or removed, until stop; one value can

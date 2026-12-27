@@ -104,6 +104,32 @@ func TestFileWatch(t *testing.T) {
 	quiet(t, w)
 }
 
+// A set after the close, and a second close, do nothing: the descriptor's
+// number can be another file watch's by then.
+func TestFileWatchSetAfterClose(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "t.jsonl")
+	write(t, file, "one")
+	watch := func() *fileWatch {
+		t.Helper()
+		w, err := newFileWatch()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(w.close)
+		w.set(map[string]func(string) bool{file: nil})
+		return w
+	}
+	closed, other := watch(), watch()
+	closed.close()
+	closed.close()
+	closed.fd = other.fd // as when the kernel gives the number out again
+
+	closed.set(nil)
+	quiet(t, other) // a removed watch reports its path once
+	write(t, file, "two")
+	changed(t, other, file)
+}
+
 // inotifyEvent is an event as the kernel writes it, with no name after it.
 func inotifyEvent(ev syscall.InotifyEvent) []byte {
 	var b []byte
