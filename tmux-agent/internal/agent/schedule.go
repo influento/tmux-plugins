@@ -178,11 +178,17 @@ func (e *Env) followSchedules(a Agent, from, to string) {
 		return
 	}
 	scs, err := e.Store.Schedules()
-	rec, _, rerr := e.Store.Load(a.Name(), from)
-	err = cmp.Or(err, rerr)
+	var rec store.Session
+	loaded := false
 	for _, sc := range scs {
 		if sc.Agent != a.Name() || sc.Session != from {
 			continue
+		}
+		if !loaded {
+			loaded = true
+			var rerr error
+			rec, _, rerr = e.Store.Load(a.Name(), from)
+			err = cmp.Or(err, rerr)
 		}
 		if rec.TurnEnded != 0 {
 			sc.Before = from
