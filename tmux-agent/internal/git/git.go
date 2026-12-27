@@ -183,6 +183,8 @@ func repoName(dir string) string {
 // point it at another repository, and without taking optional locks.
 func run(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	// Do not hang on a child holding stdout/stderr after git is killed.
+	cmd.WaitDelay = time.Second
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "GIT_") {
 			cmd.Env = append(cmd.Env, kv)

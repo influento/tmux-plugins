@@ -206,7 +206,7 @@ func TestHeadOfErrorsAndSingleInvocation(t *testing.T) {
 		stubDir := writeStubGit(t, fmt.Sprintf("echo call >> %q\nexec sleep 10", logFile))
 		t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 		defer cancel()
 		_, err := HeadOf(ctx, dir)
 		if !errors.Is(err, context.DeadlineExceeded) {
@@ -238,32 +238,76 @@ func TestHeadOfErrorsAndSingleInvocation(t *testing.T) {
 		}
 	})
 
-	t.Run("shared deadline bounds status too", func(t *testing.T) {
+	t.Run("shared deadline bounds multi-call read", func(t *testing.T) {
+		logFile := filepath.Join(t.TempDir(), "calls")
 		gitDir := filepath.Join(dir, ".git")
-		stubDir := writeStubGit(t, fmt.Sprintf(`case "$3" in
+		stubDir := writeStubGit(t, fmt.Sprintf(`printf '%%s\n' "$3" >> %q
+sleep 0.4
+case "$3" in
 rev-parse)
-	printf '%%s\n%%s\nrefs/heads/main\n' %q %q
-	exit 0
+	printf '%%s\n%%s\nrefs/heads/feat-a\n' %q %q
 	;;
 status)
-	exec sleep 10
+	printf '# branch.head feat-a\n'
 	;;
-esac`, gitDir, gitDir))
+for-each-ref)
+	printf 'refs/heads/main \n'
+	;;
+rev-list)
+	printf '0\t1\n'
+	;;
+esac`, logFile, gitDir, gitDir))
 		t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-		ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
-		defer cancel()
-		start := time.Now()
-		h, err := HeadOf(ctx, dir)
-		elapsed := time.Since(start)
+		h, err := HeadOf(context.Background(), dir)
 		if err != nil {
 			t.Fatalf("HeadOf() err = %v, want nil (Branch still read)", err)
 		}
-		if h.Branch != "main" || h.Dirty || h.Ahead != 0 || h.Behind != 0 {
-			t.Errorf("HeadOf() = %+v, want main clean", h)
+		if h.Branch != "feat-a" || h.Dirty || h.Ahead != 0 || h.Behind != 0 {
+			t.Errorf("HeadOf() = %+v, want feat-a clean", h)
 		}
-		if elapsed >= Timeout {
-			t.Errorf("HeadOf() took %v, expected to stop at shared deadline", elapsed)
+		b, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := strings.Fields(string(b))
+		if len(calls) == 0 || calls[0] != "rev-parse" {
+			t.Fatalf("logged calls = %v, want rev-parse first", calls)
+		}
+		for _, c := range calls {
+			if c == "rev-list" {
+				t.Errorf("rev-list was called (%v), expected shared deadline to stop earlier", calls)
+			}
+		}
+	})
+
+	t.Run("timeout does not hang on child holding pipes", func(t *testing.T) {
+		pidFile := filepath.Join(t.TempDir(), "child.pid")
+		stubDir := writeStubGit(t, fmt.Sprintf("sleep 30 &\necho $! > %q\nexec sleep 30", pidFile))
+		t.Cleanup(func() {
+			b, err := os.ReadFile(pidFile)
+			if err != nil {
+				return
+			}
+			var pid int
+			if _, err := fmt.Sscanf(strings.TrimSpace(string(b)), "%d", &pid); err == nil && pid > 0 {
+				if p, err := os.FindProcess(pid); err == nil {
+					_ = p.Kill()
+				}
+			}
+		})
+		t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := HeadOf(ctx, dir)
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("err = %v, want context.DeadlineExceeded", err)
+		}
+		if elapsed >= 5*time.Second {
+			t.Errorf("HeadOf() took %v, expected WaitDelay to bound pipe wait", elapsed)
 		}
 	})
 }
