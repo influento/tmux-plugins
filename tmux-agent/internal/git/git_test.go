@@ -67,7 +67,7 @@ func TestSlowGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	if _, err := run(t.Context(), t.TempDir(), "status"); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := HeadOf(t.Context(), t.TempDir()); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a slow git: %v, want context.DeadlineExceeded", err)
 	}
 }
