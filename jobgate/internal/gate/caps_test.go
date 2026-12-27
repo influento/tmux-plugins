@@ -365,3 +365,86 @@ func TestUncapRetryKeepsLastSample(t *testing.T) {
 		t.Errorf("ReadCaps after successful retry: ok=%v err=%v, want ok=false", ok, err)
 	}
 }
+
+// A box carried over from an earlier failed uncap that the new sample did
+// not cap (such as the new holder's own box) is still restored on Uncap,
+// but its throttling is not charged to the new sample.
+func TestCarriedBoxNotChargedToNewSample(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	slice := filepath.Join(dir, "agents.slice")
+	box2 := fakeBox(t, slice, "agent-2.scope")
+	box3 := fakeBox(t, slice, "agent-3.scope")
+	if err := os.WriteFile(filepath.Join(box2, "cpu.stat"), []byte("throttled_usec 500\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(box3, "cpu.max"), []byte("200000 100000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(box3, "cpu.stat"), []byte("throttled_usec 1000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := Dir{Path: filepath.Join(dir, "jobs")}
+	if err := os.MkdirAll(d.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t0 := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	caps1, err := d.Cap(Boxes{Slice: slice}, Job{ID: "j1", Name: "bench1"}, "agent-1.scope", t0)
+	if err != nil {
+		t.Fatalf("first Cap: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(box3, "cpu.stat"), []byte("throttled_usec 8000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cpuMax3 := filepath.Join(box3, "cpu.max")
+	if err := os.Chmod(cpuMax3, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cpuMax3, 0o600) })
+
+	if _, err := d.Uncap(caps1, t0.Add(2*time.Second)); err == nil {
+		t.Fatal("first Uncap with unwritable cpu.max: got nil error, want error")
+	}
+
+	// Sample 2 runs from agent-3.scope, so it caps agent-2.scope and carries
+	// agent-3.scope over without capping it.
+	caps2, err := d.Cap(Boxes{Slice: slice}, Job{ID: "j2", Name: "bench2"}, "agent-3.scope", t0.Add(10*time.Second))
+	if err != nil {
+		t.Fatalf("second Cap: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(box3, "cpu.stat"), []byte("throttled_usec 12000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cpuMax3, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	s2, err := d.Uncap(caps2, t0.Add(15*time.Second))
+	if err != nil {
+		t.Fatalf("second Uncap: %v", err)
+	}
+	if s2.Throttled != 0 {
+		t.Errorf("second sample Throttled = %v, want 0", s2.Throttled)
+	}
+	if s2.costly() {
+		t.Errorf("second sample costly() = true, want false (sample = %+v)", s2)
+	}
+	last, ok, err := d.LastSample()
+	if err != nil || !ok {
+		t.Fatalf("LastSample: ok=%v err=%v", ok, err)
+	}
+	if last.Throttled != 0 || last.costly() {
+		t.Errorf("LastSample = %+v, want Throttled=0 and costly=false", last)
+	}
+	got3, err := os.ReadFile(cpuMax3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := strings.TrimSpace(string(got3)); v != "200000 100000" {
+		t.Errorf("agent-3 cpu.max = %q, want 200000 100000", v)
+	}
+	if _, ok, err := d.ReadCaps(); err != nil || ok {
+		t.Errorf("ReadCaps after second Uncap: ok=%v err=%v, want ok=false", ok, err)
+	}
+}

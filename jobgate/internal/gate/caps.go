@@ -71,16 +71,21 @@ func (b Boxes) throttled(box string) (time.Duration, error) {
 func (b Boxes) cpuMax(box string) string { return filepath.Join(b.Slice, box, "cpu.max") }
 
 // Capped is a box under a sample's cap: what its cpu.max was, and its
-// throttled time when the cap began.
+// throttled time when the cap began. Carried is true for an unrestored
+// box carried over from an earlier sample that this sample did not cap;
+// Uncap still restores its cpu.max, without charging its throttling to
+// this sample.
 type Capped struct {
 	Box       string        `json:"box"`
 	Prev      string        `json:"prev"`
 	Throttled time.Duration `json:"throttled"`
+	Carried   bool          `json:"carried,omitempty"`
 }
 
 // Caps is the sample under way: the exclusive job that holds it, and the
 // boxes it capped. One at most, in the jobs folder, so that any jobgate
-// can lift the caps of a holder that died.
+// can lift the caps of a holder that died. It can also outlive an ended
+// sample (Ended) to retry boxes whose cpu.max could not be restored.
 type Caps struct {
 	Holder string    `json:"holder"`
 	Name   string    `json:"name"`
@@ -168,7 +173,7 @@ func (d Dir) Cap(b Boxes, holder Job, own string, now time.Time) (Caps, error) {
 	}
 	for _, cb := range oldBoxes {
 		if !seen[cb.Box] {
-			c.Boxes = append(c.Boxes, cb)
+			c.Boxes = append(c.Boxes, Capped{Box: cb.Box, Prev: cb.Prev, Carried: true})
 		}
 	}
 	if err := d.writeJSON(capsName, c); err != nil {
@@ -216,7 +221,7 @@ func (d Dir) Uncap(c Caps, now time.Time) (Sample, error) {
 	}
 	var failed []Capped
 	for _, cb := range c.Boxes {
-		if !c.Ended {
+		if !c.Ended && !cb.Carried {
 			if thr, err := b.throttled(cb.Box); err == nil && thr > cb.Throttled {
 				s.Throttled += thr - cb.Throttled
 			}

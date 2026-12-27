@@ -547,7 +547,7 @@ func TestUncapRetryEmitsCapOffOnceAndDedupsError(t *testing.T) {
 		t.Errorf("ReadCaps after recovery: ok=%v err=%v, want ok=false", ok, err)
 	}
 
-	events, err := gate.ReadEvents(a.eventsPath())
+	events, err := gate.ReadEvents(filepath.Join(state, "jobgate", "events.jsonl"))
 	if err != nil {
 		t.Fatalf("ReadEvents: %v", err)
 	}

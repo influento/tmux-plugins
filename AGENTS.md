@@ -1420,7 +1420,9 @@ jobgate's usage at a session's start when jobgate is on PATH (`MoreTools`).
   (each decision), and the holder's guard (`jobgate guard ID`, in a
   session of its own and, through systemd, a scope of its own in
   `app.slice`: a kill of the holder's box stops all in it) does within
-  0.5 s of its death. `gate.sample` keeps
+  0.5 s of its death; `gate.caps` can also outlive an ended sample
+  (`Ended`) to retry boxes whose `cpu.max` could not be restored.
+  `gate.sample` keeps
   the last one's end: after a sample that held a job or throttled a box
   (`throttled_usec` in `cpu.stat`), the next waits a gap as long. Two
   measurements at once spoil both. The jobs folder's `*.json` are jobs
