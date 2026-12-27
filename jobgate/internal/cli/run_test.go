@@ -25,6 +25,7 @@ const (
 	procEnv    = "JOBGATE_TEST_PROC"
 	runBaseEnv = "JOBGATE_TEST_RUNBASE"
 	cgroupEnv  = "JOBGATE_TEST_CGROUP"
+	homeEnv    = "JOBGATE_TEST_HOME"
 )
 
 func TestMain(m *testing.M) {
@@ -33,6 +34,12 @@ func TestMain(m *testing.M) {
 			Version: "selftest", Stdout: os.Stdout, Stderr: os.Stderr,
 			Getenv: os.Getenv, Proc: os.Getenv(procEnv), RuntimeBase: os.Getenv(runBaseEnv), Cgroup: os.Getenv(cgroupEnv),
 			Limits: gate.DefaultLimits,
+			UserHome: func() (string, error) {
+				if home := os.Getenv(homeEnv); home != "" {
+					return home, nil
+				}
+				return "", errors.New("no home")
+			},
 		}
 		return a.Main(os.Args[1:])
 	})

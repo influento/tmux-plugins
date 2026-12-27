@@ -65,6 +65,8 @@ type App struct {
 	// caps the agents' boxes.
 	Cgroup string
 	Limits gate.Limits
+	// UserHome is the user's home folder when HOME is unset.
+	UserHome func() (string, error)
 
 	boxes gate.Boxes // the agents' boxes, found by run and guard
 }
@@ -114,28 +116,48 @@ func (a *App) dir() gate.Dir {
 	return gate.Dir{Path: filepath.Join(rt, "jobgate")}
 }
 
-func (a *App) stateDir() string {
+// stateDir is jobgate's folder for its logs. Without a home it is an
+// error, never a path relative to the folder jobgate runs in.
+func (a *App) stateDir() (string, error) {
 	s := a.Getenv("XDG_STATE_HOME")
 	if s == "" {
-		s = filepath.Join(a.Getenv("HOME"), ".local", "state")
+		home := a.Getenv("HOME")
+		if home == "" {
+			var err error
+			if home, err = a.UserHome(); err != nil {
+				return "", fmt.Errorf("find the state folder: %w", err)
+			}
+		}
+		s = filepath.Join(home, ".local", "state")
 	}
-	return filepath.Join(s, "jobgate")
+	return filepath.Join(s, "jobgate"), nil
 }
 
-func (a *App) runsPath() string   { return filepath.Join(a.stateDir(), "runs.jsonl") }
-func (a *App) eventsPath() string { return filepath.Join(a.stateDir(), "events.jsonl") }
+// The logs in the state folder.
+const (
+	logName    = "log"
+	runsName   = "runs.jsonl"
+	eventsName = "events.jsonl"
+)
+
+// appendState adds a line to a log in the state folder. As applog, it is
+// best effort: with no state folder the line is lost.
+func (a *App) appendState(name string, limit int64, line string) {
+	if dir, err := a.stateDir(); err == nil {
+		applog.Append(filepath.Join(dir, name), limit, line)
+	}
+}
 
 // logf writes a line to jobgate's log: what no caller can show.
 func (a *App) logf(format string, args ...any) {
-	applog.Append(filepath.Join(a.stateDir(), "log"), logLimit,
-		time.Now().Format(time.RFC3339)+" "+fmt.Sprintf(format, args...))
+	a.appendState(logName, logLimit, time.Now().Format(time.RFC3339)+" "+fmt.Sprintf(format, args...))
 }
 
 // emit writes an event to the events log, stamped now.
 func (a *App) emit(e gate.Event) {
 	e.TS = time.Now()
 	if b, err := json.Marshal(e); err == nil {
-		applog.Append(a.eventsPath(), eventsLimit, string(b))
+		a.appendState(eventsName, eventsLimit, string(b))
 	}
 }
 
@@ -282,8 +304,14 @@ func writeStats(out io.Writer, sum gate.Summary) error {
 	return w.Flush()
 }
 
-// readRotated reads a rotated log, the moved-away .old part first.
-func readRotated[T any](path string, read func(string) ([]T, error)) ([]T, error) {
+// readRotated reads a rotated log in the state folder, the moved-away
+// .old part first.
+func readRotated[T any](a *App, name string, read func(string) ([]T, error)) ([]T, error) {
+	dir, err := a.stateDir()
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, name)
 	var all []T
 	for _, p := range []string{path + ".old", path} {
 		items, err := read(p)
@@ -297,12 +325,12 @@ func readRotated[T any](path string, read func(string) ([]T, error)) ([]T, error
 
 // runs reads the runs log, the moved-away part first.
 func (a *App) runs() ([]gate.Run, error) {
-	return readRotated(a.runsPath(), gate.ReadRuns)
+	return readRotated(a, runsName, gate.ReadRuns)
 }
 
 // events reads the events log, the moved-away part first.
 func (a *App) events() ([]gate.Event, error) {
-	return readRotated(a.eventsPath(), gate.ReadEvents)
+	return readRotated(a, eventsName, gate.ReadEvents)
 }
 
 func (a *App) log(args []string) int {

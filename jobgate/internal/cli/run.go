@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/agentbox"
-	"github.com/influento/tmux-plugins/internal/applog"
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux"
 	"github.com/influento/tmux-plugins/jobgate/internal/gate"
@@ -142,7 +141,7 @@ func (a *App) ended(job gate.Job, rec gate.Run, start time.Time, x execResult) i
 	rec.RunMS = time.Since(start).Milliseconds()
 	rec.Exit, rec.Released = x.code, x.released
 	if b, err := json.Marshal(rec); err == nil {
-		applog.Append(a.runsPath(), runsLimit, string(b))
+		a.appendState(runsName, runsLimit, string(b))
 	}
 	a.emit(gate.Event{
 		Event: gate.EventEnd, JobID: job.ID, RunMS: rec.RunMS, Exit: new(x.code),
