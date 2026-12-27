@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
@@ -174,7 +175,9 @@ func WatchFolder(dir string, keep func(name string) bool) (changes <-chan string
 // readable when its process exits.
 type exitWatch struct {
 	mu     sync.Mutex
+	want   map[int]bool // the processes to watch
 	files  map[int]*os.File
+	again  *time.Timer // opens the pidfds that failed; nil for none
 	exited chan int
 }
 
@@ -185,28 +188,49 @@ func newExitWatch() *exitWatch {
 // sysPidfdOpen is pidfd_open(2), the same number on amd64 and arm64.
 const sysPidfdOpen = 434
 
+// pidfdRetry is how long after a pidfd that could not be opened (no free
+// file descriptor, no memory) the next try comes.
+const pidfdRetry = 250 * time.Millisecond
+
 // set makes the watched processes exactly pids. One already gone is
 // reported at once.
 func (x *exitWatch) set(pids []int) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	want := map[int]bool{}
+	x.want = map[int]bool{}
 	for _, pid := range pids {
-		want[pid] = true
+		x.want[pid] = true
 	}
 	for pid, f := range x.files {
-		if !want[pid] {
+		if !x.want[pid] {
 			_ = f.Close() // ends its wait
 			delete(x.files, pid)
 		}
 	}
-	for pid := range want {
+	x.open()
+}
+
+// open opens the pidfds that are missing, and tries again later while one
+// fails for another reason than that its process is gone. The caller holds
+// the lock.
+func (x *exitWatch) open() {
+	if x.again != nil {
+		x.again.Stop()
+		x.again = nil
+	}
+	failed := false
+	for pid := range x.want {
 		if _, ok := x.files[pid]; ok || pid <= 0 {
 			continue
 		}
 		fd, _, errno := syscall.Syscall(sysPidfdOpen, uintptr(pid), 0, 0)
+		if errno == syscall.ESRCH {
+			delete(x.want, pid) // no retry reports it again
+			x.report(pid)
+			continue
+		}
 		if errno != 0 {
-			x.report(pid) // gone already
+			failed = true
 			continue
 		}
 		if err := syscall.SetNonblock(int(fd), true); err != nil {
@@ -216,6 +240,13 @@ func (x *exitWatch) set(pids []int) {
 		f := os.NewFile(fd, "pidfd")
 		x.files[pid] = f
 		go x.wait(pid, f)
+	}
+	if failed {
+		x.again = time.AfterFunc(pidfdRetry, func() {
+			x.mu.Lock()
+			defer x.mu.Unlock()
+			x.open()
+		})
 	}
 }
 

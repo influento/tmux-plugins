@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -194,6 +196,55 @@ func TestExitWatch(t *testing.T) {
 
 	x.set([]int{b.Process.Pid}) // reaped: no such process
 	exited(x, b.Process.Pid)
+}
+
+// A process whose pidfd cannot be opened is not reported while it lives,
+// and is once it is gone. A thread stands in for it: pidfd_open refuses
+// one that does not lead its process, with another error than ESRCH.
+func TestExitWatchOpenFails(t *testing.T) {
+	t.Parallel()
+	tid, end := startThread(t)
+	x := newExitWatch()
+	defer x.close()
+
+	x.set([]int{tid})
+	select {
+	case got := <-x.exited:
+		t.Fatalf("exit of %d, which still runs", got)
+	default: // set reports before it returns
+	}
+
+	end()
+	select {
+	case got := <-x.exited:
+		if got != tid {
+			t.Fatalf("exit of %d, want %d", got, tid)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("no exit of %d", tid)
+	}
+}
+
+// startThread starts a thread of the test process, not its first one,
+// that lives until end.
+func startThread(t *testing.T) (tid int, end func()) {
+	t.Helper()
+	tids, done := make(chan int), make(chan struct{})
+	var run func()
+	run = func() {
+		// Never unlocked: the thread ends with its goroutine.
+		runtime.LockOSThread()
+		if id := syscall.Gettid(); id != os.Getpid() {
+			tids <- id
+		} else {
+			go run() // on another thread, as this one is taken
+		}
+		<-done
+	}
+	go run()
+	end = sync.OnceFunc(func() { close(done) })
+	t.Cleanup(end)
+	return <-tids, end
 }
 
 // A pane has one watcher: a second gets ErrWatched while the first lives,
