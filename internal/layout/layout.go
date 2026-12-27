@@ -309,7 +309,7 @@ func ScaleCell(c Cell, x, y, w, h int) Cell {
 			weights = append(weights, weight(k))
 		}
 	}
-	sizes := Share(total, weights)
+	sizes := share(total, weights)
 	c.Cells = mapCells(c.Cells, func(_ int, k Cell) Cell {
 		if k.Z != nil {
 			return k
@@ -334,10 +334,10 @@ func mapCells(cells []Cell, fn func(int, Cell) Cell) []Cell {
 	return out
 }
 
-// Share hands total cells out by weights, less one border between each
+// share hands total cells out by weights, less one border between each
 // two: each gets at least 1 and they add up to total minus the borders
 // when there is room. The rounding rest goes to the largest remainders.
-func Share(total int, weights []int) []int {
+func share(total int, weights []int) []int {
 	n := len(weights)
 	if n == 0 {
 		return nil

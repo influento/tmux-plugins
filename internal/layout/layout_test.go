@@ -122,19 +122,19 @@ func TestShare(t *testing.T) {
 		{5, []int{100, 1, 1}, []int{1, 1, 1}},
 		{20, []int{0, 0}, []int{10, 9}},
 	} {
-		got := Share(c.total, c.weights)
+		got := share(c.total, c.weights)
 		if !slices.Equal(got, c.want) {
-			t.Errorf("Share(%d, %v) = %v, want %v", c.total, c.weights, got, c.want)
+			t.Errorf("share(%d, %v) = %v, want %v", c.total, c.weights, got, c.want)
 		}
 		sum := len(got) - 1
 		for _, s := range got {
 			sum += s
 			if s < 1 {
-				t.Errorf("Share(%d, %v) has a size under 1: %v", c.total, c.weights, got)
+				t.Errorf("share(%d, %v) has a size under 1: %v", c.total, c.weights, got)
 			}
 		}
 		if sum != c.total && c.total >= 2*len(got)-1 {
-			t.Errorf("Share(%d, %v) = %v adds up to %d", c.total, c.weights, got, sum)
+			t.Errorf("share(%d, %v) = %v adds up to %d", c.total, c.weights, got, sum)
 		}
 	}
 }
