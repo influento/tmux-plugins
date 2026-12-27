@@ -76,22 +76,22 @@ func TestHeldTurn(t *testing.T) {
 			t.Fatal(err)
 		}
 		busy := func() (time.Time, bool) { return time.Time{}, false }
-		if err := e.endHooksHeld(ctx, e.Pane, a, l, busy); err != nil {
-			t.Fatal(err)
+		if ended, err := e.endHooksHeld(ctx, e.Pane, a, l, busy); err != nil || ended {
+			t.Fatalf("busy: ended=%v, err=%v; want false, nil", ended, err)
 		}
 		if st, _ := flag(t, e); st != attention.Working {
 			t.Errorf("flag = %s while the agent works, want working", st)
 		}
 		before := func() (time.Time, bool) { return time.Now().Add(-time.Hour), true }
-		if err := e.endHooksHeld(ctx, e.Pane, a, l, before); err != nil {
-			t.Fatal(err)
+		if ended, err := e.endHooksHeld(ctx, e.Pane, a, l, before); err != nil || ended {
+			t.Fatalf("before: ended=%v, err=%v; want false, nil", ended, err)
 		}
 		if st, _ := flag(t, e); st != attention.Working {
 			t.Errorf("flag = %s for an idle from before the turn, want working", st)
 		}
 		idle := func() (time.Time, bool) { return time.Now().Add(time.Second), true }
-		if err := e.endHooksHeld(ctx, e.Pane, a, l, idle); err != nil {
-			t.Fatal(err)
+		if ended, err := e.endHooksHeld(ctx, e.Pane, a, l, idle); err != nil || !ended {
+			t.Fatalf("idle: ended=%v, err=%v; want true, nil", ended, err)
 		}
 		if st, reason := flag(t, e); st != attention.Done || reason != "turn ended" {
 			t.Errorf("flag = %s %q once idle, want done, turn ended", st, reason)

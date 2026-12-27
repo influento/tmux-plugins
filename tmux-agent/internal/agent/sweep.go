@@ -401,12 +401,17 @@ func flagTime(at, atMs string) (time.Time, bool) {
 
 // endHooksHeld ends a turn held by the agent's turn-end hooks, as its turn
 // end would have, once the agent went idle (when) after the flag: the
-// hooks are over, and none took the turn on. The caller holds the lock.
-func (e *Env) endHooksHeld(ctx context.Context, pane string, a Agent, l live, when func() (time.Time, bool)) error {
-	if ended, err := e.endedSinceFlag(ctx, pane, when, []attention.State{attention.Working}); err != nil || !ended {
-		return err
+// hooks are over, and none took the turn on. Reports whether the turn ended.
+// The caller holds the lock.
+func (e *Env) endHooksHeld(ctx context.Context, pane string, a Agent, l live, when func() (time.Time, bool)) (bool, error) {
+	ended, err := e.endedSinceFlag(ctx, pane, when, []attention.State{attention.Working})
+	if err != nil || !ended {
+		return false, err
 	}
 	pe := *e
 	pe.Pane = pane
-	return pe.markTurnEnd(ctx, a, l.heldEnd(), l, l.session)
+	if err := pe.markTurnEnd(ctx, a, l.heldEnd(), l, l.session); err != nil {
+		return false, err
+	}
+	return true, nil
 }

@@ -508,17 +508,14 @@ func (e *Env) wentIdle(ctx context.Context, w *watchState, l live) error {
 		}
 		return e.endTurnAt(ctx, e.Pane, w.a, l.session, idle, attention.Working)
 	case heldHooks:
-		ended, err := e.endedSinceFlag(ctx, e.Pane, idle, []attention.State{attention.Working})
+		ended, err := e.endHooksHeld(ctx, e.Pane, w.a, l, idle)
 		if err != nil {
 			return err
 		}
-		if !ended {
-			if id.StatusFile(w.process, e.getenv) == "" {
-				w.again.Reset(time.Second)
-			}
-			return nil
+		if !ended && id.StatusFile(w.process, e.getenv) == "" {
+			w.again.Reset(time.Second)
 		}
-		return e.markTurnEnd(ctx, w.a, l.heldEnd(), l, l.session)
+		return nil
 	}
 	return nil
 }

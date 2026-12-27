@@ -844,6 +844,114 @@ func TestWatchKeepsTasksHold(t *testing.T) {
 	}
 }
 
+type noStatusIdler struct{ fileAgent }
+
+func (noStatusIdler) StatusFile(int, func(string) string) string { return "" }
+func (noStatusIdler) IdleSince(int, string, func(string) string) (time.Time, bool) {
+	return time.Time{}, false
+}
+
+func TestWentIdleHeldHooks(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	runtime := t.TempDir()
+	getenv := func(k string) string { return map[string]string{"XDG_RUNTIME_DIR": runtime}[k] }
+	const agentPid = 4242
+
+	t.Run("no status file schedules retry while not idle", func(t *testing.T) {
+		a := noStatusIdler{}
+		e := &Env{
+			Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: agentWindow(t, s),
+			Store:  &store.Store{Dir: t.TempDir()},
+			Nested: func([]string, int) bool { return false },
+			Getenv: getenv,
+		}
+		if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.paneOpts(ctx, map[string]string{optHeld: heldHooks}); err != nil {
+			t.Fatal(err)
+		}
+		l, err := e.readLive(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again := time.NewTimer(time.Hour)
+		again.Stop()
+		defer again.Stop()
+		w := &watchState{a: a, process: agentPid, again: again}
+		if err := e.wentIdle(ctx, w, l); err != nil {
+			t.Fatal(err)
+		}
+		if !again.Stop() {
+			t.Errorf("again timer not armed for Idler with no StatusFile")
+		}
+		if got := s.Display(t, e.Pane, "#{@attention}"); got != string(attention.Working) {
+			t.Errorf("flag = %q, want working", got)
+		}
+		if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != heldHooks {
+			t.Errorf("held = %q, want %q", got, heldHooks)
+		}
+	})
+
+	t.Run("status file ends hook-held turn once idle", func(t *testing.T) {
+		a := fileAgent{}
+		e := &Env{
+			Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: agentWindow(t, s),
+			Store:  &store.Store{Dir: t.TempDir()},
+			Nested: func([]string, int) bool { return false },
+			Getenv: getenv,
+		}
+		if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.paneOpts(ctx, map[string]string{optHeld: heldHooks}); err != nil {
+			t.Fatal(err)
+		}
+		l, err := e.readLive(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again := time.NewTimer(time.Hour)
+		again.Stop()
+		defer again.Stop()
+		w := &watchState{a: a, process: agentPid, again: again}
+
+		// Still busy: stays working and does not arm retry timer (StatusFile is watched).
+		if err := e.wentIdle(ctx, w, l); err != nil {
+			t.Fatal(err)
+		}
+		if again.Stop() {
+			t.Errorf("again timer armed for Idler with StatusFile")
+		}
+		if got := s.Display(t, e.Pane, "#{@attention}"); got != string(attention.Working) {
+			t.Errorf("flag = %q while busy, want working", got)
+		}
+
+		// Idle after flag: ends hook-held turn as done.
+		data, err := json.Marshal(fileStatus{Session: sessionA, Idle: time.Now().Add(time.Second)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(a.StatusFile(agentPid, getenv), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.wentIdle(ctx, w, l); err != nil {
+			t.Fatal(err)
+		}
+		if again.Stop() {
+			t.Errorf("again timer armed after turn ended")
+		}
+		if got := s.Display(t, e.Pane, "#{@attention}"); got != string(attention.Done) {
+			t.Errorf("flag = %q once idle, want done", got)
+		}
+		if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
+			t.Errorf("held = %q once idle, want empty", got)
+		}
+	})
+}
+
 // look unlocks on every exit path (no agent, agent without transcript, and
 // readLive error), updates watched paths, and resets held-prompt state when
 // another agent or none owns the pane.

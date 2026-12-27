@@ -180,7 +180,8 @@ func (e *Env) endHooksHeldIdle(ctx context.Context, pane string, pid int) error 
 	if !ok {
 		return nil
 	}
-	return e.endHooksHeld(ctx, pane, a, l, func() (time.Time, bool) { return e.idleSince(a, id, pid, l) })
+	_, err = e.endHooksHeld(ctx, pane, a, l, func() (time.Time, bool) { return e.idleSince(a, id, pid, l) })
+	return err
 }
 
 // atoi is n, or 0 for no number.
