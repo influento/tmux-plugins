@@ -263,7 +263,10 @@ func saveRoot(id, root string, getenv func(string) string) {
 // lsEnv returns a getenv backed by getenv first, falling back to the cached
 // language server endpoint saved by hooks for session.
 func lsEnv(session string, getenv func(string) string) func(string) string {
-	if getenv != nil && getenv("ANTIGRAVITY_LS_ADDRESS") != "" && getenv("ANTIGRAVITY_CSRF_TOKEN") != "" {
+	if getenv == nil {
+		return nil
+	}
+	if getenv("ANTIGRAVITY_LS_ADDRESS") != "" && getenv("ANTIGRAVITY_CSRF_TOKEN") != "" {
 		return getenv
 	}
 	path := lsEndpointPath(session, getenv)
@@ -285,10 +288,7 @@ func lsEnv(session string, getenv func(string) string) func(string) string {
 		case "ANTIGRAVITY_CSRF_TOKEN":
 			return ep.Token
 		}
-		if getenv != nil {
-			return getenv(k)
-		}
-		return ""
+		return getenv(k)
 	}
 }
 

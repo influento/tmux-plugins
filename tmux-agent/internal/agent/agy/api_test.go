@@ -226,3 +226,45 @@ func TestPruneSessions(t *testing.T) {
 		t.Errorf("PruneSessions(nil getenv) = %v, want nil", err)
 	}
 }
+
+func TestLSEnv(t *testing.T) {
+	t.Parallel()
+	const session = "33333333-4444-4555-8666-777777777777"
+
+	if got := lsEnv(session, nil); got != nil {
+		t.Fatal("lsEnv(session, nil) != nil, want nil")
+	}
+
+	runtimeDir := t.TempDir()
+	saveLSEndpoint(session, func(k string) string {
+		switch k {
+		case "XDG_RUNTIME_DIR":
+			return runtimeDir
+		case "ANTIGRAVITY_LS_ADDRESS":
+			return "127.0.0.1:41236"
+		case "ANTIGRAVITY_CSRF_TOKEN":
+			return "tok-cached"
+		}
+		return ""
+	})
+
+	baseEnv := func(k string) string {
+		switch k {
+		case "XDG_RUNTIME_DIR":
+			return runtimeDir
+		case "OTHER_VAR":
+			return "kept"
+		}
+		return ""
+	}
+	env := lsEnv(session, baseEnv)
+	if got := env("ANTIGRAVITY_LS_ADDRESS"); got != "127.0.0.1:41236" {
+		t.Errorf("addr = %q, want cached", got)
+	}
+	if got := env("ANTIGRAVITY_CSRF_TOKEN"); got != "tok-cached" {
+		t.Errorf("token = %q, want cached", got)
+	}
+	if got := env("OTHER_VAR"); got != "kept" {
+		t.Errorf("OTHER_VAR = %q, want %q", got, "kept")
+	}
+}
