@@ -290,8 +290,7 @@ func TestUncapRetryKeepsLastSample(t *testing.T) {
 	t2 := t0.Add(2 * time.Minute)
 	t3 := t0.Add(5 * time.Minute)
 
-	caps, err := d.Cap(Boxes{Slice: slice}, Job{ID: "j1", Name: "bench"}, "agent-1.scope", t0)
-	if err != nil {
+	if _, err := d.Cap(Boxes{Slice: slice}, Job{ID: "j1", Name: "bench"}, "agent-1.scope", t0); err != nil {
 		t.Fatalf("Cap: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(box2, "cpu.stat"), []byte("throttled_usec 6000\n"), 0o600); err != nil {
