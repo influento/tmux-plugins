@@ -225,6 +225,9 @@ Packages in `tmux-agent/internal/`:
   leave on screen (`EmptyChat`; agy writes its `history.jsonl` then), and
   the warm ping (`Warmer`, `Rewinder`), whose turns its answers, title and
   usage readers tell apart.
+- `agent/internal/adapter`: what the adapters share: lenient JSON fields,
+  transcript tails, titles, screen text. Only packages below `agent` can
+  import it.
 - `git`: the one place that runs git: a folder's branch and whether it is
   a linked worktree, in one `rev-parse` (a second for a detached HEAD),
   then commits ahead, behind and uncommitted changes from one `status`
