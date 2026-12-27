@@ -49,6 +49,7 @@ func (Claude) RewindInput() string { return "/rewind" }
 // changed since.
 const (
 	rewindTitle   = "Rewind"
+	currentRow    = "(current)" // on the list only
 	restoreChoice = "Restore conversation"
 )
 
@@ -67,21 +68,24 @@ func (Claude) RewindKey(screen, prompt string) string {
 	if top < 0 {
 		return ""
 	}
-	at, restore, ping := -1, -1, -1
+	at, restore, ping, onList := -1, -1, -1, false
 	for i, l := range lines[top+1:] {
-		l = strings.TrimLeft(sgr.ReplaceAllString(l, ""), " │")
+		l = strings.Trim(sgr.ReplaceAllString(l, ""), " │")
 		if at < 0 && strings.HasPrefix(l, promptMark) {
 			at = i
 		}
+		row := strings.TrimSpace(strings.TrimPrefix(l, promptMark))
 		switch {
-		case strings.Contains(l, restoreChoice):
+		case row == currentRow:
+			onList = true
+		case strings.TrimLeft(row, "0123456789. ") == restoreChoice: // a menu can number its rows
 			restore = i
 		case strings.Contains(l, prompt):
 			ping = i
 		}
 	}
 	to := ping
-	if restore >= 0 {
+	if restore >= 0 && !onList {
 		to = restore
 	}
 	switch {
