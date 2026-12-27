@@ -60,7 +60,13 @@ func (s *Store) AddReading(r Reading) error {
 	if ok && !r.FiveHour.tells(last.FiveHour) && !r.SevenDay.tells(last.SevenDay) {
 		return nil
 	}
-	return AppendRows(p, r)
+	// No sync: every hook waits for the lock, and the agent tells a lost
+	// reading again.
+	f, err := appendRows(p, r)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // Readings reads the usage log, the oldest line first.
@@ -136,31 +142,48 @@ func (s *Store) Marks() ([]Mark, error) {
 }
 
 // AppendRows appends rows, a JSON line each, to the file at path, on disk
-// before it returns. Folders are made 0700, the file 0600.
-func AppendRows[T any](path string, rows ...T) (err error) {
-	lines, err := EncodeRows(rows)
+// before it returns. Folders are made 0700, the file 0600. No rows touch
+// nothing.
+func AppendRows[T any](path string, rows ...T) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	f, err := appendRows(path, rows...)
 	if err != nil {
 		return err
 	}
+	return errors.Join(f.Sync(), f.Close())
+}
+
+// appendRows is AppendRows without the sync. The caller closes the file.
+func appendRows[T any](path string, rows ...T) (_ *os.File, err error) {
+	lines, err := EncodeRows(rows)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return nil, err
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { err = errors.Join(err, f.Close()) }()
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, f.Close())
+		}
+	}()
 	cut, err := endsMidLine(f)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if cut {
 		lines = append([]byte{'\n'}, lines...)
 	}
 	if _, err := f.Write(lines); err != nil { // one write: rows of processes never mix
-		return err
+		return nil, err
 	}
-	return f.Sync()
+	return f, nil
 }
 
 // endsMidLine reports whether f ends in a line that a crash cut.

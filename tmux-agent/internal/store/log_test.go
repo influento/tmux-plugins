@@ -111,3 +111,33 @@ func TestReadingFarBack(t *testing.T) {
 		t.Errorf("%d readings; want 301", n)
 	}
 }
+
+// Appending no rows makes neither the folder nor the file.
+func TestAppendNoRows(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "sub")
+	if err := AppendRows[int](filepath.Join(dir, "rows.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("stat of the folder = %v; want not there", err)
+	}
+}
+
+// A reading does not wait for the disk; other rows do. The kernel refuses
+// to sync /dev/null, so an append to it fails only when it syncs.
+func TestOnlyReadingsSkipTheSync(t *testing.T) {
+	t.Parallel()
+	s := &Store{Dir: t.TempDir()}
+	for _, name := range []string{usageLog, handoffLog} {
+		if err := os.Symlink(os.DevNull, filepath.Join(s.Dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AddReading(Reading{Agent: "claude", FiveHour: &Limit{Used: 1}}); err != nil {
+		t.Errorf("AddReading synced: %v", err)
+	}
+	if err := s.AddHandoff(Handoff{What: HandoffMoved}); err == nil {
+		t.Error("AddHandoff did not sync")
+	}
+}
