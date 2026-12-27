@@ -195,7 +195,6 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 		waitCtx, cancelWait = context.WithTimeout(waitCtx, *timeout)
 		defer cancelWait()
 	}
-	claimedAt := time.Now()
 	caller, err := a.callerAgent(ctx, a.getenv("TMUX_PANE"))
 	if err != nil {
 		return err
@@ -203,21 +202,20 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 	if caller == "" {
 		a.by = userSend // no count of the agents' work takes the user's
 	}
-	sent := func(what, reason string) {
-		a.emit(events.Event{Kind: what, Pane: p.Pane, Window: p.WindowName, Agent: p.Agent, Session: p.Session, From: caller, To: p.WindowName, Reason: reason})
-	}
-	claim, heldID, err := a.env.ClaimForPrompt(ctx, p.Pane, agent.Prompt{Text: text, From: caller, Wait: channel})
-	if err == nil && claim == agent.PromptHeld {
-		sent(events.SendHeld, "")
-	}
+	deadline, _ := ctx.Deadline()
+	typeCtx, cancelType := context.WithDeadline(sigCtx, deadline)
+	defer cancelType()
+	d, err := a.submitPrompt(typeCtx, waitCtx, p, agent.Prompt{Text: text, From: caller, Wait: channel})
 	switch {
 	case errors.Is(err, agent.ErrNoAgentRuns):
 		return exitWith(exitNoAgent, "no agent runs in %s", fs.Arg(0))
 	case errors.Is(err, agent.ErrClosing):
 		return exitWith(exitNoAgent, "%s: %v", fs.Arg(0), err)
+	case err != nil && sigCtx.Err() != nil:
+		return exitWith(exitSignal, "interrupted")
 	case err != nil:
 		return err
-	case claim == agent.PromptHeld && !*wait:
+	case d.held:
 		a.logf("send %s (%s): held", p.Pane, p.WindowName)
 		if *asJSON {
 			return json.NewEncoder(a.stdout).Encode(promptedJSON{
@@ -227,38 +225,15 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 		}
 		fmt.Fprintf(a.stderr, "tmux-agent send: %s: held; it goes in once the agent idles and its input box is empty\n", p.WindowName)
 		return nil
-	case claim == agent.PromptHeld:
-		if claimedAt, err = a.awaitHeld(waitCtx, sigCtx, p, heldID, channel); err != nil {
-			return err
-		}
-	default:
-		deadline, _ := ctx.Deadline()
-		typeCtx, cancelType := context.WithDeadline(sigCtx, deadline)
-		defer cancelType()
-		// A signal stops the typing; the receipt's wait then sees it end,
-		// and gives the claim back.
-		switch err := a.typePrompt(typeCtx, a.reg.Get(p.Agent), p.Pane, text, channel); {
-		case err == nil:
-			sent(events.SendTyped, "")
-		case sigCtx.Err() == nil:
-			return errors.Join(err, a.typingFailed(ctx, p, caller, claimedAt, channel))
-		}
-	}
-	took, now, err := a.receipt(waitCtx, p, text, caller, claimedAt, channel)
-	if err != nil {
-		if sigCtx.Err() != nil {
-			return exitWith(exitSignal, "interrupted")
-		}
-		return err
 	}
 	// A lazy-start agent registers its session and transcript on its first
 	// prompt, so refresh them from the receipt's read before waiting or
 	// reading the answer.
-	if now.Session != "" {
-		p.Session = now.Session
+	if d.now.Session != "" {
+		p.Session = d.now.Session
 	}
-	if now.Transcript != "" {
-		p.Transcript = now.Transcript
+	if d.now.Transcript != "" {
+		p.Transcript = d.now.Transcript
 	}
 	out := promptedJSON{
 		Version: contractVersion, Pane: p.Pane, Window: p.Window, Session: p.TmuxSession,
@@ -285,7 +260,7 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 			}
 			return exitWith(exitBusy, "%s waits on the user: %s", fs.Arg(0), end.Reason)
 		}
-		ans, err := a.answerSince(waitCtx, p, took)
+		ans, err := a.answerSince(waitCtx, p, d.took)
 		if err != nil {
 			if sigCtx.Err() != nil {
 				return exitWith(exitSignal, "interrupted")
@@ -305,10 +280,10 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 }
 
 // awaitHeld waits until the watcher types prompt id held on the pane, and
-// returns when. A wait that ends first, by ctx or sig, leaves it held,
-// and signals nothing at its turn's end. A dropped prompt ends with
+// returns when. A wait that ends first, by ctx, leaves it held, and
+// signals nothing at its turn's end. A dropped prompt ends with
 // exitNoTurn.
-func (a *app) awaitHeld(ctx, sig context.Context, p agent.AgentPane, id, channel string) (time.Time, error) {
+func (a *app) awaitHeld(ctx context.Context, p agent.AgentPane, id, channel string) (time.Time, error) {
 	for {
 		sliceCtx, cancel := context.WithTimeout(ctx, waitSlice)
 		_ = a.tmux.WaitFor(sliceCtx, channel) // the watcher signals the typing; a slice looks anyway
@@ -336,9 +311,6 @@ func (a *app) awaitHeld(ctx, sig context.Context, p agent.AgentPane, id, channel
 			a.dropWait(ctx, p.Pane, channel) // typed at the last moment
 			if err != nil {
 				return time.Time{}, err
-			}
-			if sig.Err() != nil {
-				return time.Time{}, exitWith(exitSignal, "interrupted")
 			}
 			return time.Time{}, exitWith(1, "%s is still busy, or has a draft in its input box: the prompt stays held, and goes in once the agent idles at an empty box; tmux-agent read gives the answer then", p.WindowName)
 		}
@@ -436,9 +408,54 @@ func (a *app) typingFailed(ctx context.Context, p agent.AgentPane, from string, 
 	return err
 }
 
-// deliverPrompt claims pane, types text (or holds it if the agent is busy),
-// and waits for a receipt when typed. Failures are logged under from and
-// returned so callers can warn.
+// delivery is how far submitPrompt got.
+type delivery struct {
+	claimed bool            // the pane was claimed, or holds the prompt
+	held    bool            // the prompt still waits in the pane
+	took    time.Time       // when the agent took it
+	now     agent.AgentPane // the pane as the agent took it
+}
+
+// submitPrompt claims p's pane for pr, types it and waits for the agent's
+// receipt. A prompt that was typed and not taken gives the claim back. A
+// busy agent's pane holds the prompt: submitPrompt then returns, or with
+// pr.Wait waits until it is typed. ctx bounds the typing, waitCtx the
+// waits; a cancel (a signal) must end both.
+func (a *app) submitPrompt(ctx, waitCtx context.Context, p agent.AgentPane, pr agent.Prompt) (delivery, error) {
+	claimedAt := time.Now()
+	// A signal must not cut a claim short: it would leave the pane working.
+	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandTimeout)
+	defer cancel()
+	claim, heldID, err := a.env.ClaimForPrompt(claimCtx, p.Pane, pr)
+	if err != nil {
+		return delivery{}, err
+	}
+	d := delivery{claimed: true}
+	if claim == agent.PromptHeld {
+		a.sendEvent(events.SendHeld, p, pr.From, "")
+		if pr.Wait == "" {
+			d.held = true
+			return d, nil
+		}
+		if claimedAt, err = a.awaitHeld(waitCtx, p, heldID, pr.Wait); err != nil {
+			return d, err
+		}
+	} else {
+		// A signal stops the typing; the receipt's wait then sees it end,
+		// and gives the claim back.
+		switch err := a.typePrompt(ctx, a.reg.Get(p.Agent), p.Pane, pr.Text, pr.Wait); {
+		case err == nil:
+			a.sendEvent(events.SendTyped, p, pr.From, "")
+		case !errors.Is(ctx.Err(), context.Canceled):
+			return d, errors.Join(err, a.typingFailed(ctx, p, pr.From, claimedAt, pr.Wait))
+		}
+	}
+	d.took, d.now, err = a.receipt(waitCtx, p, pr.Text, pr.From, claimedAt, pr.Wait)
+	return d, err
+}
+
+// deliverPrompt submits text to the agent in pane. Failures are logged
+// under from and returned so callers can warn.
 func (a *app) deliverPrompt(parent context.Context, pane, from, text string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), promptDeliverTimeout)
 	defer cancel()
@@ -447,23 +464,9 @@ func (a *app) deliverPrompt(parent context.Context, pane, from, text string) err
 		a.logf("deliver %s: target %s gone: %v", from, pane, err)
 		return fmt.Errorf("target %s gone: %w", pane, err)
 	}
-	claimedAt := time.Now()
-	claim, _, err := a.env.ClaimForPrompt(ctx, p.Pane, agent.Prompt{Text: text, From: from})
-	if err != nil {
-		a.logf("deliver %s: claim %s: %v", from, pane, err)
-		return fmt.Errorf("claim %s: %w", pane, err)
-	}
-	if claim == agent.PromptHeld {
-		return nil
-	}
-	if err := a.typePrompt(ctx, a.reg.Get(p.Agent), p.Pane, text, ""); err != nil {
-		err = errors.Join(err, a.typingFailed(ctx, p, from, claimedAt, ""))
-		a.logf("deliver %s: type %s: %v", from, pane, err)
-		return fmt.Errorf("type %s: %w", pane, err)
-	}
-	if _, _, err := a.receipt(ctx, p, text, from, claimedAt, ""); err != nil {
-		a.logf("deliver %s: receipt %s: %v", from, pane, err)
-		return fmt.Errorf("receipt %s: %w", pane, err)
+	if _, err := a.submitPrompt(ctx, ctx, p, agent.Prompt{Text: text, From: from}); err != nil {
+		a.logf("deliver %s: %s: %v", from, pane, err)
+		return fmt.Errorf("deliver to %s: %w", pane, err)
 	}
 	return nil
 }
@@ -539,7 +542,12 @@ func (a *app) noReceipt(ctx context.Context, p agent.AgentPane, from string, cla
 // dropped writes the event of a prompt from to p that the agent did not
 // take.
 func (a *app) dropped(p agent.AgentPane, from, why string) {
-	a.emit(events.Event{Kind: events.SendDropped, Pane: p.Pane, Window: p.WindowName, Agent: p.Agent, Session: p.Session, From: from, To: p.WindowName, Reason: why})
+	a.sendEvent(events.SendDropped, p, from, why)
+}
+
+// sendEvent writes what became of a prompt from to p.
+func (a *app) sendEvent(kind string, p agent.AgentPane, from, reason string) {
+	a.emit(events.Event{Kind: kind, Pane: p.Pane, Window: p.WindowName, Agent: p.Agent, Session: p.Session, From: from, To: p.WindowName, Reason: reason})
 }
 
 // promptLabel is the label of a failed delivery that says text.

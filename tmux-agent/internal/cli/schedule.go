@@ -543,9 +543,8 @@ func (a *app) giveSchedule(ctx context.Context, sc store.Schedule, force bool) e
 	if err != nil || !ok {
 		return err
 	}
-	pr := agent.SchedulePrompt(sc)
-	claim, _, err := a.env.ClaimForPrompt(ctx, p.Pane, pr)
-	if err != nil {
+	d, err := a.submitPrompt(ctx, ctx, p, agent.SchedulePrompt(sc))
+	if err != nil && !d.claimed {
 		// Nothing was typed: no try of its agent's. One whose window closes
 		// at its turn's end is resumed by the look after that.
 		_, _, uerr := a.env.UpdateSchedule(ctx, sc.ID, func(sc *store.Schedule) { sc.Pane, sc.Given = "", 0 })
@@ -554,18 +553,7 @@ func (a *app) giveSchedule(ctx context.Context, sc store.Schedule, force bool) e
 		}
 		return errors.Join(err, uerr)
 	}
-	what := events.SendTyped
-	if claim == agent.PromptHeld {
-		what = events.SendHeld
-	}
-	a.emit(events.Event{Kind: what, Pane: p.Pane, Window: p.WindowName, Agent: p.Agent, Session: p.Session, From: pr.From, To: p.WindowName})
-	if claim == agent.PromptHeld {
-		return nil
-	}
-	if err := a.typePrompt(ctx, a.reg.Get(p.Agent), p.Pane, pr.Text, ""); err != nil {
-		return err
-	}
-	if _, _, err := a.receipt(ctx, p, pr.Text, pr.From, claimed, ""); err != nil {
+	if err != nil {
 		if now, ok, lerr := a.env.Store.LoadSchedule(sc.ID); lerr == nil && scheduleGiven(now, ok) {
 			return nil // it went in with a draft before it
 		}

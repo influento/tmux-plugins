@@ -17,6 +17,7 @@ import (
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // TestSendPrePasteKeys guards that `tmux-agent send` sends Escape before
@@ -127,6 +128,13 @@ func TestTypingFails(t *testing.T) {
 		},
 		"a job's text": func(a *app, pane string) error {
 			return a.deliverPrompt(t.Context(), pane, "job:1", "hello")
+		},
+		"a schedule's prompt": func(a *app, pane string) error {
+			sc := store.Schedule{ID: "s1", Agent: "claude", Session: "sess-1", Text: "hello", Due: 1}
+			if err := a.env.Store.SaveSchedule(sc); err != nil {
+				return err
+			}
+			return a.giveSchedule(t.Context(), sc, true)
 		},
 	}
 	for name, deliver := range cases {
