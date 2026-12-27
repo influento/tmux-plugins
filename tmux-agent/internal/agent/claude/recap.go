@@ -64,12 +64,10 @@ func (Claude) Recap(transcript string) (agent.Recap, error) {
 	}
 	defer func() { _ = f.Close() }()
 	in := bufio.NewReaderSize(io.LimitReader(f, maxTranscript), 64<<10)
-	for err == nil && r.First == "" {
-		var line []byte
-		line, err = in.ReadBytes('\n')
+	_ = agent.EachLineUntil(in, func(line []byte) bool {
 		var l recapLine
 		if bytes.HasPrefix(line, requestMark) || json.Unmarshal(line, &l) != nil {
-			continue
+			return true
 		}
 		if r.Dir == "" && l.Cwd != "" {
 			r.Dir, r.OneShot = l.Cwd, l.Entrypoint == headless
@@ -80,7 +78,8 @@ func (Claude) Recap(transcript string) (agent.Recap, error) {
 		if text := l.prompt(); text != warmPrompt {
 			r.First = text
 		}
-	}
+		return r.First == ""
+	})
 	if r.First == "" {
 		return r, nil // no prompt, or a file that cannot be read on
 	}

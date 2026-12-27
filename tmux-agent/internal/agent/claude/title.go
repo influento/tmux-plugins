@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
 // A window title is the title Claude Code gives the session (its ai-title
@@ -43,20 +45,22 @@ func (Claude) Title(transcript string) (title string, sure bool) {
 	defer func() { _ = f.Close() }()
 	r := bufio.NewReader(io.LimitReader(f, maxTranscript))
 	stand := ""
-	for {
-		line, err := r.ReadBytes('\n')
+	_ = agent.EachLineUntil(r, func(line []byte) bool {
 		if t, ok := aiTitle(line); ok {
-			return t, true
+			title, sure = t, true
+			return false
 		}
 		if stand == "" {
 			if text, ok := promptText(line); ok {
 				stand = titleFrom(text)
 			}
 		}
-		if err != nil { // the end, or an unreadable transcript
-			return stand, false
-		}
+		return true
+	})
+	if sure {
+		return title, true
 	}
+	return stand, false
 }
 
 // aiTitle returns the title of an ai-title line, cut at a word.

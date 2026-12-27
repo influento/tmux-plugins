@@ -43,7 +43,7 @@ func (Agy) Answers(transcript string, n int) []agent.Answer {
 			break
 		}
 		r := bufio.NewReader(io.NewSectionReader(f, off, tail))
-		_, _ = r.ReadBytes('\n') // first line may be partial
+		agent.DiscardLine(r) // first line may be partial
 		if as := answers(r, n+1); len(as) == n+1 {
 			return as[1:]
 		}
@@ -54,7 +54,7 @@ func (Agy) Answers(transcript string, n int) []agent.Answer {
 func answers(r *bufio.Reader, n int) []agent.Answer {
 	var out []agent.Answer
 	warm := false
-	_ = eachLine(r, func(line []byte) {
+	_ = agent.EachLine(r, func(line []byte) {
 		input := bytes.Contains(line, userInputMark)
 		if !input && !bytes.Contains(line, plannerMark) {
 			return

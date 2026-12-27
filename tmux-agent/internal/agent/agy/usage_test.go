@@ -2,6 +2,9 @@ package agy
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -27,5 +30,40 @@ func TestReadTailLinesShortRead(t *testing.T) {
 		if bytes.Contains(l, []byte{0}) {
 			t.Fatalf("truncated past off returned zero bytes: %q", lines)
 		}
+	}
+}
+
+func TestReadUsageSkipsLongLines(t *testing.T) {
+	t.Parallel()
+	var a Agy
+	p := filepath.Join(t.TempDir(), "transcript.jsonl")
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line1 := `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T23:10:18Z","model":"gemini-4-neon-medium","input_tokens":1000,"cache_read_tokens":0,"output_tokens":100}` + "\n"
+	line2 := `{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-06T23:10:19Z","model":"gemini-4-neon-medium","input_tokens":2000,"cache_read_tokens":0,"output_tokens":200}` + "\n"
+	if _, err := f.WriteString(line1); err != nil {
+		t.Fatal(err)
+	}
+	chunk := strings.Repeat("x", 1<<20)
+	for range 17 {
+		if _, err := f.WriteString(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.WriteString("\n" + line2); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := a.ReadUsage(p, 0, nil)
+	if err != nil {
+		t.Fatalf("ReadUsage: %v", err)
+	}
+	if len(got.Calls) != 2 || got.Calls[0].Tokens.Input != 1000 || got.Calls[1].Tokens.Input != 2000 {
+		t.Errorf("Calls = %+v, want 2 calls around oversized line", got.Calls)
 	}
 }

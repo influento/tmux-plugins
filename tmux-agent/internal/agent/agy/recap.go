@@ -23,7 +23,7 @@ func (Agy) Recap(transcript string) (agent.Recap, error) {
 	}
 	defer func() { _ = f.Close() }()
 	warm := false
-	err = eachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
+	err = agent.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
 		if !bytes.Contains(line, userInputMark) && !bytes.Contains(line, plannerMark) {
 			return
 		}

@@ -1,7 +1,6 @@
 package claude
 
 import (
-	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -99,20 +98,6 @@ func TestReadHistoryResultIsLastText(t *testing.T) {
 	)), map[string]bool{})
 	if err != nil || h.result != "Found it." {
 		t.Errorf("result = %q (%v), want the last text", h.result, err)
-	}
-}
-
-// A line past maxLine is skipped whole; the lines around it are read.
-func TestEachLineSkipsLongLines(t *testing.T) {
-	long := strings.Repeat("x", maxLine+10)
-	in := "one\n" + long + "\ntwo\n" + strings.Repeat("y", 100) + "\nlast"
-	var got []string
-	err := eachLine(bufio.NewReaderSize(strings.NewReader(in), 16), func(l []byte) {
-		got = append(got, strings.TrimSuffix(string(l), "\n"))
-	})
-	want := []string{"one", "two", strings.Repeat("y", 100), "last"}
-	if err != nil || !slices.Equal(got, want) {
-		t.Errorf("lines = %d %.40q (%v), want %d", len(got), got, err, len(want))
 	}
 }
 

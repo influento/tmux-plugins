@@ -32,7 +32,7 @@ func (Claude) ReadGoal(transcript string, last agent.GoalRead) agent.GoalRead {
 		return read
 	}
 	r := bufio.NewReaderSize(io.NewSectionReader(f, read.To, end-read.To), 64<<10)
-	err = eachLine(r, func(line []byte) {
+	err = agent.EachLine(r, func(line []byte) {
 		if !bytes.Contains(line, []byte(`"goal_status"`)) {
 			return
 		}

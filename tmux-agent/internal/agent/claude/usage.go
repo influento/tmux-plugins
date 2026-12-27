@@ -134,7 +134,7 @@ func (Claude) ReadUsage(transcript string, from int64, recent []string) (agent.U
 	}
 	ids := slices.Clone(recent) // the caller's tally keeps its own
 	r := bufio.NewReaderSize(io.NewSectionReader(f, from, end-from), 64<<10)
-	err = eachLine(r, func(line []byte) {
+	err = agent.EachLine(r, func(line []byte) {
 		if read.Cwd == "" && bytes.Contains(line, cwdMark) {
 			var c struct {
 				Cwd        string `json:"cwd"`

@@ -62,29 +62,28 @@ func subagentParent(path string) string {
 	}
 	defer func() { _ = f.Close() }()
 	r := bufio.NewReaderSize(f, 32<<10)
-	for range 10 {
-		line, err := r.ReadBytes('\n')
-		if len(line) > 0 {
-			var e struct {
-				Type    string `json:"type"`
-				Content string `json:"content"`
-			}
-			if json.Unmarshal(line, &e) == nil {
-				switch e.Type {
-				case "USER_INPUT":
-					return ""
-				case "SYSTEM_MESSAGE":
-					if m := msgHeaderRe.FindStringSubmatch(e.Content); m != nil {
-						return m[1]
-					}
+	n := 0
+	parent := ""
+	_ = agent.EachLineUntil(r, func(line []byte) bool {
+		n++
+		var e struct {
+			Type    string `json:"type"`
+			Content string `json:"content"`
+		}
+		if json.Unmarshal(line, &e) == nil {
+			switch e.Type {
+			case "USER_INPUT":
+				return false
+			case "SYSTEM_MESSAGE":
+				if m := msgHeaderRe.FindStringSubmatch(e.Content); m != nil {
+					parent = m[1]
+					return false
 				}
 			}
 		}
-		if err != nil {
-			break
-		}
-	}
-	return ""
+		return n < 10
+	})
+	return parent
 }
 
 // subagentRoot is the top-level conversation above the child subagent whose
@@ -129,7 +128,7 @@ func parseParentSubagents(transcript string) ([]subagentMeta, error) {
 	byID := map[string]*subagentMeta{}
 
 	r := bufio.NewReaderSize(f, 64<<10)
-	err = eachLine(r, func(line []byte) {
+	err = agent.EachLine(r, func(line []byte) {
 		switch {
 		case bytes.Contains(line, invokeSubagentMark):
 			var e struct {
@@ -265,7 +264,7 @@ func fileContains(path string, needle []byte) bool {
 	}
 	defer func() { _ = f.Close() }()
 	found := false
-	_ = eachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
+	_ = agent.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
 		if !found && bytes.Contains(line, needle) {
 			found = true
 		}
@@ -379,7 +378,7 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 	var hasTokens bool
 	var lastMsg, lastAnswer string
 
-	err = eachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
+	err = agent.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
 		var e struct {
 			StepIndex       *int   `json:"step_index"`
 			Type            string `json:"type"`

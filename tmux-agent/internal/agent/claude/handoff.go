@@ -199,7 +199,7 @@ func scratchpads(transcript string) []string {
 	}
 	defer func() { _ = f.Close() }() // read only
 	var pads []string
-	_ = eachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) { // a pad read before an error still counts
+	_ = agent.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) { // a pad read before an error still counts
 		if pad := scratchpadIn(line); pad != "" && !slices.Contains(pads, pad) {
 			pads = append(pads, pad)
 		}
@@ -715,7 +715,7 @@ func knownJobs(transcript string) (known map[string]carryTask, wakeups []string,
 		Prompt string `json:"prompt"`
 	}
 	calls := map[string]call{}
-	err = eachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
+	err = agent.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
 		made := bytes.Contains(line, []byte(`"name":"CronCreate"`))
 		wake := bytes.Contains(line, []byte(`"name":"ScheduleWakeup"`))
 		row := bytes.Contains(line, []byte(`"`+carryType+`"`))

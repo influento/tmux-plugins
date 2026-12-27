@@ -126,7 +126,7 @@ func runningTasks(transcript string) (awaited, watchers int, jobs []agent.Active
 	var lastAt time.Time             // latest created_at seen on any parsed step
 	results := 0                     // the result steps since that answer
 	running := map[string]taskCall{} // by task id
-	_ = eachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
+	_ = agent.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			return
 		}

@@ -96,7 +96,7 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 	warm := slices.Contains(recent, inWarmTurn)
 	ids := slices.DeleteFunc(slices.Clone(recent), func(id string) bool { return id == inWarmTurn })
 	r := bufio.NewReaderSize(io.NewSectionReader(f, from, end-from), 64<<10)
-	err = eachLine(r, func(line []byte) {
+	err = agent.EachLine(r, func(line []byte) {
 		if bytes.Contains(line, userInputMark) {
 			var u struct {
 				Type    string `json:"type"`
@@ -190,22 +190,6 @@ func lastLineEnd(f *os.File, from int64) (int64, error) {
 		end = start
 	}
 	return from, nil
-}
-
-// eachLine calls fn for each line in r, handling arbitrarily long lines.
-func eachLine(r *bufio.Reader, fn func([]byte)) error {
-	for {
-		line, err := r.ReadBytes('\n')
-		if len(line) > 0 {
-			fn(line)
-		}
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
 }
 
 // tailLines are the whole lines in the last contextTail bytes of a transcript;

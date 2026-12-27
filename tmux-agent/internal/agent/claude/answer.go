@@ -43,7 +43,7 @@ func (Claude) Answers(transcript string, n int) []agent.Answer {
 			break
 		}
 		r := bufio.NewReader(io.NewSectionReader(f, off, tail))
-		_, _ = r.ReadBytes('\n') // the first line is cut
+		agent.DiscardLine(r) // the first line is cut
 		// The oldest answer in the tail can lack blocks before its start.
 		if as := answers(r, n+1); len(as) == n+1 {
 			return as[1:]
@@ -71,8 +71,7 @@ func answers(r *bufio.Reader, n int) []agent.Answer {
 		id, stop, text = "", "", nil
 	}
 	ping := false // the answers to the warm prompt, which a rewind took back
-	for {
-		line, err := r.ReadBytes('\n')
+	_ = agent.EachLine(r, func(line []byte) {
 		if bytes.Contains(line, []byte(`"user"`)) {
 			var e struct {
 				Type      string `json:"type"`
@@ -114,9 +113,7 @@ func answers(r *bufio.Reader, n int) []agent.Answer {
 				}
 			}
 		}
-		if err != nil {
-			flush()
-			return out
-		}
-	}
+	})
+	flush()
+	return out
 }

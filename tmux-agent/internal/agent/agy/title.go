@@ -8,6 +8,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
 const (
@@ -31,25 +33,25 @@ func (Agy) Title(transcript string) (title string, sure bool) {
 	}
 	defer func() { _ = f.Close() }()
 	r := bufio.NewReader(io.LimitReader(f, maxTranscript))
-	for {
-		line, err := r.ReadBytes('\n')
-		if bytes.Contains(line, userInputMark) {
-			var e struct {
-				Type    string `json:"type"`
-				Source  string `json:"source"`
-				Content string `json:"content"`
-			}
-			if json.Unmarshal(line, &e) == nil && e.Type == "USER_INPUT" && e.Source == "USER_EXPLICIT" {
-				text := strings.Join(strings.Fields(typed(e.Content)), " ")
-				if text != "" && text[0] != '<' && text[0] != '/' && !isWarm(e.Content) {
-					return titleFrom(text), false
-				}
+	_ = agent.EachLineUntil(r, func(line []byte) bool {
+		if !bytes.Contains(line, userInputMark) {
+			return true
+		}
+		var e struct {
+			Type    string `json:"type"`
+			Source  string `json:"source"`
+			Content string `json:"content"`
+		}
+		if json.Unmarshal(line, &e) == nil && e.Type == "USER_INPUT" && e.Source == "USER_EXPLICIT" {
+			text := strings.Join(strings.Fields(typed(e.Content)), " ")
+			if text != "" && text[0] != '<' && text[0] != '/' && !isWarm(e.Content) {
+				title = titleFrom(text)
+				return false
 			}
 		}
-		if err != nil {
-			return "", false
-		}
-	}
+		return true
+	})
+	return title, false
 }
 
 // typed is the text the user typed in a USER_INPUT's content: agy wraps it

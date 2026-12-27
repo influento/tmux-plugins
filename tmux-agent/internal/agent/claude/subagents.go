@@ -28,9 +28,6 @@ import (
 var _ agent.SubagentReader = Claude{}
 
 const (
-	// maxLine is the longest history line read; longer ones (a request
-	// with a whole file in it) carry nothing a record keeps.
-	maxLine = 16 << 20
 	// maxText bounds the prompt and the result a record keeps.
 	maxText = 64 << 10
 	// staleAfter is how long the files of a subagent that never said it
@@ -367,7 +364,7 @@ var (
 func readHistory(r io.Reader, seen map[string]bool) (history, error) {
 	var h history
 	lastText, parents := "", false
-	err := eachLine(bufio.NewReaderSize(r, 64<<10), func(line []byte) {
+	err := agent.EachLine(bufio.NewReaderSize(r, 64<<10), func(line []byte) {
 		if t, ok := lineTime(line); ok {
 			if h.first.IsZero() {
 				h.first = t
@@ -451,41 +448,6 @@ func lineTime(line []byte) (time.Time, bool) {
 	}
 	t, err := time.Parse(time.RFC3339Nano, string(rest[:j]))
 	return t, err == nil
-}
-
-// eachLine calls fn with each line of r up to maxLine bytes; longer lines
-// are skipped whole.
-func eachLine(r *bufio.Reader, fn func(line []byte)) error {
-	var long []byte
-	skipping := false
-	for {
-		chunk, err := r.ReadSlice('\n')
-		switch {
-		case errors.Is(err, bufio.ErrBufferFull):
-			if !skipping {
-				long = append(long, chunk...)
-				if len(long) > maxLine {
-					long, skipping = nil, true
-				}
-			}
-			continue
-		case skipping:
-			skipping = false
-		case len(long) > 0:
-			if len(long)+len(chunk) <= maxLine {
-				fn(append(long, chunk...))
-			}
-			long = long[:0]
-		case len(chunk) > 0:
-			fn(chunk)
-		}
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
 }
 
 // cut bounds a text to n bytes at a rune, with an ellipsis when it cuts.

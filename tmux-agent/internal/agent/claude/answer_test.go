@@ -1,12 +1,15 @@
 package claude
 
 import (
+	"bufio"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
 // An answer is the text of a message that ends a turn, its blocks joined;
@@ -78,5 +81,19 @@ func answersAcross(t *testing.T, tail int) {
 	}
 	if want := []string{"part one\n\npart two", "answer two"}; !slices.Equal(got, want) {
 		t.Errorf("Answers(2) = %q, want %q", got, want)
+	}
+}
+
+func TestAnswersSkipsLongLines(t *testing.T) {
+	m1 := `{"type":"assistant","timestamp":"2026-01-02T10:00:01.000Z","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"before"}]}}` + "\n"
+	long := strings.Repeat("x", agent.MaxLine+10) + "\n"
+	m2 := `{"type":"assistant","timestamp":"2026-01-02T10:01:01.000Z","message":{"id":"m2","stop_reason":"end_turn","content":[{"type":"text","text":"after"}]}}` + "\n"
+	as := answers(bufio.NewReaderSize(strings.NewReader(m1+long+m2), 64<<10), 2)
+	var got []string
+	for _, a := range as {
+		got = append(got, a.Text)
+	}
+	if want := []string{"before", "after"}; !slices.Equal(got, want) {
+		t.Errorf("answers = %q, want %q", got, want)
 	}
 }
