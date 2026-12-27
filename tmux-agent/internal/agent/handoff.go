@@ -824,11 +824,14 @@ func (e *Env) asAgent(pid int) *Env {
 	return &we
 }
 
-// handoffBlock is the body of the one block in text.
+// handoffBlock is the body of the one block in text. The block ends at its
+// first blockEnd line, which the end of a fence nested in it is too: the
+// rest of the handoff then comes after the block, where the handoff skill
+// writes nothing, so an answer that goes on there is refused whole.
 func handoffBlock(text string) (string, error) {
 	var bodies []string
 	var body []string
-	in := false
+	in, goesOn := false, false
 	for line := range strings.SplitSeq(text, "\n") {
 		line = strings.TrimRightFunc(line, unicode.IsSpace)
 		switch {
@@ -839,6 +842,8 @@ func handoffBlock(text string) (string, error) {
 			bodies = append(bodies, strings.Join(body, "\n"))
 		case in:
 			body = append(body, line)
+		case len(bodies) > 0 && line != "":
+			goesOn = true
 		}
 	}
 	switch {
@@ -846,6 +851,8 @@ func handoffBlock(text string) (string, error) {
 		return "", errors.New("the answer has no handoff block")
 	case len(bodies) > 1:
 		return "", fmt.Errorf("the answer has %d handoff blocks", len(bodies))
+	case goesOn:
+		return "", errors.New("the answer goes on after its handoff block")
 	case strings.TrimSpace(bodies[0]) == "":
 		return "", errors.New("the handoff block is empty")
 	}

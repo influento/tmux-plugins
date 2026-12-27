@@ -384,3 +384,40 @@ func TestRetryIn(t *testing.T) {
 		}
 	}
 }
+
+// A handoff's block ends at its first bare ~~~ line, so the end of a fence
+// nested in it cuts it short: what the answer holds after the block's end
+// shows that, and nothing of such an answer is taken.
+func TestHandoffBlock(t *testing.T) {
+	t.Parallel()
+	const goesOn = "the answer goes on after its handoff block"
+	for _, tc := range []struct {
+		name, text, want, err string
+	}{
+		{name: "the block alone", text: "~~~handoff\nGoal: proj-a.\n~~~", want: "Goal: proj-a."},
+		{name: "text before it, blank lines after", text: "Here it is.\n\n~~~handoff\nGoal: proj-a.\n~~~\n\n  \n", want: "Goal: proj-a."},
+		{name: "a nested fence", text: "~~~handoff\nGoal: proj-a.\n~~~sh\nls\n~~~\nNext: proj-b.\n~~~", err: goesOn},
+		{name: "a nested fence at its end", text: "~~~handoff\nGoal: proj-a.\n~~~sh\nls\n~~~\n~~~", err: goesOn},
+		{name: "a nested fence with no name", text: "~~~handoff\nGoal: proj-a.\n~~~\nls\n~~~\nNext: proj-b.\n~~~", err: goesOn},
+		{name: "text after it", text: "~~~handoff\nGoal: proj-a.\n~~~\nThat is all.", err: goesOn},
+		{name: "two blocks", text: "~~~handoff\nGoal: proj-a.\n~~~\n~~~handoff\nGoal: proj-b.\n~~~", err: "the answer has 2 handoff blocks"},
+		{name: "no block", text: "No block here.", err: "the answer has no handoff block"},
+		{name: "a block with no end", text: "~~~handoff\nGoal: proj-a.", err: "the answer has no handoff block"},
+		{name: "an empty block", text: "~~~handoff\n\n~~~", err: "the handoff block is empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := handoffBlock(tc.text)
+			if msg := errText(err); got != tc.want || msg != tc.err {
+				t.Errorf("handoffBlock(%q) = %q, %q; want %q, %q", tc.text, got, msg, tc.want, tc.err)
+			}
+		})
+	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
