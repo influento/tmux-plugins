@@ -1,8 +1,9 @@
 // Package tmux runs tmux commands against one server.
 //
 // Every call has a timeout, because callers such as hook handlers must never
-// block the program that started them on a hung server. The one exception
-// is Interactive, for a command that waits on the user.
+// block the program that started them on a hung server. The exceptions are
+// Interactive, for a command that waits on the user, and WaitFor, for a
+// signal from another command: only their context ends them early.
 package tmux
 
 import (
