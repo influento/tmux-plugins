@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -258,9 +259,7 @@ func (c *cleanerAgent) CleanSession(session string, _ func(string) string) {
 func (c *cleanerAgent) PruneSessions(server int, live map[string]bool, _ time.Time, _ func(string) string) error {
 	c.lastServer = server
 	c.pruned = map[string]bool{}
-	for k, v := range live {
-		c.pruned[k] = v
-	}
+	maps.Copy(c.pruned, live)
 	return nil
 }
 

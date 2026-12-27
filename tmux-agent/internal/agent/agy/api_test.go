@@ -134,7 +134,7 @@ func TestPruneSessions(t *testing.T) {
 	freshTime := now.Add(-lsEndpointGrace / 2)
 
 	// Obtain a dead PID reliably by running and reaping a short-lived process.
-	cmd := exec.Command("true")
+	cmd := exec.CommandContext(t.Context(), "true")
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("exec true: %v", err)
 	}
