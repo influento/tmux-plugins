@@ -575,3 +575,133 @@ func TestSubagentMultilineMessages(t *testing.T) {
 		t.Errorf("Prompt = %q, want %q", sub.Prompt, prompt)
 	}
 }
+
+func TestReadSubagentCachesParentAndInvalidates(t *testing.T) {
+	t.Parallel()
+	const (
+		parentID = "11111111-2222-4333-8444-cccccccccccc"
+		childA   = "aaaaaaaa-1111-4222-8333-000000000001"
+		childB   = "bbbbbbbb-1111-4222-8333-000000000002"
+	)
+	brain := t.TempDir()
+	parentPath := filepath.Join(brain, parentID, ".system_generated", "logs", "transcript.jsonl")
+	childPath := func(id string) string {
+		return filepath.Join(brain, id, ".system_generated", "logs", "transcript.jsonl")
+	}
+	write := func(path string, lines ...string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	parentLines := []string{
+		`{"step_index":0,"type":"PLANNER_RESPONSE","tool_calls":[{"name":"invoke_subagent","args":{"Prompt":"task A","Role":"Role A","TypeName":"research"}},{"name":"invoke_subagent","args":{"Prompt":"task B","Role":"Role B","TypeName":"self"}}]}`,
+		`{"step_index":1,"type":"GENERIC","content":"Created the following subagent:\n{\"conversationId\": \"` + childA + `\"}"}`,
+		`{"step_index":2,"type":"GENERIC","content":"Created the following subagent:\n{\"conversationId\": \"` + childB + `\"}"}`,
+		`{"step_index":3,"type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-12-10T11:12:39Z sender=` + childA + ` priority=MESSAGE_PRIORITY_HIGH content=ans A"}`,
+	}
+	write(parentPath, parentLines...)
+	write(childPath(childA),
+		`{"step_index":0,"type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-12-10T11:12:38Z sender=`+parentID+` content=task A"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","model":"gemini-3.5-flash-lite","input_tokens":100,"output_tokens":10,"content":"done A"}`,
+	)
+	write(childPath(childB),
+		`{"step_index":0,"type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-12-10T11:12:38Z sender=`+parentID+` content=task B"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","model":"gemini-3.5-flash-lite","input_tokens":200,"output_tokens":20,"content":"done B"}`,
+	)
+
+	var a agy.Agy
+	ids, err := a.SubagentIDs(parentPath)
+	if err != nil || !slices.Equal(ids, []string{childA, childB}) {
+		t.Fatalf("SubagentIDs = %v, %v; want [%s %s]", ids, err, childA, childB)
+	}
+
+	// Make parent unreadable while keeping stat working: ReadSubagent must use
+	// the cached parent metadata without re-opening parentPath.
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(parentPath, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(parentPath, 0o600) })
+	}
+
+	subA, err := a.ReadSubagent(parentPath, childA)
+	if err != nil {
+		t.Fatalf("ReadSubagent(A): %v", err)
+	}
+	if subA.Type != "research" || subA.Description != "Role A" || subA.Prompt != "task A" || subA.Result != "ans A" {
+		t.Errorf("subA = %+v", subA)
+	}
+	subB, err := a.ReadSubagent(parentPath, childB)
+	if err != nil {
+		t.Fatalf("ReadSubagent(B): %v", err)
+	}
+	if subB.Type != "self" || subB.Description != "Role B" || subB.Prompt != "task B" || subB.Result != "done B" {
+		t.Errorf("subB = %+v", subB)
+	}
+
+	// Appending to parentPath changes its size and invalidates the cache.
+	if err := os.Chmod(parentPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parentLines = append(parentLines,
+		`{"step_index":4,"type":"SYSTEM_MESSAGE","content":"[Message] timestamp=2026-12-10T11:12:40Z sender=`+childB+` priority=MESSAGE_PRIORITY_HIGH content=ans B"}`,
+	)
+	write(parentPath, parentLines...)
+
+	subB2, err := a.ReadSubagent(parentPath, childB)
+	if err != nil {
+		t.Fatalf("ReadSubagent(B after append): %v", err)
+	}
+	if subB2.Result != "ans B" {
+		t.Errorf("subB2.Result = %q, want %q", subB2.Result, "ans B")
+	}
+}
+
+func TestReadSubagentLargeChildTranscript(t *testing.T) {
+	t.Parallel()
+	const (
+		parentID = "11111111-2222-4333-8444-dddddddddddd"
+		childID  = "cccccccc-1111-4222-8333-000000000003"
+	)
+	brain := t.TempDir()
+	parentPath := filepath.Join(brain, parentID, ".system_generated", "logs", "transcript.jsonl")
+	childPath := filepath.Join(brain, childID, ".system_generated", "logs", "transcript.jsonl")
+	for _, p := range []string{parentPath, childPath} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(parentPath, []byte(`{"step_index":0,"type":"GENERIC","content":"Created the following subagent:\n{\"conversationId\": \"`+childID+`\"}"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Exceed the 1 MiB contextTail so ReadSubagent checks the tail and then
+	// streams from offset 0 to collect early prompt and tokens.
+	var b strings.Builder
+	b.WriteString(`{"step_index":0,"type":"SYSTEM_MESSAGE","created_at":"2026-12-10T11:12:38Z","content":"[Message] timestamp=2026-12-10T11:12:38Z sender=` + parentID + ` content=early prompt"}` + "\n")
+	b.WriteString(`{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-10T11:12:39Z","model":"gemini-3.5-flash-lite","input_tokens":500,"output_tokens":50,"tool_calls":[{"name":"read_file","args":{"Path":"/a"}}]}` + "\n")
+	pad := `{"step_index":2,"type":"GENERIC","content":"` + strings.Repeat("x", 64<<10) + `"}` + "\n"
+	for range 18 {
+		b.WriteString(pad)
+	}
+	b.WriteString(`{"step_index":3,"type":"PLANNER_RESPONSE","created_at":"2026-12-10T11:12:40Z","model":"gemini-3.5-flash-lite","input_tokens":100,"output_tokens":5,"content":"final answer"}` + "\n")
+	if err := os.WriteFile(childPath, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	sub, err := agy.Agy{}.ReadSubagent(parentPath, childID)
+	if err != nil {
+		t.Fatalf("ReadSubagent(large): %v", err)
+	}
+	if sub.Outcome != agent.OutcomeDone || sub.Prompt != "early prompt" || sub.Result != "final answer" {
+		t.Errorf("sub = %+v", sub)
+	}
+	if sub.Tokens == nil || sub.Tokens.Input != 600 || sub.Tokens.Output != 55 {
+		t.Errorf("sub.Tokens = %+v, want Input=600 Output=55", sub.Tokens)
+	}
+}

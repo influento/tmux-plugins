@@ -5,11 +5,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -25,6 +28,8 @@ const (
 	// maxSubagentDepth bounds the walk from a child up to its root, so
 	// transcripts that name each other end it.
 	maxSubagentDepth = 16
+	// maxParentCache bounds how many parsed parent transcripts stay cached.
+	maxParentCache = 16
 )
 
 var (
@@ -105,20 +110,99 @@ type subagentMeta struct {
 	id, typ, role, prompt, result string
 }
 
+type parentSubagents struct {
+	size    int64
+	modTime time.Time
+	order   []string
+	byID    map[string]subagentMeta
+}
+
+type parentCache struct {
+	mu      sync.Mutex
+	entries map[string]parentSubagents
+	lru     []string
+}
+
+var parentSubagentCache parentCache
+
+func (c *parentCache) get(path string, size int64, modTime time.Time) (parentSubagents, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ps, ok := c.entries[path]
+	if !ok || ps.size != size || !ps.modTime.Equal(modTime) {
+		return parentSubagents{}, false
+	}
+	return ps, true
+}
+
+func (c *parentCache) put(path string, ps parentSubagents) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]parentSubagents)
+	}
+	if _, exists := c.entries[path]; !exists {
+		if len(c.lru) >= maxParentCache {
+			evict := c.lru[0]
+			c.lru = c.lru[1:]
+			delete(c.entries, evict)
+		}
+		c.lru = append(c.lru, path)
+	}
+	c.entries[path] = ps
+}
+
+func (c *parentCache) delete(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[path]; !exists {
+		return
+	}
+	delete(c.entries, path)
+	c.lru = slices.DeleteFunc(c.lru, func(p string) bool { return p == path })
+}
+
+func cachedParentSubagents(transcript string) (parentSubagents, error) {
+	if transcript == "" {
+		return parentSubagents{}, nil
+	}
+	st, err := os.Stat(transcript)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			parentSubagentCache.delete(transcript)
+			return parentSubagents{}, nil
+		}
+		return parentSubagents{}, err
+	}
+	if ps, ok := parentSubagentCache.get(transcript, st.Size(), st.ModTime()); ok {
+		return ps, nil
+	}
+	ps, err := parseParentSubagents(transcript)
+	if err != nil {
+		return parentSubagents{}, err
+	}
+	parentSubagentCache.put(transcript, ps)
+	return ps, nil
+}
+
 // parseParentSubagents scans a parent transcript for invoke_subagent tool
 // calls and their "Created the following subagent:" results.
-func parseParentSubagents(transcript string) ([]subagentMeta, error) {
+func parseParentSubagents(transcript string) (parentSubagents, error) {
 	if transcript == "" {
-		return nil, nil
+		return parentSubagents{}, nil
 	}
 	f, err := os.Open(transcript)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return parentSubagents{}, nil
 		}
-		return nil, err
+		return parentSubagents{}, err
 	}
 	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return parentSubagents{}, err
+	}
 
 	type pendingCall struct {
 		typ, role, prompt string
@@ -199,13 +283,21 @@ func parseParentSubagents(transcript string) ([]subagentMeta, error) {
 		}
 	})
 	if err != nil {
-		return nil, err
+		return parentSubagents{}, err
 	}
-	out := make([]subagentMeta, 0, len(order))
+	byIDVal := make(map[string]subagentMeta, len(order))
 	for _, id := range order {
-		out = append(out, *byID[id])
+		m := *byID[id]
+		m.prompt = truncBytes(m.prompt)
+		m.result = truncBytes(m.result)
+		byIDVal[id] = m
 	}
-	return out, nil
+	return parentSubagents{
+		size:    st.Size(),
+		modTime: st.ModTime(),
+		order:   order,
+		byID:    byIDVal,
+	}, nil
 }
 
 func extractCreatedSubagentID(content string) string {
@@ -230,15 +322,11 @@ func extractCreatedSubagentID(content string) string {
 
 // SubagentIDs lists the child subagent conversation IDs spawned from transcript.
 func (Agy) SubagentIDs(transcript string) ([]string, error) {
-	metas, err := parseParentSubagents(transcript)
+	ps, err := cachedParentSubagents(transcript)
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(metas))
-	for _, m := range metas {
-		ids = append(ids, m.id)
-	}
-	return ids, nil
+	return slices.Clone(ps.order), nil
 }
 
 // SubagentSessions lists every top-level agy session whose transcript spawned
@@ -263,28 +351,24 @@ func fileContains(path string, needle []byte) bool {
 		return false
 	}
 	defer func() { _ = f.Close() }()
+	return readerContains(f, needle)
+}
+
+func readerContains(r io.Reader, needle []byte) bool {
 	found := false
-	_ = agent.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
-		if !found && bytes.Contains(line, needle) {
+	_ = agent.EachLineUntil(bufio.NewReaderSize(r, 64<<10), func(line []byte) bool {
+		if bytes.Contains(line, needle) {
 			found = true
+			return false
 		}
+		return true
 	})
 	return found
 }
 
-// SubagentEnded reports how a child subagent ended from its transcript alone;
-// "" while it still runs.
-func (Agy) SubagentEnded(transcript, id string) agent.Outcome {
-	childPath := childTranscriptPath(transcript, id)
-	if childPath == "" {
-		return ""
-	}
-	st, err := os.Stat(childPath)
-	if err != nil {
-		return ""
-	}
+func outcomeFromLines(lines [][]byte, modTime time.Time) agent.Outcome {
 	outcome := agent.Outcome("")
-	for _, line := range tailLines(childPath) {
+	for _, line := range lines {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
@@ -311,10 +395,29 @@ func (Agy) SubagentEnded(transcript, id string) agent.Outcome {
 			}
 		}
 	}
-	if outcome == "" && time.Since(st.ModTime()) >= subagentStaleAfter {
+	if outcome == "" && time.Since(modTime) >= subagentStaleAfter {
 		return agent.OutcomeUnknown
 	}
 	return outcome
+}
+
+// SubagentEnded reports how a child subagent ended from its transcript alone;
+// "" while it still runs.
+func (Agy) SubagentEnded(transcript, id string) agent.Outcome {
+	childPath := childTranscriptPath(transcript, id)
+	if childPath == "" {
+		return ""
+	}
+	f, err := os.Open(childPath)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	return outcomeFromLines(readTailLines(f, st.Size(), contextTail), st.ModTime())
 }
 
 // SubagentSize is the child transcript's size in bytes, 0 when missing.
@@ -337,14 +440,26 @@ func (Agy) SubagentSize(transcript, id string) (int64, error) {
 // and token usage once it has ended. While it still runs, Outcome is "" and
 // the child history is left unread.
 func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
-	outcome := a.SubagentEnded(transcript, id)
-	if outcome == "" {
+	childPath := childTranscriptPath(transcript, id)
+	if childPath == "" {
 		return agent.Subagent{ID: id}, nil
 	}
-	childPath := childTranscriptPath(transcript, id)
-	st, err := os.Stat(childPath)
+	f, err := os.Open(childPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return agent.Subagent{ID: id}, nil
+		}
+		return agent.Subagent{}, err
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
 	if err != nil {
 		return agent.Subagent{}, err
+	}
+	tail := readTailLines(f, st.Size(), contextTail)
+	outcome := outcomeFromLines(tail, st.ModTime())
+	if outcome == "" {
+		return agent.Subagent{ID: id}, nil
 	}
 	sub := agent.Subagent{
 		ID:         id,
@@ -355,30 +470,21 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 	}
 
 	// Merge parent invoke_subagent metadata if available.
-	if metas, err := parseParentSubagents(transcript); err == nil {
-		for _, m := range metas {
-			if m.id == id {
-				sub.Type = m.typ
-				sub.Description = m.role
-				sub.Prompt = truncBytes(m.prompt)
-				sub.Result = truncBytes(m.result)
-				break
-			}
+	if ps, err := cachedParentSubagents(transcript); err == nil {
+		if m, ok := ps.byID[id]; ok {
+			sub.Type = m.typ
+			sub.Description = m.role
+			sub.Prompt = m.prompt
+			sub.Result = m.result
 		}
 	}
-
-	f, err := os.Open(childPath)
-	if err != nil {
-		return agent.Subagent{}, err
-	}
-	defer func() { _ = f.Close() }()
 
 	seen := map[string]bool{}
 	var totals agent.Tokens
 	var hasTokens bool
 	var lastMsg, lastAnswer string
 
-	err = agent.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
+	parseLine := func(line []byte) {
 		var e struct {
 			StepIndex       *int   `json:"step_index"`
 			Type            string `json:"type"`
@@ -449,9 +555,18 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 				lastAnswer = strings.TrimSpace(e.Content)
 			}
 		}
-	})
-	if err != nil {
-		return agent.Subagent{}, err
+	}
+
+	if st.Size() <= contextTail {
+		for _, line := range tail {
+			if len(line) > 0 {
+				parseLine(line)
+			}
+		}
+	} else {
+		if err := agent.EachLine(bufio.NewReaderSize(f, 64<<10), parseLine); err != nil {
+			return agent.Subagent{}, err
+		}
 	}
 	if hasTokens {
 		sub.Tokens = &totals
