@@ -108,6 +108,7 @@ func expect(runs []Run, key string) (d time.Duration, ok bool) {
 	if len(ms) == 0 {
 		return unknownExpect, false
 	}
+	slices.Sort(ms)
 	return time.Duration(percentile(ms, 0.5)) * time.Millisecond, true
 }
 
@@ -245,12 +246,12 @@ func spread(v []int64) Spread {
 	if len(v) == 0 {
 		return Spread{}
 	}
-	return Spread{P50: percentile(v, 0.5), P90: percentile(v, 0.9), Max: slices.Max(v)}
+	s := slices.Sorted(slices.Values(v))
+	return Spread{P50: percentile(s, 0.5), P90: percentile(s, 0.9), Max: s[len(s)-1]}
 }
 
-// percentile is the nearest-rank percentile of a non-empty list.
-func percentile(v []int64, p float64) int64 {
-	s := slices.Sorted(slices.Values(v))
-	i := max(int(math.Ceil(p*float64(len(s))))-1, 0)
-	return s[i]
+// percentile is the nearest-rank percentile of a non-empty, sorted list.
+func percentile(sorted []int64, p float64) int64 {
+	i := max(int(math.Ceil(p*float64(len(sorted))))-1, 0)
+	return sorted[i]
 }

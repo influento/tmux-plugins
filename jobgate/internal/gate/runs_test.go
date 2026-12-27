@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -17,6 +18,18 @@ func TestSpreadJSON(t *testing.T) {
 	const want = `{"p50":100,"p90":200,"max":300}`
 	if string(b) != want {
 		t.Errorf("Marshal(Spread) = %s, want %s", b, want)
+	}
+}
+
+func TestSpreadOfUnsortedTimes(t *testing.T) {
+	t.Parallel()
+	v := []int64{70, 100, 20, 50, 90, 10, 60, 30, 80, 40}
+	in := slices.Clone(v)
+	if got, want := spread(v), (Spread{P50: 50, P90: 90, Max: 100}); got != want {
+		t.Errorf("spread(%v) = %+v, want %+v", in, got, want)
+	}
+	if !slices.Equal(v, in) {
+		t.Errorf("spread changed its input to %v, want %v", v, in)
 	}
 }
 
