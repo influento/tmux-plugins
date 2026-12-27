@@ -376,7 +376,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		}
 		switch {
 		case by == heldByDraft:
-		case time.Since(w.processAt) < startTime:
+		case now.Sub(w.processAt) < startTime:
 			wait = pauseRetry
 		default:
 			wait = waitLookEvery

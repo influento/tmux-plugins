@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -272,6 +273,38 @@ func TestHandoffOnUnlessOff(t *testing.T) {
 			f[0] = tc.value
 			if got := parseHandoffOpts(f).on; got != tc.on {
 				t.Errorf("@agent_handoff %q: on = %v, want %v", tc.value, got, tc.on)
+			}
+		})
+	}
+}
+
+type notReadyKeeper struct{ keeper }
+
+func (notReadyKeeper) Ready(int, string, string, func(string) string) bool { return false }
+
+// armed measures how long the agent process has been up against Env.Now,
+// not wall-clock time.
+func TestArmedStartTimeUsesEnvNow(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC)
+	_, e := keepPane(t, now)
+	a := notReadyKeeper{keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}}
+	l := liveNow(t, e, a, "40", now.Add(-time.Minute))
+	for _, tc := range []struct {
+		name      string
+		processAt time.Time
+		wantNext  time.Duration
+	}{
+		{"within startTime", now.Add(-time.Second), pauseRetry},
+		{"past startTime", now.Add(-startTime), waitLookEvery},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &watchState{a: a, process: os.Getpid(), processAt: tc.processAt}
+			if err := e.armed(context.Background(), w, a, l); err != nil {
+				t.Fatal(err)
+			}
+			if w.next != tc.wantNext {
+				t.Errorf("next = %v, want %v", w.next, tc.wantNext)
 			}
 		})
 	}

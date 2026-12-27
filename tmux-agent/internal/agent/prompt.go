@@ -78,7 +78,7 @@ var agentPaneFormat = strings.Join([]string{
 
 const agentPaneFields = 20
 
-func parseAgentPane(line string) AgentPane {
+func parseAgentPane(line string, now time.Time) AgentPane {
 	f := strings.SplitN(line, "\x1f", agentPaneFields)
 	for len(f) < agentPaneFields {
 		f = append(f, "")
@@ -87,7 +87,7 @@ func parseAgentPane(line string) AgentPane {
 	p := AgentPane{
 		Pane: f[0], Window: f[1], WindowName: f[2], TmuxSession: f[3],
 		Agent: f[4], Session: f[5], Transcript: f[6],
-		Flag: attention.State(f[7]), Reason: f[8], Wait: f[9], Pid: pid, Moving: movingAt(f[12], time.Now()) || keepingAt(f[15], time.Now()),
+		Flag: attention.State(f[7]), Reason: f[8], Wait: f[9], Pid: pid, Moving: movingAt(f[12], now) || keepingAt(f[15], now),
 		State: f[13], StateReason: f[14],
 		Run: f[16], OneShot: f[17] == "1", Cleared: f[18], Schedule: f[19],
 	}
@@ -105,9 +105,10 @@ func (e *Env) AgentPanes(ctx context.Context) ([]AgentPane, error) {
 	if err != nil {
 		return nil, err
 	}
+	now := e.now()
 	var ps []AgentPane
 	for l := range strings.SplitSeq(out, "\n") {
-		if p := parseAgentPane(l); p.live() {
+		if p := parseAgentPane(l, now); p.live() {
 			ps = append(ps, p)
 		}
 	}
@@ -123,7 +124,7 @@ func (e *Env) PaneNow(ctx context.Context, pane string) (p AgentPane, ok bool, e
 		}
 		return AgentPane{}, false, err
 	}
-	return parseAgentPane(out), true, nil
+	return parseAgentPane(out, e.now()), true, nil
 }
 
 // NewPromptChannel names a channel for one prompt that waits.
