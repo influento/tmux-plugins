@@ -15,7 +15,7 @@ import (
 func (a *app) handoffCommand(args []string) int {
 	if len(args) == 0 || args[0] != "undo" {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	return a.runCode("handoff undo", func() error { return a.handoffUndo(args[1:]) })
 }

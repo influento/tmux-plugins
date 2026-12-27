@@ -16,11 +16,6 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
-// exitNoTask is task end's exit code for a task that is not open: started
-// before tmux-agent had tasks, or ended already. It closes nothing; the
-// tool closes the windows by name.
-const exitNoTask = 4
-
 // taskJSON names a task in the JSON of start and task.
 type taskJSON struct {
 	Source string `json:"source"`
@@ -112,7 +107,7 @@ func (a *app) boundPanes(ctx context.Context, key string) ([]boundPane, error) {
 func (a *app) taskCommand(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
@@ -129,7 +124,7 @@ func (a *app) taskCommand(args []string) int {
 	switch {
 	case errors.Is(err, errUsage):
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	case err != nil:
 		fmt.Fprintf(a.stderr, "tmux-agent task %s: %v\n", args[0], err)
 		return 1

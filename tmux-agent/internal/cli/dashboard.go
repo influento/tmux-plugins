@@ -47,13 +47,13 @@ func (a *app) dashboard(args []string, stdin *os.File) int {
 	}
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	pi := slices.IndexFunc(dashPeriods, func(p dashPeriod) bool { return p.name == *period })
 	ai := slices.Index(agents, strings.TrimPrefix(*only, "all"))
 	if pi < 0 || ai < 0 {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	code := 0
 	if *asJSON {

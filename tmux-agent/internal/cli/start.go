@@ -25,12 +25,6 @@ import (
 // for tools: a field's meaning changes only with it.
 const contractVersion = 1
 
-// exitNameInUse is start's exit code when a window has the name already.
-const exitNameInUse = 3
-
-// exitNoRepo is start's exit code when --repo names no repository, or two.
-const exitNoRepo = 4
-
 // optRepoRoot is the folder whose group folders hold the repositories
 // that start --repo names.
 const optRepoRoot = "@agent_repo_root"
@@ -68,11 +62,11 @@ func (a *app) start(args []string) int {
 	badRepo := o.repo != "" && (o.cwd != "" || !validRepoName(o.repo))
 	if err != nil || fs.NArg() == 0 || *timeout <= 0 || badRepo {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	if o.task, o.bind, err = tf.task(); err != nil {
 		fmt.Fprintf(a.stderr, "tmux-agent start: %v\n", err)
-		return 2
+		return exitUsage
 	}
 	o.agent, o.args = fs.Arg(0), fs.Args()[1:]
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)

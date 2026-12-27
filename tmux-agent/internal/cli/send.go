@@ -19,15 +19,6 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 )
 
-// The exit codes of send and read, besides 1 (an error) and 2 (usage).
-const (
-	exitBusy     = 3 // the agent waits on the user
-	exitNoAgent  = 4 // no agent in the target
-	exitNoAnswer = 5 // the turn ended without an answer: cut short, or the agent ended
-	exitNoTurn   = 6 // no receipt: the agent took no prompt, or other text than was sent
-	exitSignal   = 130
-)
-
 // receiptWait is how long send waits for the receipt, the agent's submit
 // hook noting the prompt it took. Claude Code runs the hook as the turn
 // starts.
@@ -116,7 +107,7 @@ func (a *app) runCode(cmd string, fn func() error) int {
 	}
 	if errors.Is(err, errUsage) {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	fmt.Fprintf(a.stderr, "tmux-agent %s: %v\n", cmd, err)
 	if ce, ok := errors.AsType[*codeError](err); ok {
@@ -144,7 +135,7 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 		return errUsage
 	}
 	if *start && strings.ContainsAny(fs.Arg(0), "%:") {
-		return exitWith(2, "--start takes a window's name, not %s", fs.Arg(0))
+		return exitWith(exitUsage, "--start takes a window's name, not %s", fs.Arg(0))
 	}
 	var text string
 	if fs.NArg() == 2 {
@@ -158,7 +149,7 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 	}
 	text = strings.TrimRight(text, "\n")
 	if strings.TrimSpace(text) == "" {
-		return exitWith(2, "no text to send")
+		return exitWith(exitUsage, "no text to send")
 	}
 
 	// A signal from here on ends prompt with exitSignal, and gives a claim
@@ -176,7 +167,7 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 		return err
 	}
 	if p.Pane == a.getenv("TMUX_PANE") {
-		return exitWith(2, "%s is the caller's own pane", p.Pane)
+		return exitWith(exitUsage, "%s is the caller's own pane", p.Pane)
 	}
 	defer func() {
 		end := "ok"
@@ -186,7 +177,7 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 		a.logf("send %s (%s): wait %v, %s", p.Pane, p.WindowName, *wait, end)
 	}()
 	if ic, ok := a.reg.Get(p.Agent).(agent.InputCommander); ok && !*raw && ic.InputCommand(text) {
-		return exitWith(2, "%s's input box takes this text as a command, not a prompt: --raw sends it anyway", fs.Arg(0))
+		return exitWith(exitUsage, "%s's input box takes this text as a command, not a prompt: --raw sends it anyway", fs.Arg(0))
 	}
 	if sigCtx.Err() != nil {
 		return exitWith(exitSignal, "interrupted")
@@ -362,7 +353,7 @@ func (a *app) startFor(ctx context.Context, name, repo string) (p agent.AgentPan
 		}
 	}
 	if kind == "" {
-		return p, false, exitWith(2, "--start starts the caller's own agent: no agent runs in the caller's pane")
+		return p, false, exitWith(exitUsage, "--start starts the caller's own agent: no agent runs in the caller's pane")
 	}
 	o := startOpts{agent: kind, name: name, repo: repo, noOwner: true}
 	if repo == "" {
@@ -676,6 +667,6 @@ func (a *app) agentTarget(ctx context.Context, target string) (agent.AgentPane, 
 	for _, p := range hits {
 		names = append(names, p.TmuxSession+":"+p.WindowName+" ("+p.Pane+")")
 	}
-	return agent.AgentPane{}, exitWith(2, "%s names %d agents: %s; name one as SESSION:WINDOW or by its pane",
+	return agent.AgentPane{}, exitWith(exitUsage, "%s names %d agents: %s; name one as SESSION:WINDOW or by its pane",
 		target, len(hits), strings.Join(names, ", "))
 }

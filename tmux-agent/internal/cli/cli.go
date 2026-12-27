@@ -347,7 +347,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 	args := self[1:]
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
-		return 2
+		return exitUsage
 	}
 	if args[0] == hookjob.Arg {
 		a := newApp(version, io.Discard, io.Discard, os.Getenv)
@@ -370,7 +370,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		}
 		if len(rest) == 0 {
 			fmt.Fprint(stderr, usage)
-			return 2
+			return exitUsage
 		}
 		a.env.Log, a.env.Debug = a.logf, a.debugf // the terminal belongs to the agent
 		return a.env.Launch(a.reg.Get(rest[0]), rest[1:], self, stderr)
@@ -397,7 +397,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 	case "revive":
 		if len(rest) != 2 {
 			fmt.Fprint(stderr, usage)
-			return 2
+			return exitUsage
 		}
 		a.env.Log, a.env.Debug = a.logf, a.debugf
 		return a.env.Revive(a.reg.Get(rest[0]), rest[1], self, stderr)
@@ -433,7 +433,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 	err := a.command(ctx, cmd, rest)
 	if errors.Is(err, errUsage) {
 		fmt.Fprint(stderr, usage)
-		return 2
+		return exitUsage
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "tmux-agent %s: %v\n", cmd, err)
@@ -624,7 +624,7 @@ func (a *app) limits(args []string) int {
 	ag, ok := a.reg.Lookup(strings.Join(args, " "))
 	if len(args) != 1 || !ok || pid < 0 {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	a.env.Log, a.env.Debug = a.logf, a.debugf
 	if pid > 0 {
@@ -659,13 +659,13 @@ func (a *app) spawnWatch(ag agent.Agent, pane string, pid int) {
 func (a *app) watch(args []string) int {
 	if len(args) != 3 {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	ag, ok := a.reg.Lookup(args[0])
 	pid, err := strconv.Atoi(args[2])
 	if !ok || err != nil || pid <= 0 || !strings.HasPrefix(args[1], "%") {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	a.env.Log, a.env.Debug = a.logf, a.debugf
 	a.env.Pane = args[1]
@@ -723,7 +723,7 @@ func (a *app) subagents(args []string) int {
 		return 0
 	}
 	fmt.Fprint(a.stderr, usage)
-	return 2
+	return exitUsage
 }
 
 // tokenReport brings the token tallies up to date and, unless it runs as
@@ -756,12 +756,12 @@ func (a *app) tokenReport(args []string, now time.Time) int {
 	}
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *top < 0 || !slices.Contains(tally.Bys, *by) || tally.Sorts[*sortBy] == nil {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	since, err := tally.Since(*sinceArg, now, time.Local)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "tmux-agent tokens: %v\n", err)
-		return 2
+		return exitUsage
 	}
 	code := a.scanTokens(true) // a failed read leaves the tallies as they were
 	d, err := a.tokenData()
@@ -771,7 +771,7 @@ func (a *app) tokenReport(args []string, now time.Time) int {
 		if o.Path != "" {
 			if o.Path, err = filepath.Abs(expandHome(o.Path, a.getenv("HOME"))); err != nil {
 				fmt.Fprintf(a.stderr, "tmux-agent tokens: %v\n", err)
-				return 2
+				return exitUsage
 			}
 		}
 		if r, err = tally.Group(d.Entries, o); err == nil {
@@ -814,7 +814,7 @@ func (a *app) spendReport(name string, args []string, now time.Time) int {
 	}
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *top < 0 || name == "idle" && !slices.Contains(tally.IdleBys, o.By) {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	fail := func(code int, err error) int {
 		fmt.Fprintf(a.stderr, "tmux-agent tokens %s: %v\n", name, err)
@@ -822,11 +822,11 @@ func (a *app) spendReport(name string, args []string, now time.Time) int {
 	}
 	var err error
 	if o.Since, err = tally.Since(*since, now, time.Local); err != nil {
-		return fail(2, err)
+		return fail(exitUsage, err)
 	}
 	if o.Path != "" {
 		if o.Path, err = filepath.Abs(expandHome(o.Path, a.getenv("HOME"))); err != nil {
-			return fail(2, err)
+			return fail(exitUsage, err)
 		}
 	}
 	code := a.scanTokens(true) // a failed read leaves the tallies as they were
@@ -864,7 +864,7 @@ func (a *app) moveReport(args []string, now time.Time) int {
 	asJSON := fs.Bool("json", false, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *top < 0 {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	fail := func(code int, err error) int {
 		fmt.Fprintf(a.stderr, "tmux-agent tokens moves: %v\n", err)
@@ -872,7 +872,7 @@ func (a *app) moveReport(args []string, now time.Time) int {
 	}
 	since, err := tally.Since(*sinceArg, now, time.Local)
 	if err != nil {
-		return fail(2, err)
+		return fail(exitUsage, err)
 	}
 	a.env.Log, a.env.Debug = a.logf, a.debugf
 	d := tally.MoveData{Calls: map[string][]tally.MoveCall{}, Turns: map[string]tally.MoveTurn{}, Names: map[string]string{}}

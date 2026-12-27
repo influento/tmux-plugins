@@ -36,14 +36,14 @@ func (a *app) logCommand(args []string, now time.Time) int {
 	follow := fs.Bool("follow", false, "")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *tail < 0 {
 		fmt.Fprint(a.stderr, usage)
-		return 2
+		return exitUsage
 	}
 	tailSet := false
 	fs.Visit(func(f *flag.Flag) { tailSet = tailSet || f.Name == "tail" })
 	since, err := tally.Since(*sinceArg, now, time.Local)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "tmux-agent log: %v\n", err)
-		return 2
+		return exitUsage
 	}
 	shown := func(l events.Line) bool {
 		return (*window == "" || l.Window == *window) &&

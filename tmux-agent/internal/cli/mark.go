@@ -17,9 +17,6 @@ import (
 // it.
 const markTime = "2006-01-02 15:04"
 
-// exitUsage is the exit code of arguments that mean nothing.
-const exitUsage = 2
-
 // mark runs `tokens mark`: with a text it adds a mark, without one it lists
 // them.
 func (a *app) mark(args []string, now time.Time) error {

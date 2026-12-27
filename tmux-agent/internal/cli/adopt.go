@@ -25,7 +25,7 @@ func (a *app) adopt(args []string) error {
 		return err
 	}
 	if p.Pane == own {
-		return exitWith(2, "%s is the caller's own pane", p.Pane)
+		return exitWith(exitUsage, "%s is the caller's own pane", p.Pane)
 	}
 	switch err := a.env.Adopt(ctx, own, p.Pane); {
 	case errors.Is(err, agent.ErrNoAgentRuns):
