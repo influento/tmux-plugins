@@ -84,7 +84,7 @@ type Event struct {
 // Log is the log in Dir, which moves to .old past Limit bytes.
 type Log struct {
 	Dir   string
-	Limit int64
+	Limit int64 // zero or less: the package's Limit
 }
 
 // Append writes e as a line, its version set. Best effort: a failure here
@@ -98,7 +98,11 @@ func (l Log) Append(e Event) {
 	if err != nil {
 		return
 	}
-	applog.Append(filepath.Join(l.Dir, File), l.Limit, string(b))
+	limit := l.Limit
+	if limit <= 0 {
+		limit = Limit
+	}
+	applog.Append(filepath.Join(l.Dir, File), limit, string(b))
 }
 
 // Read returns the lines of File.old, then File's, oldest first, each

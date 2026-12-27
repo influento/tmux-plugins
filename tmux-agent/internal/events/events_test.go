@@ -29,6 +29,22 @@ func TestAppendMovesOld(t *testing.T) {
 	}
 }
 
+// A Log with no Limit set keeps its lines in one file.
+func TestAppendWithNoLimit(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	l := Log{Dir: dir}
+	for _, to := range []string{"working", "done", "idle"} {
+		l.Append(Event{Kind: FlagChanged, Pane: "%1", To: to})
+	}
+	if n := strings.Count(read(t, filepath.Join(dir, File)), "\n"); n != 3 {
+		t.Errorf("%s has %d lines, want 3", File, n)
+	}
+	if _, err := os.Stat(filepath.Join(dir, File+".old")); !os.IsNotExist(err) {
+		t.Errorf("%s.old: %v, want none", File, err)
+	}
+}
+
 func read(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
