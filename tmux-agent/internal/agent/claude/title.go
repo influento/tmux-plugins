@@ -125,18 +125,20 @@ func userText(content json.RawMessage) (text string, ok bool) {
 	if json.Unmarshal(content, &text) == nil {
 		return text, true
 	}
-	var parts []map[string]any
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
 	if json.Unmarshal(content, &parts) != nil {
 		return "", false
 	}
 	var texts []string
 	for _, p := range parts {
-		switch p["type"] {
+		switch p.Type {
 		case "tool_result":
 			return "", false
 		case "text":
-			s, _ := p["text"].(string) // a text part without text adds nothing
-			texts = append(texts, s)
+			texts = append(texts, p.Text)
 		}
 	}
 	return strings.Join(texts, " "), true

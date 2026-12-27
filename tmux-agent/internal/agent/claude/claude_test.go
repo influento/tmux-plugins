@@ -287,6 +287,33 @@ func TestTitle(t *testing.T) {
 	}
 }
 
+func TestUserText(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		content string
+		want    string
+		ok      bool
+	}{
+		{"string", `"hello world"`, "hello world", true},
+		{"text parts", `[{"type":"text","text":"update the"},{"type":"text","text":"readme"}]`, "update the readme", true},
+		{"ignores other blocks", `[{"type":"image","source":{"data":"abc"}},{"type":"text","text":"look"}]`, "look", true},
+		{"missing text field", `[{"type":"text"},{"type":"text","text":"hi"}]`, " hi", true},
+		{"tool result alone", `[{"type":"tool_result","content":"done"}]`, "", false},
+		{"tool result after text", `[{"type":"text","text":"hi"},{"type":"tool_result","content":"done"}]`, "", false},
+		{"non-array object", `{"type":"text","text":"hi"}`, "", false},
+		{"invalid json", `not json`, "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, ok := userText(json.RawMessage(c.content))
+			if got != c.want || ok != c.ok {
+				t.Errorf("userText(%s) = %q, %v; want %q, %v", c.content, got, ok, c.want, c.ok)
+			}
+		})
+	}
+}
+
 func TestInterrupted(t *testing.T) {
 	at := time.Date(2026, 11, 6, 20, 12, 5, 0, time.UTC)
 	line := func(m map[string]any) string {
