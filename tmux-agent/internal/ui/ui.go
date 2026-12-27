@@ -15,7 +15,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"unicode/utf8"
 	"unsafe"
@@ -462,31 +461,6 @@ func send(ctx context.Context, socket, actions string) error {
 	return nil
 }
 
-var (
-	notifyActionMu    sync.Mutex
-	notifyActionCache = map[string]bool{}
-)
-
-// notifySupportsAction reports whether the notify-send binary at bin supports
-// --action, caching the probe per binary path.
-func notifySupportsAction(ctx context.Context, bin string) (bool, error) {
-	notifyActionMu.Lock()
-	ok, cached := notifyActionCache[bin]
-	notifyActionMu.Unlock()
-	if cached {
-		return ok, nil
-	}
-	help, _ := exec.CommandContext(ctx, bin, "--help").Output() // an old notify-send has no help: no actions
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	ok = bytes.Contains(help, []byte("--action"))
-	notifyActionMu.Lock()
-	notifyActionCache[bin] = ok
-	notifyActionMu.Unlock()
-	return ok, nil
-}
-
 // Notify sends a desktop notification and, where notify-send supports
 // actions, waits for it to close: clicked is true when the user clicked
 // it. Without notify-send it does nothing.
@@ -495,11 +469,11 @@ func Notify(ctx context.Context, title, body string) (clicked bool, err error) {
 	if err != nil {
 		return false, nil
 	}
-	hasAction, err := notifySupportsAction(ctx, bin)
-	if err != nil {
+	help, _ := exec.CommandContext(ctx, bin, "--help").Output() // an old notify-send has no help: no actions
+	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if !hasAction {
+	if !bytes.Contains(help, []byte("--action")) {
 		return false, exec.CommandContext(ctx, bin, "-a", "tmux", "--", title, body).Run()
 	}
 	out, err := exec.CommandContext(ctx, bin, "-a", "tmux", "-A", "default=Open", "--", title, body).Output()

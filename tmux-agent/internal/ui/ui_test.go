@@ -215,27 +215,24 @@ func readStubCalls(t *testing.T, logPath string) [][]string {
 	return calls
 }
 
-func TestNotifyCachesProbeAndTerminatesOptions(t *testing.T) {
+func TestNotifyTerminatesOptions(t *testing.T) {
 	t.Run("with_action", func(t *testing.T) {
 		dir := t.TempDir()
 		logPath := filepath.Join(dir, "calls.log")
 		writeNotifyStub(t, dir, logPath, true)
 		t.Setenv("PATH", dir)
 
-		for i := range 2 {
-			clicked, err := ui.Notify(t.Context(), "-win needs you", "-body")
-			if err != nil {
-				t.Fatalf("call %d: Notify: %v", i, err)
-			}
-			if !clicked {
-				t.Fatalf("call %d: clicked = false, want true", i)
-			}
+		clicked, err := ui.Notify(t.Context(), "-win needs you", "-body")
+		if err != nil {
+			t.Fatalf("Notify: %v", err)
+		}
+		if !clicked {
+			t.Fatal("clicked = false, want true")
 		}
 
 		calls := readStubCalls(t, logPath)
 		want := [][]string{
 			{"--help"},
-			{"-a", "tmux", "-A", "default=Open", "--", "-win needs you", "-body"},
 			{"-a", "tmux", "-A", "default=Open", "--", "-win needs you", "-body"},
 		}
 		if len(calls) != len(want) {
@@ -254,20 +251,17 @@ func TestNotifyCachesProbeAndTerminatesOptions(t *testing.T) {
 		writeNotifyStub(t, dir, logPath, false)
 		t.Setenv("PATH", dir)
 
-		for i := range 2 {
-			clicked, err := ui.Notify(t.Context(), "-win is done", "turn ended")
-			if err != nil {
-				t.Fatalf("call %d: Notify: %v", i, err)
-			}
-			if clicked {
-				t.Fatalf("call %d: clicked = true, want false", i)
-			}
+		clicked, err := ui.Notify(t.Context(), "-win is done", "turn ended")
+		if err != nil {
+			t.Fatalf("Notify: %v", err)
+		}
+		if clicked {
+			t.Fatal("clicked = true, want false")
 		}
 
 		calls := readStubCalls(t, logPath)
 		want := [][]string{
 			{"--help"},
-			{"-a", "tmux", "--", "-win is done", "turn ended"},
 			{"-a", "tmux", "--", "-win is done", "turn ended"},
 		}
 		if len(calls) != len(want) {
