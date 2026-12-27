@@ -438,3 +438,30 @@ func (e *Env) typing(ctx context.Context, pane string) (bool, error) {
 	}
 	return false, nil
 }
+
+// applyTitle names the pane's window and marks the name as an agent's.
+func (e *Env) applyTitle(ctx context.Context, title string) error {
+	_, err := e.Tmux.Run(ctx, append(renameWindow(e.Pane, title), ";",
+		"set-option", "-w", "-t", e.Pane, OptTitle, title)...)
+	return err
+}
+
+// renameWindow is the command that names target's window name as it is:
+// rename-window reads a leading - as a flag, and expands # as a format.
+func renameWindow(target, name string) []string {
+	return []string{"rename-window", "-t", target, "--", strings.ReplaceAll(name, "#", "##")}
+}
+
+// releaseTitle gives the window of pane back to tmux when its name is
+// still the title the pane's agent set.
+func (e *Env) releaseTitle(ctx context.Context, pane string, l live) error {
+	if l.named == "" || l.title != l.named {
+		return nil
+	}
+	args := []string{"set-option", "-wu", "-t", pane, OptTitle}
+	if l.windowName == l.named {
+		args = append(args, ";", "set-option", "-w", "-t", pane, "automatic-rename", "on")
+	}
+	_, err := e.Tmux.Run(ctx, args...)
+	return err
+}
