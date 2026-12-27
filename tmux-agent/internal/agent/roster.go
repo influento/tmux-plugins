@@ -273,57 +273,29 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 		}
 	}
 	maxLen := t.ContextMax()
-	sentIdle := map[string]bool{}
-	allParts := slices.Clone(parts)
-	for _, p := range pending {
-		allParts = append(allParts, p.line)
+	base := strings.Join(parts, "\n\n")
+	if len(base) > maxLen && rosterIdx >= 0 {
+		budget := len(list) - (len(base) - maxLen)
+		if short, ok := rosterFit(ar.peers, budget); ok {
+			parts[rosterIdx] = short
+			base = strings.Join(parts, "\n\n")
+		}
 	}
-	text := strings.Join(allParts, "\n\n")
-	if len(text) <= maxLen {
-		for _, p := range pending {
-			sentIdle[p.key] = true
+	sentIdle := map[string]bool{}
+	text := base
+	for _, p := range pending {
+		sep := 0
+		if len(text) > 0 {
+			sep = 2 // "\n\n"
 		}
-	} else {
-		fitted := false
-		if rosterIdx >= 0 {
-			budget := len(list) - (len(text) - maxLen)
-			if short, ok := rosterFit(ar.peers, budget); ok {
-				allParts[rosterIdx] = short
-				text = strings.Join(allParts, "\n\n")
-				for _, p := range pending {
-					sentIdle[p.key] = true
-				}
-				fitted = true
-			}
+		if len(text)+sep+len(p.line) > maxLen {
+			continue
 		}
-		if !fitted {
-			// Combined text cannot fit with all idle lines: fit the base
-			// parts (shortening the roster if needed), then include as many
-			// idle lines as fit in the remaining budget.
-			base := strings.Join(parts, "\n\n")
-			if len(base) > maxLen && rosterIdx >= 0 {
-				budget := len(list) - (len(base) - maxLen)
-				if short, ok := rosterFit(ar.peers, budget); ok {
-					parts[rosterIdx] = short
-					base = strings.Join(parts, "\n\n")
-				}
-			}
-			for _, p := range pending {
-				sep := 0
-				if len(base) > 0 {
-					sep = 2 // "\n\n"
-				}
-				if len(base)+sep+len(p.line) > maxLen {
-					continue
-				}
-				if sep > 0 {
-					base += "\n\n"
-				}
-				base += p.line
-				sentIdle[p.key] = true
-			}
-			text = base
+		if sep > 0 {
+			text += "\n\n"
 		}
+		text += p.line
+		sentIdle[p.key] = true
 	}
 	var nudged []string // the idle times told, of the agents idle now
 	for _, o := range ar.idle {
