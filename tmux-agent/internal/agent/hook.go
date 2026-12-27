@@ -263,14 +263,16 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 		}()
 		defer func() { <-done }() // no /proc scan runs on after the hook
 	}
+	peer := e.readPeer(ctx, a, ev)
 	changed := e.holdChanged()
-	err = e.applyLocked(ctx, a, ev)
+	err = e.applyLocked(ctx, a, ev, peer)
 	changed(ctx)
 	e.keepWatched(a, ev)
 	return err
 }
 
-func (e *Env) applyLocked(ctx context.Context, a Agent, ev Event) error {
+// applyLocked applies ev under the lock; peer is what readPeer read for it.
+func (e *Env) applyLocked(ctx context.Context, a Agent, ev Event, peer string) error {
 	defer e.lock(ctx)()
 	// Before the event: its receipt clears what send typed.
 	h, err := e.readHook(ctx, a, ev)
@@ -297,7 +299,7 @@ func (e *Env) applyLocked(ctx context.Context, a Agent, ev Event) error {
 		e.syncSessionName(ctx, a, ev, h.live)
 	}
 	ar := h.around
-	if err := e.refusePeer(ctx, a, ev); err != nil {
+	if err := e.refusePeer(a, ev, peer); err != nil {
 		e.logf("hook %s: peer: %v", e.Pane, err) // the message goes through
 	}
 	return e.tellAround(ctx, a, ev, ar)
