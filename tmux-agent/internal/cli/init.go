@@ -144,7 +144,7 @@ func (a *app) bindWheel(ctx context.Context) error {
 		if err != nil {
 			continue // unbound
 		}
-		if f := strings.Fields(now); f[len(f)-1] != w.plain && !strings.Contains(now, wheelCommand) {
+		if f := strings.Fields(now); len(f) == 0 || f[len(f)-1] != w.plain && !strings.Contains(now, wheelCommand) {
 			continue
 		}
 		job := fmt.Sprintf("tmux-agent %s %s '#{client_name}'", hookjob.Arg, wheelCommand)

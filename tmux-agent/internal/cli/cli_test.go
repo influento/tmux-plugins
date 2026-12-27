@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/tmux"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -95,6 +97,32 @@ func TestTmuxInitWheel(t *testing.T) {
 			t.Errorf("WheelDownStatus is %q, after %q", got, was)
 		}
 		was = got
+	}
+}
+
+// bindWheel skips a key when list-keys exits 0 with empty or whitespace-only
+// output instead of panicking on an empty field slice.
+func TestBindWheelEmptyListKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		out  string
+	}{
+		{"empty", ""},
+		{"whitespace", "   \t\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			stub := filepath.Join(dir, "tmux")
+			script := "#!/bin/sh\nif [ \"$1\" = list-keys ]; then printf '%s' '" + tc.out + "'; exit 0; fi\nexit 1\n"
+			if err := os.WriteFile(stub, []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir)
+			a := &app{tmux: &tmux.Client{Env: []string{}}}
+			if err := a.bindWheel(context.Background()); err != nil {
+				t.Fatalf("bindWheel: %v", err)
+			}
+		})
 	}
 }
 
