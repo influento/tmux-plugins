@@ -18,9 +18,13 @@ type boxTestAgent struct{ name string }
 func (a boxTestAgent) Name() string    { return a.name }
 func (a boxTestAgent) Command() string { return a.name }
 
+// testServer is a tmux server as a box's record names it.
+const testServer = "/tmp/tmux-1000/default:1234"
+
 type fakeBoxTmux struct {
 	listPanesOut string
 	displayOut   string
+	server       string // what "#{socket_path}:#{pid}" alone gives
 }
 
 func (f fakeBoxTmux) Run(ctx context.Context, args ...string) (string, error) { return "", nil }
@@ -33,6 +37,9 @@ func (f fakeBoxTmux) Output(ctx context.Context, args ...string) (string, error)
 		return f.listPanesOut, nil
 	}
 	if len(args) > 0 && args[0] == "display-message" {
+		if args[len(args)-1] == "#{socket_path}:#{pid}" {
+			return f.server, nil
+		}
 		return f.displayOut, nil
 	}
 	return "", nil
@@ -230,7 +237,7 @@ func TestBoxGive(t *testing.T) {
 func TestBoxRecordAndWindowRename(t *testing.T) {
 	st := &store.Store{Dir: t.TempDir()}
 	env := &Env{
-		Tmux:  fakeBoxTmux{displayOut: "proj-a\x1f@1\x1fmain\x1f/tmp/tmux-1000/default:1234\x1frev-1"},
+		Tmux:  fakeBoxTmux{displayOut: "proj-a\x1f@1\x1fmain\x1f" + testServer + "\x1frev-1", server: testServer},
 		Store: st,
 		Now:   func() time.Time { return time.Unix(1700000000, 0) },
 	}
@@ -239,19 +246,44 @@ func TestBoxRecordAndWindowRename(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("LoadBox = (%+v, %v, %v)", m, ok, err)
 	}
-	if m.Window != "proj-a" || m.WindowID != "@1" || m.SessionID != "sess-1" || m.Cwd != "/work/proj-a" || m.Server != "/tmp/tmux-1000/default:1234" || m.ReviveID != "rev-1" {
+	if m.Window != "proj-a" || m.WindowID != "@1" || m.SessionID != "sess-1" || m.Cwd != "/work/proj-a" || m.Server != testServer || m.ReviveID != "rev-1" {
 		t.Errorf("BoxMeta = %+v", m)
 	}
-	env.updateBoxWindow("@1", "proj-a-renamed")
+	env.updateBoxWindow(context.Background(), "@1", "proj-a-renamed")
 	m, _, _ = st.LoadBox("agent-55.scope")
 	if m.Window != "proj-a-renamed" {
 		t.Errorf("BoxMeta.Window after rename = %q, want proj-a-renamed", m.Window)
 	}
 }
 
+// Window ids recur after a restart and on another server: a rename changes
+// only the boxes of its own server.
+func TestWindowRenameLeavesBoxesOfOtherServers(t *testing.T) {
+	st := &store.Store{Dir: t.TempDir()}
+	env := &Env{Tmux: fakeBoxTmux{server: testServer}, Store: st}
+	tests := []struct{ box, server, want string }{
+		{"agent-1.scope", testServer, "proj-b"},
+		{"agent-2.scope", "/tmp/tmux-1000/default:99", "proj-a"}, // before a restart
+		{"agent-3.scope", "/tmp/tmux-1000/other:1234", "proj-a"},
+		{"agent-4.scope", "", "proj-a"},
+	}
+	for _, tt := range tests {
+		if err := st.SaveBox(store.BoxMeta{Box: tt.box, WindowID: "@1", Window: "proj-a", Server: tt.server}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.updateBoxWindow(context.Background(), "@1", "proj-b")
+	for _, tt := range tests {
+		m, _, err := st.LoadBox(tt.box)
+		if err != nil || m.Window != tt.want {
+			t.Errorf("window of %s (server %q) = %q, %v; want %q", tt.box, tt.server, m.Window, err, tt.want)
+		}
+	}
+}
+
 func TestRenamedRecordsFreeNameInBox(t *testing.T) {
 	st := &store.Store{Dir: t.TempDir()}
-	if err := st.SaveBox(store.BoxMeta{Box: "agent-55.scope", WindowID: "@1", Window: "proj-a"}); err != nil {
+	if err := st.SaveBox(store.BoxMeta{Box: "agent-55.scope", WindowID: "@1", Window: "proj-a", Server: testServer}); err != nil {
 		t.Fatal(err)
 	}
 	// Window @1, with two agents, was renamed to the name window @2 has.
@@ -260,7 +292,7 @@ func TestRenamedRecordsFreeNameInBox(t *testing.T) {
 			"@1\x1fproj-b\x1f%1\x1fproj-a\x1f0\x1fproj-a\x1f1",
 			"@1\x1fproj-b\x1f%2\x1fproj-a-2\x1f0\x1fproj-a-2\x1f",
 			"@2\x1fproj-b\x1f%3\x1fproj-b\x1f0\x1fproj-b\x1f1",
-		}, "\n")},
+		}, "\n"), server: testServer},
 		Store: st,
 	}
 	if err := env.Renamed(context.Background(), "@1"); err != nil {

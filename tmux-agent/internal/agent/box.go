@@ -218,6 +218,9 @@ func (e *Env) boxProcesses(box string, all bool) (procs []BoxProcess, launcherAl
 	return out, launcherAlive, nil
 }
 
+// serverFormat names one run of one tmux server, as BoxMeta.Server does.
+const serverFormat = "#{socket_path}:#{pid}"
+
 // recordBox persists metadata for box so it remains tied to its session and
 // window after the agent exits.
 func (e *Env) recordBox(ctx context.Context, box, agentName, sessionID, pane, cwd string) {
@@ -236,7 +239,7 @@ func (e *Env) recordBox(ctx context.Context, box, agentName, sessionID, pane, cw
 		meta.Pane = pane
 		if e.Tmux != nil {
 			out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane,
-				"#{window_name}\x1f#{window_id}\x1f#{session_name}\x1f#{socket_path}:#{pid}\x1f#{@revive_id}")
+				"#{window_name}\x1f#{window_id}\x1f#{session_name}\x1f"+serverFormat+"\x1f#{@revive_id}")
 			if err == nil {
 				f := strings.SplitN(out, "\x1f", 5)
 				if len(f) == 5 && f[1] != "" {
@@ -257,9 +260,15 @@ func (e *Env) recordBox(ctx context.Context, box, agentName, sessionID, pane, cw
 }
 
 // updateBoxWindow updates the saved window name for every box currently
-// associated with windowID.
-func (e *Env) updateBoxWindow(windowID, windowName string) {
+// associated with windowID on this tmux server: window ids recur after a
+// restart and on other servers.
+func (e *Env) updateBoxWindow(ctx context.Context, windowID, windowName string) {
 	if e.Store == nil || windowID == "" || windowName == "" {
+		return
+	}
+	server, err := e.Tmux.Output(ctx, "display-message", "-p", serverFormat)
+	if err != nil {
+		e.logf("boxes of window %s: %v", windowID, err)
 		return
 	}
 	boxes, err := e.Store.ListBoxes()
@@ -267,7 +276,7 @@ func (e *Env) updateBoxWindow(windowID, windowName string) {
 		e.logf("boxes of window %s: %v", windowID, err) // the others still count
 	}
 	for _, m := range boxes {
-		if m.WindowID == windowID && m.Window != windowName {
+		if m.Server == server && m.WindowID == windowID && m.Window != windowName {
 			m.Window = windowName
 			_ = e.Store.SaveBox(m)
 		}

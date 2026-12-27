@@ -17,14 +17,14 @@ func TestDamagedRecordHidesNoOther(t *testing.T) {
 	var logged []string
 	st := &store.Store{Dir: t.TempDir()}
 	env := &Env{
-		Tmux:  fakeBoxTmux{},
+		Tmux:  fakeBoxTmux{server: testServer},
 		Store: st,
 		Log:   func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) },
 	}
 	if err := st.SaveJob(store.ManagedJob{ID: "job-a", Pane: "%1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveBox(store.BoxMeta{Box: "agent-55.scope", WindowID: "@1", Window: "proj-a"}); err != nil {
+	if err := st.SaveBox(store.BoxMeta{Box: "agent-55.scope", WindowID: "@1", Window: "proj-a", Server: testServer}); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"jobs/bad.json", "boxes/bad.json"} {
@@ -43,7 +43,7 @@ func TestDamagedRecordHidesNoOther(t *testing.T) {
 	if n := env.managedJobCount("%1"); n != 1 {
 		t.Errorf("managedJobCount = %d, want 1", n)
 	}
-	env.updateBoxWindow("@1", "proj-b")
+	env.updateBoxWindow(context.Background(), "@1", "proj-b")
 	if m, _, err := st.LoadBox("agent-55.scope"); err != nil || m.Window != "proj-b" {
 		t.Errorf("box window = %q, %v; want proj-b", m.Window, err)
 	}
