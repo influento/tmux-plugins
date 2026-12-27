@@ -30,7 +30,12 @@ func (e *Env) MoveData(a Agent) (tally.MoveData, error) {
 			continue
 		}
 		d.Log = append(d.Log, h)
-		named[h.Old], named[h.New] = true, h.New != ""
+		if h.Old != "" {
+			named[h.Old] = true
+		}
+		if h.New != "" {
+			named[h.New] = true
+		}
 	}
 	files, err := ur.Transcripts(e.getenv)
 	if err != nil {
