@@ -377,7 +377,7 @@ func (f fields) backgroundTasks(crons []agent.Job) (subagents []string, awaits i
 }
 
 func activeTaskJob(t fields, kind string, awaits bool) agent.ActiveJob {
-	summary := truncRunes(firstLineOf(or(t.str("description"), or(t.str("command"), t.str("name")))), 64)
+	summary := truncRunes(firstLineOf(or(t.rawStr("description"), or(t.rawStr("command"), t.rawStr("name")))), 64)
 	return agent.ActiveJob{
 		ID:      t.str("id"),
 		Kind:    kind,

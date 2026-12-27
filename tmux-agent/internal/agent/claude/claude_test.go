@@ -468,7 +468,8 @@ func TestStopActiveJobs(t *testing.T) {
 	raw := payload(t, map[string]any{
 		"hook_event_name": "Stop",
 		"background_tasks": []any{
-			map[string]any{"id": "s1", "type": "shell", "status": "running", "description": "make test"},
+			map[string]any{"id": "s1", "type": "shell", "status": "running", "description": "make test\nsecond line"},
+			map[string]any{"id": "s2", "type": "shell", "status": "running", "command": "echo first\necho second"},
 			map[string]any{"id": "m1", "type": "monitor", "status": "running", "description": "watch logs"},
 			map[string]any{"id": "m2", "type": "monitor", "status": "completed", "description": "done"},
 		},
@@ -481,11 +482,12 @@ func TestStopActiveJobs(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ReadHook = %v, %v", ok, err)
 	}
-	if ev.Awaits != 1 {
-		t.Errorf("Awaits = %d, want 1", ev.Awaits)
+	if ev.Awaits != 2 {
+		t.Errorf("Awaits = %d, want 2", ev.Awaits)
 	}
 	want := []agent.ActiveJob{
 		{ID: "s1", Kind: agent.JobKindShell, Source: agent.JobSourceNative, Summary: "make test", Awaits: true},
+		{ID: "s2", Kind: agent.JobKindShell, Source: agent.JobSourceNative, Summary: "echo first", Awaits: true},
 		{ID: "m1", Kind: agent.JobKindMonitor, Source: agent.JobSourceNative, Summary: "watch logs"},
 		{ID: "c1", Kind: agent.JobKindCron, Source: agent.JobSourceNative, Summary: "check build", Schedule: "*/5 * * * *"},
 		{ID: "t1", Kind: agent.JobKindTimer, Source: agent.JobSourceNative, Summary: "remind me", Schedule: "0 12 1 1 *"},
