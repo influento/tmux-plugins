@@ -111,7 +111,11 @@ func (e *env) past(t *testing.T, p pastSession) {
 		return
 	}
 	st := &store.Store{Dir: filepath.Join(e.StateHome, "tmux-agent")}
-	if err := st.Save(store.Session{Agent: p.agent, ID: p.id, Transcript: path, Cwd: p.dir, Title: p.window}); err != nil {
+	if err := st.Update(p.agent, p.id, func(s *store.Session) {
+		s.Transcript = path
+		s.Cwd = p.dir
+		s.Title = p.window
+	}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -228,7 +232,11 @@ func TestResumeLeavesOut(t *testing.T) {
 	e.past(t, pastSession{agent: "agy", id: id(6), dir: a})
 	st := &store.Store{Dir: filepath.Join(e.StateHome, "tmux-agent")}
 	// Its transcript is gone.
-	if err := st.Save(store.Session{Agent: "claude", ID: id(7), Transcript: filepath.Join(e.Home, "gone.jsonl"), Cwd: a, Title: "w-gone"}); err != nil {
+	if err := st.Update("claude", id(7), func(s *store.Session) {
+		s.Transcript = filepath.Join(e.Home, "gone.jsonl")
+		s.Cwd = a
+		s.Title = "w-gone"
+	}); err != nil {
 		t.Fatal(err)
 	}
 	// One that runs in a pane now.

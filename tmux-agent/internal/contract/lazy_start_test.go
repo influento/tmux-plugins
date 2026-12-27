@@ -112,7 +112,11 @@ sleep 60
 		t.Fatal(err)
 	}
 	st := &store.Store{Dir: filepath.Join(e.StateHome, "tmux-agent")}
-	if err := st.Save(store.Session{Agent: "agy", ID: sessionA, Cwd: e.Home, Transcript: transcript, End: "killed", Updated: time.Now().Unix()}); err != nil {
+	if err := st.Update("agy", sessionA, func(s *store.Session) {
+		s.Cwd = e.Home
+		s.Transcript = transcript
+		s.End = "killed"
+	}); err != nil {
 		t.Fatal(err)
 	}
 	began := time.Now()

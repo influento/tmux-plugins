@@ -1343,9 +1343,11 @@ func TestRunResume(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	st := &store.Store{Dir: filepath.Join(e.StateHome, "tmux-agent")}
-	if err := st.Save(store.Session{
-		Agent: "claude", ID: sessionA, Cwd: e.Home, State: "needs-you", Reason: "Bash(make)",
-		Title: "write the docs", Updated: time.Now().Unix(),
+	if err := st.Update("claude", sessionA, func(s *store.Session) {
+		s.Cwd = e.Home
+		s.State = "needs-you"
+		s.Reason = "Bash(make)"
+		s.Title = "write the docs"
 	}); err != nil {
 		t.Fatal(err)
 	}

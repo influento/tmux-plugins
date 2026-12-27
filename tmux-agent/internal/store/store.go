@@ -117,12 +117,12 @@ func (s *Store) Update(agent, id string, fn func(*Session)) error {
 	sess.Agent, sess.ID = agent, id
 	fn(&sess)
 	sess.Updated = time.Now().Unix()
-	return s.Save(sess)
+	return s.save(sess)
 }
 
-// Save writes a record whole. The write is atomic: a reader sees the old
+// save writes a record whole. The write is atomic: a reader sees the old
 // record or the new one.
-func (s *Store) Save(sess Session) error {
+func (s *Store) save(sess Session) error {
 	p, err := s.path(sess.Agent, sess.ID)
 	if err != nil {
 		return err

@@ -35,7 +35,9 @@ func TestTokensAgySession(t *testing.T) {
 			if err := os.WriteFile(transcript, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := a.env.Store.Save(store.Session{Agent: "agy", ID: agySession, Transcript: transcript, Cwd: "/work/proj-a"}); err != nil {
+			if err := a.env.Store.Update("agy", agySession, func(s *store.Session) {
+				s.Transcript, s.Cwd = transcript, "/work/proj-a"
+			}); err != nil {
 				t.Fatal(err)
 			}
 			if old { // as a pass before the fix wrote it: read to the end, no folder, no title

@@ -6,7 +6,6 @@ import (
 	"slices"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
@@ -117,9 +116,11 @@ func TestRestoredResumeFails(t *testing.T) {
 				}
 			}
 			st := &store.Store{Dir: filepath.Join(e.StateHome, "tmux-agent")}
-			if err := st.Save(store.Session{
-				Agent: "claude", ID: sessionA, Cwd: e.Home, Transcript: transcript,
-				Title: "write the docs", End: "killed", Updated: time.Now().Unix(),
+			if err := st.Update("claude", sessionA, func(s *store.Session) {
+				s.Cwd = e.Home
+				s.Transcript = transcript
+				s.Title = "write the docs"
+				s.End = "killed"
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -156,9 +157,10 @@ func TestReviveOfAGoneSessionWhileLockBusy(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	st := &store.Store{Dir: filepath.Join(e.StateHome, "tmux-agent")}
-	if err := st.Save(store.Session{
-		Agent: "claude", ID: sessionA, Cwd: e.Home, Transcript: filepath.Join(e.Home, "transcript.jsonl"),
-		End: "killed", Updated: time.Now().Unix(),
+	if err := st.Update("claude", sessionA, func(s *store.Session) {
+		s.Cwd = e.Home
+		s.Transcript = filepath.Join(e.Home, "transcript.jsonl")
+		s.End = "killed"
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -187,9 +189,13 @@ func TestRestoredResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := &store.Store{Dir: filepath.Join(e.StateHome, "tmux-agent")}
-	if err := st.Save(store.Session{
-		Agent: "claude", ID: sessionA, Cwd: e.Home, Transcript: transcript, State: "needs-you",
-		Reason: "Bash(make)", Title: "write the docs", End: "killed", Updated: time.Now().Unix(),
+	if err := st.Update("claude", sessionA, func(s *store.Session) {
+		s.Cwd = e.Home
+		s.Transcript = transcript
+		s.State = "needs-you"
+		s.Reason = "Bash(make)"
+		s.Title = "write the docs"
+		s.End = "killed"
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -230,9 +236,10 @@ func revivedAgy(t *testing.T, e *env) string {
 		t.Fatal(err)
 	}
 	st := &store.Store{Dir: filepath.Join(e.StateHome, "tmux-agent")}
-	if err := st.Save(store.Session{
-		Agent: "agy", ID: sessionA, Cwd: e.Home, Transcript: transcript,
-		End: "killed", Updated: time.Now().Unix(),
+	if err := st.Update("agy", sessionA, func(s *store.Session) {
+		s.Cwd = e.Home
+		s.Transcript = transcript
+		s.End = "killed"
 	}); err != nil {
 		t.Fatal(err)
 	}

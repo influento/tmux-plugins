@@ -155,7 +155,9 @@ func TestFollowSchedulesLazyLoad(t *testing.T) {
 			Store: &store.Store{Dir: dir},
 			Log:   func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },
 		}
-		if err := e.Store.Save(store.Session{Agent: roleAgent{}.Name(), ID: "old-sess", TurnEnded: 1234}); err != nil {
+		if err := e.Store.Update(roleAgent{}.Name(), "old-sess", func(s *store.Session) {
+			s.TurnEnded = 1234
+		}); err != nil {
 			t.Fatal(err)
 		}
 		sc1 := store.Schedule{ID: NewScheduleID(), Agent: roleAgent{}.Name(), Session: "old-sess", Text: "first"}

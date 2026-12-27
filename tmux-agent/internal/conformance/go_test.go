@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/selftest"
@@ -134,9 +133,12 @@ func (d *goDriver) Record(t *testing.T, s *tmuxtest.Server, pane string) Record 
 func (d *goDriver) SeedRecord(t *testing.T, s *tmuxtest.Server, pane string, r Record, resuming bool) {
 	t.Helper()
 	st := &store.Store{Dir: filepath.Join(s.StateHome, "tmux-agent")}
-	if err := st.Save(store.Session{
-		Agent: "claude", ID: r.SessionID, Transcript: r.Transcript, Cwd: r.Cwd,
-		State: r.State, Reason: r.Reason, Title: r.Title, Updated: time.Now().Unix(),
+	if err := st.Update("claude", r.SessionID, func(s *store.Session) {
+		s.Transcript = r.Transcript
+		s.Cwd = r.Cwd
+		s.State = r.State
+		s.Reason = r.Reason
+		s.Title = r.Title
 	}); err != nil {
 		t.Fatal(err)
 	}
