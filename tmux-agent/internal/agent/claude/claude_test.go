@@ -144,6 +144,16 @@ func TestReadHookAlters(t *testing.T) {
 	}
 }
 
+// Only SendMessage names a peer, without the ref after its name.
+func TestReadHookPeerTo(t *testing.T) {
+	for tool, want := range map[string]string{"SendMessage": "peer-b", "Edit": ""} {
+		in := map[string]any{"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": map[string]any{"to": "peer-b [r1]"}}
+		if ev, _, _ := (Claude{}).ReadHook(t.Context(), payload(t, in), nil); ev.PeerTo != want {
+			t.Errorf("%s: peer %q, want %q", tool, ev.PeerTo, want)
+		}
+	}
+}
+
 func TestReadHookTools(t *testing.T) {
 	ask := payload(t, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
 		"tool_input": map[string]any{"questions": []any{map[string]any{"question": "Which store?"}}}})

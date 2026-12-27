@@ -245,8 +245,9 @@ func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string)
 		}
 		ev.Kind, ev.Resume, ev.Clear = agent.SessionStart, source == "resume", source == "clear"
 	case "SessionEnd":
-		ev.Kind, ev.End, ev.Clear = agent.SessionEnd, agent.EndExited, f.str("reason") == "clear"
-		if f.str("reason") == "other" {
+		reason := f.str("reason")
+		ev.Kind, ev.End, ev.Clear = agent.SessionEnd, agent.EndExited, reason == "clear"
+		if reason == "other" {
 			ev.End = agent.EndUnknown
 		}
 	case "UserPromptSubmit":
@@ -255,16 +256,17 @@ func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string)
 		ev.Delivered = slices.ContainsFunc(deliveredMarks, func(m string) bool { return strings.HasPrefix(ev.Prompt, m) })
 	case "PreToolUse":
 		ev.Tool = toolKey(f)
-		if f.str("tool_name") == "AskUserQuestion" {
+		tool := f.str("tool_name")
+		if tool == "AskUserQuestion" {
 			q := f.obj("tool_input").question()
 			ev.Kind, ev.Reason = agent.NeedsInput, "question: "+or(q, "Claude asks")
 		} else {
 			ev.Kind = agent.Working
 		}
-		if name := f.str("tool_name"); ev.By == "" && slices.Contains(stateTools, name) {
-			ev.Alters = name
+		if ev.By == "" && slices.Contains(stateTools, tool) {
+			ev.Alters = tool
 		}
-		if f.str("tool_name") == sendMessage {
+		if tool == sendMessage {
 			ev.PeerTo = peerTo(f.obj("tool_input").str("to"))
 		}
 	case "PostToolUse":
@@ -291,7 +293,7 @@ func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string)
 		}
 		ev.Kind = agent.SubagentStart
 		ev.Subagent = &agent.Subagent{ID: ev.By, Type: f.str("agent_type")}
-		if f.str("hook_event_name") == "SubagentStop" {
+		if name == "SubagentStop" {
 			ev.Kind, ev.Subagent.Transcript = agent.SubagentEnd, f.str("agent_transcript_path")
 		}
 	default:
