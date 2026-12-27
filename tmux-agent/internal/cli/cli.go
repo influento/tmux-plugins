@@ -339,20 +339,32 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 		return exitUsage
 	}
 	if args[0] == hookjob.Arg {
-		a := newApp(io.Discard, io.Discard, os.Getenv)
-		return hookjob.Run(args[1:], a.logPath, func(out io.Writer) int {
-			return Main(version, append([]string{self[0]}, args[1:]...), stdin, out, out)
-		}, func(line string) { a.logf("%s", line) })
+		getenv := serverEnv(context.Background(), &tmux.Client{}, os.Getenv)
+		lp := logPathFor(getenv)
+		return hookjob.Run(args[1:], lp, func(out io.Writer) int {
+			return runMain(version, append([]string{self[0]}, args[1:]...), stdin, out, out, getenv)
+		}, func(line string) { writeLog(lp, "%s", line) })
 	}
-	a := newApp(stdout, stderr, serverEnv(context.Background(), &tmux.Client{}, os.Getenv))
+	return runMain(version, self, stdin, stdout, stderr, nil)
+}
+
+func runMain(version string, self []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
+	args := self[1:]
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return exitUsage
+	}
 	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "hook", "statusline":
+		return runFromAgent(cmd, rest, stdin, stdout, stderr, getenv)
+	}
+	if getenv == nil {
+		getenv = serverEnv(context.Background(), &tmux.Client{}, os.Getenv)
+	}
+	a := newApp(stdout, stderr, getenv)
 	a.by, a.stdin = cmd, stdin
 	switch cmd {
-	case "hook":
-		a.hook = true
-		return a.fromAgent(cmd, rest, stdin, a.env.Hook)
-	case "statusline":
-		return a.fromAgent(cmd, rest, stdin, a.env.Status)
 	case "run":
 		if len(rest) >= 2 && rest[0] == thenShellFlag {
 			a.env.ThenShell, rest = rest[1], rest[2:]
@@ -432,7 +444,7 @@ func newApp(stdout, stderr io.Writer, getenv func(string) string) *app {
 	if a.self == "" {
 		a.self = "tmux-agent"
 	}
-	a.logPath = filepath.Join(store.StateDir(getenv), "log")
+	a.logPath = logPathFor(getenv)
 	a.events = events.Log{Dir: store.StateDir(getenv), Limit: events.Limit}
 	a.debug = getenv("TMUX_AGENT_DEBUG") != ""
 	a.tmux = &tmux.Client{Timeout: 2 * time.Second}
@@ -516,11 +528,21 @@ func (a *app) labelChanged(lc attention.LabelChange) {
 // of hook events with TMUX_AGENT_DEBUG set.
 const logLimit = 4 << 20
 
+// logPathFor is the path of tmux-agent's log file under getenv's state folder.
+func logPathFor(getenv func(string) string) string {
+	return filepath.Join(store.StateDir(getenv), "log")
+}
+
+// writeLog appends one timestamped line to path.
+func writeLog(path, format string, args ...any) {
+	line := fmt.Sprintf("%s %d %s", time.Now().Format("2006-01-02T15:04:05.000Z07:00"), os.Getpid(), fmt.Sprintf(format, args...))
+	applog.Append(path, logLimit, line)
+}
+
 // logf writes a line to the log: errors no caller can show, since the
 // terminal or the hook's output belongs to the agent.
 func (a *app) logf(format string, args ...any) {
-	line := fmt.Sprintf("%s %d %s", time.Now().Format("2006-01-02T15:04:05.000Z07:00"), os.Getpid(), fmt.Sprintf(format, args...))
-	applog.Append(a.logPath, logLimit, line)
+	writeLog(a.logPath, format, args...)
 }
 
 // debugf writes a line to the log when TMUX_AGENT_DEBUG is set: each hook
@@ -726,14 +748,21 @@ func writeFileAtomic(path string, data []byte) error {
 	return err
 }
 
-// fromAgent handles what an agent sends a command it runs itself: one hook
+// fromAgentTimeout bounds an agent hook or statusline invocation,
+// including reading the tmux server's environment.
+const fromAgentTimeout = 4 * time.Second
+
+// runFromAgent handles what an agent sends a command it runs itself: one hook
 // event, or its status line's input. It writes nothing to stdout, which
 // Claude Code adds to the model's context (a hook) or shows (a status
-// line), but what a hook means to tell the agent (Env.Reply); never fails, since exit 2 from PreToolUse blocks the tool call; and gives
-// up in time, since the agent waits.
-func (a *app) fromAgent(cmd string, args []string, stdin io.Reader, apply func(context.Context, agent.Agent, []byte) error) (code int) {
-	reply := a.stdout
-	if a.stdout == os.Stdout {
+// line), but what a hook means to tell the agent (Env.Reply); never fails,
+// since exit 2 from PreToolUse blocks the tool call; and gives up in time,
+// since the agent waits. Setup (serverEnv and newApp) runs inside the
+// recover and the deadline so a panic there cannot exit 2 and the server
+// environment read shares the budget.
+func runFromAgent(cmd string, args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) (code int) {
+	reply := stdout
+	if stdout == os.Stdout {
 		if fd, _, errno := syscall.Syscall(syscall.SYS_FCNTL, 1, syscall.F_DUPFD_CLOEXEC, 0); errno == 0 {
 			f := os.NewFile(fd, "stdout")
 			defer f.Close()
@@ -744,19 +773,26 @@ func (a *app) fromAgent(cmd string, args []string, stdin io.Reader, apply func(c
 			devnull.Close()
 		}
 	}
-	a.stdout = io.Discard
+	lp := logPathFor(os.Getenv)
 	defer func() {
 		if r := recover(); r != nil {
-			fmt.Fprintf(a.stderr, "tmux-agent %s: panic: %v\n", cmd, r)
-			a.logf("%s panic: %v", cmd, r)
+			fmt.Fprintf(stderr, "tmux-agent %s: panic: %v\n", cmd, r)
+			writeLog(lp, "%s panic: %v", cmd, r)
 			code = 0
 		}
 	}()
 	if len(args) != 1 {
 		return 0
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), fromAgentTimeout)
 	defer cancel()
+	if getenv == nil {
+		getenv = serverEnv(ctx, &tmux.Client{}, os.Getenv)
+	}
+	lp = logPathFor(getenv)
+	a := newApp(io.Discard, stderr, getenv)
+	a.by, a.stdin = cmd, stdin
+	a.hook = cmd == "hook"
 	payload, err := io.ReadAll(io.LimitReader(stdin, 64<<20))
 	if err != nil {
 		return 0
@@ -765,11 +801,13 @@ func (a *app) fromAgent(cmd string, args []string, stdin io.Reader, apply func(c
 	if !ok {
 		return 0
 	}
+	apply := a.env.Status
 	if cmd == "hook" {
+		apply = a.env.Hook
 		a.env.Reply = func(b []byte) { _, _ = reply.Write(b) } // the watcher checks that it arrived
 	}
 	if err := apply(ctx, ag, payload); err != nil {
-		fmt.Fprintf(a.stderr, "tmux-agent %s %s: %v\n", cmd, args[0], err)
+		fmt.Fprintf(stderr, "tmux-agent %s %s: %v\n", cmd, args[0], err)
 		a.logf("%s %s: %v", cmd, args[0], err)
 	}
 	return 0

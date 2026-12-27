@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/hookjob"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/selftest"
 )
@@ -139,5 +140,38 @@ func TestTmuxHookDeathShowsNothing(t *testing.T) {
 			}
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A tmux hook job resolves its log path from the tmux server's environment,
+// not the caller's process environment, so hookjob.Run and the inner command
+// write to the same state folder.
+func TestTmuxHookLogsToServerStateDir(t *testing.T) {
+	t.Parallel()
+	sb := tmuxtest.NewSandbox(t)
+	selftest.Install(t, sb)
+	s := tmuxtest.StartIn(t, sb, tmuxtest.Options{Session: "proj-a"})
+	pane := s.Display(t, "=proj-a:0", "#{pane_id}")
+
+	otherState := t.TempDir()
+	cmd := s.Command(t, pane, "tmux-agent", hookjob.Arg, "bogus-cmd")
+	cmd.Env = append(cmd.Env, "XDG_STATE_HOME="+otherState)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("tmux-hook: %v: %s", err, out)
+	}
+	if len(out) != 0 {
+		t.Errorf("tmux-hook output = %q, want none", out)
+	}
+	serverLog := filepath.Join(sb.StateHome, "tmux-agent", "log")
+	data, err := os.ReadFile(serverLog)
+	if err != nil {
+		t.Fatalf("read server log: %v", err)
+	}
+	if !strings.Contains(string(data), "tmux hook bogus-cmd:") {
+		t.Errorf("server log = %q, want tmux hook bogus-cmd entry", data)
+	}
+	if _, err := os.Stat(filepath.Join(otherState, "tmux-agent", "log")); !os.IsNotExist(err) {
+		t.Errorf("caller state dir log unexpectedly exists (err=%v)", err)
 	}
 }
