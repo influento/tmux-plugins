@@ -56,8 +56,8 @@ func (a *App) run(args []string) int {
 	maxRun := fs.Duration("max", sampleMax, "an exclusive run (one sample) holds back other jobs at most this long")
 	waitMax := fs.Duration("wait-max", 30*time.Minute, "run anyway after waiting this long")
 	key := fs.String("key", "", "what the job's run times are kept under (default: the repository and the command)")
-	if fs.Parse(args) != nil {
-		return 2
+	if code, ok := a.parse(fs, args); !ok {
+		return code
 	}
 	cmd := fs.Args()
 	if len(cmd) == 0 {

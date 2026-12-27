@@ -3,7 +3,9 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -145,16 +147,49 @@ func (a *App) fail(id, where string, err error) {
 }
 
 func (a *App) flags(name string) *flag.FlagSet {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.SetOutput(a.Stderr)
-	return fs
+	return flag.NewFlagSet("jobgate "+name, flag.ContinueOnError)
+}
+
+// parse reads a command's flags. When ok is false the command ends with
+// code: 0 for --help, 2 for a flag it cannot take.
+func (a *App) parse(fs *flag.FlagSet, args []string) (code int, ok bool) {
+	var out bytes.Buffer
+	fs.SetOutput(&out)
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		fmt.Fprint(a.Stdout, out.String())
+		return 0, false
+	} else if err != nil {
+		fmt.Fprint(a.Stderr, out.String())
+		return 2, false
+	}
+	ok = true
+	fs.Visit(func(f *flag.Flag) {
+		g, isGetter := f.Value.(flag.Getter)
+		if !isGetter {
+			return
+		}
+		if d, isDuration := g.Get().(time.Duration); isDuration && d <= 0 {
+			fmt.Fprintf(a.Stderr, "%s: --%s must be more than 0, not %s\n", fs.Name(), f.Name, d)
+			code, ok = 2, false
+		}
+	})
+	return code, ok
+}
+
+// parseOnly is parse for a command that takes flags and nothing else.
+func (a *App) parseOnly(fs *flag.FlagSet, args []string) (code int, ok bool) {
+	if code, ok = a.parse(fs, args); ok && fs.NArg() > 0 {
+		fmt.Fprintf(a.Stderr, "%s: unexpected argument %q\n", fs.Name(), fs.Arg(0))
+		return 2, false
+	}
+	return code, ok
 }
 
 func (a *App) status(args []string) int {
 	fs := a.flags("status")
 	asJSON := fs.Bool("json", false, "print JSON")
-	if fs.Parse(args) != nil {
-		return 2
+	if code, ok := a.parseOnly(fs, args); !ok {
+		return code
 	}
 	jobs, err := a.dir().Jobs()
 	if err != nil {
@@ -187,8 +222,8 @@ func (a *App) status(args []string) int {
 func (a *App) stats(args []string) int {
 	fs := a.flags("stats")
 	asJSON := fs.Bool("json", false, "print JSON")
-	if fs.Parse(args) != nil {
-		return 2
+	if code, ok := a.parseOnly(fs, args); !ok {
+		return code
 	}
 	runs, err := gate.ReadRuns(a.runsPath())
 	if err != nil {
@@ -256,8 +291,8 @@ func (a *App) log(args []string) int {
 	fs := a.flags("log")
 	asJSON := fs.Bool("json", false, "print JSON lines")
 	since := fs.Duration("since", 0, "only the events of the last D")
-	if fs.Parse(args) != nil {
-		return 2
+	if code, ok := a.parseOnly(fs, args); !ok {
+		return code
 	}
 	events, err := a.events()
 	if err != nil {
