@@ -246,15 +246,17 @@ func TestSweepTitlesReadsAgain(t *testing.T) {
 
 type cleanerAgent struct {
 	fileAgent
-	cleaned []string
-	pruned  map[string]bool
+	cleaned    []string
+	pruned     map[string]bool
+	lastServer int
 }
 
 func (c *cleanerAgent) CleanSession(session string, _ func(string) string) {
 	c.cleaned = append(c.cleaned, session)
 }
 
-func (c *cleanerAgent) PruneSessions(live map[string]bool, _ time.Time, _ func(string) string) error {
+func (c *cleanerAgent) PruneSessions(server int, live map[string]bool, _ time.Time, _ func(string) string) error {
+	c.lastServer = server
 	c.pruned = map[string]bool{}
 	for k, v := range live {
 		c.pruned[k] = v
@@ -291,6 +293,9 @@ func TestSweepAndEndCleanSessions(t *testing.T) {
 	}
 	if !a.pruned["sess-1"] {
 		t.Errorf("PruneSessions live = %v, want sess-1", a.pruned)
+	}
+	if a.lastServer <= 0 {
+		t.Errorf("PruneSessions server = %d, want > 0", a.lastServer)
 	}
 	if len(a.cleaned) != 1 || a.cleaned[0] != "sess-1" {
 		t.Errorf("CleanSession calls = %v, want [sess-1]", a.cleaned)

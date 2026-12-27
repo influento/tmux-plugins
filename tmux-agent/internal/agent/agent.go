@@ -133,7 +133,7 @@ type SessionClearer interface {
 // once the session ends, and prunes stale files whose sessions no longer run.
 type SessionCleaner interface {
 	CleanSession(session string, getenv func(string) string)
-	PruneSessions(live map[string]bool, now time.Time, getenv func(string) string) error
+	PruneSessions(server int, live map[string]bool, now time.Time, getenv func(string) string) error
 }
 
 // PrePasteKeyer gives tmux key names (for send-keys) to send before

@@ -161,7 +161,7 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 	if err := e.pruneHeldFiles(ctx, server, livePanes); err != nil {
 		return err
 	}
-	if err := e.pruneSessionFiles(liveSessions); err != nil {
+	if err := e.pruneSessionFiles(server, liveSessions); err != nil {
 		return err
 	}
 	if len(maybe) == 0 && len(direct) == 0 {
@@ -176,7 +176,7 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 	return err
 }
 
-func (e *Env) pruneSessionFiles(liveSessions map[string]bool) error {
+func (e *Env) pruneSessionFiles(server int, liveSessions map[string]bool) error {
 	if e.Registry == nil {
 		return nil
 	}
@@ -184,7 +184,7 @@ func (e *Env) pruneSessionFiles(liveSessions map[string]bool) error {
 	var errs []error
 	for _, a := range e.Registry.Agents() {
 		if c, ok := a.(SessionCleaner); ok {
-			if err := c.PruneSessions(liveSessions, now, e.getenv); err != nil {
+			if err := c.PruneSessions(server, liveSessions, now, e.getenv); err != nil {
 				errs = append(errs, err)
 			}
 		}

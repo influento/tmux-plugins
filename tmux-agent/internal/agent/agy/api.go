@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -32,8 +34,44 @@ var lsHTTPClient = &http.Client{
 }
 
 type lsEndpoint struct {
-	Addr  string `json:"addr"`
-	Token string `json:"token"`
+	Addr      string `json:"addr"`
+	Token     string `json:"token"`
+	ServerPID int    `json:"server_pid,omitempty"`
+}
+
+func tmuxServerPID(getenv func(string) string) int {
+	if getenv == nil {
+		return 0
+	}
+	f := strings.Split(getenv("TMUX"), ",")
+	if len(f) < 2 {
+		return 0
+	}
+	pid, err := strconv.Atoi(f[1])
+	if err != nil || pid <= 0 {
+		return 0
+	}
+	return pid
+}
+
+func pidAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+func ownedByLiveOtherServer(path string, server int) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var ep lsEndpoint
+	if json.Unmarshal(raw, &ep) != nil {
+		return false
+	}
+	return ep.ServerPID > 0 && ep.ServerPID != server && pidAlive(ep.ServerPID)
 }
 
 func lsEndpointPath(session string, getenv func(string) string) string {
@@ -64,8 +102,9 @@ func (Agy) CleanSession(session string, getenv func(string) string) {
 
 // PruneSessions removes cached language server endpoint files (and leftover
 // temp files) in RuntimeDir whose sessions are not in live and whose
-// modification time is at least lsEndpointGrace before now.
-func (Agy) PruneSessions(live map[string]bool, now time.Time, getenv func(string) string) error {
+// modification time is at least lsEndpointGrace before now. Endpoint files
+// belonging to another still-running tmux server are left alone.
+func (Agy) PruneSessions(server int, live map[string]bool, now time.Time, getenv func(string) string) error {
 	if getenv == nil {
 		return nil
 	}
@@ -83,10 +122,12 @@ func (Agy) PruneSessions(live map[string]bool, now time.Time, getenv func(string
 			continue
 		}
 		name := de.Name()
+		isEndpoint := false
 		if session, ok := parseLSEndpointFile(name); ok {
 			if live[session] {
 				continue
 			}
+			isEndpoint = true
 		} else if !strings.HasPrefix(name, lsEndpointTmpPrefix) {
 			continue
 		}
@@ -100,7 +141,11 @@ func (Agy) PruneSessions(live map[string]bool, now time.Time, getenv func(string
 		if now.Sub(info.ModTime()) < lsEndpointGrace {
 			continue
 		}
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		path := filepath.Join(dir, name)
+		if isEndpoint && ownedByLiveOtherServer(path, server) {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}
@@ -124,7 +169,11 @@ func saveLSEndpoint(session string, getenv func(string) string) {
 	if path == "" {
 		return
 	}
-	data, err := json.Marshal(lsEndpoint{Addr: addr, Token: token})
+	data, err := json.Marshal(lsEndpoint{
+		Addr:      addr,
+		Token:     token,
+		ServerPID: tmuxServerPID(getenv),
+	})
 	if err != nil {
 		return
 	}

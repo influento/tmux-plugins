@@ -2,9 +2,12 @@ package agy
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -130,10 +133,19 @@ func TestPruneSessions(t *testing.T) {
 	oldTime := now.Add(-2 * lsEndpointGrace)
 	freshTime := now.Add(-lsEndpointGrace / 2)
 
-	writeAt := func(name string, mod time.Time) string {
+	// Obtain a dead PID reliably by running and reaping a short-lived process.
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("exec true: %v", err)
+	}
+	deadPID := cmd.Process.Pid
+	liveOtherPID := os.Getpid()
+	thisServerPID := liveOtherPID + 100000
+
+	writeAt := func(name, content string, mod time.Time) string {
 		t.Helper()
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(`{"addr":"127.0.0.1:1","token":"t"}`), 0o600); err != nil {
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Chtimes(p, mod, mod); err != nil {
@@ -142,27 +154,62 @@ func TestPruneSessions(t *testing.T) {
 		return p
 	}
 
-	liveFile := writeAt("agy-ls-sess-live.json", oldTime)
-	staleFile := writeAt("agy-ls-sess-stale.json", oldTime)
-	freshFile := writeAt("agy-ls-sess-fresh.json", freshTime)
-	staleTmp := writeAt(".agy-ls-12345", oldTime)
-	freshTmp := writeAt(".agy-ls-67890", freshTime)
-	otherFile := writeAt("lock", oldTime)
+	legacyBody := `{"addr":"127.0.0.1:1","token":"t"}`
+	sameServerBody := fmt.Sprintf(`{"addr":"127.0.0.1:1","token":"t","server_pid":%d}`, thisServerPID)
+	otherLiveBody := fmt.Sprintf(`{"addr":"127.0.0.1:1","token":"t","server_pid":%d}`, liveOtherPID)
+	otherDeadBody := fmt.Sprintf(`{"addr":"127.0.0.1:1","token":"t","server_pid":%d}`, deadPID)
+
+	liveFile := writeAt("agy-ls-sess-live.json", sameServerBody, oldTime)
+	staleSameServer := writeAt("agy-ls-sess-stale.json", sameServerBody, oldTime)
+	staleLegacy := writeAt("agy-ls-sess-legacy.json", legacyBody, oldTime)
+	otherLiveServer := writeAt("agy-ls-sess-other-live.json", otherLiveBody, oldTime)
+	otherDeadServer := writeAt("agy-ls-sess-other-dead.json", otherDeadBody, oldTime)
+	freshFile := writeAt("agy-ls-sess-fresh.json", sameServerBody, freshTime)
+	staleTmp := writeAt(".agy-ls-12345", legacyBody, oldTime)
+	freshTmp := writeAt(".agy-ls-67890", legacyBody, freshTime)
+	otherFile := writeAt("lock", legacyBody, oldTime)
 
 	var a Agy
-	if err := a.PruneSessions(map[string]bool{"sess-live": true}, now, getenv); err != nil {
+	if err := a.PruneSessions(thisServerPID, map[string]bool{"sess-live": true}, now, getenv); err != nil {
 		t.Fatalf("PruneSessions: %v", err)
 	}
 
-	for _, kept := range []string{liveFile, freshFile, freshTmp, otherFile} {
+	for _, kept := range []string{liveFile, otherLiveServer, freshFile, freshTmp, otherFile} {
 		if _, err := os.Stat(kept); err != nil {
 			t.Errorf("expected %s to be kept, got err=%v", filepath.Base(kept), err)
 		}
 	}
-	for _, gone := range []string{staleFile, staleTmp} {
+	for _, gone := range []string{staleSameServer, staleLegacy, otherDeadServer, staleTmp} {
 		if _, err := os.Stat(gone); !os.IsNotExist(err) {
 			t.Errorf("expected %s to be removed, got err=%v", filepath.Base(gone), err)
 		}
+	}
+
+	// saveLSEndpoint records server_pid from $TMUX.
+	const sess = "22222222-3333-4444-8555-666666666666"
+	saveLSEndpoint(sess, func(k string) string {
+		switch k {
+		case "XDG_RUNTIME_DIR":
+			return runtimeDir
+		case "TMUX":
+			return fmt.Sprintf("/tmp/tmux-1000/default,%d,0", liveOtherPID)
+		case "ANTIGRAVITY_LS_ADDRESS":
+			return "127.0.0.1:41235"
+		case "ANTIGRAVITY_CSRF_TOKEN":
+			return "tok-pid"
+		}
+		return ""
+	})
+	raw, err := os.ReadFile(lsEndpointPath(sess, getenv))
+	if err != nil {
+		t.Fatalf("read saved endpoint: %v", err)
+	}
+	var ep lsEndpoint
+	if err := json.Unmarshal(raw, &ep); err != nil {
+		t.Fatalf("unmarshal saved endpoint: %v", err)
+	}
+	if ep.ServerPID != liveOtherPID {
+		t.Errorf("saved ServerPID = %d, want %d", ep.ServerPID, liveOtherPID)
 	}
 
 	// Nonexistent runtime dir and nil getenv are no-ops.
@@ -172,10 +219,10 @@ func TestPruneSessions(t *testing.T) {
 		}
 		return ""
 	}
-	if err := a.PruneSessions(nil, now, missingEnv); err != nil {
+	if err := a.PruneSessions(thisServerPID, nil, now, missingEnv); err != nil {
 		t.Errorf("PruneSessions(nonexistent) = %v, want nil", err)
 	}
-	if err := a.PruneSessions(nil, now, nil); err != nil {
+	if err := a.PruneSessions(thisServerPID, nil, now, nil); err != nil {
 		t.Errorf("PruneSessions(nil getenv) = %v, want nil", err)
 	}
 }

@@ -8,12 +8,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 func TestCLIArgs(t *testing.T) {
@@ -657,5 +659,112 @@ func TestPreInvocationWake(t *testing.T) {
 				t.Errorf("Delivered %v, want %v", ev.Delivered, c.want)
 			}
 		})
+	}
+}
+
+// Two tmux servers sharing XDG_RUNTIME_DIR: a sweep on server B must not
+// delete a >1-minute-old agy endpoint file belonging to a live session on
+// server A, while still pruning a stale endpoint file owned by server B.
+func TestSweepOnOtherServerKeepsLiveEndpoint(t *testing.T) {
+	t.Parallel()
+	srvA := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	srvB := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-b"})
+
+	sharedRuntime := t.TempDir()
+	paneA := srvA.Display(t, "proj-a:0.0", "#{pane_id}")
+	pidA := srvA.Display(t, paneA, "#{pid}")
+	paneB := srvB.Display(t, "proj-b:0.0", "#{pane_id}")
+	pidB := srvB.Display(t, paneB, "#{pid}")
+
+	const (
+		sessionA = "11111111-2222-4333-8444-555555555555"
+		sessionB = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	)
+
+	envA := func(k string) string {
+		switch k {
+		case "XDG_RUNTIME_DIR":
+			return sharedRuntime
+		case "TMUX":
+			return srvA.Socket + "," + pidA + ",0"
+		case "ANTIGRAVITY_LS_ADDRESS":
+			return "127.0.0.1:41234"
+		case "ANTIGRAVITY_CSRF_TOKEN":
+			return "tok-a"
+		}
+		return ""
+	}
+	envB := func(k string) string {
+		switch k {
+		case "XDG_RUNTIME_DIR":
+			return sharedRuntime
+		case "TMUX":
+			return srvB.Socket + "," + pidB + ",0"
+		}
+		return ""
+	}
+
+	eA := &agent.Env{
+		Tmux:     srvA.Client,
+		Core:     &attention.Core{Tmux: srvA.Client},
+		Registry: agent.NewRegistry(agy.Agy{}),
+		Pane:     paneA,
+		LockPath: filepath.Join(srvA.RuntimeDir, "lock"),
+		Nested:   func([]string, int) bool { return false },
+		Git:      func(context.Context, string) (git.Head, error) { return git.Head{}, git.ErrNotARepo },
+		Getenv:   envA,
+	}
+	dir := t.TempDir()
+	payloadA, err := json.Marshal(map[string]string{
+		"hookEventName":  "SessionStart",
+		"conversationId": sessionA,
+		"transcriptPath": filepath.Join(dir, "transcript.jsonl"),
+		"cwd":            dir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eA.Hook(t.Context(), agy.Agy{}, payloadA); err != nil {
+		t.Fatalf("Hook on server A: %v", err)
+	}
+
+	runtimeSubdir := store.RuntimeDir(envB)
+	fileA := filepath.Join(runtimeSubdir, "agy-ls-"+sessionA+".json")
+	if _, err := os.Stat(fileA); err != nil {
+		t.Fatalf("server A endpoint file missing after Hook: %v", err)
+	}
+
+	// Age server A's endpoint file past the 1-minute grace window.
+	old := time.Now().Add(-2 * time.Minute)
+	if err := os.Chtimes(fileA, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	// Also plant an old stale endpoint file owned by server B (not live on B).
+	fileBStale := filepath.Join(runtimeSubdir, "agy-ls-"+sessionB+".json")
+	staleContent := `{"addr":"127.0.0.1:41235","token":"tok-b","server_pid":` + pidB + `}`
+	if err := os.WriteFile(fileBStale, []byte(staleContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(fileBStale, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	eB := &agent.Env{
+		Tmux:     srvB.Client,
+		Core:     &attention.Core{Tmux: srvB.Client},
+		Registry: agent.NewRegistry(agy.Agy{}),
+		LockPath: filepath.Join(srvB.RuntimeDir, "lock"),
+		Getenv:   envB,
+	}
+	if err := eB.SweepAgents(t.Context()); err != nil {
+		t.Fatalf("SweepAgents on server B: %v", err)
+	}
+
+	if _, err := os.Stat(fileA); err != nil {
+		t.Errorf("server B sweep deleted live server A endpoint file: %v", err)
+	}
+	if _, err := os.Stat(fileBStale); !os.IsNotExist(err) {
+		t.Errorf("server B sweep did not prune its own stale endpoint file (err=%v)", err)
 	}
 }
