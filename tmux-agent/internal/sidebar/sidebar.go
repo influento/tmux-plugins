@@ -278,7 +278,7 @@ func (s *Sidebar) Toggle(ctx context.Context, clientName string) error {
 	}
 	for _, p := range ps {
 		if p.client == clientName {
-			return s.close(ctx, p, len(ps) == 1, "")
+			return s.close(ctx, p, "")
 		}
 	}
 	cs, err := s.clients(ctx)
@@ -412,7 +412,7 @@ func (s *Sidebar) closeWhere(ctx context.Context, which func(panel) bool, focus 
 	}
 	for _, p := range ps {
 		if which(p) {
-			return s.close(ctx, p, len(ps) == 1, focus)
+			return s.close(ctx, p, focus)
 		}
 	}
 	return nil
@@ -421,13 +421,18 @@ func (s *Sidebar) closeWhere(ctx context.Context, which func(panel) bool, focus 
 // close kills the panel and lays its window out from the main area, then
 // gives focus the focus, unless it is "". The hooks stop with the last
 // panel.
-func (s *Sidebar) close(ctx context.Context, p panel, last bool, focus string) error {
+func (s *Sidebar) close(ctx context.Context, p panel, focus string) error {
 	w, err := s.window(ctx, p.window)
 	if err != nil {
 		return err
 	}
+	// Read now: the caller's pass can have closed others since its read.
+	open, err := s.panels(ctx)
+	if err != nil {
+		return err
+	}
 	var args []string
-	if last {
+	if len(open) == 1 {
 		args = append(args, "set-option", "-gu", OptOpen, ";")
 	}
 	args = append(args, forget(w.id)...)
@@ -611,7 +616,7 @@ func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take
 		}
 		if other != "" {
 			s.trace("%s: panel %s closes, %s has the panel %s; client %s → %s", why, p.pane, to.id, other, c.name, to.id)
-			if err := s.close(ctx, p, false, ""); err != nil {
+			if err := s.close(ctx, p, ""); err != nil {
 				return false, err
 			}
 			if take {
@@ -765,15 +770,13 @@ func (s *Sidebar) Follow(ctx context.Context) (place []string, err error) {
 		return nil, err
 	}
 	var errs []error
-	left := len(ps)
 	for _, p := range ps {
 		c, ok := cs[p.client]
 		// Each switch runs this, whoever made it: the trace's timeline.
 		s.trace("follow: client %q on %s, panel %s in %s", p.client, c.window, p.pane, p.window)
 		switch {
 		case !ok:
-			errs = append(errs, s.close(ctx, p, left == 1, ""))
-			left--
+			errs = append(errs, s.close(ctx, p, ""))
 		case c.window != p.window:
 			// The client is there: a switch to a window read before
 			// its next switch would take it back.
@@ -885,7 +888,6 @@ func (s *Sidebar) Evacuate(ctx context.Context, target string) error {
 		return err
 	}
 	var errs []error
-	left := len(ps)
 	for _, p := range ps {
 		hit := p.window == wid && (!isPane || panes == "2")
 		avoid := ""
@@ -903,8 +905,7 @@ func (s *Sidebar) Evacuate(ctx context.Context, target string) error {
 			}
 		}
 		if to == "" {
-			errs = append(errs, s.close(ctx, p, left == 1, ""))
-			left--
+			errs = append(errs, s.close(ctx, p, ""))
 			continue
 		}
 		_, err := s.move(ctx, c, p, to, true, "evacuate "+target)

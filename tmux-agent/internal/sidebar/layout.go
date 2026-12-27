@@ -186,12 +186,12 @@ func (s *Sidebar) Keep(ctx context.Context) error {
 	}
 	var errs []error
 	for _, p := range ps {
-		errs = append(errs, s.keep(ctx, p, len(ps)))
+		errs = append(errs, s.keep(ctx, p))
 	}
 	return errors.Join(errs...)
 }
 
-func (s *Sidebar) keep(ctx context.Context, p panel, open int) error {
+func (s *Sidebar) keep(ctx context.Context, p panel) error {
 	w, err := s.window(ctx, p.window)
 	if err != nil {
 		return err
@@ -200,7 +200,7 @@ func (s *Sidebar) keep(ctx context.Context, p panel, open int) error {
 		return nil
 	}
 	if _, ok := mainNow(w, p.pane); !ok {
-		return s.alone(ctx, p, open)
+		return s.alone(ctx, p)
 	}
 	adopted, err := s.adopt(ctx, w, p)
 	if err != nil {
@@ -380,21 +380,21 @@ func isFreshPane(procRoot string, pid int) bool {
 // alone moves a panel that is all its window has left to another window,
 // with its client, which tmux would have moved there, and without the
 // focus. With nowhere to go, or no client, the panel closes.
-func (s *Sidebar) alone(ctx context.Context, p panel, open int) error {
+func (s *Sidebar) alone(ctx context.Context, p panel) error {
 	cs, err := s.clients(ctx)
 	if err != nil {
 		return err
 	}
 	c, ok := cs[p.client]
 	if !ok {
-		return s.close(ctx, p, open == 1, "")
+		return s.close(ctx, p, "")
 	}
 	to, err := s.elsewhere(ctx, p.window, "")
 	if err != nil {
 		return err
 	}
 	if to == "" {
-		return s.close(ctx, p, open == 1, "")
+		return s.close(ctx, p, "")
 	}
 	// Alone, the panel is its window's active pane whether or not it had
 	// the focus: the focus stays with the pane the window it goes to had.

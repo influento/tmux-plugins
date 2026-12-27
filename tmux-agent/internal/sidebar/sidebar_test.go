@@ -751,6 +751,61 @@ func TestOnePanelForTwoClients(t *testing.T) {
 	}
 }
 
+// The hooks stop with the last panel, also when one pass closes several:
+// two panels each alone in a window of a gone client, or one barred by
+// another whose client is gone.
+func TestLastPanelStopsHooks(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T) (e *env, wb, b string) {
+		t.Helper()
+		e = newEnv(t)
+		wb = e.MustTmux(t, "new-session", "-d", "-s", "proj-b", "-P", "-F", "#{window_id}")
+		e.MustTmux(t, "new-session", "-d", "-s", "proj-c") // keeps the server
+		e.Attach(t, "proj-b", 120, 31)
+		b = strings.TrimSpace(e.MustTmux(t, "list-clients", "-F",
+			"#{?#{==:#{session_name},proj-b},#{client_name},}"))
+		must(t, e.side.Toggle(e.ctx(), e.client))
+		must(t, e.side.Toggle(e.ctx(), b))
+		return e, wb, b
+	}
+	detach := func(t *testing.T, e *env, client string) {
+		t.Helper()
+		e.MustTmux(t, "detach-client", "-t", client)
+		tmuxtest.WaitFor(t, 0, "the client to go", func() bool {
+			return !slices.Contains(strings.Fields(e.MustTmux(t, "list-clients", "-F", "#{client_name}")), client)
+		})
+	}
+	check := func(t *testing.T, e *env) {
+		t.Helper()
+		if ps := strings.Fields(e.MustTmux(t, "list-panes", "-a", "-F", "#{?#{"+sidebar.OptClient+"},#{pane_id},}")); len(ps) != 0 {
+			t.Fatalf("panels %v still open", ps)
+		}
+		if got := e.MustTmux(t, "show-options", "-gqv", sidebar.OptOpen); got != "" {
+			t.Errorf("%s = %q with no panel open, want it unset", sidebar.OptOpen, got)
+		}
+	}
+	t.Run("keep", func(t *testing.T) {
+		t.Parallel()
+		e, _, b := setup(t)
+		detach(t, e, e.client)
+		detach(t, e, b)
+		for _, id := range strings.Fields(e.MustTmux(t, "list-panes", "-a", "-f", "#{!=:#{session_name},proj-c}",
+			"-F", "#{?#{"+sidebar.OptClient+"},,#{pane_id}}")) {
+			e.MustTmux(t, "kill-pane", "-t", id)
+		}
+		must(t, e.side.Keep(e.ctx()))
+		check(t, e)
+	})
+	t.Run("follow", func(t *testing.T) {
+		t.Parallel()
+		e, wb, b := setup(t)
+		detach(t, e, b)
+		e.MustTmux(t, "switch-client", "-c", e.client, "-t", wb)
+		e.follow(t)
+		check(t, e)
+	})
+}
+
 // splitWithLines is a new window of proj-a, split, with the label lines
 // tmux-agent's borders gives a split window.
 func (e *env) splitWithLines(t *testing.T) string {
