@@ -128,6 +128,49 @@ func TestStartAgentValidationDoesNotOrphanTask(t *testing.T) {
 	})
 }
 
+// A window's name is no tmux format: it shows as it was given, from start
+// and from a schedule that starts a new agent.
+func TestStartAgentNameIsNoFormat(t *testing.T) {
+	t.Parallel()
+	const name = "c#S"
+	for _, tc := range []struct {
+		name string
+		open func(t *testing.T, a *app, dir string) error
+	}{
+		{"start", func(t *testing.T, a *app, dir string) error {
+			t.Helper()
+			_, err := a.startAgent(t.Context(), startOpts{agent: "fakeagent", name: name, cwd: dir, noOwner: true}, 5*time.Second)
+			return err
+		}},
+		{"schedule", func(t *testing.T, a *app, dir string) error {
+			t.Helper()
+			_, err := a.openFor(t.Context(), store.Schedule{ID: "sc-1", Agent: "fakeagent", Window: name, Dir: dir})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+			a := newStartTestApp(t, s, s.Display(t, "proj-a:0.0", "#{pane_id}"))
+			// It ends start's wait, then keeps the window open.
+			holder := "#!/bin/sh\ntmux wait-for -S \"$" + agent.StartEnv + "\"\nexec sleep 60\n"
+			if err := os.WriteFile(a.self, []byte(holder), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			// No launcher runs, so the agent counts as ended: only the
+			// window matters here.
+			err := tc.open(t, a, s.Home)
+			ws, listErr := a.windows(t.Context())
+			if listErr != nil {
+				t.Fatal(listErr)
+			}
+			if len(ws) != 2 || ws[1].name != name {
+				t.Errorf("windows = %+v, want a second one named %q (opening it: %v)", ws, name, err)
+			}
+		})
+	}
+}
+
 func TestStartAgentPostOpenFailureClosesWindow(t *testing.T) {
 	t.Parallel()
 

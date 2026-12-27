@@ -158,7 +158,7 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 		opts = append(opts, "-d")
 	}
 	if o.name != "" {
-		opts = append(opts, "-n", o.name)
+		opts = append(opts, "-n", strings.ReplaceAll(o.name, "#", "##")) // a format
 	}
 	opened, err := a.openWindow(ctx, target, dir, ag, o.args, opts...)
 	if err != nil {

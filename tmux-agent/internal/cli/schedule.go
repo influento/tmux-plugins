@@ -676,7 +676,6 @@ func (a *app) openFor(ctx context.Context, sc store.Schedule) (agent.AgentPane, 
 		return agent.AgentPane{}, errNoFolder
 	}
 	o.session, o.noOwner, o.numbered = in, true, true
-	o.name = strings.ReplaceAll(o.name, "#", "##") // a format
 	startCtx, cancel := context.WithTimeout(ctx, openWait)
 	defer cancel()
 	if _, err := a.startAgent(startCtx, o, openWait); err != nil {
