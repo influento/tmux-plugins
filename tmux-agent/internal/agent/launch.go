@@ -132,35 +132,13 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 	}
 	pid := proc.Pid
 	started <- pid
-	var killed, hangup, ended atomic.Bool
-	// A closed pane can end the agent (its terminal gone) before the
-	// hangup reaches the launcher. A kill that comes after the agent ended
-	// is the launcher's own: it dies by it once its end work is done.
-	var late atomic.Int32
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for s := range sigs {
-			if s != syscall.SIGTERM && s != syscall.SIGHUP {
-				continue
-			}
-			sig := s.(syscall.Signal)
-			if ended.Load() {
-				late.Store(int32(sig))
-				continue
-			}
-			killed.Store(true)
-			hangup.Store(sig == syscall.SIGHUP)
-			_ = syscall.Kill(pid, sig) // gone already: nothing to pass on
-		}
-	}()
+	fwd := startSigForward(sigs, proc.Signal)
 
 	ws, err := waitAgent(pid)
 	agentRuns.Store(false)
-	ended.Store(true)
+	killed, hungUp := fwd.end()
 	stopWatch()
 	<-watching
-	_ = proc.Release()
 	code, desc := 0, "exit 0"
 	switch {
 	case err != nil:
@@ -171,18 +149,82 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 	default:
 		code, desc = ws.ExitStatus(), "exit "+strconv.Itoa(ws.ExitStatus())
 	}
-	e.finish(a, oneShot, killed.Load(), code, desc)
+	e.finish(a, oneShot, killed, code, desc)
 	signal.Stop(sigs)
 	close(sigs)
-	<-done
-	if sig := syscall.Signal(late.Load()); sig != 0 {
-		dieBy(sig)
+	late := fwd.wait()
+	_ = proc.Release()
+	if late != 0 {
+		dieBy(late)
 	}
-	hungUp = hangup.Load()
 	if err == nil && ws.Signaled() && (e.ThenShell == "" || hungUp) {
 		dieBy(ws.Signal())
 	}
 	return code, hungUp
+}
+
+// sigForward passes SIGTERM and SIGHUP to the agent until it ends.
+// A closed pane can end the agent (its terminal gone) before the
+// hangup reaches the launcher. A kill that comes after the agent ended
+// is the launcher's own: it dies by it once its end work is done.
+type sigForward struct {
+	mu     sync.Mutex
+	ended  bool
+	killed bool
+	hangup bool
+	late   atomic.Int32
+	signal func(os.Signal) error
+	done   chan struct{}
+}
+
+func startSigForward(sigs <-chan os.Signal, signalFn func(os.Signal) error) *sigForward {
+	f := &sigForward{
+		signal: signalFn,
+		done:   make(chan struct{}),
+	}
+	go f.run(sigs)
+	return f
+}
+
+func (f *sigForward) run(sigs <-chan os.Signal) {
+	defer close(f.done)
+	for s := range sigs {
+		if s != syscall.SIGTERM && s != syscall.SIGHUP {
+			continue
+		}
+		sig := s.(syscall.Signal)
+		f.mu.Lock()
+		if f.ended {
+			f.mu.Unlock()
+			f.late.Store(int32(sig))
+			continue
+		}
+		// proc.Signal uses the child's pidfd on Linux, so a signal arriving
+		// in the window after waitAgent reaps the child fails with
+		// ErrProcessDone instead of reaching a recycled PID.
+		if err := f.signal(sig); err != nil {
+			f.mu.Unlock()
+			f.late.Store(int32(sig))
+			continue
+		}
+		f.killed = true
+		if sig == syscall.SIGHUP {
+			f.hangup = true
+		}
+		f.mu.Unlock()
+	}
+}
+
+func (f *sigForward) end() (killed, hungUp bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ended = true
+	return f.killed, f.hangup
+}
+
+func (f *sigForward) wait() syscall.Signal {
+	<-f.done
+	return syscall.Signal(f.late.Load())
 }
 
 // waitAgent waits for the agent to end. A TUI reads Ctrl-Z as a key and
