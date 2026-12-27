@@ -396,27 +396,11 @@ func writeCgroupKill(path string) error {
 	return closeErr
 }
 
-// pidAlive reports whether pid is a live (non-zombie, non-dead) process.
-// Only ESRCH and zombie/dead states in /proc/<pid>/stat count as dead;
-// EPERM means the process still exists.
+// pidAlive reports whether pid still exists. Only ESRCH counts as dead;
+// EPERM means the process exists, and a Z thread-group leader in cgroup.procs
+// still has live member threads (cgroup v2 excludes threadless zombies).
 func pidAlive(pid int) bool {
-	if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-		return false
-	}
-	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-	if err != nil {
-		return !errors.Is(err, fs.ErrNotExist)
-	}
-	state, ok := procStatState(b)
-	return !ok || (state != 'Z' && state != 'X' && state != 'x')
-}
-
-func procStatState(b []byte) (byte, bool) {
-	i := bytes.LastIndexByte(b, ')')
-	if i < 0 || i+2 >= len(b) || b[i+1] != ' ' {
-		return 0, false
-	}
-	return b[i+2], true
+	return !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
 }
 
 func alivePIDs(pids []int) []int {
