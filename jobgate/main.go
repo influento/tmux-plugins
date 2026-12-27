@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 
+	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/jobgate/internal/cli"
 	"github.com/influento/tmux-plugins/jobgate/internal/gate"
 )
@@ -15,7 +16,7 @@ var version = "dev"
 func main() {
 	a := &cli.App{
 		Version: version, Stdout: os.Stdout, Stderr: os.Stderr,
-		Getenv: os.Getenv, Proc: "/proc", RuntimeBase: "/run/user", Cgroup: "/sys/fs/cgroup",
+		Getenv: os.Getenv, Proc: "/proc", RuntimeBase: "/run/user", Cgroup: agentbox.CgroupRoot,
 		Limits: gate.DefaultLimits,
 	}
 	os.Exit(a.Main(os.Args[1:]))
