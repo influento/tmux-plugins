@@ -50,25 +50,20 @@ func (s *Store) ListBoxes() ([]BoxMeta, error) {
 	return s.boxFolder().list()
 }
 
-// PruneBoxes deletes box metadata files whose box is not in live.
-func (s *Store) PruneBoxes(live map[string]bool) error {
-	dir := filepath.Join(s.Dir, "boxes")
-	entries, err := os.ReadDir(dir)
+// BoxNames returns the box of every saved metadata record, a damaged one too.
+func (s *Store) BoxNames() ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(s.Dir, "boxes"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("store: prune boxes: %w", err)
+		return nil, fmt.Errorf("store: box names: %w", err)
 	}
+	var names []string
 	for _, e := range entries {
-		if e.IsDir() {
-			continue
+		if name, ok := strings.CutSuffix(e.Name(), ".json"); ok && !e.IsDir() {
+			names = append(names, name)
 		}
-		name, ok := strings.CutSuffix(e.Name(), ".json")
-		if !ok || live[name] {
-			continue
-		}
-		_ = os.Remove(filepath.Join(dir, e.Name()))
 	}
-	return nil
+	return names, nil
 }

@@ -143,6 +143,48 @@ func TestBoxListAndMetadata(t *testing.T) {
 	}
 }
 
+func TestBoxPruneKeepsBoxMadeMeanwhile(t *testing.T) {
+	st := &store.Store{Dir: t.TempDir()}
+	if err := st.SaveBox(store.BoxMeta{Box: "agent-999.scope", Window: "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	env := &Env{Store: st}
+	names, err := env.pruneBoxes(func() ([]string, error) {
+		// A launcher makes its box and records it right after the slice was read.
+		return []string{"agent-100.scope"}, st.SaveBox(store.BoxMeta{Box: "agent-200.scope", Window: "proj-b"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(names, []string{"agent-100.scope"}) {
+		t.Errorf("names = %v, want [agent-100.scope]", names)
+	}
+	if _, ok, err := st.LoadBox("agent-200.scope"); err != nil || !ok {
+		t.Errorf("record of the box made meanwhile: ok = %v, err = %v, want it kept", ok, err)
+	}
+	if _, ok, _ := st.LoadBox("agent-999.scope"); ok {
+		t.Error("stale box metadata was not pruned")
+	}
+}
+
+func TestBoxKillRefusesWhenLauncherUnknown(t *testing.T) {
+	slice := t.TempDir()
+	d := filepath.Join(slice, "agent-100.scope")
+	if err := os.Mkdir(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A link to itself cannot be read, whoever runs the test.
+	if err := os.Symlink("cgroup.procs", filepath.Join(d, "cgroup.procs")); err != nil {
+		t.Fatal(err)
+	}
+	env := &Env{BoxSlice: slice}
+	err := env.KillBox(context.Background(), "agent-100.scope")
+	// Kill fails on the same file: the text tells that it was never called.
+	if err == nil || !strings.Contains(err.Error(), "live agent launcher") {
+		t.Errorf("KillBox = %v, want a refusal as the launcher is unknown", err)
+	}
+}
+
 func TestBoxGive(t *testing.T) {
 	fakeProcs(t, map[int][]string{
 		100: {"1", "S", "tmux-agent", "claude", "run", "claude"},

@@ -309,6 +309,26 @@ func (e *Env) liveBoxPanes(ctx context.Context) (map[string]liveBoxPane, error) 
 	return res, nil
 }
 
+// pruneBoxes returns the boxes list gives, and deletes the metadata of every
+// other one. A box exists before its record does, so the records are read
+// before list runs: a box made meanwhile keeps its record, with no lock.
+func (e *Env) pruneBoxes(list func() ([]string, error)) ([]string, error) {
+	var saved []string
+	if e.Store != nil {
+		saved, _ = e.Store.BoxNames()
+	}
+	names, err := list()
+	if err != nil {
+		return nil, err
+	}
+	for _, box := range saved {
+		if !slices.Contains(names, box) {
+			_ = e.Store.DeleteBox(box)
+		}
+	}
+	return names, nil
+}
+
 // ListBoxes lists every live and detached box in agents.slice with its
 // non-agent processes, with all as boxProcesses takes it. Detached boxes with
 // no remaining processes are omitted.
@@ -317,16 +337,9 @@ func (e *Env) ListBoxes(ctx context.Context, all bool) ([]BoxInfo, error) {
 	if sliceDir == "" {
 		return nil, nil
 	}
-	names, err := agentbox.List(sliceDir)
+	names, err := e.pruneBoxes(func() ([]string, error) { return agentbox.List(sliceDir) })
 	if err != nil {
 		return nil, err
-	}
-	liveSet := make(map[string]bool, len(names))
-	for _, n := range names {
-		liveSet[n] = true
-	}
-	if e.Store != nil {
-		_ = e.Store.PruneBoxes(liveSet)
 	}
 	panes, err := e.liveBoxPanes(ctx)
 	if err != nil {
@@ -390,13 +403,17 @@ func (e *Env) ListBoxes(ctx context.Context, all bool) ([]BoxInfo, error) {
 }
 
 // KillBox kills every process in a detached box and deletes its metadata record.
-// It refuses to kill a box whose launcher process is still alive.
+// It refuses to kill a box whose launcher process is still alive, or may be.
 func (e *Env) KillBox(ctx context.Context, box string) error {
 	sliceDir := e.boxSliceDir()
 	if sliceDir == "" {
 		return fmt.Errorf("box: no agents.slice on this machine")
 	}
-	if _, launcherAlive, err := e.boxProcesses(box, false); err == nil && launcherAlive {
+	_, launcherAlive, err := e.boxProcesses(box, false)
+	if err != nil {
+		return fmt.Errorf("box: cannot tell whether %s has a live agent launcher: %w", box, err)
+	}
+	if launcherAlive {
 		return fmt.Errorf("box: %s still has a live agent launcher", box)
 	}
 	if err := agentbox.Kill(ctx, sliceDir, box); err != nil {
