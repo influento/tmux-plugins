@@ -135,6 +135,7 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 	}
 	timer := time.NewTimer(watchDelay)
 	timer.Stop()
+	defer timer.Stop()
 	pending, scan, git := false, false, false
 	for {
 		select {
@@ -147,7 +148,7 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 			scan = scan || word != wakeLook
 			if word == wakeLook {
 				if _, ok := w.a.(ApprovalReader); ok {
-					w.approvalChecks = 3
+					w.approvalChecks = approvalChecks
 				}
 			}
 		case <-again.C:
@@ -162,7 +163,7 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 			if w.gitDir != "" && p == w.gitDir {
 				git = true
 			} else if _, ok := w.a.(ApprovalReader); ok {
-				w.approvalChecks = 3
+				w.approvalChecks = approvalChecks
 			}
 			w.chatChecks = chatChecks
 		case <-agentExited:
@@ -607,11 +608,22 @@ func (e *Env) clearEmptyChat(ctx context.Context, a Agent, l live) error {
 	return nil
 }
 
+// After a tool start or a file change, approvalCheck looks at a working
+// agent's screen approvalChecks times: at once, then after each of
+// approvalDelays. approvalRecheck is the time between looks at a prompt
+// that waits on the user.
 const (
-	approvalFirstDelay = 500 * time.Millisecond
-	approvalNextDelay  = 1500 * time.Millisecond
-	approvalRecheck    = 2 * time.Second
+	approvalChecks  = 1 + len(approvalDelays)
+	approvalRecheck = 2 * time.Second
 )
+
+var approvalDelays = [...]time.Duration{500 * time.Millisecond, 1500 * time.Millisecond}
+
+// approvalDelay is how long to wait for the next look when left looks,
+// one at least, remain.
+func approvalDelay(left int) time.Duration {
+	return approvalDelays[len(approvalDelays)-left]
+}
 
 // approvalCheck inspects the pane's screen for an ApprovalReader's
 // permission prompt after a tool start (PreToolUse) or a transcript change,
@@ -643,11 +655,7 @@ func (e *Env) approvalCheck(ctx context.Context, w *watchState, l live) error {
 		}
 		w.approvalChecks--
 		if w.approvalChecks > 0 && w.again != nil {
-			delay := approvalNextDelay
-			if w.approvalChecks == 2 {
-				delay = approvalFirstDelay
-			}
-			w.again.Reset(delay)
+			w.again.Reset(approvalDelay(w.approvalChecks))
 		}
 	// Another needs-you can replace the prompt's between two looks, also in
 	// the same words: a turn's asks.

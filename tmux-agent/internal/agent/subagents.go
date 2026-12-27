@@ -265,6 +265,10 @@ func grew(sr SubagentReader, transcript string, rec store.Subagent) bool {
 	return err == nil && n != 0 && n != rec.Size
 }
 
+// endedPoll is how often readEnded reads files that still show a subagent
+// running.
+const endedPoll = 200 * time.Millisecond
+
 // readEnded reads a subagent from the agent's files, again every so often
 // until they say it ended or the deadline passes.
 func readEnded(ctx context.Context, sr SubagentReader, transcript, id string, deadline time.Time, now func() time.Time) (Subagent, error) {
@@ -276,7 +280,7 @@ func readEnded(ctx context.Context, sr SubagentReader, transcript, id string, de
 		select {
 		case <-ctx.Done():
 			return f, ctx.Err()
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(endedPoll):
 		}
 	}
 }

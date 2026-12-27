@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -117,6 +118,20 @@ func (f *fakeApprovalAgent) ApprovalPrompt(string) (string, bool) {
 	return f.reason, f.waiting
 }
 
+// With no prompt on the screen, the looks after a tool start come at once,
+// 0.5 s later and 1.5 s after that, then stop.
+func TestApprovalCheckSchedule(t *testing.T) {
+	t.Parallel()
+	var got []time.Duration
+	for left := approvalChecks - 1; left > 0; left-- {
+		got = append(got, approvalDelay(left))
+	}
+	want := []time.Duration{500 * time.Millisecond, 1500 * time.Millisecond}
+	if !slices.Equal(got, want) {
+		t.Errorf("delays between looks = %v, want %v", got, want)
+	}
+}
+
 func TestApprovalCheckFlagsAndClears(t *testing.T) {
 	t.Parallel()
 	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
@@ -129,7 +144,7 @@ func TestApprovalCheckFlagsAndClears(t *testing.T) {
 	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: "sess-1"}); err != nil {
 		t.Fatal(err)
 	}
-	w := &watchState{a: a, approvalChecks: 3}
+	w := &watchState{a: a, approvalChecks: approvalChecks}
 	l, err := e.readLive(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +202,7 @@ func TestApprovalCheckKeepsAnotherNeedsYou(t *testing.T) {
 			core := &attention.Core{Tmux: s.Client}
 			a := &fakeApprovalAgent{reason: approval, waiting: true}
 			e := &Env{Tmux: s.Client, Core: core, Registry: NewRegistry(a), Pane: pane}
-			w := &watchState{a: a, approvalChecks: 3}
+			w := &watchState{a: a, approvalChecks: approvalChecks}
 			check := func() {
 				t.Helper()
 				l, err := e.readLive(ctx)
