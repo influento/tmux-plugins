@@ -2,12 +2,8 @@ package store
 
 import (
 	"cmp"
-	"errors"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 // Schedule is a prompt that goes to an agent at a set time. Its
@@ -47,74 +43,31 @@ type Schedule struct {
 	Failed string `json:"failed,omitempty"`
 }
 
-func (s *Store) schedulePath(id string) (string, error) {
-	if !ValidName(id) {
-		return "", errors.New("store: invalid schedule id " + id)
-	}
-	return filepath.Join(s.Dir, "schedules", id+".json"), nil
+func (s *Store) scheduleFolder() folder[Schedule] {
+	return folder[Schedule]{dir: filepath.Join(s.Dir, "schedules"), kind: "schedule"}
 }
 
 // LoadSchedule reads a schedule; ok is false when there is none.
 func (s *Store) LoadSchedule(id string) (sc Schedule, ok bool, err error) {
-	p, err := s.schedulePath(id)
-	if err != nil {
-		return Schedule{}, false, err
-	}
-	ok, err = load(p, &sc)
-	if err != nil || !ok {
-		return Schedule{}, false, err
-	}
-	return sc, true, nil
+	return s.scheduleFolder().load(id)
 }
 
 // SaveSchedule writes a schedule whole.
 func (s *Store) SaveSchedule(sc Schedule) error {
-	p, err := s.schedulePath(sc.ID)
-	if err != nil {
-		return err
-	}
-	return writeJSON(p, sc)
+	return s.scheduleFolder().save(sc.ID, sc)
 }
 
 // DeleteSchedule removes a schedule; ok is false when there was none.
 func (s *Store) DeleteSchedule(id string) (ok bool, err error) {
-	p, err := s.schedulePath(id)
-	if err != nil {
-		return false, err
-	}
-	err = os.Remove(p)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
+	return s.scheduleFolder().remove(id)
 }
 
-// Schedules lists the schedules, the one due first first. The error names
-// each record it cannot read; the others are there all the same.
+// Schedules lists the schedules, the one due first first. The error
+// names each record it cannot read; the others are there all the same.
 func (s *Store) Schedules() ([]Schedule, error) {
-	files, err := os.ReadDir(filepath.Join(s.Dir, "schedules"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []Schedule
-	var errs []error
-	for _, f := range files {
-		id, ok := strings.CutSuffix(f.Name(), ".json")
-		if !ok || !ValidName(id) {
-			continue
-		}
-		switch sc, ok, err := s.LoadSchedule(id); {
-		case err != nil:
-			errs = append(errs, err)
-		case ok:
-			out = append(out, sc)
-		}
-	}
+	out, err := s.scheduleFolder().list()
 	slices.SortFunc(out, func(a, b Schedule) int {
 		return cmp.Or(cmp.Compare(a.Due, b.Due), cmp.Compare(a.ID, b.ID))
 	})
-	return out, errors.Join(errs...)
+	return out, err
 }

@@ -122,15 +122,13 @@ func JobProcessAlive(pid int) bool {
 }
 
 // liveManagedJobs returns the live managed jobs in the store, pruning any
-// whose runner process has exited.
+// whose runner process has exited. The error names each record it cannot
+// read; the others are there all the same.
 func (e *Env) liveManagedJobs() ([]store.ManagedJob, error) {
 	if e.Store == nil {
 		return nil, nil
 	}
 	all, err := e.Store.Jobs()
-	if err != nil {
-		return nil, err
-	}
 	var live []store.ManagedJob
 	for _, j := range all {
 		if j.PID > 0 && !JobProcessAlive(j.PID) {
@@ -139,14 +137,14 @@ func (e *Env) liveManagedJobs() ([]store.ManagedJob, error) {
 		}
 		live = append(live, j)
 	}
-	return live, nil
+	return live, err
 }
 
 // managedJobCount returns the number of live managed jobs targeting pane.
 func (e *Env) managedJobCount(pane string) int {
 	jobs, err := e.liveManagedJobs()
 	if err != nil {
-		return 0
+		e.logf("jobs of %s: %v", pane, err) // the others still count
 	}
 	n := 0
 	for _, j := range jobs {
@@ -173,7 +171,8 @@ func (e *Env) SyncPaneJobsLabel(ctx context.Context, pane string) error {
 }
 
 // ListJobs returns all active jobs (native and tmux-agent managed) across
-// all panes, or filtered to filterPane when non-empty.
+// all panes, or filtered to filterPane when non-empty. The error names each
+// managed job it cannot read; the others are there all the same.
 func (e *Env) ListJobs(ctx context.Context, filterPane string) ([]JobView, error) {
 	format := strings.Join([]string{
 		"#{pane_id}",
@@ -215,9 +214,6 @@ func (e *Env) ListJobs(ctx context.Context, filterPane string) ([]JobView, error
 		}
 	}
 	managed, err := e.liveManagedJobs()
-	if err != nil {
-		return nil, err
-	}
 	for _, m := range managed {
 		if filterPane != "" && m.Pane != filterPane {
 			continue
@@ -247,5 +243,5 @@ func (e *Env) ListJobs(ctx context.Context, filterPane string) ([]JobView, error
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
-	return views, nil
+	return views, err
 }

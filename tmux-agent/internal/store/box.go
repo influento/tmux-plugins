@@ -25,71 +25,29 @@ type BoxMeta struct {
 	Started   int64  `json:"started,omitempty"`
 }
 
-func (s *Store) boxPath(box string) (string, error) {
-	if !ValidName(box) {
-		return "", fmt.Errorf("store: invalid box name %q", box)
-	}
-	return filepath.Join(s.Dir, "boxes", box+".json"), nil
+func (s *Store) boxFolder() folder[BoxMeta] {
+	return folder[BoxMeta]{dir: filepath.Join(s.Dir, "boxes"), kind: "box"}
 }
 
-// SaveBox writes m atomically to <state>/boxes/<box>.json.
+// LoadBox reads a box metadata record; ok is false when there is none.
+func (s *Store) LoadBox(id string) (m BoxMeta, ok bool, err error) {
+	return s.boxFolder().load(id)
+}
+
+// SaveBox writes a box metadata record whole.
 func (s *Store) SaveBox(m BoxMeta) error {
-	p, err := s.boxPath(m.Box)
-	if err != nil {
-		return err
-	}
-	return writeJSON(p, m)
+	return s.boxFolder().save(m.Box, m)
 }
 
-// LoadBox reads a box metadata record. ok is false when none exists.
-func (s *Store) LoadBox(box string) (BoxMeta, bool, error) {
-	p, err := s.boxPath(box)
-	if err != nil {
-		return BoxMeta{}, false, err
-	}
-	var m BoxMeta
-	ok, err := load(p, &m)
-	if err != nil || !ok {
-		return BoxMeta{}, false, err
-	}
-	return m, true, nil
+// DeleteBox removes a box metadata record; ok is false when there was none.
+func (s *Store) DeleteBox(id string) (ok bool, err error) {
+	return s.boxFolder().remove(id)
 }
 
-// DeleteBox removes a box metadata record if it exists.
-func (s *Store) DeleteBox(box string) error {
-	p, err := s.boxPath(box)
-	if err != nil {
-		return err
-	}
-	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
-// ListBoxes returns every saved box metadata record.
+// ListBoxes returns every saved box metadata record. The error
+// names each record it cannot read; the others are there all the same.
 func (s *Store) ListBoxes() ([]BoxMeta, error) {
-	dir := filepath.Join(s.Dir, "boxes")
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("store: list boxes: %w", err)
-	}
-	var out []BoxMeta
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		var m BoxMeta
-		ok, err := load(filepath.Join(dir, e.Name()), &m)
-		if err != nil || !ok || m.Box == "" {
-			continue
-		}
-		out = append(out, m)
-	}
-	return out, nil
+	return s.boxFolder().list()
 }
 
 // PruneBoxes deletes box metadata files whose box is not in live.

@@ -264,7 +264,7 @@ func (e *Env) updateBoxWindow(windowID, windowName string) {
 	}
 	boxes, err := e.Store.ListBoxes()
 	if err != nil {
-		return
+		e.logf("boxes of window %s: %v", windowID, err) // the others still count
 	}
 	for _, m := range boxes {
 		if m.WindowID == windowID && m.Window != windowName {
@@ -403,7 +403,7 @@ func (e *Env) KillBox(ctx context.Context, box string) error {
 		return err
 	}
 	if e.Store != nil {
-		_ = e.Store.DeleteBox(box)
+		_, _ = e.Store.DeleteBox(box)
 	}
 	return nil
 }

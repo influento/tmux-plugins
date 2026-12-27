@@ -241,7 +241,10 @@ func (a *app) taskList(ctx context.Context, args []string) error {
 	}
 	tasks, err := a.env.Store.Tasks()
 	if err != nil {
-		return err
+		if len(tasks) == 0 {
+			return err
+		}
+		a.logf("tasks: %v", err)
 	}
 	bound, err := a.boundPanes(ctx, "")
 	if err != nil {

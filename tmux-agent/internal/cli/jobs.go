@@ -97,7 +97,10 @@ func (a *app) jobsCommand(args []string) error {
 	}
 	jobs, err := a.env.ListJobs(ctx, filterPane)
 	if err != nil {
-		return err
+		if len(jobs) == 0 {
+			return err
+		}
+		a.logf("jobs: %v", err)
 	}
 	if jobs == nil {
 		jobs = []agent.JobView{}
@@ -509,7 +512,7 @@ func (a *app) finishJobAndDeliver(parent context.Context, j store.ManagedJob, ms
 func (a *app) panelJobs(ctx context.Context, now int64) map[string][]attention.PaneJob {
 	views, err := a.env.ListJobs(ctx, "")
 	if err != nil {
-		return nil
+		a.logf("jobs: %v", err) // the others still show
 	}
 	out := map[string][]attention.PaneJob{}
 	for _, j := range views {

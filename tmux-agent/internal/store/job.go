@@ -1,12 +1,9 @@
 package store
 
 import (
-	"errors"
-	"io/fs"
-	"os"
+	"cmp"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
 // ManagedJob is a background job owned by tmux-agent (run or watch) that
@@ -23,78 +20,31 @@ type ManagedJob struct {
 	Started int64    `json:"started,omitempty"` // unix seconds
 }
 
-func (s *Store) jobPath(id string) (string, error) {
-	if !ValidName(id) {
-		return "", errors.New("store: invalid job id " + id)
-	}
-	return filepath.Join(s.Dir, "jobs", id+".json"), nil
+func (s *Store) jobFolder() folder[ManagedJob] {
+	return folder[ManagedJob]{dir: filepath.Join(s.Dir, "jobs"), kind: "job"}
 }
 
 // LoadJob reads a managed job; ok is false when there is none.
 func (s *Store) LoadJob(id string) (j ManagedJob, ok bool, err error) {
-	p, err := s.jobPath(id)
-	if err != nil {
-		return ManagedJob{}, false, err
-	}
-	ok, err = load(p, &j)
-	if err != nil || !ok {
-		return ManagedJob{}, false, err
-	}
-	return j, true, nil
+	return s.jobFolder().load(id)
 }
 
 // SaveJob writes a managed job whole.
 func (s *Store) SaveJob(j ManagedJob) error {
-	p, err := s.jobPath(j.ID)
-	if err != nil {
-		return err
-	}
-	return writeJSON(p, j)
+	return s.jobFolder().save(j.ID, j)
 }
 
 // DeleteJob removes a managed job; ok is false when there was none.
 func (s *Store) DeleteJob(id string) (ok bool, err error) {
-	p, err := s.jobPath(id)
-	if err != nil {
-		return false, err
-	}
-	err = os.Remove(p)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
+	return s.jobFolder().remove(id)
 }
 
-// Jobs lists the managed jobs by start time, then id. A record it cannot
-// read is left out.
+// Jobs lists the managed jobs by start time, then id. The error
+// names each record it cannot read; the others are there all the same.
 func (s *Store) Jobs() ([]ManagedJob, error) {
-	root := filepath.Join(s.Dir, "jobs")
-	files, err := os.ReadDir(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []ManagedJob
-	for _, f := range files {
-		id, ok := strings.CutSuffix(f.Name(), ".json")
-		if !ok || !ValidName(id) {
-			continue
-		}
-		j, ok, err := s.LoadJob(id)
-		if err == nil && ok {
-			out = append(out, j)
-		}
-	}
+	out, err := s.jobFolder().list()
 	slices.SortFunc(out, func(a, b ManagedJob) int {
-		if a.Started != b.Started {
-			if a.Started < b.Started {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.ID, b.ID)
+		return cmp.Or(cmp.Compare(a.Started, b.Started), cmp.Compare(a.ID, b.ID))
 	})
-	return out, nil
+	return out, err
 }

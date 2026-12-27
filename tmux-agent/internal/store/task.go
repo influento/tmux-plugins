@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -31,53 +32,44 @@ func ParseTaskKey(key string) (source, id string, ok bool) {
 	return source, id, ok && ValidName(source) && ValidName(id)
 }
 
-func (s *Store) taskPath(source, id string) (string, error) {
-	if !ValidName(source) || !ValidName(id) {
-		return "", errors.New("store: invalid task name " + source + "/" + id)
+func (s *Store) taskFolder(source string) (folder[Task], error) {
+	if !ValidName(source) {
+		return folder[Task]{}, fmt.Errorf("store: invalid task source %q", source)
 	}
-	return filepath.Join(s.Dir, "tasks", source, id+".json"), nil
+	return folder[Task]{dir: filepath.Join(s.Dir, "tasks", source), kind: "task"}, nil
 }
 
 // LoadTask reads an open task; ok is false when there is none.
 func (s *Store) LoadTask(source, id string) (t Task, ok bool, err error) {
-	p, err := s.taskPath(source, id)
+	f, err := s.taskFolder(source)
 	if err != nil {
 		return Task{}, false, err
 	}
-	ok, err = load(p, &t)
-	if err != nil || !ok {
-		return Task{}, false, err
-	}
-	return t, true, nil
+	return f.load(id)
 }
 
 // SaveTask writes a task whole.
 func (s *Store) SaveTask(t Task) error {
-	p, err := s.taskPath(t.Source, t.ID)
+	f, err := s.taskFolder(t.Source)
 	if err != nil {
 		return err
 	}
-	return writeJSON(p, t)
+	return f.save(t.ID, t)
 }
 
 // DeleteTask removes a task; ok is false when there was none.
 func (s *Store) DeleteTask(source, id string) (ok bool, err error) {
-	p, err := s.taskPath(source, id)
+	f, err := s.taskFolder(source)
 	if err != nil {
 		return false, err
 	}
-	err = os.Remove(p)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
+	return f.remove(id)
 }
 
-// Tasks lists the open tasks by source, then id. A record it cannot read
-// is left out.
+// Tasks lists the open tasks by source, then id. The error names each
+// record or source it cannot read; the others are there all the same.
 func (s *Store) Tasks() ([]Task, error) {
-	root := filepath.Join(s.Dir, "tasks")
-	sources, err := os.ReadDir(root)
+	sources, err := os.ReadDir(filepath.Join(s.Dir, "tasks"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -85,24 +77,16 @@ func (s *Store) Tasks() ([]Task, error) {
 		return nil, err
 	}
 	var out []Task
+	var errs []error
 	for _, src := range sources {
-		if !src.IsDir() || !ValidName(src.Name()) {
-			continue
+		f, err := s.taskFolder(src.Name())
+		if err != nil || !src.IsDir() {
+			continue // not a source's folder
 		}
-		files, err := os.ReadDir(filepath.Join(root, src.Name()))
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range files {
-			id, ok := strings.CutSuffix(f.Name(), ".json")
-			if !ok || !ValidName(id) {
-				continue
-			}
-			if t, ok, err := s.LoadTask(src.Name(), id); err == nil && ok {
-				out = append(out, t)
-			}
-		}
+		tasks, err := f.list()
+		out = append(out, tasks...)
+		errs = append(errs, err)
 	}
 	slices.SortFunc(out, func(a, b Task) int { return strings.Compare(a.Key(), b.Key()) })
-	return out, nil
+	return out, errors.Join(errs...)
 }
