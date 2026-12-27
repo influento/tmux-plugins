@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/foreground"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
@@ -436,6 +437,7 @@ func TestAdoptKeepsLiveProgram(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	w := e.Display(t, "=proj-a:", "#{window_id}")
+	started := time.Now()
 	other := e.MustTmux(t, "new-window", "-d", "-t", "=proj-a:", "-c", "/", "-P", "-F", "#{pane_id}")
 	e.MustTmux(t, "send-keys", "-t", other, "sleep 600", "Enter")
 	tmuxtest.WaitFor(t, 5*time.Second, "sleep to run in the other pane", func() bool {
@@ -445,6 +447,10 @@ func TestAdoptKeepsLiveProgram(t *testing.T) {
 
 	must(t, e.side.Toggle(e.ctx(), e.client))
 	p := e.panel(t)
+	// Let the pane age past the fresh-split window so it is treated as an existing pane.
+	if wait := time.Until(started.Add(2200 * time.Millisecond)); wait > 0 {
+		time.Sleep(wait)
+	}
 	e.MustTmux(t, "join-pane", "-h", "-s", other, "-t", p)
 	must(t, e.side.Keep(e.ctx()))
 	e.wantPanel(t, w)
@@ -453,6 +459,80 @@ func TestAdoptKeepsLiveProgram(t *testing.T) {
 	}
 	if got := e.Display(t, other, "#{pane_current_command}"); got != "sleep" {
 		t.Errorf("pane_current_command = %q, want sleep", got)
+	}
+	if got := e.Display(t, other, "#{pane_current_path}"); got != "/" {
+		t.Errorf("pane_current_path = %q, want /", got)
+	}
+}
+
+// A fresh split off the panel whose shell startup runs an external foreground
+// command (e.g. .zshrc) is still respawned into the main pane's folder.
+func TestAdoptRespawnsFreshPaneRunningRC(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	w := e.Display(t, "=proj-a:", "#{window_id}")
+	main := e.Display(t, w, "#{pane_id}")
+	cwd := e.Display(t, main, "#{pane_current_path}")
+
+	rcShell := filepath.Join(t.TempDir(), "rc-shell")
+	script := "#!/bin/sh\nif [ \"$PWD\" = \"/\" ]; then\n\tset -m\n\tsleep 60\nfi\nexec /bin/sh\n"
+	must(t, os.WriteFile(rcShell, []byte(script), 0o700))
+	e.MustTmux(t, "set-option", "-g", "default-shell", rcShell)
+
+	must(t, e.side.Toggle(e.ctx(), e.client))
+	p := e.panel(t)
+	fresh := e.MustTmux(t, "split-window", "-h", "-c", "/", "-t", p, "-P", "-F", "#{pane_id}")
+	pidBeforeStr := e.Display(t, fresh, "#{pane_pid}")
+	pidBefore, err := strconv.Atoi(pidBeforeStr)
+	must(t, err)
+	tmuxtest.WaitFor(t, 5*time.Second, "rc startup command to run in the foreground", func() bool {
+		return e.Display(t, fresh, "#{pane_current_command}") == "sleep" &&
+			!foreground.IsShell("/proc", pidBefore, rcShell)
+	})
+
+	must(t, e.side.Keep(e.ctx()))
+	e.wantPanel(t, w)
+	if got := e.Display(t, fresh, "#{pane_pid}"); got == pidBeforeStr {
+		t.Errorf("pane_pid = %s, want a new pid (fresh pane was not respawned)", got)
+	}
+	tmuxtest.WaitFor(t, 5*time.Second, "the respawned shell in the main pane's folder", func() bool {
+		return e.Display(t, fresh, "#{pane_current_path}") == cwd
+	})
+}
+
+// An existing shell pane with a suspended job (Ctrl-Z) is back at its prompt
+// (foreground.IsShell is true), but still has a live child process and must
+// not be respawned when adopted.
+func TestAdoptKeepsSuspendedJob(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	w := e.Display(t, "=proj-a:", "#{window_id}")
+	started := time.Now()
+	other := e.MustTmux(t, "new-window", "-d", "-t", "=proj-a:", "-c", "/", "-P", "-F", "#{pane_id}")
+	e.MustTmux(t, "send-keys", "-t", other, "sleep 600", "Enter")
+	tmuxtest.WaitFor(t, 5*time.Second, "sleep to run in the other pane", func() bool {
+		return e.Display(t, other, "#{pane_current_command}") == "sleep"
+	})
+	pidBeforeStr := e.Display(t, other, "#{pane_pid}")
+	pidBefore, err := strconv.Atoi(pidBeforeStr)
+	must(t, err)
+
+	e.MustTmux(t, "send-keys", "-t", other, "C-z")
+	tmuxtest.WaitFor(t, 5*time.Second, "shell back at prompt after Ctrl-Z", func() bool {
+		return foreground.IsShell("/proc", pidBefore, "/bin/sh")
+	})
+
+	must(t, e.side.Toggle(e.ctx(), e.client))
+	p := e.panel(t)
+	// Let the pane age past the fresh-split window so it is treated as an existing pane.
+	if wait := time.Until(started.Add(2200 * time.Millisecond)); wait > 0 {
+		time.Sleep(wait)
+	}
+	e.MustTmux(t, "join-pane", "-h", "-s", other, "-t", p)
+	must(t, e.side.Keep(e.ctx()))
+	e.wantPanel(t, w)
+	if got := e.Display(t, other, "#{pane_pid}"); got != pidBeforeStr {
+		t.Errorf("pane_pid = %s, want %s (pane with suspended job was respawned)", got, pidBeforeStr)
 	}
 	if got := e.Display(t, other, "#{pane_current_path}"); got != "/" {
 		t.Errorf("pane_current_path = %q, want /", got)

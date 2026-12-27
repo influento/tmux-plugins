@@ -11,12 +11,16 @@
 package sidebar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/influento/tmux-plugins/internal/foreground"
 	"github.com/influento/tmux-plugins/internal/layout"
@@ -1101,7 +1105,8 @@ func (s *Sidebar) keep(ctx context.Context, p panel, open int) error {
 // adopt moves the panes split off the panel (a split key pressed with the
 // focus in it: tmux splits the active pane) to the main pane that had the
 // focus last, split the same way, at half its size. A pane started with
-// the default shell and at its prompt starts again in that pane's folder.
+// the default shell starts again in that pane's folder when it was just
+// split, or when it is at an idle shell prompt with no child processes.
 // It reports whether it moved any.
 func (s *Sidebar) adopt(ctx context.Context, w window, p panel) (bool, error) {
 	saved, err := layout.Parse(w.main)
@@ -1155,11 +1160,15 @@ func (s *Sidebar) adopt(ctx context.Context, w window, p panel) (bool, error) {
 		}
 		args = append(args, "move-pane", dir, "-l", "50%", "-s", pn.id, "-t", target.id, ";")
 		if pn.start == "" && target.cwd != "" && pn.cwd != target.cwd && pn.pid > 0 {
-			if !shellLoaded {
-				defaultShell, _ = s.Tmux.Output(ctx, "show-options", "-gv", "default-shell")
-				shellLoaded = true
+			respawn := isFreshPane("/proc", pn.pid)
+			if !respawn {
+				if !shellLoaded {
+					defaultShell, _ = s.Tmux.Output(ctx, "show-options", "-gv", "default-shell")
+					shellLoaded = true
+				}
+				respawn = foreground.IsShell("/proc", pn.pid, defaultShell) && !hasChildren("/proc", pn.pid)
 			}
-			if foreground.IsShell("/proc", pn.pid, defaultShell) {
+			if respawn {
 				args = append(args, "respawn-pane", "-k", "-t", pn.id, "-c", target.cwd, ";")
 			}
 		}
@@ -1184,6 +1193,110 @@ func (s *Sidebar) adopt(ctx context.Context, w window, p panel) (bool, error) {
 		"set-option", "-w", "-t", w.id, OptSize, size(w.width, w.height), ";",
 		"select-layout", "-t", w.id, craft(main, w.width, w.height, p.pane, s.widthIn(w.width), w.active == p.pane).String())
 	return true, err
+}
+
+// adoptFreshAge is how recently a pane's process must have started to be
+// treated as a fresh split off the panel (respawned even while its shell's
+// startup script runs foreground external commands).
+const adoptFreshAge = 2 * time.Second
+
+// clockTicks is USER_HZ, the unit of /proc/<pid>/stat starttime on Linux.
+const clockTicks = 100
+
+// isFreshPane reports whether pid started within adoptFreshAge.
+func isFreshPane(procRoot string, pid int) bool {
+	stat, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return false
+	}
+	i := bytes.LastIndexByte(stat, ')')
+	if i < 0 {
+		return false
+	}
+	f := strings.Fields(string(stat[i+1:]))
+	if len(f) <= 19 {
+		return false
+	}
+	ticks, err := strconv.ParseUint(f[19], 10, 64)
+	if err != nil {
+		return false
+	}
+	up, err := os.ReadFile(filepath.Join(procRoot, "uptime"))
+	if err != nil {
+		return false
+	}
+	uf := strings.Fields(string(up))
+	if len(uf) == 0 {
+		return false
+	}
+	uptime, err := strconv.ParseFloat(uf[0], 64)
+	if err != nil {
+		return false
+	}
+	age := uptime - float64(ticks)/clockTicks
+	if age < 0 {
+		age = 0
+	}
+	return time.Duration(age*float64(time.Second)) <= adoptFreshAge
+}
+
+// hasChildren reports whether pid has any direct child process. It reads
+// /proc/<pid>/task/*/children, falling back to scanning /proc for ppid.
+func hasChildren(procRoot string, pid int) bool {
+	taskDir := filepath.Join(procRoot, strconv.Itoa(pid), "task")
+	if tasks, err := os.ReadDir(taskDir); err == nil && len(tasks) > 0 {
+		readAny := false
+		for _, t := range tasks {
+			data, err := os.ReadFile(filepath.Join(taskDir, t.Name(), "children"))
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				readAny = false
+				break
+			}
+			readAny = true
+			if len(strings.Fields(string(data))) > 0 {
+				return true
+			}
+		}
+		if readAny {
+			return false
+		}
+	}
+	des, err := os.ReadDir(procRoot)
+	if err != nil {
+		return true
+	}
+	for _, de := range des {
+		if !de.IsDir() {
+			continue
+		}
+		if _, err := strconv.Atoi(de.Name()); err != nil {
+			continue
+		}
+		if ppid, ok := readPPID(procRoot, de.Name()); ok && ppid == pid {
+			return true
+		}
+	}
+	return false
+}
+
+func readPPID(procRoot, name string) (int, bool) {
+	b, err := os.ReadFile(filepath.Join(procRoot, name, "stat"))
+	if err != nil {
+		return 0, false
+	}
+	i := bytes.LastIndexByte(b, ')')
+	if i < 0 {
+		return 0, false
+	}
+	f := strings.Fields(string(b[i+1:]))
+	if len(f) < 2 {
+		return 0, false
+	}
+	ppid, err := strconv.Atoi(f[1])
+	return ppid, err == nil
 }
 
 // alone moves a panel that is all its window has left to another window,
