@@ -216,15 +216,13 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, boxes gate.Boxes, sigs <-ch
 			}
 			return waited{verdict: v, load: seen.load, running: seen.running}
 		}
-		if v.Why != job.Why || v.Reason != job.Reason {
+		if v.Reason != job.Reason {
 			job.Why, job.Reason = v.Why, v.Reason
 			if err := lease.Update(*job); err != nil {
 				a.fail(job.ID, "update the job", err)
 			}
 			shown = a.report(job.ID, job.Pane, "--text", fit("waiting for resources: "+v.Why, labelMax),
 				"--ttl", (job.WaitMax+time.Minute).String()) || shown
-		}
-		if v.Reason != last.Reason {
 			a.emit(gate.Event{Event: gate.EventWait, JobID: job.ID, Reason: v.Reason, Why: v.Why})
 		}
 		last = v

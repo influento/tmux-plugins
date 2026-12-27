@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -92,5 +94,71 @@ func TestLongWaitLabelFits(t *testing.T) {
 	}
 	if n := utf8.RuneCountInString(text); n == 0 || n > 64 || !strings.HasPrefix(text, "waiting for resources: tmux-plugins-claude") {
 		t.Errorf("label text %q (%d characters); want the wait within 64", text, n)
+	}
+}
+
+func TestWaitLabelUpdatesOnlyOnReasonChange(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	sb.Stub(t, "tmux-agent", tmuxtest.StubScript)
+	proc := busyProc(t, sb.Dir)
+	writeFile := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(proc, rel)
+		tmp := p + ".tmp"
+		if err := os.WriteFile(tmp, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(tmp, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile("meminfo", "MemTotal: 60000000 kB\nMemAvailable: 2000000 kB\n")
+	sb.Setenv(procEnv, proc)
+
+	stateDir := filepath.Join(sb.StateHome, "jobgate")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	runs := strings.Repeat(`{"key":"proj-a suite","kind":"heavy","run_ms":600000,"exit":0}`+"\n", 3)
+	if err := os.WriteFile(filepath.Join(stateDir, "runs.jsonl"), []byte(runs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := tmuxtest.StartIn(t, sb, tmuxtest.Options{})
+	pane := srv.MustTmux(t, "new-window", "-d", "-n", "proj-a", "-P", "-F", "#{pane_id}")
+
+	h := startCmd(t, srv.Command(t, pane, "jobgate", "run", "--key", "proj-a suite", "--", "true"))
+	tmuxtest.WaitFor(t, 3*time.Second, "the mem_low label", func() bool { return len(reports(srv, pane)) == 1 })
+
+	// Change the free memory while still under the floor: same Reason, different Why.
+	writeFile("meminfo", "MemTotal: 60000000 kB\nMemAvailable: 1000000 kB\n")
+	time.Sleep(500 * time.Millisecond)
+
+	// Restore memory while CPU is still busy: Reason changes from mem_low to cpu_full.
+	writeFile("meminfo", "MemTotal: 60000000 kB\nMemAvailable: 30000000 kB\n")
+	tmuxtest.WaitFor(t, 3*time.Second, "the cpu_full label", func() bool {
+		for _, r := range reports(srv, pane) {
+			if strings.Contains(r, "CPU stall") {
+				return true
+			}
+		}
+		return false
+	})
+
+	// Clear CPU pressure so the job starts and finishes.
+	writeFile(filepath.Join("pressure", "cpu"), "some avg10=1.00 avg60=1.00 avg300=1.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+	if out, code := h.wait(t, 5*time.Second); code != 0 {
+		t.Fatalf("jobgate run exited %d: %s", code, out)
+	}
+
+	got := reports(srv, pane)
+	want := []string{
+		"report --source jobgate --pane " + pane + " --text waiting for resources: memory low: 1.9 GiB free --ttl 31m0s",
+		"report --source jobgate --pane " + pane + " --text waiting for resources: machine busy: CPU stall 60% --ttl 31m0s",
+		"report --source jobgate --pane " + pane + " --clear",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("tmux-agent calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
