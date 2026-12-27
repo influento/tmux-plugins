@@ -295,3 +295,69 @@ func TestStatsRanLong(t *testing.T) {
 		t.Errorf("stats --json: short_ran_long %d, new_ran_long %d, want 2 and 1", s.ShortRanLong, s.NewRanLong)
 	}
 }
+
+func TestRunsOldReadByStatsAndRun(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	dir := filepath.Join(sb.StateHome, "jobgate")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Historical runs live in runs.jsonl.old after rotation; newer runs in runs.jsonl.
+	oldRuns := `{"key":"proj-a suite","kind":"heavy","class":"long","wait_ms":10000,"run_ms":600000}
+{"key":"proj-a suite","kind":"heavy","class":"long","wait_ms":20000,"run_ms":600000}
+` + strings.Repeat(`{"key":"proj-a fast","kind":"heavy","class":"long","wait_ms":1000,"run_ms":600000}`+"\n", 5)
+	curRuns := `{"key":"proj-a gate","kind":"heavy","class":"short","wait_ms":1000,"run_ms":15000}
+` + strings.Repeat(`{"key":"proj-a fast","kind":"heavy","class":"short","wait_ms":1000,"run_ms":10000}`+"\n", 20)
+	if err := os.WriteFile(filepath.Join(dir, "runs.jsonl.old"), []byte(oldRuns), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "runs.jsonl"), []byte(curRuns), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// stats includes runs from both runs.jsonl.old and runs.jsonl, with .old first.
+	jout, err := sb.Cmd(t, "jobgate", "stats", "--json").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sum gate.Summary
+	if err := json.Unmarshal(jout, &sum); err != nil {
+		t.Fatal(err)
+	}
+	if sum.Long.Runs != 7 || sum.Short.Runs != 21 {
+		t.Errorf("stats runs: long %d, short %d; want 7 and 21", sum.Long.Runs, sum.Short.Runs)
+	}
+	if len(sum.Keys) != 3 || sum.Keys[0].Key != "proj-a suite" || sum.Keys[0].Runs != 2 ||
+		sum.Keys[1].Key != "proj-a fast" || sum.Keys[1].Runs != 25 ||
+		sum.Keys[2].Key != "proj-a gate" || sum.Keys[2].Runs != 1 {
+		t.Errorf("stats keys = %+v, want proj-a suite (2), proj-a fast (25), proj-a gate (1)", sum.Keys)
+	}
+
+	// run classifies a key whose history is only in runs.jsonl.old as long,
+	// and a key with 20 newer short runs in runs.jsonl as short (.old is older).
+	for _, tc := range []struct {
+		key      string
+		class    gate.Class
+		expectMS int64
+	}{
+		{"proj-a suite", gate.Long, 600000},
+		{"proj-a fast", gate.Short, 10000},
+	} {
+		if out, err := sb.Cmd(t, "jobgate", "run", "--key", tc.key, "--", "true").CombinedOutput(); err != nil {
+			t.Fatalf("jobgate run %s: %v: %s", tc.key, err, out)
+		}
+	}
+	got := map[string]gate.Event{}
+	for _, e := range logged(t, sb) {
+		if e.Event == gate.EventAsk {
+			got[e.Key] = e
+		}
+	}
+	if e := got["proj-a suite"]; e.Class != gate.Long || e.ExpectMS != 600000 {
+		t.Errorf("proj-a suite ask = (%s, %dms), want (long, 600000ms)", e.Class, e.ExpectMS)
+	}
+	if e := got["proj-a fast"]; e.Class != gate.Short || e.ExpectMS != 10000 {
+		t.Errorf("proj-a fast ask = (%s, %dms), want (short, 10000ms)", e.Class, e.ExpectMS)
+	}
+}

@@ -228,7 +228,7 @@ func (a *App) stats(args []string) int {
 	if code, ok := a.parseOnly(fs, args); !ok {
 		return code
 	}
-	runs, err := gate.ReadRuns(a.runsPath())
+	runs, err := a.runs()
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "jobgate: %v\n", err)
 		return 1
@@ -242,18 +242,26 @@ func (a *App) stats(args []string) int {
 	if *asJSON {
 		return a.printJSON(sum)
 	}
+	if err := writeStats(a.Stdout, sum); err != nil {
+		return 1
+	}
+	return 0
+}
+
+// writeStats prints the text summary of runs, samples and errors.
+func writeStats(out io.Writer, sum gate.Summary) error {
 	ms := func(v int64) string { return (time.Duration(v) * time.Millisecond).Round(time.Second).String() }
 	class := func(name string, c gate.ClassStats, target string) {
-		fmt.Fprintf(a.Stdout, "%s: %d runs, wait p50 %s, p90 %s, worst %s%s\n",
+		fmt.Fprintf(out, "%s: %d runs, wait p50 %s, p90 %s, worst %s%s\n",
 			name, c.Runs, ms(c.Wait.P50), ms(c.Wait.P90), ms(c.Wait.Max), target)
 	}
 	class("SHORT JOBS (expected "+gate.ShortMax.String()+" or less, or new)", sum.Short,
 		", target "+ms(sum.TargetMS))
-	fmt.Fprintf(a.Stdout, "RAN LONG: %d short %s and %d new %s ran over %s\n",
+	fmt.Fprintf(out, "RAN LONG: %d short %s and %d new %s ran over %s\n",
 		sum.ShortRanLong, gate.Plural(sum.ShortRanLong, "job", "jobs"), sum.NewRanLong, gate.Plural(sum.NewRanLong, "job", "jobs"), gate.ShortMax)
 	class("LONG JOBS", sum.Long, "")
 	sm := sum.Samples
-	fmt.Fprintf(a.Stdout, "SAMPLES: %d, length p50 %s, worst %s; %d %s capped, throttled %s; %d held a job; %d %s waited; %d recovered\n",
+	fmt.Fprintf(out, "SAMPLES: %d, length p50 %s, worst %s; %d %s capped, throttled %s; %d held a job; %d %s waited; %d recovered\n",
 		sm.Count, ms(sm.Length.P50), ms(sm.Length.Max), sm.Boxes, gate.Plural(sm.Boxes, "box", "boxes"), ms(sm.ThrottledMS),
 		sm.Held, sm.Gaps, gate.Plural(sm.Gaps, "gap", "gaps"), sm.Recovered)
 	errs := "none"
@@ -264,30 +272,37 @@ func (a *App) stats(args []string) int {
 		}
 		errs = strings.Join(parts, ", ")
 	}
-	fmt.Fprintf(a.Stdout, "ERRORS: %s\n\n", errs)
-	w := tabwriter.NewWriter(a.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintf(out, "ERRORS: %s\n\n", errs)
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "RUNS\tWAIT p50\tp90\tworst\tRUN p50\tp90\tworst\tKEY")
 	for _, s := range sum.Keys {
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Runs,
 			ms(s.Wait.P50), ms(s.Wait.P90), ms(s.Wait.Max), ms(s.Run.P50), ms(s.Run.P90), ms(s.Run.Max), s.Key)
 	}
-	if err := w.Flush(); err != nil {
-		return 1
+	return w.Flush()
+}
+
+// readRotated reads a rotated log, the moved-away .old part first.
+func readRotated[T any](path string, read func(string) ([]T, error)) ([]T, error) {
+	var all []T
+	for _, p := range []string{path + ".old", path} {
+		items, err := read(p)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, items...)
 	}
-	return 0
+	return all, nil
+}
+
+// runs reads the runs log, the moved-away part first.
+func (a *App) runs() ([]gate.Run, error) {
+	return readRotated(a.runsPath(), gate.ReadRuns)
 }
 
 // events reads the events log, the moved-away part first.
 func (a *App) events() ([]gate.Event, error) {
-	var all []gate.Event
-	for _, p := range []string{a.eventsPath() + ".old", a.eventsPath()} {
-		ev, err := gate.ReadEvents(p)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, ev...)
-	}
-	return all, nil
+	return readRotated(a.eventsPath(), gate.ReadEvents)
 }
 
 func (a *App) log(args []string) int {

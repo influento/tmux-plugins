@@ -78,7 +78,7 @@ func (a *App) run(args []string) int {
 	if a.inJob() {
 		return a.exec(gate.Job{Cmd: cmd}, nil, false, 0, sigs).code
 	}
-	runs, err := gate.ReadRuns(a.runsPath())
+	runs, err := a.runs()
 	if err != nil {
 		a.fail("", "read runs", err)
 	}
