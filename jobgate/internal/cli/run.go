@@ -393,7 +393,15 @@ func (a *App) endSample(holder string, why gate.OffReason) {
 func (a *App) uncapNow(caps gate.Caps, why gate.OffReason) {
 	s, err := a.dir().Uncap(caps, time.Now())
 	if err != nil {
-		a.fail(caps.Holder, "uncap", err)
+		if !caps.Ended || err.Error() != a.lastUncapErr {
+			a.lastUncapErr = err.Error()
+			a.fail(caps.Holder, "uncap", err)
+		}
+	} else {
+		a.lastUncapErr = ""
+	}
+	if caps.Ended {
+		return
 	}
 	names := make([]string, 0, len(caps.Boxes))
 	for _, c := range caps.Boxes {
@@ -474,7 +482,7 @@ func (a *App) guard(args []string) int {
 			}
 		}
 		caps, ok, cerr := d.ReadCaps()
-		if cerr == nil && (!ok || caps.Holder != id) {
+		if cerr == nil && (!ok || caps.Holder != id || caps.Ended) {
 			return 0
 		}
 		if err = errors.Join(err, unreadErr(unread), cerr); err != nil && err.Error() != lastErr {

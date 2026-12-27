@@ -67,6 +67,8 @@ type App struct {
 	Limits gate.Limits
 	// UserHome is the user's home folder when HOME is unset.
 	UserHome func() (string, error)
+
+	lastUncapErr string // last retry error logged by uncapNow
 }
 
 // logLimit, runsLimit and eventsLimit are where the logs move to .old.

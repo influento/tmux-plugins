@@ -467,3 +467,108 @@ func TestSampleWarnsOfUncappedBox(t *testing.T) {
 		t.Errorf("sample printed %q, want a warning that names %s", out, bad)
 	}
 }
+
+// Retrying a kept gate.caps record while cpu.max remains unwritable emits
+// cap_off only once (when first ended) and does not log the same retry
+// error on every poll.
+func TestUncapRetryEmitsCapOffOnceAndDedupsError(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	rt := filepath.Join(dir, "runtime")
+	state := filepath.Join(dir, "state")
+	slice := filepath.Join(dir, "cgroup", userService, "agents.slice")
+	box := filepath.Join(slice, "agent-2.scope")
+	if err := os.MkdirAll(box, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"cpu.max":  uncapped + "\n",
+		"cpu.stat": "throttled_usec 0\n",
+	} {
+		if err := os.WriteFile(filepath.Join(box, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newApp := func() *App {
+		return &App{
+			Getenv: func(k string) string {
+				switch k {
+				case "XDG_RUNTIME_DIR":
+					return rt
+				case "XDG_STATE_HOME":
+					return state
+				}
+				return ""
+			},
+		}
+	}
+	a := newApp()
+	if err := os.MkdirAll(a.dir().Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	caps, err := a.dir().Cap(gate.Boxes{Slice: slice}, gate.Job{ID: "j1", Name: "bench"}, "agent-1.scope", time.Now())
+	if err != nil {
+		t.Fatalf("Cap: %v", err)
+	}
+	cpuMax := filepath.Join(box, "cpu.max")
+	if err := os.Chmod(cpuMax, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cpuMax, 0o600) })
+
+	// First uncap fails, records sample, emits cap_off once, and logs the error.
+	a.uncapNow(caps, gate.OffEnd)
+
+	// Repeated recover polls on the same App and on a separate waiting App
+	// must not emit extra cap_off events or repeat the same retry error.
+	for range 5 {
+		a.recover(nil, nil)
+	}
+	waiter := newApp()
+	for range 5 {
+		waiter.recover(nil, nil)
+	}
+
+	// Once writable again, recover restores cpu.max and removes gate.caps
+	// without emitting another cap_off.
+	if err := os.Chmod(cpuMax, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waiter.recover(nil, nil)
+
+	got, err := os.ReadFile(cpuMax)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := strings.TrimSpace(string(got)); v != uncapped {
+		t.Errorf("cpu.max after recovery = %q, want %q", v, uncapped)
+	}
+	if _, ok, err := a.dir().ReadCaps(); err != nil || ok {
+		t.Errorf("ReadCaps after recovery: ok=%v err=%v, want ok=false", ok, err)
+	}
+
+	events, err := gate.ReadEvents(a.eventsPath())
+	if err != nil {
+		t.Fatalf("ReadEvents: %v", err)
+	}
+	var capOffs, uncapErrs int
+	for _, e := range events {
+		if e.Event == gate.EventCapOff {
+			capOffs++
+			if e.OffReason != gate.OffEnd {
+				t.Errorf("cap_off reason = %q, want %q", e.OffReason, gate.OffEnd)
+			}
+		}
+		if e.Event == gate.EventError && e.Where == "uncap" {
+			uncapErrs++
+		}
+	}
+	if capOffs != 1 {
+		t.Errorf("cap_off events = %d, want 1", capOffs)
+	}
+	// One from the initial uncap on a, one from the first retry on waiter;
+	// none from the 9 repeated retry polls.
+	if uncapErrs != 2 {
+		t.Errorf("uncap error events = %d, want 2 (initial + first waiter retry)", uncapErrs)
+	}
+}

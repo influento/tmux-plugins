@@ -267,3 +267,101 @@ func TestCapNeverSavesCapValueAsPrev(t *testing.T) {
 		}
 	}
 }
+
+// Retrying a kept gate.caps record restores cpu.max without overwriting
+// gate.sample: LastSample stays the same after a failed retry and after
+// a subsequent successful retry.
+func TestUncapRetryKeepsLastSample(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	slice := filepath.Join(dir, "agents.slice")
+	box2 := fakeBox(t, slice, "agent-2.scope")
+	box3 := fakeBox(t, slice, "agent-3.scope")
+	if err := os.WriteFile(filepath.Join(box2, "cpu.stat"), []byte("throttled_usec 1000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := Dir{Path: filepath.Join(dir, "jobs")}
+	if err := os.MkdirAll(d.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t0 := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	t1 := t0.Add(5 * time.Second)
+	t2 := t0.Add(2 * time.Minute)
+	t3 := t0.Add(5 * time.Minute)
+
+	caps, err := d.Cap(Boxes{Slice: slice}, Job{ID: "j1", Name: "bench"}, "agent-1.scope", t0)
+	if err != nil {
+		t.Fatalf("Cap: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(box2, "cpu.stat"), []byte("throttled_usec 6000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.MarkHeld("j1"); err != nil {
+		t.Fatalf("MarkHeld: %v", err)
+	}
+	caps, ok, err := d.ReadCaps()
+	if err != nil || !ok {
+		t.Fatalf("ReadCaps: ok=%v err=%v", ok, err)
+	}
+
+	cpuMax3 := filepath.Join(box3, "cpu.max")
+	if err := os.Chmod(cpuMax3, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cpuMax3, 0o600) })
+
+	if _, err := d.Uncap(caps, t1); err == nil {
+		t.Fatal("first Uncap with unwritable cpu.max: got nil error, want error")
+	}
+
+	want, ok, err := d.LastSample()
+	if err != nil || !ok {
+		t.Fatalf("LastSample after first Uncap: ok=%v err=%v", ok, err)
+	}
+	if !want.Ended.Equal(t1) || want.Length != 5*time.Second || !want.Held || want.Throttled != 5*time.Millisecond {
+		t.Fatalf("first LastSample = %+v, want Ended=%v Length=5s Held=true Throttled=5ms", want, t1)
+	}
+
+	kept, ok, err := d.ReadCaps()
+	if err != nil || !ok {
+		t.Fatalf("ReadCaps after first Uncap: ok=%v err=%v", ok, err)
+	}
+	if !kept.Ended {
+		t.Fatal("kept gate.caps has Ended=false, want true")
+	}
+
+	// Failed retry at t2 must not overwrite gate.sample.
+	if _, err := d.Uncap(kept, t2); err == nil {
+		t.Fatal("failed retry Uncap: got nil error, want error")
+	}
+	got1, ok, err := d.LastSample()
+	if err != nil || !ok {
+		t.Fatalf("LastSample after failed retry: ok=%v err=%v", ok, err)
+	}
+	if !got1.Ended.Equal(want.Ended) || got1.Name != want.Name || got1.Length != want.Length || got1.Held != want.Held || got1.Throttled != want.Throttled {
+		t.Errorf("LastSample after failed retry = %+v, want %+v", got1, want)
+	}
+
+	// Successful retry at t3 restores cpu.max, removes gate.caps, and keeps gate.sample unchanged.
+	if err := os.Chmod(cpuMax3, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kept2, ok, err := d.ReadCaps()
+	if err != nil || !ok {
+		t.Fatalf("ReadCaps before successful retry: ok=%v err=%v", ok, err)
+	}
+	if _, err := d.Uncap(kept2, t3); err != nil {
+		t.Fatalf("successful retry Uncap: %v", err)
+	}
+	got2, ok, err := d.LastSample()
+	if err != nil || !ok {
+		t.Fatalf("LastSample after successful retry: ok=%v err=%v", ok, err)
+	}
+	if !got2.Ended.Equal(want.Ended) || got2.Name != want.Name || got2.Length != want.Length || got2.Held != want.Held || got2.Throttled != want.Throttled {
+		t.Errorf("LastSample after successful retry = %+v, want %+v", got2, want)
+	}
+	if _, ok, err := d.ReadCaps(); err != nil || ok {
+		t.Errorf("ReadCaps after successful retry: ok=%v err=%v, want ok=false", ok, err)
+	}
+}

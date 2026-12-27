@@ -91,6 +91,9 @@ type Caps struct {
 	Boxes []Capped `json:"boxes"`
 	// Held: a job waited for the sample.
 	Held bool `json:"held,omitempty"`
+	// Ended: the sample's end is already recorded in gate.sample; the
+	// record stays only to retry restoring cpu.max for failed boxes.
+	Ended bool `json:"ended,omitempty"`
 }
 
 // Sample is the last sample's end: the next exclusive run waits a gap as
@@ -188,7 +191,7 @@ func (d Dir) ReadCaps() (c Caps, ok bool, err error) {
 // MarkHeld notes that a job waited for the sample of holder.
 func (d Dir) MarkHeld(holder string) error {
 	c, ok, err := d.ReadCaps()
-	if err != nil || !ok || c.Holder != holder || c.Held {
+	if err != nil || !ok || c.Holder != holder || c.Held || c.Ended {
 		return err
 	}
 	c.Held = true
@@ -199,9 +202,12 @@ func (d Dir) MarkHeld(holder string) error {
 // records the sample's end for the gap. Run it under the decision lock.
 // A box gone meanwhile (its agent ended) costs nothing. Any box whose
 // cpu.max could not be restored stays in the record so a later uncap
-// can retry it.
+// can retry it without overwriting the recorded sample.
 func (d Dir) Uncap(c Caps, now time.Time) (Sample, error) {
-	s := Sample{Name: c.Name, Ended: now, Length: now.Sub(c.Since), Held: c.Held}
+	var s Sample
+	if !c.Ended {
+		s = Sample{Name: c.Name, Ended: now, Length: now.Sub(c.Since), Held: c.Held}
+	}
 	b := Boxes{Slice: c.Slice}
 	var errs []error
 	if b.Slice == "" && len(c.Boxes) > 0 {
@@ -210,8 +216,10 @@ func (d Dir) Uncap(c Caps, now time.Time) (Sample, error) {
 	}
 	var failed []Capped
 	for _, cb := range c.Boxes {
-		if thr, err := b.throttled(cb.Box); err == nil && thr > cb.Throttled {
-			s.Throttled += thr - cb.Throttled
+		if !c.Ended {
+			if thr, err := b.throttled(cb.Box); err == nil && thr > cb.Throttled {
+				s.Throttled += thr - cb.Throttled
+			}
 		}
 		err := os.WriteFile(b.cpuMax(cb.Box), []byte(cb.Prev+"\n"), 0)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -219,10 +227,15 @@ func (d Dir) Uncap(c Caps, now time.Time) (Sample, error) {
 			failed = append(failed, cb)
 		}
 	}
-	errs = append(errs, d.writeJSON(sampleName, s))
+	if !c.Ended {
+		errs = append(errs, d.writeJSON(sampleName, s))
+	}
 	if len(failed) > 0 {
-		c.Boxes = failed
-		errs = append(errs, d.writeJSON(capsName, c))
+		if !c.Ended || len(failed) != len(c.Boxes) {
+			c.Boxes = failed
+			c.Ended = true
+			errs = append(errs, d.writeJSON(capsName, c))
+		}
 	} else if err := os.Remove(filepath.Join(d.Path, capsName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		errs = append(errs, err)
 	}
