@@ -66,7 +66,7 @@ func TestProgramAndShell(t *testing.T) {
 		{"nvim with an argument", 20, []string{"nvim", "notes file.md"}, false},
 		{"tmux starting the pane's command", 30, nil, false},
 		{"a program not on the list", 40, nil, false},
-		{"a shell script run by bash", 50, nil, true},
+		{"a shell script run by bash", 50, nil, false},
 		{"no foreground group", 60, nil, false},
 		{"a process that is gone", 99, nil, false},
 	} {

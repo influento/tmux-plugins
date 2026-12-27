@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -71,13 +70,52 @@ var shells = map[string]bool{
 
 // IsShell reports whether an interactive shell is in the foreground of the
 // pane whose process is pid. shell is the default-shell, which counts
-// whatever its name. A shell running a -c command does not count: that is
-// tmux starting the pane's command, not the shell a user types into.
+// whatever its name, also when it is a script. A shell that runs a command
+// or another script does not count: nobody types into it.
 func IsShell(root string, pid int, shell string) bool {
 	leader, argv, err := Of(root, pid)
-	if err != nil || leader == 0 || len(argv) == 0 || slices.Contains(argv[1:], "-c") {
+	if err != nil || leader == 0 || len(argv) == 0 {
 		return false
 	}
 	name := Name(argv)
-	return shells[name] || name == filepath.Base(shell)
+	if !shells[name] && (shell == "" || name != filepath.Base(shell)) {
+		return false
+	}
+	command, script := runs(argv)
+	return !command && (script == "" || script == shell)
+}
+
+// runs reads what a shell's arguments have it run: a command (-c, also
+// among other flags, as in -lc), or a script. An option it does not know
+// to take a value leaves the value as the script: a caller then types
+// nothing, where the other mistake would type into a running script.
+func runs(argv []string) (command bool, script string) {
+	args := argv[1:]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-" || a == "--":
+			if i+1 < len(args) {
+				return false, args[i+1]
+			}
+			return false, ""
+		case a == "--rcfile", a == "--init-file", a == "--init-command",
+			a == "-C" && Name(argv) == "fish": // noclobber elsewhere
+			i++
+		case strings.HasPrefix(a, "--"):
+			if a == "--command" || strings.HasPrefix(a, "--command=") {
+				return true, ""
+			}
+		case strings.HasPrefix(a, "-") && strings.Contains(a, "c"):
+			return true, ""
+		case strings.HasPrefix(a, "-"), strings.HasPrefix(a, "+"):
+			// -o and bash's -O take an option's name.
+			if strings.HasSuffix(a, "o") || strings.HasSuffix(a, "O") {
+				i++
+			}
+		default:
+			return false, a
+		}
+	}
+	return false, ""
 }
