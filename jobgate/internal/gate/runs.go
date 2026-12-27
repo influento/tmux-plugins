@@ -2,7 +2,6 @@ package gate
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -67,15 +66,17 @@ func ReadRuns(path string) ([]Run, error) {
 
 // readLines reads a log of JSON lines, skipping the lines it cannot read.
 func readLines[T any](path string) ([]T, error) {
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = f.Close() }()
+
 	var out []T
-	s := bufio.NewScanner(bytes.NewReader(b))
+	s := bufio.NewScanner(f)
 	s.Buffer(nil, 1<<20)
 	for s.Scan() {
 		var v T

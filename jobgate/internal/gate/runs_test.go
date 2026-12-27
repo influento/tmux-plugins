@@ -1,10 +1,13 @@
 package gate
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -101,6 +104,57 @@ func TestReadRunsSkipsBrokenLines(t *testing.T) {
 	if runs, err := ReadRuns(filepath.Join(t.TempDir(), "none")); err != nil || runs != nil {
 		t.Errorf("ReadRuns(missing) = %v, %v; want none", runs, err)
 	}
+}
+
+func TestReadRunsStreamingCases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("empty file", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "empty.jsonl")
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runs, err := ReadRuns(path)
+		if err != nil || runs != nil {
+			t.Errorf("ReadRuns(empty) = %v, %v; want nil, nil", runs, err)
+		}
+	})
+
+	t.Run("directory returns read error", func(t *testing.T) {
+		t.Parallel()
+		if _, err := ReadRuns(t.TempDir()); err == nil {
+			t.Error("ReadRuns(dir) = nil error, want non-nil")
+		}
+	})
+
+	t.Run("line larger than default scanner token fits in 1 MiB buffer", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "wide.jsonl")
+		longKey := strings.Repeat("k", 100<<10)
+		line, err := json.Marshal(Run{Key: longKey, RunMS: 42})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(line, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		runs, err := ReadRuns(path)
+		if err != nil || len(runs) != 1 || runs[0].Key != longKey || runs[0].RunMS != 42 {
+			t.Errorf("ReadRuns(wide) = len %d, err %v; want 1 run with 100 KiB key", len(runs), err)
+		}
+	})
+
+	t.Run("line over 1 MiB returns ErrTooLong", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "toolong.jsonl")
+		if err := os.WriteFile(path, []byte(strings.Repeat("x", (1<<20)+1)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadRuns(path); !errors.Is(err, bufio.ErrTooLong) {
+			t.Errorf("ReadRuns(toolong) err = %v, want %v", err, bufio.ErrTooLong)
+		}
+	})
 }
 
 func TestMachineRead(t *testing.T) {
