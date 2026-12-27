@@ -62,3 +62,28 @@ func TestLockRefusesSymlink(t *testing.T) {
 		t.Error("TryLock followed a symlink")
 	}
 }
+
+// A free lock needs no ticker, so Lock allocates no more than TryLock.
+// Not parallel: AllocsPerRun counts the whole process's allocations.
+func TestLockFreeMakesNoTicker(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.lock")
+	ctx := context.Background()
+	const runs = 100
+	lock := testing.AllocsPerRun(runs, func() {
+		unlock, err := Lock(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+	})
+	tryLock := testing.AllocsPerRun(runs, func() {
+		unlock, ok, err := TryLock(path)
+		if !ok || err != nil {
+			t.Fatalf("TryLock when free: ok=%v err=%v", ok, err)
+		}
+		unlock()
+	})
+	if lock > tryLock {
+		t.Errorf("Lock of a free lock: %v allocations, want at most TryLock's %v", lock, tryLock)
+	}
+}

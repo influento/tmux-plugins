@@ -22,8 +22,7 @@ func Lock(ctx context.Context, path string) (unlock func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	tick := time.NewTicker(pollEvery)
-	defer tick.Stop()
+	var tick *time.Ticker // made at the first wait: most locks are free
 	for {
 		ok, err := try(f)
 		if err != nil {
@@ -32,6 +31,10 @@ func Lock(ctx context.Context, path string) (unlock func(), err error) {
 		}
 		if ok {
 			return func() { f.Close() }, nil
+		}
+		if tick == nil {
+			tick = time.NewTicker(pollEvery)
+			defer tick.Stop()
 		}
 		select {
 		case <-ctx.Done():
