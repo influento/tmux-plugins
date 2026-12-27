@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -534,5 +535,55 @@ func TestRunShellWorkerCancelPastDaemon(t *testing.T) {
 		t.Fatalf("LoadJob: %v", err)
 	} else if ok {
 		t.Fatalf("job %s still present in store after cancel", j.ID)
+	}
+}
+
+// TestGiveAndCancelRefuseNoJob: give and cancel of a job that is missing, or
+// whose process died, exit exitNoAgent and leave the job lock to the next
+// command. The dead one's record and its pane's label go.
+func TestGiveAndCancelRefuseNoJob(t *testing.T) {
+	t.Parallel()
+	s, a, pane, _ := startWorkingWatchPane(t)
+
+	refused := func(what, id string, err error) {
+		t.Helper()
+		ce, ok := errors.AsType[*codeError](err)
+		if !ok || ce.code != exitNoAgent || ce.msg != "no job "+id {
+			t.Errorf("%s: error %v, want exit %d, no job %s", what, err, exitNoAgent, id)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		run  func(id string) error
+	}{
+		{"give", func(id string) error { return a.jobGive([]string{id, pane}) }},
+		{"cancel", func(id string) error { return a.jobCancel([]string{id}) }},
+	} {
+		refused(tc.name+" missing", "j-missing", tc.run("j-missing"))
+
+		j := store.ManagedJob{
+			ID: "j-dead", Kind: agent.JobKindShell, Pane: pane, Command: []string{"true"},
+			PID: os.Getpid(), StartTicks: agent.ProcStart(os.Getpid()),
+		}
+		if err := a.env.Store.SaveJob(j); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.env.SyncPaneJobsLabel(t.Context(), pane); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Display(t, pane, "#{@labels}"); !strings.Contains(got, `"jobs"`) {
+			t.Fatalf("labels with a live job = %q, want a jobs label", got)
+		}
+		j.StartTicks = "1" // its pid is now another process's
+		if err := a.env.Store.SaveJob(j); err != nil {
+			t.Fatal(err)
+		}
+		refused(tc.name+" dead", j.ID, tc.run(j.ID))
+		if _, ok, err := a.env.Store.LoadJob(j.ID); err != nil || ok {
+			t.Errorf("%s: the dead job: ok %v, err %v, want it gone", tc.name, ok, err)
+		}
+		if got := s.Display(t, pane, "#{@labels}"); strings.Contains(got, `"jobs"`) {
+			t.Errorf("%s: labels after the dead job = %q, want no jobs label", tc.name, got)
+		}
 	}
 }

@@ -224,6 +224,35 @@ func (a *app) jobStart(kind string, args []string) error {
 	return nil
 }
 
+// withLiveJob runs change on job id under the jobs lock. A job whose process
+// died is removed, and counts as no job.
+func (a *app) withLiveJob(ctx context.Context, id string, change func(store.ManagedJob) error) error {
+	unlock, err := a.lockJobs(ctx)
+	if err != nil {
+		return err
+	}
+	var deadPane string
+	defer func() {
+		unlock()
+		if deadPane != "" {
+			_ = a.env.SyncPaneJobsLabel(ctx, deadPane)
+		}
+	}()
+	j, ok, err := a.env.Store.LoadJob(id)
+	if err != nil {
+		return err
+	}
+	if ok && j.PID > 0 && !agent.JobProcessAlive(j.PID, j.StartTicks) {
+		_, _ = a.env.Store.DeleteJob(id)
+		deadPane = j.Pane
+		ok = false
+	}
+	if !ok {
+		return exitWith(exitNoAgent, "no job %s", id)
+	}
+	return change(j)
+}
+
 func (a *app) jobGive(args []string) error {
 	fs := flag.NewFlagSet("job give", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -238,34 +267,15 @@ func (a *app) jobGive(args []string) error {
 	if err != nil {
 		return err
 	}
-	unlock, err := a.lockJobs(ctx)
+	var oldPane string
+	err = a.withLiveJob(ctx, id, func(j store.ManagedJob) error {
+		oldPane = j.Pane
+		j.Pane = p.Pane
+		return a.env.Store.SaveJob(j)
+	})
 	if err != nil {
 		return err
 	}
-	j, ok, err := a.env.Store.LoadJob(id)
-	if err != nil {
-		unlock()
-		return err
-	}
-	if !ok {
-		unlock()
-		return exitWith(exitNoAgent, "no job %s", id)
-	}
-	if j.PID > 0 && !agent.JobProcessAlive(j.PID, j.StartTicks) {
-		_, _ = a.env.Store.DeleteJob(id)
-		unlock()
-		if j.Pane != "" {
-			_ = a.env.SyncPaneJobsLabel(ctx, j.Pane)
-		}
-		return exitWith(exitNoAgent, "no job %s", id)
-	}
-	oldPane := j.Pane
-	j.Pane = p.Pane
-	if err := a.env.Store.SaveJob(j); err != nil {
-		unlock()
-		return err
-	}
-	unlock()
 	if oldPane != "" && oldPane != p.Pane {
 		_ = a.env.SyncPaneJobsLabel(ctx, oldPane)
 	}
@@ -289,29 +299,15 @@ func (a *app) jobCancel(args []string) error {
 	id := fs.Arg(0)
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	unlock, err := a.lockJobs(ctx)
-	if err != nil {
-		return err
-	}
-	j, ok, err := a.env.Store.LoadJob(id)
-	if err != nil {
-		unlock()
-		return err
-	}
-	if !ok {
-		unlock()
-		return exitWith(exitNoAgent, "no job %s", id)
-	}
-	if j.PID > 0 && !agent.JobProcessAlive(j.PID, j.StartTicks) {
+	var j store.ManagedJob
+	err := a.withLiveJob(ctx, id, func(live store.ManagedJob) error {
+		j = live
 		_, _ = a.env.Store.DeleteJob(id)
-		unlock()
-		if j.Pane != "" {
-			_ = a.env.SyncPaneJobsLabel(ctx, j.Pane)
-		}
-		return exitWith(exitNoAgent, "no job %s", id)
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	_, _ = a.env.Store.DeleteJob(id)
-	unlock()
 	if j.PID > 0 {
 		_ = syscall.Kill(-j.PID, syscall.SIGTERM)
 	}
