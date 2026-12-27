@@ -380,8 +380,8 @@ var listFormats = [listFields]string{
 	listAsks:          "#{" + OptAsks + "}",
 }
 
-// list is List, and the time its ages count to, unix seconds.
-func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
+// listRows reads and sorts every non-skipped pane without loading boxes or jobs.
+func (c *Core) listRows(ctx context.Context) ([]Row, int64, error) {
 	dropped, err := c.Sweep(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -469,6 +469,16 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 		}
 		rows = append(rows, r)
 	}
+	SortRows(rows)
+	return rows, now, nil
+}
+
+// list is List, and the time its ages count to, unix seconds.
+func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
+	rows, now, err := c.listRows(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
 	if c.Boxes != nil {
 		live, _ := c.Boxes(ctx, now)
 		for i := range rows {
@@ -485,7 +495,6 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 			}
 		}
 	}
-	SortRows(rows)
 	return rows, now, nil
 }
 

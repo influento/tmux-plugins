@@ -83,7 +83,7 @@ func (c *Core) Kill(ctx context.Context, target string) error {
 // one. A second press walks on past the current pane.
 func (c *Core) Jump(ctx context.Context) error {
 	here, _ := c.Tmux.Output(ctx, "display-message", "-p", "#{pane_id}") // none outside a client
-	rows, err := c.List(ctx)
+	rows, _, err := c.listRows(ctx)
 	if err != nil {
 		return err
 	}

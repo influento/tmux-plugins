@@ -127,3 +127,57 @@ func TestSkipper(t *testing.T) {
 		t.Errorf("empty skipper: ov-1=%v proj-a=%v, want false false", skip("ov-1"), skip("proj-a"))
 	}
 }
+
+func TestJumpSkipsBoxesAndJobs(t *testing.T) {
+	t.Parallel()
+	s, p1, p2 := panes(t)
+	ctx := context.Background()
+	s.MustTmux(t, "select-pane", "-t", p1)
+	s.MustTmux(t, "set-option", "-p", "-t", p2, OptBox, "box-a")
+
+	var boxesCalls, jobsCalls int
+	c := &Core{
+		Tmux: s.Client,
+		Boxes: func(context.Context, int64) (map[string][]BoxProc, []DetachedBox) {
+			boxesCalls++
+			return map[string][]BoxProc{"box-a": {{PID: 42, Command: "sleep 1"}}}, nil
+		},
+		Jobs: func(context.Context, int64) map[string][]PaneJob {
+			jobsCalls++
+			return map[string][]PaneJob{p2: {{Summary: "job-a"}}}
+		},
+	}
+	if _, _, err := c.Set(ctx, p2, Flag{State: NeedsYou, Reason: "ask", Quiet: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.Jump(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if boxesCalls != 0 || jobsCalls != 0 {
+		t.Errorf("Jump called Boxes %d times, Jobs %d times; want 0, 0", boxesCalls, jobsCalls)
+	}
+	if got := s.Display(t, "proj-a:0", "#{pane_id}"); got != p2 {
+		t.Errorf("active pane after Jump = %q, want %q", got, p2)
+	}
+
+	rows, err := c.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boxesCalls != 1 || jobsCalls != 1 {
+		t.Errorf("List called Boxes %d times, Jobs %d times; want 1, 1", boxesCalls, jobsCalls)
+	}
+	for _, r := range rows {
+		if r.Pane == p2 {
+			if len(r.Procs) != 1 || r.Procs[0].PID != 42 {
+				t.Errorf("List row Procs = %+v, want PID 42", r.Procs)
+			}
+			if len(r.Jobs) != 1 || r.Jobs[0].Summary != "job-a" {
+				t.Errorf("List row Jobs = %+v, want job-a", r.Jobs)
+			}
+			return
+		}
+	}
+	t.Fatalf("pane %s not found in List rows", p2)
+}
