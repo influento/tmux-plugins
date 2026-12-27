@@ -633,3 +633,71 @@ func TestHookTurnEndJoinsProcScan(t *testing.T) {
 		t.Fatal("Hook did not return after /proc scan finished")
 	}
 }
+
+type outputHookTmux struct {
+	out string
+}
+
+func (f outputHookTmux) Run(context.Context, ...string) (string, error)    { return "", nil }
+func (f outputHookTmux) Output(context.Context, ...string) (string, error) { return f.out, nil }
+func (f outputHookTmux) Option(context.Context, string, string, string) (string, bool, error) {
+	return "", false, nil
+}
+func (f outputHookTmux) LoadBuffer(context.Context, string, []byte) error { return nil }
+
+func TestReadHookLiveFieldWithDelimiter(t *testing.T) {
+	t.Parallel()
+
+	vals := make([]string, len(liveSpec)+handoffFields)
+	set := func(format, v string) {
+		for i, col := range liveSpec {
+			if col.format == format {
+				vals[i] = v
+				return
+			}
+		}
+		t.Fatalf("format %q not in liveSpec", format)
+	}
+	wantAsks := "first\nL"
+	set("#{"+optAgent+"}", "claude")
+	set("#{"+optAsks+"}", wantAsks)
+	set("#{pane_id}", "%7")
+	liveLine := readLive + strings.Join(vals, "\x1f")
+	if !strings.Contains(liveLine, "\n"+readLive) {
+		t.Fatalf("test setup: liveLine does not contain %q", "\n"+readLive)
+	}
+
+	t.Run("live only", func(t *testing.T) {
+		t.Parallel()
+		e := &Env{Tmux: outputHookTmux{out: liveLine}, Pane: "%7"}
+		h, err := e.readHook(context.Background(), Generic("claude"), Event{Kind: Working})
+		if err != nil {
+			t.Fatalf("readHook: %v", err)
+		}
+		if h.liveErr != nil {
+			t.Fatalf("liveErr = %v, want nil", h.liveErr)
+		}
+		if h.live.agent != "claude" || h.live.pane != "%7" || h.live.asks != wantAsks {
+			t.Errorf("live = agent:%q pane:%q asks:%q, want claude %%7 %q", h.live.agent, h.live.pane, h.live.asks, wantAsks)
+		}
+	})
+
+	t.Run("with owner prefix", func(t *testing.T) {
+		t.Parallel()
+		ownerLine := readOwner + strings.Join([]string{"%7", "42", "proj-a", "claude", "", "", "", "s-1", ""}, "\x1f")
+		e := &Env{Tmux: outputHookTmux{out: ownerLine + "\n" + liveLine}, Pane: "%7"}
+		h, err := e.readHook(context.Background(), Generic("claude"), Event{Kind: SessionStart})
+		if err != nil {
+			t.Fatalf("readHook: %v", err)
+		}
+		if h.liveErr != nil {
+			t.Fatalf("liveErr = %v, want nil", h.liveErr)
+		}
+		if h.live.agent != "claude" || h.live.pane != "%7" || h.live.asks != wantAsks {
+			t.Errorf("live = agent:%q pane:%q asks:%q, want claude %%7 %q", h.live.agent, h.live.pane, h.live.asks, wantAsks)
+		}
+		if got, ok := h.owners["%7"]; !ok || got.window != "proj-a" {
+			t.Errorf("owners[%%7] = %+v (ok=%v), want window proj-a", got, ok)
+		}
+	})
+}

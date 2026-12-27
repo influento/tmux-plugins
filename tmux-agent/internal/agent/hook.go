@@ -577,9 +577,13 @@ func (e *Env) readHook(ctx context.Context, a Agent, ev Event) (hookRead, error)
 	if err != nil {
 		return hookRead{}, err
 	}
-	head, liveOut := "", strings.TrimPrefix(out, readLive)
-	if i := strings.Index(out, "\n"+readLive); i >= 0 {
-		head, liveOut = out[:i], out[i+1+len(readLive):]
+	var head, liveOut string
+	if rest, ok := strings.CutPrefix(out, readLive); ok {
+		liveOut = rest
+	} else if before, after, ok := strings.Cut(out, "\n"+readLive); ok {
+		head, liveOut = before, after
+	} else {
+		liveOut = out
 	}
 	var h hookRead
 	h.live, h.liveErr = parseLive(e.Pane, strings.TrimSuffix(liveOut, "\n"))
