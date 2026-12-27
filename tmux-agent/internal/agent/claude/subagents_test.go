@@ -74,6 +74,21 @@ func TestReadHistory(t *testing.T) {
 	}
 }
 
+// The first part of a history is added to an empty one: nothing is lost.
+func TestHistoryAddToEmpty(t *testing.T) {
+	part := history{
+		prompt: "Look.", result: "Found it.", model: "model-a", effort: "medium",
+		first:  time.Date(2026, 11, 12, 3, 15, 37, 0, time.UTC),
+		last:   time.Date(2026, 11, 12, 3, 15, 44, 0, time.UTC),
+		tokens: agent.Tokens{Input: 1, CacheWrite: 2, CacheRead: 3, Output: 4, CacheWrite1h: 5}.AsLong(),
+	}
+	var h history
+	h.add(part)
+	if h != part {
+		t.Errorf("history = %+v, want %+v", h, part)
+	}
+}
+
 // Before SubagentHandback, a subagent's result was its last text.
 func TestReadHistoryResultIsLastText(t *testing.T) {
 	h, err := readHistory(strings.NewReader(jsonLines(t,

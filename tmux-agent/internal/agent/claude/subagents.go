@@ -208,17 +208,13 @@ func (c Claude) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 	if sub.Size, err = partsSize(parts); err != nil {
 		return sub, err
 	}
-	for i, p := range parts {
+	for _, p := range parts {
 		ph, err := readHistoryFile(p, seen)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return sub, err
-		}
-		if i == 0 {
-			h = ph
-			continue
 		}
 		h.add(ph)
 	}
