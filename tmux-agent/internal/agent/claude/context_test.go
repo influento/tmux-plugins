@@ -100,7 +100,8 @@ func TestContextShareMatchesClaudeCode(t *testing.T) {
 
 // Where Claude Code compacts, as its own code reads it: the environment
 // variable wins over every settings file (a size such as 300k or 300000;
-// one it cannot use counts for nothing); the files merge, the strongest
+// one it cannot use counts for nothing, one under 100,000 as 100,000); a
+// setting under 100,000 is not valid and counts for nothing; the files merge, the strongest
 // first, and the model's own setting wins over the top-level one; "auto" is the default, which is the
 // catalog's default_auto_compact_window for the model when it gives one.
 func TestContextLimitClaudeCodeSettings(t *testing.T) {
@@ -116,6 +117,13 @@ func TestContextLimitClaudeCodeSettings(t *testing.T) {
 		{"the variable wins", map[string]string{"managed.json": `{"autoCompactWindow":600000}`}, "300000", 267_000},
 		{"the variable in thousands", map[string]string{".claude/settings.json": `{"autoCompactWindow":600000}`}, "300k", 267_000},
 		{"a variable it cannot use", map[string]string{".claude/settings.json": `{"autoCompactWindow":400000}`}, "lots", 367_000},
+		{"a variable under the least size", map[string]string{".claude/settings.json": `{"autoCompactWindow":400000}`}, "20000", 67_000},
+		{"a setting under the least size", map[string]string{".claude/settings.json": `{"autoCompactWindow":20000}`}, "", 967_000},
+		{"a setting under the least size in a stronger file", map[string]string{
+			".claude/settings.json":            `{"autoCompactWindow":400000}`,
+			"src/proj-a/.claude/settings.json": `{"autoCompactWindow":20000}`,
+		}, "", 367_000},
+		{"a setting of the least size", map[string]string{".claude/settings.json": `{"autoCompactWindow":100000}`}, "", 67_000},
 		{"the model's own setting", map[string]string{
 			".claude/settings.json": `{"autoCompactWindow":400000,"modelSettings":{"model-long":{"autoCompactWindow":300000}}}`,
 		}, "", 267_000},

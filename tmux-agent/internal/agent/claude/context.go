@@ -38,6 +38,11 @@ const (
 	compactBuffer int64 = 13_000
 )
 
+// minCompactWindow is the least auto-compact window Claude Code takes: it
+// raises a smaller one in the variable to it, and a smaller one in a
+// settings file is not valid.
+const minCompactWindow int64 = 100_000
+
 // managedSettings is the settings file an administrator sets; it wins over
 // every other.
 var managedSettings = "/etc/claude-code/managed-settings.json"
@@ -183,7 +188,9 @@ func contextLimit(project, model string, window int64, getenv func(string) strin
 	if set && at == 0 {
 		set = false // the variable takes a size only
 	}
-	if !set {
+	if set {
+		at = max(at, minCompactWindow)
+	} else {
 		at = compactSetting(settingsFiles(project, getenv), model)
 	}
 	if at == 0 { // auto, or nothing set
@@ -197,7 +204,8 @@ func contextLimit(project, model string, window int64, getenv func(string) strin
 
 // compactSetting reads the size the settings files set, 0 for auto or
 // none: the model's own setting in the strongest file that has one, else
-// the top-level one. A file that cannot be read counts for nothing.
+// the top-level one. A file that cannot be read, or a size under
+// minCompactWindow, counts for nothing.
 func compactSetting(files []string, model string) int64 {
 	var own, top []json.RawMessage
 	for _, path := range files {
@@ -219,7 +227,7 @@ func compactSetting(files []string, model string) int64 {
 		if json.Unmarshal(raw, &text) != nil {
 			text = string(raw) // a number
 		}
-		if size, set := compactSize(text); set {
+		if size, set := compactSize(text); set && (size == 0 || size >= minCompactWindow) {
 			return size
 		}
 	}
