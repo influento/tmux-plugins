@@ -3,7 +3,6 @@ package agy
 import (
 	"regexp"
 	"strings"
-	"unicode"
 )
 
 var (
@@ -32,13 +31,9 @@ func (a Agy) ApprovalPrompt(screen string) (string, bool) {
 	}
 	// If the normal input box is visible (e.g. slash autocomplete with
 	// "↑/↓ Navigate" and "esc to cancel"), this is not an approval prompt.
-	if _, ok := a.Draft(screen); ok {
+	_, lines, _, _, ok := inputBox(screen)
+	if ok {
 		return "", false
-	}
-	rawLines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
-	lines := make([]string, len(rawLines))
-	for i, l := range rawLines {
-		lines[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace)
 	}
 
 	// Look near the bottom for the selector footer: "esc to cancel" and

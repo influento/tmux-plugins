@@ -198,8 +198,18 @@ func TestInputHoldsAndClear(t *testing.T) {
 			want:   true,
 		},
 		{
+			name:   "prompt with footer banner below",
+			screen: rule + "\n\x1b[94m>\x1b[39m Reply with only: ok\n" + rule + "\n  ● [15:52:38] 2m timer running\n" + rule + "\n",
+			want:   true,
+		},
+		{
 			name:   "dim placeholder",
 			screen: rule + "\n> \x1b[90mReply with only: ok\x1b[39m\n" + rule + "\n",
+			want:   false,
+		},
+		{
+			name:   "faint placeholder",
+			screen: rule + "\n> \x1b[2mReply with only: ok\x1b[0m\n" + rule + "\n",
 			want:   false,
 		},
 		{

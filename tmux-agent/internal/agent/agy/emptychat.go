@@ -3,7 +3,6 @@ package agy
 import (
 	"path/filepath"
 	"strings"
-	"unicode"
 )
 
 // bannerTitle starts the line of agy's banner that names the program.
@@ -15,12 +14,7 @@ const bannerTitle = "Antigravity CLI"
 // starts right below the banner, and scrolls the banner away once it fills
 // the screen.
 func (a Agy) EmptyChat(screen string) bool {
-	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
-	plain := make([]string, len(lines))
-	for i, l := range lines {
-		plain[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace)
-	}
-	box, ok := inputBox(plain)
+	_, plain, box, _, ok := inputBox(screen)
 	if !ok {
 		return false
 	}
