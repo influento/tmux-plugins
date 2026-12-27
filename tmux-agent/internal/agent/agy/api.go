@@ -16,6 +16,22 @@ import (
 
 const apiTimeout = 500 * time.Millisecond
 
+// lsHTTPClient talks only to the local Antigravity language server; Proxy is
+// nil so proxy env vars cannot redirect local IPC calls, and its transport is
+// isolated from http.DefaultTransport.
+var lsHTTPClient = newLSHTTPClient()
+
+func newLSHTTPClient() *http.Client {
+	var tr *http.Transport
+	if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr = dt.Clone()
+	} else {
+		tr = &http.Transport{}
+	}
+	tr.Proxy = nil
+	return &http.Client{Transport: tr}
+}
+
 type lsEndpoint struct {
 	Addr  string `json:"addr"`
 	Token string `json:"token"`
@@ -146,7 +162,7 @@ func callConversationService(ctx context.Context, method string, timeout time.Du
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Connect-Protocol-Version", "1")
 	req.Header.Set("X-Antigravity-Csrf-Token", token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := lsHTTPClient.Do(req)
 	if err != nil {
 		return nil, false, err
 	}
