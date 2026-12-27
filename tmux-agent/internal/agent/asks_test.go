@@ -309,8 +309,8 @@ func bashTurn(command string) []string {
 	}
 }
 
-// Only the marker that opened a code fence closes it, and what a fence
-// holds is neither a heading, nor a point, nor a question.
+// Only the marker that opened a code fence, as long or longer, closes it,
+// and what a fence holds is neither a heading, nor a point, nor a question.
 func TestReasonsSkipFences(t *testing.T) {
 	for _, tt := range []struct {
 		name, message, asks, question string
@@ -337,6 +337,19 @@ func TestReasonsSkipFences(t *testing.T) {
 		{
 			name:    "question in an open fence",
 			message: "```\n~~~\nMerge it?\n",
+		},
+		{
+			name:    "heading in a fence with a shorter one inside",
+			message: "````\n```\n## Needs you\n\n- Merge?\n```\n````\n",
+		},
+		{
+			name:    "question in a tilde fence with a shorter one inside",
+			message: "~~~~\n~~~\nMerge it?\n",
+		},
+		{
+			name:    "heading after a fence closed by a longer marker",
+			message: "```\n````\n## Needs you\n\n- Pick a name\n",
+			asks:    "1 ask: Pick a name",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

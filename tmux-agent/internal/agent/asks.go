@@ -49,7 +49,7 @@ const summaryReason = "item summary waits for you"
 
 var (
 	heading  = regexp.MustCompile(`^ {0,3}#{1,6}(?:\s+(.*?))?\s*#*\s*$`)
-	fence    = regexp.MustCompile("^ {0,3}(```|~~~)")
+	fence    = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 	point    = regexp.MustCompile(`^ {0,3}(?:\d{1,9}[.)]|[-*+])\s+(.+)$`)
 	needsYou = regexp.MustCompile(`(?i)\bneeds you\b`)
 	link     = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
@@ -63,16 +63,17 @@ var (
 type codeFence string
 
 // toggle reports whether line is a fence marker, and opens or closes the
-// fence by it. The other marker inside a fence does neither.
+// fence by it. The other marker inside a fence, or a shorter one, does
+// neither.
 func (f *codeFence) toggle(line string) bool {
 	m := fence.FindStringSubmatch(line)
 	if m == nil {
 		return false
 	}
-	switch marker := codeFence(m[1]); *f {
-	case "":
-		*f = marker
-	case marker:
+	switch marker := m[1]; {
+	case *f == "":
+		*f = codeFence(marker)
+	case strings.HasPrefix(marker, string(*f)):
 		*f = ""
 	}
 	return true
