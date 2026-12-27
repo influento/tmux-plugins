@@ -854,8 +854,9 @@ Rules:
   or its window is the client's; else it goes to the client's window
   and writes that row to `.want` and `.gone`. It reads the client's
   window after both files: a go can end meanwhile. A row that a status-line
-  wheel noted in `.want` since place read it stays (`notePlaced`, under
-  `.want.lock`). Outside a panel each key
+  wheel noted in `.want` since place read it stays (`notePlaced`). All but
+  the keys, whose shell writes only `.want`, change the two files under
+  `.want.lock`. Outside a panel each key
   goes itself, then writes its row to `.want` and `.gone`. No `--track` or `track-current`: fzf
   undoes a key pressed during a reload that tracks. The focus event
   starts the go for the user's other moves (a click, a page): a

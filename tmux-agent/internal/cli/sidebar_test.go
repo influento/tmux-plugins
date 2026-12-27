@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/selftest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
@@ -622,6 +623,49 @@ func TestPanelGoSkipsRowDone(t *testing.T) {
 	}
 	if got := s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}"); got != "=proj-a:0" {
 		t.Errorf("client on %s after a go with its row done, want =proj-a:0", got)
+	}
+}
+
+// A go that starts while place notes the client's row, with .want written
+// and .gone not yet, waits for both: it took the row for one on its way,
+// and took the client, which had moved on, back to it.
+func TestPanelGoDuringPlaceNote(t *testing.T) {
+	s, panel, client, two, files := openQuietPanel(t)
+	lock := files + ".want.lock"
+	unlock, err := lockfile.Lock(t.Context(), lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	note := func(ext string) {
+		t.Helper()
+		if err := os.WriteFile(files+ext, []byte(two), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note(".want")
+	goCmd := s.Command(t, panel, "tmux-agent", "sidebar", "go", client)
+	var out strings.Builder
+	goCmd.Stdout, goCmd.Stderr = &out, &out
+	if err := goCmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- goCmd.Wait() }()
+	tmuxtest.WaitFor(t, 5*time.Second, "the go at the lock, or its end", func() bool {
+		fds, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", goCmd.Process.Pid))
+		return len(ended) > 0 || slices.ContainsFunc(fds, func(fd string) bool {
+			to, _ := os.Readlink(fd)
+			return to == lock
+		})
+	})
+	note(".gone")
+	unlock()
+	if err := <-ended; err != nil {
+		t.Fatalf("sidebar go: %v: %s", err, out.String())
+	}
+	if got := s.MustTmux(t, "list-clients", "-F", "=#{session_name}:#{window_index}"); got != "=proj-a:0" {
+		t.Errorf("client on %s after the go, want =proj-a:0, where it was", got)
 	}
 }
 

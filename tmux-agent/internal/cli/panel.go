@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/shell"
@@ -241,6 +242,10 @@ func (a *app) writeNoted(n placeRows) {
 	}
 }
 
+// giveUpTimeout bounds a go's wait for the lock once its own time is over:
+// the lock is held for a few file calls only.
+const giveUpTimeout = time.Second
+
 // goWanted is the panel's go in the background, which its keys start
 // when none runs (the .going folder is there while one runs): it takes
 // the client to the row the keys noted last in .want, and again while
@@ -263,7 +268,14 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 	// that takes a row first removes .gone: a key back to the row in it,
 	// pressed during the go, is a move on its way, not one done.
 	saw := "" // what pending read in .want
+	var lockErr error
 	pending := func() string {
+		unlock, err := lockfile.Lock(ctx, want+".lock") // see notePlaced
+		if err != nil {
+			lockErr = err
+			return ""
+		}
+		defer unlock()
 		g, _ := os.ReadFile(gone) // none: no go took a row yet
 		if saw = read(); saw == "" || saw == string(g) {
 			return ""
@@ -284,6 +296,17 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 		}
 		return saw
 	}
+	// giveUp notes the row in .want as done, also once ctx has ended.
+	giveUp := func() error {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), giveUpTimeout)
+		defer cancel()
+		unlock, err := lockfile.Lock(ctx, want+".lock")
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		return writeFileAtomic(gone, []byte(read()))
+	}
 	owned := going // .going while this go holds it
 	defer func() {
 		if owned != "" {
@@ -292,18 +315,21 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 	}()
 	for ctx.Err() == nil {
 		target, moved, err := a.side.GoWant(ctx, client, pending)
-		if target == "" && err == nil {
+		if err == nil {
+			err = lockErr
+		}
+		noted := true
+		switch {
+		case err != nil:
+			if gerr := giveUp(); gerr != nil {
+				a.logf("sidebar go: %v", gerr)
+			}
+		case target == "":
 			// Nothing on its way: .gone has it already, or a key's write
 			// is under way, whose row the next read sees.
 			target = saw
-		} else {
-			done := target
-			if err != nil {
-				done = read()
-			}
-			if werr := writeFileAtomic(gone, []byte(done)); err == nil {
-				err = werr
-			}
+		default:
+			noted, err = noteArrived(ctx, want, gone, target)
 		}
 		a.debugf("sidebar go %s to %q, moved %v, FZF_ACTION %q", client, target, moved, a.getenv("FZF_ACTION"))
 		if err == nil && moved {
@@ -312,7 +338,7 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 		if err != nil {
 			return err
 		}
-		if read() != target {
+		if !noted || read() != target { // not noted: also when a key is back on target since
 			continue
 		}
 		if err := os.Remove(going); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -327,7 +353,7 @@ func (a *app) goWanted(ctx context.Context, client string) error {
 		}
 		owned = going
 	}
-	_ = writeFileAtomic(gone, []byte(read())) // given up: ctx's error tells
+	_ = giveUp() // ctx's error tells
 	return ctx.Err()
 }
 
@@ -406,6 +432,9 @@ func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, client str
 // notePlaced notes key in the files want and gone as the row place put the
 // cursor on, unless openToward noted another in want since place read was
 // there: that one stays, and is returned.
+//
+// The lock keeps the two files a pair for all but the keys, which write want
+// from fzf's shell without it.
 func (a *app) notePlaced(ctx context.Context, want, gone, was, key string) (now string, err error) {
 	unlock, err := lockfile.Lock(ctx, want+".lock")
 	if err != nil {
@@ -416,6 +445,21 @@ func (a *app) notePlaced(ctx context.Context, want, gone, was, key string) (now 
 		return string(data), nil
 	}
 	return key, errors.Join(writeFileAtomic(want, []byte(key)), writeFileAtomic(gone, []byte(key)))
+}
+
+// noteArrived notes in the file gone that the client is at the row key,
+// unless want names another row by now: a key's is still on its way, and one
+// place noted is in gone already.
+func noteArrived(ctx context.Context, want, gone, key string) (noted bool, err error) {
+	unlock, err := lockfile.Lock(ctx, want+".lock")
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if data, _ := os.ReadFile(want); string(data) != key {
+		return false, nil
+	}
+	return true, writeFileAtomic(gone, []byte(key))
 }
 
 // pickKey prints the fzf actions of a key in the panel. tab switches the
@@ -828,7 +872,7 @@ func (a *app) openToward(ctx context.Context, pane, window string) (arrived func
 		a.openAt(ctx, pane, window)
 	}()
 	return func() {
-		if err := writeFileAtomic(gone, []byte(key)); err != nil {
+		if _, err := noteArrived(ctx, want, gone, key); err != nil {
 			a.logf("the row of %s: %v", window, err)
 		}
 		<-opened

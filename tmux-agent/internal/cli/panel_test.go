@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
@@ -58,5 +61,30 @@ func TestKillSessionKeepsItsClient(t *testing.T) {
 	}
 	if got := s.MustTmux(t, "list-clients", "-F", "#{client_session}"); got != "proj-b" {
 		t.Errorf("client on %q, want proj-b", got)
+	}
+}
+
+// The end of a go or of a wheel's move leaves a row that place noted
+// meanwhile as done: it wrote its own row over it in .gone, and the next
+// go took the client back to place's row.
+func TestNoteArrivedKeepsPlacedRow(t *testing.T) {
+	want, gone := filepath.Join(t.TempDir(), "want"), filepath.Join(t.TempDir(), "gone")
+	for _, c := range []struct {
+		want, gone, after string
+		noted             bool
+	}{
+		{want: "@1", gone: "", after: "@1", noted: true}, // still the row it went to
+		{want: "@2", gone: "@2", after: "@2"},            // place noted another
+		{want: "@2", gone: "", after: ""},                // a key noted another
+	} {
+		if err := errors.Join(os.WriteFile(want, []byte(c.want), 0o600), os.WriteFile(gone, []byte(c.gone), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		if noted, err := noteArrived(t.Context(), want, gone, "@1"); err != nil || noted != c.noted {
+			t.Errorf("want %q, gone %q: noted %v, %v, want %v", c.want, c.gone, noted, err, c.noted)
+		}
+		if data, err := os.ReadFile(gone); err != nil || string(data) != c.after {
+			t.Errorf("want %q, gone %q: gone is %q, %v after, want %q", c.want, c.gone, data, err, c.after)
+		}
 	}
 }
