@@ -250,7 +250,9 @@ type seen struct {
 // decide says whether the job may start now, and if so marks it running
 // before the lock goes, so the next decision counts it. What it cannot
 // read holds no heavy job back. An exclusive job gets the error, also for
-// one job it cannot read: that one may run, and spoil the measurement.
+// one job it cannot read: that one may run, and spoil the measurement. It
+// also gets the error when it cannot be marked running: the others would
+// start beside it, and lift its caps as a dead holder's.
 func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, error) {
 	d := a.dir()
 	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
@@ -272,7 +274,9 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 			return gate.Verdict{}, seen{}, err
 		}
 		a.fail(job.ID, "decide", err)
-		a.started(job, lease)
+		if err := a.started(job, lease); err != nil {
+			a.fail(job.ID, "update the job", err)
+		}
 		return gate.Verdict{Start: true}, seen{}, nil
 	}
 	s := seen{unread: unreadErr(unread)}
@@ -309,7 +313,12 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 		}
 	}
 	if v.Start {
-		a.started(job, lease)
+		if err := a.started(job, lease); err != nil {
+			if job.Kind == gate.Exclusive {
+				return gate.Verdict{}, seen{}, err
+			}
+			a.fail(job.ID, "update the job", err)
+		}
 		if job.Kind == gate.Exclusive && view.Boxed {
 			a.capOthers(*job, now)
 		}
@@ -323,6 +332,7 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 func (a *App) capOthers(job gate.Job, now time.Time) {
 	caps, err := a.dir().Cap(a.boxes, job, job.Box, now)
 	if err != nil {
+		fmt.Fprintf(a.Stderr, "jobgate: cap the other agents' boxes: %v; the measurement may be off\n", err)
 		a.fail(job.ID, "cap the boxes", err)
 	}
 	if caps.Holder == "" {
@@ -492,11 +502,9 @@ func (a *App) inJob() bool {
 }
 
 // started marks the job running in its file.
-func (a *App) started(job *gate.Job, lease *gate.Lease) {
+func (a *App) started(job *gate.Job, lease *gate.Lease) error {
 	job.State, job.Started, job.Why = gate.Running, time.Now(), ""
-	if err := lease.Update(*job); err != nil {
-		a.fail(job.ID, "update the job", err)
-	}
+	return lease.Update(*job)
 }
 
 // execResult is how a command ended: its exit code, whether an exclusive

@@ -412,3 +412,58 @@ func TestStuckLockLeavesCapsToGuard(t *testing.T) {
 		t.Errorf("agent-2's cpu.max once the lock was free: %q, want %q", v, uncapped)
 	}
 }
+
+// An exclusive run that cannot mark itself running does not run and caps
+// nothing: the other jobs would start beside it, and take its caps for a
+// dead holder's.
+func TestExclusiveRefusesUnmarked(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	b := newBoxTree(t, sb, "agent-1.scope", "agent-2.scope")
+	began, end := filepath.Join(sb.Dir, "began"), filepath.Join(sb.Dir, "end")
+	h := b.in(t, sb, "agent-1.scope", "run", "--", "sh", "-c",
+		"touch "+began+"; until test -e "+end+"; do sleep 0.05; done")
+	tmuxtest.WaitFor(t, 3*time.Second, "the heavy command", exists(began))
+	x := b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--", "echo", "RAN")
+	id := waiting(t, sb, gate.Exclusive).ID
+	// A folder where the job's next write goes makes that write fail.
+	if err := os.Mkdir(filepath.Join(sb.RuntimeDir, "jobgate", id+".json.tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(end, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.wait(t, 5*time.Second)
+	out, code := x.wait(t, 5*time.Second)
+	if code != exitNoExclusive || strings.Contains(out, "RAN") || !strings.Contains(out, id+".json") {
+		t.Errorf("exclusive: %q, exit %d; want exit %d naming its file, the command not run", out, code, exitNoExclusive)
+	}
+	for _, e := range logged(t, sb) {
+		if e.Event == gate.EventCapOn {
+			t.Errorf("capped %q for a job not marked running", e.Boxes)
+		}
+	}
+}
+
+// A sample that cannot cap a box runs, caps the others, and says on stderr
+// that its times may be off.
+func TestSampleWarnsOfUncappedBox(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	b := newBoxTree(t, sb, "agent-1.scope", "agent-2.scope", "agent-3.scope")
+	bad := filepath.Join(b.slice, "agent-2.scope", "cpu.max")
+	if err := os.Remove(bad); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(bad, 0o700); err != nil { // a folder: neither read nor written
+		t.Fatal(err)
+	}
+	out, code := b.in(t, sb, "agent-1.scope", "run", "--exclusive", "--",
+		"cat", filepath.Join(b.slice, "agent-3.scope", "cpu.max")).wait(t, 5*time.Second)
+	if code != 0 || !strings.Contains(out, gate.CapValue) {
+		t.Errorf("sample: %q, exit %d; want exit 0 with agent-3 at %q", out, code, gate.CapValue)
+	}
+	if !strings.Contains(out, "jobgate: ") || !strings.Contains(out, bad) {
+		t.Errorf("sample printed %q, want a warning that names %s", out, bad)
+	}
+}
