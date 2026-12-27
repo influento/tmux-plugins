@@ -1,8 +1,11 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -119,5 +122,93 @@ func TestSubagentRecords(t *testing.T) {
 	}
 	if _, _, err := s.LoadSubagent("agent-a", "../x", "a1"); err == nil {
 		t.Error("a session id with a path in it was taken")
+	}
+}
+
+// A state folder with glob metacharacters is read literally, not as a pattern.
+func TestSubagentsDirWithGlobMetacharacters(t *testing.T) {
+	root := t.TempDir()
+	// A sibling folder that a glob pattern "state*" would match if unescaped.
+	other := &Store{Dir: filepath.Join(root, "state-other")}
+	if err := other.UpdateSubagent("agent-a", "s-other", "sub-1", func(r *Subagent) { r.Started = 10 }); err != nil {
+		t.Fatal(err)
+	}
+	// "[bad" is invalid glob syntax (ErrBadPattern); "*" and "?" are wildcards.
+	s := &Store{Dir: filepath.Join(root, "state[bad*?")}
+	if err := s.UpdateSubagent("agent-a", "s2", "sub-1", func(r *Subagent) { r.Started = 200 }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateSubagent("agent-a", "s1", "sub-1", func(r *Subagent) { r.Started = 100 }); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := s.AllSubagents("agent-a")
+	if err != nil {
+		t.Fatalf("AllSubagents: %v", err)
+	}
+	if len(all) != 2 || all[0].Session != "s1" || all[1].Session != "s2" {
+		t.Fatalf("AllSubagents = %+v, want s1 then s2", all)
+	}
+
+	sess, ok, err := s.SubagentSession("agent-a", "sub-1")
+	if err != nil || !ok || sess != "s1" {
+		t.Fatalf("SubagentSession = (%q, %v, %v), want (s1, true, nil)", sess, ok, err)
+	}
+	if sess, ok, err := s.SubagentSession("agent-a", "missing"); err != nil || ok || sess != "" {
+		t.Fatalf("SubagentSession missing = (%q, %v, %v), want empty", sess, ok, err)
+	}
+	if sess, ok, err := s.SubagentSession("no-agent", "sub-1"); err != nil || ok || sess != "" {
+		t.Fatalf("SubagentSession missing agent = (%q, %v, %v), want empty", sess, ok, err)
+	}
+
+	// Valid glob syntax ("state*") must not match sibling "state-other".
+	wild := &Store{Dir: filepath.Join(root, "state*")}
+	if all, err := wild.AllSubagents("agent-a"); err != nil || len(all) != 0 {
+		t.Fatalf("AllSubagents(state*) = %+v (%v), want empty", all, err)
+	}
+	if sess, ok, err := wild.SubagentSession("agent-a", "sub-1"); err != nil || ok || sess != "" {
+		t.Fatalf("SubagentSession(state*) = (%q, %v, %v), want empty", sess, ok, err)
+	}
+}
+
+// One damaged subagent record is skipped and logged so the rest still load.
+func TestAllSubagentsSkipsDamaged(t *testing.T) {
+	var mu sync.Mutex
+	var logged []string
+	s := &Store{
+		Dir: t.TempDir(),
+		Log: func(format string, args ...any) {
+			mu.Lock()
+			logged = append(logged, fmt.Sprintf(format, args...))
+			mu.Unlock()
+		},
+	}
+	if err := s.UpdateSubagent("agent-a", "s1", "good", func(r *Subagent) { r.Type = "Explore" }); err != nil {
+		t.Fatal(err)
+	}
+	badSyntax := filepath.Join(s.Dir, "sessions", "agent-a", "s1", "subagents", "bad-syntax.json")
+	if err := os.WriteFile(badSyntax, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badType := filepath.Join(s.Dir, "sessions", "agent-a", "s1", "subagents", "bad-type.json")
+	if err := os.WriteFile(badType, []byte(`{"started":"wrong"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := s.AllSubagents("agent-a")
+	if err != nil {
+		t.Fatalf("AllSubagents: %v", err)
+	}
+	if len(all) != 1 || all[0].ID != "good" {
+		t.Fatalf("AllSubagents = %+v, want only good", all)
+	}
+	if len(logged) != 2 {
+		t.Fatalf("logged = %q, want 2 warnings", logged)
+	}
+	joined := strings.Join(logged, "\n")
+	for _, want := range []string{badSyntax, badType} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("log %q does not mention %s", joined, want)
+		}
 	}
 }

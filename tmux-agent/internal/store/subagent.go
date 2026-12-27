@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -132,22 +131,36 @@ func (s *Store) UpdateSubagent(agent, session, id string, fn func(*Subagent)) er
 }
 
 // numbers returns the records of a session's subagents, by id, without
-// their texts.
+// their texts. A damaged record is left out and logged.
 func (s *Store) numbers(agent, session string) ([]Subagent, error) {
 	dir, err := s.subagentDir(agent, session)
 	if err != nil {
 		return nil, err
 	}
-	names, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	slices.Sort(names)
 	var out []Subagent
-	for _, n := range names {
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		id, ok := strings.CutSuffix(e.Name(), ".json")
+		if !ok || !ValidName(id) {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
 		var r numbers
-		ok, err := load(n, &r)
+		ok, err := load(p, &r)
 		if err != nil {
+			if isBadJSON(err) {
+				s.logf("skip damaged subagent record: %v", err)
+				continue
+			}
 			return nil, err
 		}
 		if ok {
@@ -170,7 +183,8 @@ type numbers struct {
 }
 
 // AllSubagents returns every subagent record of an agent, session by
-// session, without its Prompt and Result.
+// session, without its Prompt and Result. A damaged record is left out
+// and logged.
 func (s *Store) AllSubagents(agent string) ([]Subagent, error) {
 	if !ValidName(agent) {
 		return nil, errors.New("store: invalid agent name " + agent)
@@ -209,19 +223,26 @@ func (s *Store) SubagentSession(agent, id string) (session string, ok bool, err 
 	if !ValidName(agent) || !ValidName(id) {
 		return "", false, errors.New("store: invalid name " + agent + " " + id)
 	}
-	names, err := filepath.Glob(filepath.Join(s.Dir, "sessions", agent, "*", "subagents", id+".json"))
+	dirs, err := os.ReadDir(filepath.Join(s.Dir, "sessions", agent))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
 	if err != nil {
 		return "", false, err
 	}
 	var first int64
-	for _, n := range names {
+	for _, d := range dirs {
+		if !d.IsDir() || !ValidName(d.Name()) {
+			continue
+		}
+		n := filepath.Join(s.Dir, "sessions", agent, d.Name(), "subagents", id+".json")
 		var sub Subagent
 		found, err := load(n, &sub)
 		if err != nil || !found {
 			continue // a damaged or vanished record names no session
 		}
 		if !ok || (sub.Started != 0 && (first == 0 || sub.Started < first)) {
-			session, first, ok = filepath.Base(filepath.Dir(filepath.Dir(n))), sub.Started, true
+			session, first, ok = d.Name(), sub.Started, true
 		}
 	}
 	return session, ok, nil

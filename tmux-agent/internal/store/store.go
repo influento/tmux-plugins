@@ -50,6 +50,23 @@ type Session struct {
 // Store is the folder that holds the records.
 type Store struct {
 	Dir string
+	// Log receives warnings about damaged records skipped while reading;
+	// none when nil.
+	Log func(format string, args ...any)
+}
+
+func (s *Store) logf(format string, args ...any) {
+	if s.Log != nil {
+		s.Log(format, args...)
+	}
+}
+
+func isBadJSON(err error) bool {
+	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*json.UnmarshalTypeError](err)
+	return ok
 }
 
 // StateDir is tmux-agent's folder under $XDG_STATE_HOME.
