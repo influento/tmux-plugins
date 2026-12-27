@@ -5,7 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/draw"
 )
 
 // repoGroup is the members of one repository, and whether a rule line
@@ -66,8 +67,8 @@ func ruleRow(session, repo string, p Panel) PickRow {
 			Text: "  " + dim + strings.Repeat("─", max(p.Width-3, 1)) + "\x1b[0m",
 		}
 	}
-	name := truncEllipsis(repo, max(p.Width-8, 1))
-	rest := max(p.Width-6-utf8.RuneCountInString(name), 1)
+	name := draw.Cut(repo, max(p.Width-8, 1))
+	rest := max(p.Width-6-draw.Width(name), 1)
 	return PickRow{
 		Label: repo, Session: session, Target: "=" + session + ":",
 		Text: "  " + dim + "─ \x1b[0m" + ansiFg(p.Col.Repo) + name + "\x1b[0m" + dim + " " + strings.Repeat("─", rest) + "\x1b[0m",

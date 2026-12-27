@@ -465,7 +465,7 @@ func (v View) spend(d tally.Dashboard, w int) block {
 			parts = append(parts, part{r.ByAgent[a], v.colour(a)})
 		}
 		bar := hbar(parts, float64(bw)/max(top, 1e-9), bw)
-		row := line{s(fmt.Sprintf("%*s ", name, cut(r.Repo, name)), p.Subtext0)}
+		row := line{s(fmt.Sprintf("%*s ", name, draw.Cut(r.Repo, name)), p.Subtext0)}
 		row = append(row, bar...)
 		b.body = append(b.body, append(append(row, draw.Spaces(bw-bar.Width()+1)), s(tally.Money(r.USD), p.Text)))
 	}
@@ -493,13 +493,6 @@ func (v View) column(sl tally.Slot, agents []string, most float64, r, colw int) 
 	return line{{Text: strings.Repeat(string(eighthsV[max(1, min(7, int(cover[0].v+0.5)))]), colw), Fg: cover[0].colour, Bg: cover[1].colour}}
 }
 
-func cut(text string, n int) string {
-	if r := []rune(text); len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return text
-}
-
 // models is block 3: the spend by model and effort, and the main agent's
 // hit rate.
 func (v View) models(d tally.Dashboard) block {
@@ -516,7 +509,7 @@ func (v View) models(d tally.Dashboard) block {
 		n++
 		label := strings.TrimPrefix(m.Model, m.Agent+"-") + " · " + cmp.Or(m.Effort, "?")
 		bar := hbar([]part{{m.Share * 100, v.colour(m.Agent)}}, 0.1, 10)
-		row := line{s(v.mark(m.Agent), v.colour(m.Agent)), s(" "+fmt.Sprintf("%-22s", cut(label, 22)), p.Text), s(fmt.Sprintf("%8s  ", tally.Money(m.USD)), p.Text)}
+		row := line{s(v.mark(m.Agent), v.colour(m.Agent)), s(" "+fmt.Sprintf("%-22s", draw.Cut(label, 22)), p.Text), s(fmt.Sprintf("%8s  ", tally.Money(m.USD)), p.Text)}
 		row = append(row, bar...)
 		row = append(row, draw.Spaces(10-bar.Width()), s(fmt.Sprintf("%4d%%", tally.Pct(m.Share)), p.Subtext0))
 		hit, low := "–", false
@@ -549,7 +542,7 @@ func (v View) cache(d tally.Dashboard) block {
 		high := share >= 0.5
 		bar := hbar([]part{{share * 100, cond(high, p.Red, p.Overlay0)}}, 0.12, 12)
 		row := line{
-			s(fmt.Sprintf("%-18s", cut(r.Repo, 17)), p.Text),
+			s(fmt.Sprintf("%-18s", draw.Cut(r.Repo, 17)), p.Text),
 			seg{Text: fmt.Sprintf("%7s", hit), Fg: cond(low, p.Red, p.Text), Bold: low},
 			s(fmt.Sprintf("%9s   ", tally.Money(r.Misses)), p.Text),
 		}
@@ -745,7 +738,7 @@ func (v View) sessions(d tally.Dashboard, w, n int) block {
 			ctx, big = fmt.Sprintf("%dk", *r.P90/1000), *r.P90 > 300_000
 		}
 		b.body = append(b.body, line{
-			s(" "+v.mark(r.Agent)+" ", v.colour(r.Agent)), s(fmt.Sprintf("%-*s", key, cut(r.Key, key-1)), p.Text),
+			s(" "+v.mark(r.Agent)+" ", v.colour(r.Agent)), s(fmt.Sprintf("%-*s", key, draw.Cut(r.Key, key-1)), p.Text),
 			bold(fmt.Sprintf("%8s", tally.Money(r.USD)), p.Text), s(fmt.Sprintf("%7.1f%%", r.Share*100), p.Subtext0),
 			s(fmt.Sprintf("   %-22s", fmt.Sprintf("%s %d%%", r.Most, tally.Pct(r.MostShare))), p.Subtext0),
 			seg{Text: fmt.Sprintf("%12s", ctx), Fg: cond(big, p.Red, p.Text), Bold: big},

@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/draw"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 )
 
@@ -1023,5 +1024,41 @@ func TestColouredShortSlice(t *testing.T) {
 	}
 	if got := escape.ReplaceAllString(row.Display(), ""); !strings.Contains(got, "delta") {
 		t.Errorf("wrapped open row missing label text: %q", got)
+	}
+}
+
+// Wide runes (2 terminal cells each) are truncated and aligned by cell width
+// in both panel rows and session picker rows.
+func TestWideRuneCellTruncation(t *testing.T) {
+	t.Parallel()
+	wide := strings.Repeat("世界", 12) // 24 runes, 48 cells
+	p := Panel{View: TreeView, Width: 30, Marks: testMarks}
+	row := Row{
+		Target: "proj-a:1.0", Session: "proj-a", Window: wide,
+		State: "working", Rank: 2, Age: "1m", Command: "agent-a", IsAgent: true,
+		Labels: []Label{{Source: "git", Text: "⎇ " + wide}},
+	}
+	pr := RenderPickRows([]Row{row}, []string{"proj-a"}, p)[1]
+	for i, l := range strings.Split(escape.ReplaceAllString(pr.Display(), ""), "\n") {
+		if w := draw.Width(l); w > p.Width {
+			t.Errorf("panel line %d width = %d > %d: %q", i, w, p.Width, l)
+		}
+		if !strings.Contains(l, "…") {
+			t.Errorf("panel line %d should be truncated with ellipsis: %q", i, l)
+		}
+	}
+
+	sRows := RenderSessionRows(
+		[]string{wide},
+		[]Window{{Session: wide, Name: wide}},
+		Colours{},
+	)
+	if len(sRows) != 1 {
+		t.Fatalf("got %d session rows, want 1", len(sRows))
+	}
+	// Session head is cut to 14 cells (7 wide runes), then " ", then "  ", then window name cut to 16 cells (8 wide runes).
+	want := strings.Repeat("世界", 3) + "世" + "   " + strings.Repeat("世界", 4)
+	if sRows[0].Display != want {
+		t.Errorf("session row = %q (width %d), want %q (width %d)", sRows[0].Display, draw.Width(sRows[0].Display), want, draw.Width(want))
 	}
 }

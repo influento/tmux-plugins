@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/influento/tmux-plugins/internal/cells"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 )
 
@@ -575,21 +576,13 @@ func ansiFg(colour string) string {
 	return fmt.Sprintf("\x1b[38;2;%d;%d;%dm", v>>16, v>>8&0xff, v&0xff)
 }
 
-// truncRunes cuts s to n characters.
-func truncRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n])
-}
-
 // RenderSessionRows lays out the picker: one row per session in the given
 // order, its windows in aligned columns, each with its flag glyph before the
 // name. Flagged sessions come first by their best rank.
 func RenderSessionRows(sessions []string, windows []Window, col Colours) []SessionRow {
 	const nameWidth = 16
 	type cell struct{ mark, name string }
-	cells := map[string][]cell{}
+	bySession := map[string][]cell{}
 	rank := map[string]int{}
 	for _, s := range sessions {
 		rank[s] = 9
@@ -604,7 +597,7 @@ func RenderSessionRows(sessions []string, windows []Window, col Colours) []Sessi
 		if _, ok := rank[w.Session]; !ok {
 			continue
 		}
-		name := truncRunes(w.Name, nameWidth)
+		name := cells.Cut(w.Name, nameWidth)
 		mark, ok := marks[w.State]
 		if !ok {
 			mark = "  "
@@ -613,25 +606,25 @@ func RenderSessionRows(sessions []string, windows []Window, col Colours) []Sessi
 			mark = ansiFg(col.Failed) + FailedGlyph + " \x1b[0m"
 		}
 		rank[w.Session] = min(rank[w.Session], w.State.Rank())
-		i := len(cells[w.Session])
-		cells[w.Session] = append(cells[w.Session], cell{mark, name})
+		i := len(bySession[w.Session])
+		bySession[w.Session] = append(bySession[w.Session], cell{mark, name})
 		if i == len(widths) {
 			widths = append(widths, 0)
 		}
-		widths[i] = max(widths[i], utf8.RuneCountInString(name))
+		widths[i] = max(widths[i], cells.Width(name))
 	}
 	rows := make([]SessionRow, 0, len(sessions))
 	for _, s := range sessions {
 		var b strings.Builder
-		cs := cells[s]
+		cs := bySession[s]
 		for i, c := range cs {
 			b.WriteString(c.mark + c.name)
 			if i < len(cs)-1 {
-				b.WriteString(strings.Repeat(" ", widths[i]-utf8.RuneCountInString(c.name)+3))
+				b.WriteString(strings.Repeat(" ", widths[i]-cells.Width(c.name)+3))
 			}
 		}
-		head := truncRunes(s, 14)
-		head += strings.Repeat(" ", 14-utf8.RuneCountInString(head))
+		head := cells.Cut(s, 14)
+		head += strings.Repeat(" ", 14-cells.Width(head))
 		rows = append(rows, SessionRow{Session: s, Display: head + " " + b.String(), Rank: rank[s]})
 	}
 	slices.SortStableFunc(rows, func(a, b SessionRow) int { return cmp.Compare(a.Rank, b.Rank) })

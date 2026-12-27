@@ -182,3 +182,16 @@ func TestWorkflowNoCacheLife(t *testing.T) {
 		}
 	}
 }
+
+// Repository names containing wide runes are truncated by terminal cell width.
+func TestCacheWideRepoCut(t *testing.T) {
+	t.Parallel()
+	v := View{Palette: testPalette}
+	wide := strings.Repeat("世界", 6) // 12 runes, 24 cells
+	b := v.cache(tally.Dashboard{Repos: []tally.RepoSpend{{Repo: wide, USD: 10, Misses: 1}}})
+	// cache cuts repo names to 17 cells: 8 wide runes (16 cells) + "…" (1 cell).
+	want := strings.Repeat("世界", 4) + "…"
+	if got := dump(b.body); !strings.Contains(got, want) {
+		t.Errorf("cache block missing cell-truncated repo %q:\n%s", want, got)
+	}
+}

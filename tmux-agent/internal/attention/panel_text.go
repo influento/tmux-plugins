@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/draw"
 )
 
 // coloured is s, each character in its colour.
@@ -88,24 +90,13 @@ func wrapped(name string, room, indent int, words []string, colour func(string) 
 	return strings.Join(lines, "\n"+strings.Repeat(" ", indent))
 }
 
-// padLeft and padRight fill s with spaces to n characters.
+// padLeft and padRight fill s with spaces to n cells.
 func padLeft(s string, n int) string {
-	return strings.Repeat(" ", max(n-utf8.RuneCountInString(s), 0)) + s
+	return strings.Repeat(" ", max(n-draw.Width(s), 0)) + s
 }
 
 func padRight(s string, n int) string {
-	return s + strings.Repeat(" ", max(n-utf8.RuneCountInString(s), 0))
-}
-
-// truncEllipsis cuts s to n characters, the last an ellipsis when it cuts.
-func truncEllipsis(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	if n <= 1 {
-		return truncRunes("…", n)
-	}
-	return truncRunes(s, n-1) + "…"
+	return s + strings.Repeat(" ", max(n-draw.Width(s), 0))
 }
 
 // shortPath shortens dir for the open row: replaces home with ~ and keeps the

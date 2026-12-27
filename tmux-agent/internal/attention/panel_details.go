@@ -4,7 +4,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/draw"
 )
 
 // ProcGlyph marks a row's count of non-agent processes running in its box.
@@ -138,7 +139,7 @@ func modelDetailLine(r Row, room int, col Colours) string {
 		return ""
 	}
 	text, colours := joinLabels(parts, labelSep, dim)
-	return coloured(truncEllipsis(text, room), colours)
+	return coloured(draw.Cut(text, room), colours)
 }
 
 // jobDetailLine formats one active background job for an open row:
@@ -149,14 +150,14 @@ func jobDetailLine(j PaneJob, room int, col Colours) string {
 	bodyRoom := max(room-2, 1)
 	summary := j.Summary
 	if j.Age == "" {
-		return prefix + truncEllipsis(summary, bodyRoom)
+		return prefix + draw.Cut(summary, bodyRoom)
 	}
-	ageLen := utf8.RuneCountInString(j.Age)
+	ageLen := draw.Width(j.Age)
 	sumRoom := bodyRoom - ageLen - 1
 	if sumRoom < 6 {
 		sumRoom = max(bodyRoom/2, 1)
 	}
-	return prefix + truncEllipsis(summary, sumRoom) + " " + dim + j.Age + "\x1b[0m"
+	return prefix + draw.Cut(summary, sumRoom) + " " + dim + j.Age + "\x1b[0m"
 }
 
 // procDetailLines formats a box's non-agent processes for an open row:
@@ -179,17 +180,17 @@ func procDetailLines(procs []BoxProc, room int, col Colours) []string {
 		suffix := strings.Join(meta, " ")
 		cmd := pr.Command
 		if suffix == "" {
-			lines = append(lines, prefix+truncEllipsis(cmd, bodyRoom))
+			lines = append(lines, prefix+draw.Cut(cmd, bodyRoom))
 			continue
 		}
-		sufLen := utf8.RuneCountInString(suffix)
+		sufLen := draw.Width(suffix)
 		cmdRoom := bodyRoom - sufLen - 1
 		if cmdRoom < 6 {
 			// Very narrow panel: keep command readable, cut suffix.
 			cmdRoom = max(bodyRoom/2, 1)
-			suffix = truncEllipsis(suffix, max(bodyRoom-cmdRoom-1, 0))
+			suffix = draw.Cut(suffix, max(bodyRoom-cmdRoom-1, 0))
 		}
-		cmd = truncEllipsis(cmd, cmdRoom)
+		cmd = draw.Cut(cmd, cmdRoom)
 		line := prefix + cmd
 		if suffix != "" {
 			line += " " + dim + suffix + "\x1b[0m"

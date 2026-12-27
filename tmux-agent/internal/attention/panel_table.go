@@ -3,7 +3,8 @@ package attention
 import (
 	"strconv"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/draw"
 )
 
 // SubagentGlyph marks a row's count of running subagents.
@@ -70,7 +71,7 @@ const maxModel = 6
 
 // modelCell is what the model column shows of a row; "" for nothing.
 func modelCell(r Row, p Panel) string {
-	if p.modelW == 0 || r.Role != "" || utf8.RuneCountInString(r.ModelName) > maxModel {
+	if p.modelW == 0 || r.Role != "" || draw.Width(r.ModelName) > maxModel {
 		return ""
 	}
 	return r.ModelName
@@ -80,7 +81,7 @@ func modelCell(r Row, p Panel) string {
 func modelWidth(rows []Row, p Panel) int {
 	w := 0
 	for _, r := range rows {
-		if n := utf8.RuneCountInString(r.ModelName); r.Role == "" && n <= maxModel {
+		if n := draw.Width(r.ModelName); r.Role == "" && n <= maxModel {
 			w = max(w, n)
 		}
 	}
@@ -206,9 +207,9 @@ const moveMark = "↻"
 // right edge.
 func (c cell) moveLine(p Panel) string {
 	in := c.leadLen - 2 // under the agent's mark
-	room := max(p.Width-endGap-in-nestStep-2-utf8.RuneCountInString(c.move)-1, 1)
+	room := max(p.Width-endGap-in-nestStep-2-draw.Width(c.move)-1, 1)
 	return "\n" + strings.Repeat(" ", in) + ansiFg(p.Col.Move) + ownedMark + " " + moveMark + " " +
-		padRight(truncEllipsis(c.window, room), room) + " " + c.move + "\x1b[0m"
+		padRight(draw.Cut(c.window, room), room) + " " + c.move + "\x1b[0m"
 }
 
 // render lays the cell out. Line one stays identical when the row opens;
@@ -234,7 +235,7 @@ func (c cell) layout(p Panel) PickRow {
 	}
 	tagLen, tag := 0, ""
 	if c.tag != "" {
-		tagLen = utf8.RuneCountInString(c.tag) + 1
+		tagLen = draw.Width(c.tag) + 1
 		tag = " " + ansiFg(p.Col.Working) + c.tag + "\x1b[0m"
 	}
 	style := ""
@@ -250,7 +251,7 @@ func (c cell) layout(p Panel) PickRow {
 	}
 	role := ""
 	if c.role != "" {
-		role = " " + ansiFg(p.Col.Role) + padRight(truncEllipsis(c.role, roleW), roleW) + "\x1b[0m"
+		role = " " + ansiFg(p.Col.Role) + padRight(draw.Cut(c.role, roleW), roleW) + "\x1b[0m"
 	}
 	model := ""
 	if c.model != "" {
@@ -268,17 +269,17 @@ func (c cell) layout(p Panel) PickRow {
 	}
 	colour := func(s string) string { return style + s + "\x1b[0m" }
 	shown := func(name string) string { return colour(highlight(name, p.Words)) }
-	nameLen := utf8.RuneCountInString(c.name)
+	nameLen := draw.Width(c.name)
 	name := c.name
 	if nameLen+tagLen > nameArea {
 		avail := max(nameArea-tagLen, 1)
-		name = truncEllipsis(c.name, avail)
+		name = draw.Cut(c.name, avail)
 		if name != c.name {
 			row.cutName = c.name
 			row.cutNameStyle = style
 		}
 	}
-	shownLen := utf8.RuneCountInString(name)
+	shownLen := draw.Width(name)
 	row.Text = c.lead + " " + shown(name) + tag
 	if cols != "" {
 		row.Text += strings.Repeat(" ", max(nameArea-shownLen-tagLen, 0)) + cols
@@ -297,21 +298,21 @@ const minName = 14
 // right part dim. The right part gives way first, down to minName
 // characters of the name; then the name.
 func line(lead string, leadLen int, name, nameFg, right string, p Panel) PickRow {
-	nameLen, rightLen := utf8.RuneCountInString(name), utf8.RuneCountInString(right)
+	nameLen, rightLen := draw.Width(name), draw.Width(right)
 	wholeRight := right
 	room := p.Width - leadLen - 1 // after the lead and a space
 	nameRoom := max(room, 1)      // the name's on a line of its own
 	if right != "" {
 		if maxRight := room - min(nameLen, minName) - 1; rightLen > maxRight {
-			right = truncEllipsis(right, max(maxRight, 0))
-			rightLen = utf8.RuneCountInString(right)
+			right = draw.Cut(right, max(maxRight, 0))
+			rightLen = draw.Width(right)
 		}
 		if right != "" {
 			room -= rightLen + 1
 		}
 	}
-	shown := truncEllipsis(name, max(room, 1))
-	shownLen := utf8.RuneCountInString(shown)
+	shown := draw.Cut(name, max(room, 1))
+	shownLen := draw.Width(shown)
 	colour := func(s string) string {
 		s = nameFg + s
 		if nameFg != "" {
@@ -337,8 +338,8 @@ func line(lead string, leadLen int, name, nameFg, right string, p Panel) PickRow
 	// right edge.
 	row.opened = lead + " " + wrapped(name, nameRoom, row.indent, p.Words, colour)
 	if wholeRight != "" {
-		right := truncEllipsis(wholeRight, max(p.Width-row.indent, 0))
-		row.opened += "\n" + strings.Repeat(" ", max(p.Width-utf8.RuneCountInString(right), row.indent)) + tail(right)
+		right := draw.Cut(wholeRight, max(p.Width-row.indent, 0))
+		row.opened += "\n" + strings.Repeat(" ", max(p.Width-draw.Width(right), row.indent)) + tail(right)
 	}
 	return row
 }

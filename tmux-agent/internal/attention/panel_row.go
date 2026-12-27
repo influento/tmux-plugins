@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/draw"
 )
 
 // PickRow is one item of the panel: a label (a session's name, a group's
@@ -86,22 +88,22 @@ func (r PickRow) Display() string {
 	if left != "" || right != "" {
 		switch {
 		case right == "":
-			leftCut = len(leftCol) > room
-			out += "\n" + pad + coloured(truncEllipsis(left, room), leftCol)
+			leftCut = draw.Width(left) > room
+			out += "\n" + pad + coloured(draw.Cut(left, room), leftCol)
 		case left == "":
-			gap := max(room-len(rightCol), 0)
+			gap := max(room-draw.Width(right), 0)
 			out += "\n" + pad + strings.Repeat(" ", gap) + coloured(right, rightCol)
 		default:
-			rLen := len(rightCol)
+			rLen := draw.Width(right)
 			leftRoom := room - rLen - 1
 			if leftRoom <= 0 {
 				leftCut = true
 				gap := max(room-rLen, 0)
 				out += "\n" + pad + strings.Repeat(" ", gap) + coloured(right, rightCol)
 			} else {
-				leftCut = len(leftCol) > leftRoom
-				shownLeft := truncEllipsis(left, leftRoom)
-				lLen := utf8.RuneCountInString(shownLeft)
+				leftCut = draw.Width(left) > leftRoom
+				shownLeft := draw.Cut(left, leftRoom)
+				lLen := draw.Width(shownLeft)
 				gap := max(room-lLen-rLen, 1)
 				out += "\n" + pad + coloured(shownLeft, leftCol) + strings.Repeat(" ", gap) + coloured(right, rightCol)
 			}
