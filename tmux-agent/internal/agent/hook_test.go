@@ -475,6 +475,43 @@ func TestParseLive(t *testing.T) {
 	}
 }
 
+func TestLiveIsLive(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		l    live
+		want bool
+	}{
+		{"empty", live{}, false},
+		{"session", live{session: "s-1"}, true},
+		{"cleared", live{cleared: "s-old"}, true},
+		{"interactive run", live{run: "1234"}, true},
+		{"one-shot run", live{run: "1234", oneShot: "1"}, false},
+		{"one-shot flag without run", live{oneShot: "1"}, false},
+		{"session with one-shot", live{session: "s-1", run: "1234", oneShot: "1"}, true},
+		{"cleared with one-shot", live{cleared: "s-old", run: "1234", oneShot: "1"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := tc.l.isLive()
+			if got != tc.want {
+				t.Errorf("live.isLive() = %v, want %v", got, tc.want)
+			}
+			p := AgentPane{
+				Session: tc.l.session,
+				Cleared: tc.l.cleared,
+				Run:     tc.l.run,
+				OneShot: tc.l.oneShot == "1",
+			}
+			if p.live() != got {
+				t.Errorf("AgentPane.live() = %v, live.isLive() = %v", p.live(), got)
+			}
+		})
+	}
+}
+
 func TestOptionGroups(t *testing.T) {
 	t.Parallel()
 

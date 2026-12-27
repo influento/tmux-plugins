@@ -76,7 +76,7 @@ func (e *Env) startClear(ctx context.Context) (a Agent, oldSession string, alrea
 	}
 	tree := processTree()
 	pid := 0
-	if (l.session != "" || l.cleared != "" || (l.run != "" && l.oneShot != "1")) && tree != nil {
+	if l.isLive() && tree != nil {
 		pid = firstAgentBelow(l.panePid, e.Registry.ProcessNames(), tree)
 	}
 	if pid <= 0 {

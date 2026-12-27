@@ -84,6 +84,11 @@ type live struct {
 	cleared    string // optCleared
 }
 
+// isLive reports whether the pane holds a live interactive agent.
+func (l live) isLive() bool {
+	return AgentPane{Session: l.session, Cleared: l.cleared, Run: l.run, OneShot: l.oneShot == "1"}.live()
+}
+
 type liveField struct {
 	format string
 	set    func(*live, string)
