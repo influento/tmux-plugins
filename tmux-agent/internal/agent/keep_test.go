@@ -888,3 +888,102 @@ func TestCompactTimeoutCleanup(t *testing.T) {
 		}
 	})
 }
+
+// compactStep and warmStep schedule the exact next look delay for each
+// state without overwriting w.next along the way.
+func TestKeepStepScheduling(t *testing.T) {
+	t.Parallel()
+	now := time.Now().Truncate(time.Second)
+	p, err := readProc(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseKeep := func(kind, step string, left time.Duration) keep {
+		return keep{
+			Kind: kind, Step: step,
+			Typed: now.Add(-time.Second).UnixMilli(), Deadline: now.Add(left).UnixMilli(),
+			Pid: os.Getpid(), Start: p.start, Session: "s-1", Agent: "fakeagent",
+		}
+	}
+
+	t.Run("compact waiting schedules left", func(t *testing.T) {
+		t.Parallel()
+		_, e := keepPane(t, now)
+		a := compacter{keeper: keeper{Generic: "fakeagent", expiry: now.Add(time.Hour)}}
+		l := liveNow(t, e, a, "92", now.Add(-time.Minute))
+		w := &watchState{a: a, process: os.Getpid()}
+		left := 30 * time.Second
+		if err := e.keepStep(context.Background(), w, a, l, baseKeep(keepCompact, keepIsTyped, left)); err != nil {
+			t.Fatal(err)
+		}
+		if w.next != left {
+			t.Errorf("w.next = %v, want %v", w.next, left)
+		}
+	})
+
+	t.Run("warm typed schedules left", func(t *testing.T) {
+		t.Parallel()
+		_, e := keepPane(t, now)
+		a := &rewinderOnly{Generic: "fakeagent"}
+		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
+		w := &watchState{a: a, process: os.Getpid()}
+		left := 45 * time.Second
+		if err := e.keepStep(context.Background(), w, nil, l, baseKeep(keepWarm, keepIsTyped, left)); err != nil {
+			t.Fatal(err)
+		}
+		if w.next != left {
+			t.Errorf("w.next = %v, want %v", w.next, left)
+		}
+	})
+
+	t.Run("warm kept pingStays leaves next zero", func(t *testing.T) {
+		t.Parallel()
+		s, e := keepPane(t, now)
+		a := &rewinderOnly{Generic: "fakeagent"}
+		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
+		k := baseKeep(keepWarm, keepIsAnswered, time.Minute)
+		k.Kept = true
+		if err := e.saveKeep(context.Background(), k); err != nil {
+			t.Fatal(err)
+		}
+		w := &watchState{a: a, process: os.Getpid()}
+		if err := e.keepStep(context.Background(), w, nil, l, k); err != nil {
+			t.Fatal(err)
+		}
+		if w.next != 0 {
+			t.Errorf("w.next = %v, want 0", w.next)
+		}
+		if got := s.Display(t, e.Pane, "#{"+OptKeep+"}"); got != "" {
+			t.Errorf("OptKeep = %q, want empty", got)
+		}
+	})
+
+	t.Run("warm rewind caps look at left when shorter than rewindLook", func(t *testing.T) {
+		t.Parallel()
+		_, e := keepPane(t, now)
+		a := &rewinderOnly{Generic: "fakeagent"}
+		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
+		w := &watchState{a: a, process: os.Getpid()}
+		short := 50 * time.Millisecond
+		if err := e.keepStep(context.Background(), w, nil, l, baseKeep(keepWarm, keepIsRewinding, short)); err != nil {
+			t.Fatal(err)
+		}
+		if w.next != short {
+			t.Errorf("w.next = %v, want %v", w.next, short)
+		}
+	})
+
+	t.Run("warmed schedules immediate look", func(t *testing.T) {
+		t.Parallel()
+		_, e := keepPane(t, now)
+		a := &rewinderOnly{Generic: "fakeagent"}
+		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
+		w := &watchState{a: a, process: os.Getpid()}
+		if err := e.keepStep(context.Background(), w, nil, l, baseKeep(keepWarm, keepIsClearing, time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		if w.next != time.Millisecond {
+			t.Errorf("w.next = %v, want %v", w.next, time.Millisecond)
+		}
+	})
+}
