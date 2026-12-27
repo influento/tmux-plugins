@@ -212,6 +212,43 @@ func TestAgentArgsAndBelow(t *testing.T) {
 	}
 }
 
+// The first agent below a process is the nearest one, not the first down one
+// branch, and a stopped one is found but does not run.
+func TestFirstAgentBelow(t *testing.T) {
+	fakeProcs(t, map[int][]string{
+		10: {"1", "S", "zsh", "zsh"},
+		11: {"10", "S", "bash", "bash"},
+		12: {"11", "S", "fakeagent", "fakeagent"},
+		13: {"10", "T", "fakeagent", "fakeagent"},
+		20: {"1", "S", "zsh", "zsh"},
+		21: {"20", "T", "fakeagent", "fakeagent"},
+		30: {"1", "S", "zsh", "zsh"},
+	})
+	names := []string{"fakeagent"}
+	tree := processTree()
+	for _, c := range []struct {
+		name  string
+		pid   int
+		first int
+		runs  bool
+	}{
+		{"a stopped agent nearer than a running one", 10, 13, true},
+		{"the process itself", 12, 12, true},
+		{"only a stopped agent", 20, 21, false},
+		{"the process itself, stopped", 21, 21, false},
+		{"no agent", 30, 0, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := firstAgentBelow(c.pid, names, tree); got != c.first {
+				t.Errorf("firstAgentBelow(%d) = %d, want %d", c.pid, got, c.first)
+			}
+			if got := runsAgentBelow(c.pid, names, tree); got != c.runs {
+				t.Errorf("runsAgentBelow(%d) = %v, want %v", c.pid, got, c.runs)
+			}
+		})
+	}
+}
+
 // A hook counts for a run only when the run is above it: a headless run
 // whose hook process was killed (a Stop hook's timeout kills its process
 // group) sends its last hooks from under init, with the pane's run still

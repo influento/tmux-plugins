@@ -144,13 +144,13 @@ func nearestAgentArgs(pid int, names []string, stop, server int) (args []string,
 // process. A stopped one counts: it can go on. tree maps a pid to its
 // children.
 func hasAgentBelow(pid int, names []string, tree map[int][]proc) bool {
-	return anyBelow(pid, tree, func(p proc) bool { return isAgentProc(p, names) })
+	return firstAgentBelow(pid, names, tree) != 0
 }
 
 // runsAgentBelow reports whether an agent process at or below pid runs,
 // not stopped: only then does an agent, not a shell, read the terminal.
 func runsAgentBelow(pid int, names []string, tree map[int][]proc) bool {
-	return anyBelow(pid, tree, func(p proc) bool { return isAgentProc(p, names) && p.state != 'T' })
+	return firstBelow(pid, tree, func(p proc) bool { return isAgentProc(p, names) && p.state != 'T' }) != 0
 }
 
 // OwnerRuns reports whether a process named owner, an agent's command,
@@ -160,23 +160,21 @@ func OwnerRuns(pid int, owner string) bool {
 	return tree != nil && runsAgentBelow(pid, []string{owner}, tree)
 }
 
-// anyBelow reports whether pid, or a process below it, is one that ok
-// accepts.
-func anyBelow(pid int, tree map[int][]proc, ok func(proc) bool) bool {
+// firstBelow is the pid of the first process at or below pid, breadth
+// first, that ok accepts; 0 for none.
+func firstBelow(pid int, tree map[int][]proc, ok func(proc) bool) int {
 	if p, err := readProc(pid); err == nil && ok(p) {
-		return true
+		return pid
 	}
-	queue := []int{pid}
-	for len(queue) > 0 {
+	for queue := []int{pid}; len(queue) > 0; queue = queue[1:] {
 		for _, c := range tree[queue[0]] {
 			if ok(c) {
-				return true
+				return c.pid
 			}
 			queue = append(queue, c.pid)
 		}
-		queue = queue[1:]
 	}
-	return false
+	return 0
 }
 
 // agentName is the name of the agent process p: its process name, or for
@@ -213,18 +211,7 @@ func nestedProcs(pid int, names []string, tree map[int][]proc) []proc {
 // firstAgentBelow is the pid of the first agent process at or below pid,
 // breadth first; 0 for none.
 func firstAgentBelow(pid int, names []string, tree map[int][]proc) int {
-	if p, err := readProc(pid); err == nil && isAgentProc(p, names) {
-		return pid
-	}
-	for queue := []int{pid}; len(queue) > 0; queue = queue[1:] {
-		for _, c := range tree[queue[0]] {
-			if isAgentProc(c, names) {
-				return c.pid
-			}
-			queue = append(queue, c.pid)
-		}
-	}
-	return 0
+	return firstBelow(pid, tree, func(p proc) bool { return isAgentProc(p, names) })
 }
 
 // nearestAgentPid is the pid of the nearest agent process from pid up, in
