@@ -157,12 +157,3 @@ func (a *app) bindWheel(ctx context.Context) error {
 
 // wheelCommand also tells a binding of tmux-agent's from the user's.
 const wheelCommand = "sidebar wheel"
-
-// TmuxHookEvents lists the events tmux-init sets, for tests.
-func TmuxHookEvents() []string {
-	var ev []string
-	for _, h := range tmuxHooks {
-		ev = append(ev, h.event)
-	}
-	return ev
-}

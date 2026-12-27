@@ -627,7 +627,8 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 	// The picker waits on the user; only the tmux calls are bounded.
 	target, err := ui.Pick(context.WithoutCancel(ctx), rows, ui.PickOptions{
 		Self: a.self, Client: client, Start: start, State: state, Width: width,
-		Cursor: theme.Read(ctx, a.tmux).Surface0, Listen: listen, Want: wantIf(listen != "", want), Going: going, Noted: noted, Open: open, Env: serverVarsFor(a.getenv)})
+		Cursor: theme.Read(ctx, a.tmux).Surface0, Listen: listen, Want: wantIf(listen != "", want), Going: going, Noted: noted, Open: open, Env: serverVarsFor(a.getenv),
+	})
 	stopTick()
 	if listen != "" {
 		_ = os.Remove(listen) // fzf is gone; the panel may be too, so no tmux call
@@ -675,7 +676,7 @@ func (a *app) leavePanel(ctx context.Context, client, self, origin, target strin
 	if err := a.side.Go(ctx, client, target); err != nil {
 		return err
 	}
-	land := ""
+	var land string
 	if _, rest, _ := strings.Cut(target, ":"); strings.Contains(rest, ".") || strings.HasPrefix(target, "%") {
 		p, err := a.tmux.Display(ctx, target, "#{pane_id}")
 		if err != nil {
