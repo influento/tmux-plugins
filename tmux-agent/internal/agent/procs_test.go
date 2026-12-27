@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -38,7 +39,31 @@ func fakeProcs(t *testing.T, procs map[int][]string) {
 	}
 	old := procRoot
 	procRoot = root
-	t.Cleanup(func() { procRoot = old })
+	bootTime = sync.OnceValue(readBootTime) // the cached one is another root's
+	t.Cleanup(func() {
+		procRoot = old
+		bootTime = sync.OnceValue(readBootTime)
+	})
+}
+
+func TestStartUnix(t *testing.T) {
+	fakeProcs(t, map[int][]string{12: {"1", "S", "node", "node"}})
+	if got := startUnix(proc{start: "250"}); got != 0 {
+		t.Errorf("with no boot time: %d, want 0", got)
+	}
+
+	fakeProcs(t, map[int][]string{12: {"1", "S", "node", "node"}})
+	setStarts(t, 1700000000, map[int]int64{12: 250})
+	p, err := readProc(12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := startUnix(p); got != 1700000002 {
+		t.Errorf("start = %d, want 1700000002", got)
+	}
+	if got := startUnix(proc{}); got != 0 {
+		t.Errorf("with no start ticks: %d, want 0", got)
+	}
 }
 
 func TestReadProc(t *testing.T) {

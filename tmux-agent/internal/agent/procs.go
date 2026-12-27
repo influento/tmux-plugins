@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
@@ -52,6 +53,36 @@ func readProc(pid int) (proc, error) {
 		p.argv = strings.Split(strings.TrimSuffix(string(cmdline), "\x00"), "\x00")
 	}
 	return p, nil
+}
+
+// bootTime is readBootTime's result, read once per process.
+var bootTime = sync.OnceValue(readBootTime)
+
+// readBootTime is when the machine started, in unix seconds; 0 when unknown.
+func readBootTime() int64 {
+	data, err := os.ReadFile(filepath.Join(procRoot, "stat"))
+	if err != nil {
+		return 0
+	}
+	for l := range strings.SplitSeq(string(data), "\n") {
+		if v, ok := strings.CutPrefix(l, "btime "); ok {
+			n, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64) // 0 when garbled
+			return n
+		}
+	}
+	return 0
+}
+
+// clockTicks is USER_HZ, the unit of a process's start time: 100 on Linux.
+const clockTicks = 100
+
+// startUnix is when process p started, in unix seconds; 0 when unknown.
+func startUnix(p proc) int64 {
+	ticks, err := strconv.ParseInt(p.start, 10, 64)
+	if err != nil || bootTime() == 0 {
+		return 0
+	}
+	return bootTime() + ticks/clockTicks
 }
 
 // isStopped reports whether process pid is stopped by a signal now.

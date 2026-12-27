@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
@@ -121,31 +120,4 @@ func (e *Env) runsOf(procs []proc) (names []string, roles string) {
 	slices.Sort(names)
 	slices.Sort(rs)
 	return names, strings.Join(rs, " ")
-}
-
-// bootTime is when the machine started, in unix seconds; 0 when unknown.
-var bootTime = sync.OnceValue(func() int64 {
-	data, err := os.ReadFile(procRoot + "/stat")
-	if err != nil {
-		return 0
-	}
-	for _, l := range strings.Split(string(data), "\n") {
-		if v, ok := strings.CutPrefix(l, "btime "); ok {
-			n, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64) // 0 when garbled
-			return n
-		}
-	}
-	return 0
-})
-
-// clockTicks is USER_HZ, the unit of a process's start time: 100 on Linux.
-const clockTicks = 100
-
-// startUnix is when process p started, in unix seconds; 0 when unknown.
-func startUnix(p proc) int64 {
-	ticks, err := strconv.ParseInt(p.start, 10, 64)
-	if err != nil || bootTime() == 0 {
-		return 0
-	}
-	return bootTime() + ticks/clockTicks
 }

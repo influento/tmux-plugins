@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -18,9 +16,6 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
-
-// linuxClockTick is Linux's USER_HZ for /proc/<pid>/stat start time ticks.
-const linuxClockTick = 100
 
 // escapedMinAge is how old a process that left a live agent's tree must be
 // to count: a tool call's helper that exits within it never shows.
@@ -80,23 +75,6 @@ func hasUserBus(getenv func(string) string) bool {
 		}
 	}
 	return false
-}
-
-// procBootTime returns the kernel boot time in unix seconds from <procRoot>/stat.
-func procBootTime() int64 {
-	b, err := os.ReadFile(filepath.Join(procRoot, "stat"))
-	if err != nil {
-		return 0
-	}
-	s := bufio.NewScanner(bytes.NewReader(b))
-	for s.Scan() {
-		if rest, ok := strings.CutPrefix(s.Text(), "btime "); ok {
-			if n, err := strconv.ParseInt(strings.TrimSpace(rest), 10, 64); err == nil {
-				return n
-			}
-		}
-	}
-	return 0
 }
 
 // formatProcCommand returns a compact, readable command line for p.
@@ -215,7 +193,6 @@ func (e *Env) boxProcesses(box string, all bool) (procs []BoxProcess, launcherAl
 		}
 	}
 
-	btime := procBootTime()
 	now := e.now()
 	out := make([]BoxProcess, 0, len(byPID))
 	for _, pid := range pids {
@@ -223,12 +200,7 @@ func (e *Env) boxProcesses(box string, all bool) (procs []BoxProcess, launcherAl
 		if !ok || excluded[pid] {
 			continue
 		}
-		var started int64
-		if btime > 0 && p.start != "" {
-			if ticks, err := strconv.ParseInt(p.start, 10, 64); err == nil && ticks >= 0 {
-				started = btime + ticks/linuxClockTick
-			}
-		}
+		started := startUnix(p)
 		// An unknown start counts as old: hiding it could lose it.
 		if !all && len(agentRoots) > 0 && started > 0 && now.Sub(time.Unix(started, 0)) < escapedMinAge {
 			continue
