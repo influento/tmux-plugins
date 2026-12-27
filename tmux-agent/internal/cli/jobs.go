@@ -426,11 +426,15 @@ func (a *app) runWatchWorker(sigCtx context.Context, j store.ManagedJob) error {
 		a.cleanupJob(sigCtx, j)
 		return err
 	}
+	watchCtx, cancelWatch := context.WithCancel(sigCtx)
+	defer cancelWatch()
 	done := make(chan struct{})
+	waitDone := make(chan struct{})
 	go func() {
+		defer close(waitDone)
 		select {
 		case <-done:
-		case <-sigCtx.Done():
+		case <-watchCtx.Done():
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 			select {
 			case <-done:
@@ -443,25 +447,33 @@ func (a *app) runWatchWorker(sigCtx context.Context, j store.ManagedJob) error {
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 0, 4096), 256*1024)
 	for sc.Scan() {
+		if sigCtx.Err() != nil {
+			break
+		}
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
 			continue
 		}
 		cur, ok := a.currentJob(sigCtx, j.ID)
 		if !ok {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+			cancelWatch()
 			break
 		}
 		_ = a.deliverPrompt(sigCtx, cur.Pane, "job:"+j.ID, jobTag(cur)+" "+line)
 	}
+	if err := sc.Err(); err != nil {
+		a.logf("job %s: read stdout: %v", j.ID, err)
+		cancelWatch()
+	}
 	_ = cmd.Wait()
 	close(done)
+	<-waitDone
 	a.cleanupJob(sigCtx, j)
 	return nil
 }
 
 func (a *app) currentJob(parent context.Context, id string) (store.ManagedJob, bool) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), commandTimeout)
+	ctx, cancel := context.WithTimeout(parent, commandTimeout)
 	defer cancel()
 	unlock, err := a.lockJobs(ctx)
 	if err != nil {

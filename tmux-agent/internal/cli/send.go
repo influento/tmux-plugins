@@ -457,7 +457,7 @@ func (a *app) submitPrompt(ctx, waitCtx context.Context, p agent.AgentPane, pr a
 // deliverPrompt submits text to the agent in pane. Failures are logged
 // under from and returned so callers can warn.
 func (a *app) deliverPrompt(parent context.Context, pane, from, text string) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), promptDeliverTimeout)
+	ctx, cancel := context.WithTimeout(parent, promptDeliverTimeout)
 	defer cancel()
 	p, err := a.agentTarget(ctx, pane)
 	if err != nil {
