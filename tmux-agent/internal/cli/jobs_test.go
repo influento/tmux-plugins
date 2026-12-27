@@ -38,9 +38,13 @@ func TestLockJobsExcludes(t *testing.T) {
 		t.Error("the job lock was free while lockJobs held it")
 	}
 	unlock()
-	again, ok, err := lockfile.TryLock(path)
-	if err != nil || !ok {
-		t.Fatalf("the job lock after unlock: free %v, %v; want free", ok, err)
+	// A concurrent test that forks while lockJobs holds the fd briefly keeps
+	// the lock until exec closes the fd; Lock waits past that window.
+	waitCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	again, err := lockfile.Lock(waitCtx, path)
+	if err != nil {
+		t.Fatalf("the job lock after unlock: %v; want free", err)
 	}
 	again()
 }
