@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -29,24 +30,39 @@ const Guard = " || true"
 
 // Run runs main, which writes its output and errors to out and returns an
 // exit code, and gives logf, as one line, whatever it wrote, its exit code
-// when not 0, or its panic. The runtime writes a fatal error to the file
-// at crashLog. It returns the exit code of the job: 0.
+// when not 0, or its panic and stack. The runtime writes a fatal error to
+// the file at crashLog. It returns the exit code of the job: 0.
 func Run(command []string, crashLog string, main func(out io.Writer) int, logf func(line string)) int {
-	if f, err := os.OpenFile(crashLog, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600); err == nil {
-		_ = debug.SetCrashOutput(f, debug.CrashOptions{}) // best effort: the job runs without it
-		_ = f.Close()                                     // SetCrashOutput keeps its own copy
+	if crashLog != "" {
+		if err := os.MkdirAll(filepath.Dir(crashLog), 0o700); err == nil {
+			if f, err := os.OpenFile(crashLog, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600); err == nil {
+				_ = debug.SetCrashOutput(f, debug.CrashOptions{}) // best effort: the job runs without it
+				_ = f.Close()                                     // SetCrashOutput keeps its own copy
+			}
+		}
 	}
 	var out bytes.Buffer
 	defer func() {
 		if r := recover(); r != nil {
-			fmt.Fprintf(&out, "panic: %v", r)
+			fmt.Fprintf(&out, "\npanic: %v\n%s", r, debug.Stack())
 		}
-		if out.Len() > 0 {
-			logf(fmt.Sprintf("tmux hook %s: %s", strings.Join(command, " "), strings.TrimSpace(out.String())))
+		if line := oneLine(out.String()); line != "" {
+			logf(fmt.Sprintf("tmux hook %s: %s", strings.Join(command, " "), line))
 		}
 	}()
 	if code := main(&out); code != 0 {
-		fmt.Fprintf(&out, "exit %d", code)
+		fmt.Fprintf(&out, "\nexit %d", code)
 	}
 	return 0
+}
+
+func oneLine(s string) string {
+	s = strings.ReplaceAll(s, "\r", "\n")
+	var lines []string
+	for line := range strings.SplitSeq(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "; ")
 }
