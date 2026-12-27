@@ -546,7 +546,7 @@ Rules:
   next prompt: nothing wakes it. A hook that told the agent something
   already (a handoff's held prompts, whose text must arrive whole) tells
   it at the next event. A prompt of the user's, not one `send` typed,
-  that uses a word as a name (after `to`, `ask`, `tell`, `reach`, `ping`,
+  that uses a word as a name (after `ask`, `tell`, `reach`, `ping`,
   `message`, `agent`, or before `agent`) that no live agent has, gets a
   line: near a live name (one letter, two past 5), ask the user; after
   `agent` (not "X agent Y"), `send --start` starts it. The `tmux-peers`
