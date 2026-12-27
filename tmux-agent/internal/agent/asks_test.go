@@ -308,3 +308,47 @@ func bashTurn(command string) []string {
 		}),
 	}
 }
+
+// Only the marker that opened a code fence closes it, and what a fence
+// holds is neither a heading, nor a point, nor a question.
+func TestReasonsSkipFences(t *testing.T) {
+	for _, tt := range []struct {
+		name, message, asks, question string
+	}{
+		{
+			name:    "heading in a fence with the other marker inside",
+			message: "```\n~~~\n## Needs you\n\n- Merge?\n```\n",
+		},
+		{
+			name:    "heading after a closed fence",
+			message: "~~~\n```\n~~~\n## Needs you\n\n- Pick a name\n",
+			asks:    "1 ask: Pick a name",
+		},
+		{
+			name:    "points in a fence of the section",
+			message: "## Needs you\n\n- Pick a name\n\n```\n~~~\n- one\n## Info\n```\n\n- Pick a colour\n",
+			asks:    "2 asks: Pick a name",
+		},
+		{
+			name:     "question after a closed fence",
+			message:  "```\n~~~\n```\nMerge it?\n",
+			question: "Merge it?",
+		},
+		{
+			name:    "question in an open fence",
+			message: "```\n~~~\nMerge it?\n",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := agent.AsksReason(tt.message); got != tt.asks {
+				t.Errorf("AsksReason = %q, want %q", got, tt.asks)
+			}
+			if tt.asks != "" {
+				return // a message with asks is not read for a question
+			}
+			if got := agent.QuestionReason(tt.message); got != tt.question {
+				t.Errorf("QuestionReason = %q, want %q", got, tt.question)
+			}
+		})
+	}
+}

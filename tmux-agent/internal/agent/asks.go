@@ -58,30 +58,44 @@ var (
 	sentenceEnd = regexp.MustCompile(`[.!?:]\s+`)
 )
 
+// codeFence is the marker of the code fence that a walk over a message's
+// lines is in, "" outside one.
+type codeFence string
+
+// toggle reports whether line is a fence marker, and opens or closes the
+// fence by it. The other marker inside a fence does neither.
+func (f *codeFence) toggle(line string) bool {
+	m := fence.FindStringSubmatch(line)
+	if m == nil {
+		return false
+	}
+	switch marker := codeFence(m[1]); *f {
+	case "":
+		*f = marker
+	case marker:
+		*f = ""
+	}
+	return true
+}
+
 // AsksReason is the reason a turn's last message hands the user: its last
 // markdown heading outside a code fence names "Needs you" and has content
 // under it. The asks are the points under it, else its first line. "" for
 // a message without the section.
 func AsksReason(message string) string {
 	var (
-		inFence string
+		open    codeFence
 		section []string // the lines under the last heading
 		isAsks  bool
 	)
 	for line := range strings.SplitSeq(message, "\n") {
-		if m := fence.FindStringSubmatch(line); m != nil {
-			switch inFence {
-			case "":
-				inFence = m[1]
-			case m[1]:
-				inFence = ""
-			}
+		if open.toggle(line) {
 			if isAsks {
 				section = append(section, line)
 			}
 			continue
 		}
-		if inFence == "" {
+		if open == "" {
 			if m := heading.FindStringSubmatch(line); m != nil {
 				isAsks, section = needsYou.MatchString(m[1]), nil
 				continue
@@ -96,20 +110,15 @@ func AsksReason(message string) string {
 	}
 	var points []string
 	first := ""
-	inFence = ""
+	open = ""
 	for _, line := range section {
-		if m := fence.FindStringSubmatch(line); m != nil {
-			if inFence == "" {
-				inFence = m[1]
-			} else if inFence == m[1] {
-				inFence = ""
-			}
+		if open.toggle(line) {
 			continue
 		}
 		if first == "" && strings.TrimSpace(line) != "" {
 			first = line
 		}
-		if m := point.FindStringSubmatch(line); m != nil && inFence == "" {
+		if m := point.FindStringSubmatch(line); m != nil && open == "" {
 			points = append(points, m[1])
 		}
 	}
@@ -130,23 +139,17 @@ func AsksReason(message string) string {
 // list's last point is a paragraph of its own. "" for none.
 func QuestionReason(message string) string {
 	var (
-		inFence string
-		last    []string // the last paragraph's lines; none after a fence
-		fresh   = true   // the next line starts a paragraph
+		open  codeFence
+		last  []string // the last paragraph's lines; none after a fence
+		fresh = true   // the next line starts a paragraph
 	)
 	for line := range strings.SplitSeq(message, "\n") {
-		if m := fence.FindStringSubmatch(line); m != nil {
-			switch inFence {
-			case "":
-				inFence = m[1]
-			case m[1]:
-				inFence = ""
-			}
+		if open.toggle(line) {
 			last, fresh = nil, true
 			continue
 		}
 		switch {
-		case inFence != "":
+		case open != "":
 		case strings.TrimSpace(line) == "":
 			fresh = true
 		default:
