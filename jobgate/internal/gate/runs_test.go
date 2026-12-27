@@ -28,17 +28,17 @@ func TestStats(t *testing.T) {
 		runs = append(runs, Run{Key: "a", WaitMS: i * 1000, RunMS: i * 10000})
 	}
 	runs = append(runs, Run{Key: "b", WaitMS: 0, RunMS: 500})
-	got := Stats(runs)
+	got := stats(runs)
 	want := []KeyStats{
 		{Key: "a", Runs: 10, Wait: Spread{P50: 5000, P90: 9000, Max: 10000}, Run: Spread{P50: 50000, P90: 90000, Max: 100000}},
 		{Key: "b", Runs: 1, Wait: Spread{}, Run: Spread{P50: 500, P90: 500, Max: 500}},
 	}
 	if len(got) != len(want) {
-		t.Fatalf("Stats = %+v, want %+v", got, want)
+		t.Fatalf("stats = %+v, want %+v", got, want)
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Errorf("Stats[%d] = %+v, want %+v", i, got[i], want[i])
+			t.Errorf("stats[%d] = %+v, want %+v", i, got[i], want[i])
 		}
 	}
 }
@@ -49,8 +49,8 @@ func TestExpect(t *testing.T) {
 	if _, got := Classify(runs, "gate"); got != 60*time.Second {
 		t.Errorf("Classify(gate) = %v, want 1m0s", got)
 	}
-	if _, got := Classify(runs, "new"); got != UnknownExpect {
-		t.Errorf("Classify(new) = %v, want %v", got, UnknownExpect)
+	if _, got := Classify(runs, "new"); got != unknownExpect {
+		t.Errorf("Classify(new) = %v, want %v", got, unknownExpect)
 	}
 }
 
@@ -70,8 +70,8 @@ func TestExpectIgnoresFailedRuns(t *testing.T) {
 	if class, got := Classify(runs, "suite"); class != Long || got != 120*time.Second {
 		t.Errorf("Classify(suite) = %s, %v; want long, 2m0s", class, got)
 	}
-	if class, got := Classify(runs, "failing"); class != Unknown || got != UnknownExpect {
-		t.Errorf("Classify(failing) = %s, %v; want unknown, %v", class, got, UnknownExpect)
+	if class, got := Classify(runs, "failing"); class != Unknown || got != unknownExpect {
+		t.Errorf("Classify(failing) = %s, %v; want unknown, %v", class, got, unknownExpect)
 	}
 }
 

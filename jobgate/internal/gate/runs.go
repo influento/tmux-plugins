@@ -86,15 +86,15 @@ func readLines[T any](path string) ([]T, error) {
 	return out, s.Err()
 }
 
-// UnknownExpect is the run time of a key with no passing runs: a new command
+// unknownExpect is the run time of a key with no passing runs: a new command
 // neither jumps ahead of a short gate nor starves behind long ones.
-const UnknownExpect = 60 * time.Second
+const unknownExpect = 60 * time.Second
 
 // expectOver is how many of a key's last runs its expected time takes.
 const expectOver = 20
 
 // expect is the median run time of key's last passing runs; ok is false,
-// and the time UnknownExpect, for a key with none.
+// and the time unknownExpect, for a key with none.
 func expect(runs []Run, key string) (d time.Duration, ok bool) {
 	var ms []int64
 	for _, r := range slices.Backward(runs) {
@@ -106,7 +106,7 @@ func expect(runs []Run, key string) (d time.Duration, ok bool) {
 		}
 	}
 	if len(ms) == 0 {
-		return UnknownExpect, false
+		return unknownExpect, false
 	}
 	return time.Duration(percentile(ms, 0.5)) * time.Millisecond, true
 }
@@ -126,8 +126,8 @@ type KeyStats struct {
 	Run  Spread `json:"run_ms"`
 }
 
-// Stats sums the runs up by key, in the order keys first ran.
-func Stats(runs []Run) []KeyStats {
+// stats sums the runs up by key, in the order keys first ran.
+func stats(runs []Run) []KeyStats {
 	var keys []string
 	waits := map[string][]int64{}
 	ran := map[string][]int64{}
@@ -237,7 +237,7 @@ func Summarize(runs []Run, events []Event) Summary {
 		TargetMS:     ShortWaitTarget.Milliseconds(),
 		ShortRanLong: shortLong, NewRanLong: newLong,
 		Errors: errs,
-		Keys:   Stats(runs), Samples: samples,
+		Keys:   stats(runs), Samples: samples,
 	}
 }
 
