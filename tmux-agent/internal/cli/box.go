@@ -157,10 +157,8 @@ func (a *app) boxKillCommand(args []string) error {
 func (a *app) resolveBoxSource(ctx context.Context, src string) (box, from string, err error) {
 	if agentbox.Valid(src) {
 		from = src
-		if a.env.Store != nil {
-			if m, ok, _ := a.env.Store.LoadBox(src); ok && m.Window != "" {
-				from = m.Window
-			}
+		if m, ok, _ := a.env.Store.LoadBox(src); ok && m.Window != "" {
+			from = m.Window
 		}
 		return src, from, nil
 	}

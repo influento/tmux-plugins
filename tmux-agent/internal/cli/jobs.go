@@ -27,9 +27,6 @@ import (
 )
 
 func (a *app) lockJobs(ctx context.Context) (func(), error) {
-	if a.env.LockPath == "" {
-		return func() {}, nil
-	}
 	return lockfile.Lock(ctx, filepath.Join(filepath.Dir(a.env.LockPath), "jobs.lock"))
 }
 

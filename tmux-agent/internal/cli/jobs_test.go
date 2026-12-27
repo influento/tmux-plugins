@@ -12,11 +12,37 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
+
+// While one tmux-agent holds the job lock, another cannot take it.
+func TestLockJobsExcludes(t *testing.T) {
+	t.Parallel()
+	env := map[string]string{"XDG_RUNTIME_DIR": t.TempDir(), "HOME": t.TempDir()}
+	a := newApp("test", io.Discard, io.Discard, func(k string) string { return env[k] })
+	path := filepath.Join(env["XDG_RUNTIME_DIR"], "tmux-agent", "jobs.lock")
+
+	unlock, err := a.lockJobs(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, ok, err := lockfile.TryLock(path); err != nil {
+		t.Fatal(err)
+	} else if ok {
+		again()
+		t.Error("the job lock was free while lockJobs held it")
+	}
+	unlock()
+	again, ok, err := lockfile.TryLock(path)
+	if err != nil || !ok {
+		t.Fatalf("the job lock after unlock: free %v, %v; want free", ok, err)
+	}
+	again()
+}
 
 // TestRunWatchWorkerLongLineDoesNotHang: a stdout line over the 256 KiB
 // scanner limit logs the scanner error, terminates the child instead of

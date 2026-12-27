@@ -310,7 +310,7 @@ type app struct {
 	env     *agent.Env
 	side    *sidebar.Sidebar
 	self    string // the tmux-agent executable
-	logPath string // the log; none when empty
+	logPath string // the log
 	debug   bool   // TMUX_AGENT_DEBUG: hook events and share changes go to the log
 	events  events.Log
 	by      string // the subcommand: the part that writes an event
@@ -539,9 +539,6 @@ const logLimit = 4 << 20
 // logf writes a line to the log: errors no caller can show, since the
 // terminal or the hook's output belongs to the agent.
 func (a *app) logf(format string, args ...any) {
-	if a.logPath == "" {
-		return
-	}
 	line := fmt.Sprintf("%s %d %s", time.Now().Format("2006-01-02T15:04:05.000Z07:00"), os.Getpid(), fmt.Sprintf(format, args...))
 	applog.Append(a.logPath, logLimit, line)
 }
