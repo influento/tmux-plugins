@@ -37,7 +37,7 @@ type Head struct {
 	Dirty bool
 }
 
-// Timeout bounds each git call.
+// Timeout bounds a HeadOf or BranchOf read.
 const Timeout = time.Second
 
 // ErrNotARepo is a folder outside any git checkout, or one git cannot read;
@@ -47,7 +47,9 @@ var ErrNotARepo = errors.New("git: not a checkout")
 // HeadOf reads dir's checkout. dir must be absolute. Ahead, Behind and
 // Dirty stay zero when git cannot read them.
 func HeadOf(ctx context.Context, dir string) (Head, error) {
-	h, err := BranchOf(ctx, dir)
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	h, err := branchOf(ctx, dir)
 	if err != nil {
 		return Head{}, err
 	}
@@ -58,6 +60,12 @@ func HeadOf(ctx context.Context, dir string) (Head, error) {
 // BranchOf is HeadOf without Ahead, Behind and Dirty, whose git status
 // takes long in a large checkout.
 func BranchOf(ctx context.Context, dir string) (Head, error) {
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	return branchOf(ctx, dir)
+}
+
+func branchOf(ctx context.Context, dir string) (Head, error) {
 	if !filepath.IsAbs(dir) {
 		return Head{}, ErrNotARepo
 	}
@@ -79,21 +87,21 @@ func BranchOf(ctx context.Context, dir string) (Head, error) {
 
 // headRef reads the checkout's folders, and the full name of the ref HEAD
 // points at: "HEAD" when detached. An unborn branch, whose HEAD names no
-// commit, takes a second call.
+// commit, prints the folders before failing on HEAD and takes one
+// symbolic-ref call.
 func headRef(ctx context.Context, dir string) (Head, string, error) {
 	out, err := run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", "--symbolic-full-name", "HEAD")
+	f := strings.Split(out, "\n")
 	if err != nil {
-		out, err = run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
-		if err != nil {
+		if !errors.Is(err, ErrNotARepo) || len(f) < 2 || !filepath.IsAbs(f[0]) || !filepath.IsAbs(f[1]) {
 			return Head{}, "", err
 		}
 		ref, err := run(ctx, dir, "symbolic-ref", "-q", "HEAD")
 		if err != nil {
 			return Head{}, "", err
 		}
-		out += "\n" + ref
+		f = []string{f[0], f[1], ref}
 	}
-	f := strings.Split(out, "\n")
 	if len(f) != 3 {
 		return Head{}, "", ErrNotARepo
 	}
@@ -162,8 +170,6 @@ func defaultBranch(ctx context.Context, dir string) string {
 	return refs["refs/remotes/origin/HEAD"]
 }
 
-// run runs git in dir, without the caller's GIT_* settings, which would
-// point it at another repository, and without taking optional locks.
 // repoName is the name of the repository whose common git folder is dir.
 func repoName(dir string) string {
 	dir = filepath.Clean(dir)
@@ -173,9 +179,9 @@ func repoName(dir string) string {
 	return strings.TrimSuffix(filepath.Base(dir), ".git")
 }
 
+// run runs git in dir, without the caller's GIT_* settings, which would
+// point it at another repository, and without taking optional locks.
 func run(ctx context.Context, dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "GIT_") {
@@ -184,9 +190,16 @@ func run(ctx context.Context, dir string, args ...string) (string, error) {
 	}
 	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
 	out, err := cmd.Output()
+	trimmed := strings.TrimSuffix(string(out), "\n")
 	if err != nil {
-		// A killed git's own error does not name the timeout.
-		return "", errors.Join(ErrNotARepo, err, ctx.Err())
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.Exited() {
+			return trimmed, errors.Join(ErrNotARepo, err)
+		}
+		return "", err
 	}
-	return strings.TrimSuffix(string(out), "\n"), nil
+	return trimmed, nil
 }

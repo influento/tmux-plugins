@@ -3,10 +3,13 @@ package git
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func gitIn(t *testing.T, dir string, args ...string) {
@@ -147,4 +150,120 @@ func TestHeadOfAheadBehindDirty(t *testing.T) {
 	gitIn(t, local, "checkout", "-q", "-b", "feat-b")
 	gitIn(t, local, "commit", "-q", "--allow-empty", "-m", "two")
 	counts("branch without upstream", local, 1, 0, false)
+}
+
+func writeStubGit(t *testing.T, body string) string {
+	t.Helper()
+	binDir := t.TempDir()
+	path := filepath.Join(binDir, "git")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return binDir
+}
+
+func countLines(t *testing.T, path string) int {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := strings.TrimSpace(string(b))
+	if s == "" {
+		return 0
+	}
+	return len(strings.Split(s, "\n"))
+}
+
+func TestHeadOfErrorsAndSingleInvocation(t *testing.T) {
+	dir := t.TempDir()
+
+	t.Run("canceled context", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := HeadOf(ctx, dir)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want context.Canceled", err)
+		}
+		if errors.Is(err, ErrNotARepo) {
+			t.Errorf("err = %v, must not wrap ErrNotARepo", err)
+		}
+	})
+
+	t.Run("missing git", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		_, err := HeadOf(context.Background(), dir)
+		if !errors.Is(err, exec.ErrNotFound) {
+			t.Errorf("err = %v, want exec.ErrNotFound", err)
+		}
+		if errors.Is(err, ErrNotARepo) {
+			t.Errorf("err = %v, must not wrap ErrNotARepo", err)
+		}
+	})
+
+	t.Run("timeout does not masquerade or double-invoke", func(t *testing.T) {
+		logFile := filepath.Join(t.TempDir(), "calls")
+		stubDir := writeStubGit(t, fmt.Sprintf("echo call >> %q\nexec sleep 10", logFile))
+		t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		_, err := HeadOf(ctx, dir)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("err = %v, want context.DeadlineExceeded", err)
+		}
+		if errors.Is(err, ErrNotARepo) {
+			t.Errorf("err = %v, must not wrap ErrNotARepo", err)
+		}
+		if n := countLines(t, logFile); n != 1 {
+			t.Errorf("git invoked %d times on timeout, want 1", n)
+		}
+	})
+
+	t.Run("non-repo invokes git once", func(t *testing.T) {
+		realGit, err := exec.LookPath("git")
+		if err != nil {
+			t.Skip("no git")
+		}
+		logFile := filepath.Join(t.TempDir(), "calls")
+		stubDir := writeStubGit(t, fmt.Sprintf("echo call >> %q\nexec %q \"$@\"", logFile, realGit))
+		t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		_, err = HeadOf(context.Background(), dir)
+		if !errors.Is(err, ErrNotARepo) {
+			t.Errorf("err = %v, want ErrNotARepo", err)
+		}
+		if n := countLines(t, logFile); n != 1 {
+			t.Errorf("git invoked %d times on non-repo, want 1", n)
+		}
+	})
+
+	t.Run("shared deadline bounds status too", func(t *testing.T) {
+		gitDir := filepath.Join(dir, ".git")
+		stubDir := writeStubGit(t, fmt.Sprintf(`case "$3" in
+rev-parse)
+	printf '%%s\n%%s\nrefs/heads/main\n' %q %q
+	exit 0
+	;;
+status)
+	exec sleep 10
+	;;
+esac`, gitDir, gitDir))
+		t.Setenv("PATH", stubDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		h, err := HeadOf(ctx, dir)
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatalf("HeadOf() err = %v, want nil (Branch still read)", err)
+		}
+		if h.Branch != "main" || h.Dirty || h.Ahead != 0 || h.Behind != 0 {
+			t.Errorf("HeadOf() = %+v, want main clean", h)
+		}
+		if elapsed >= Timeout {
+			t.Errorf("HeadOf() took %v, expected to stop at shared deadline", elapsed)
+		}
+	})
 }
