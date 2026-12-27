@@ -364,8 +364,33 @@ func TestRunsOldReadByStatsAndRun(t *testing.T) {
 
 // Without /proc/pressure/cpu, low memory in /proc/meminfo still holds a job.
 // Without MemAvailable in /proc/meminfo, a job does not stall on low memory.
+// In both cases the start event and jobgate log leave load out rather than
+// reporting the unread half as 0.
 func TestPartialProcRead(t *testing.T) {
 	t.Parallel()
+	assertNoStartLoad := func(t *testing.T, sb *tmuxtest.Sandbox, events []gate.Event) {
+		t.Helper()
+		var sawStart bool
+		for _, e := range events {
+			if e.Event == gate.EventStart {
+				sawStart = true
+				if e.Load != nil {
+					t.Errorf("start event logged partial load %+v, want nil", e.Load)
+				}
+			}
+		}
+		if !sawStart {
+			t.Error("no start event logged")
+		}
+		out, err := sb.Cmd(t, "jobgate", "log").Output()
+		if err != nil {
+			t.Fatalf("jobgate log: %v", err)
+		}
+		if strings.Contains(string(out), "CPU stall") || strings.Contains(string(out), "MiB free") {
+			t.Errorf("jobgate log printed partial load:\n%s", out)
+		}
+	}
+
 	t.Run("low memory still holds without PSI", func(t *testing.T) {
 		t.Parallel()
 		sb := sandbox(t)
@@ -379,8 +404,9 @@ func TestPartialProcRead(t *testing.T) {
 		}
 		sb.Setenv(procEnv, proc)
 		start(t, sb, "run", "--wait-max", "1s", "--", "true").wait(t, 5*time.Second)
+		events := logged(t, sb)
 		var waits []gate.Reason
-		for _, e := range logged(t, sb) {
+		for _, e := range events {
 			if e.Event == gate.EventWait {
 				waits = append(waits, e.Reason)
 			}
@@ -388,6 +414,7 @@ func TestPartialProcRead(t *testing.T) {
 		if !slices.Equal(waits, []gate.Reason{gate.ReasonMemLow}) {
 			t.Errorf("wait reasons %v, want [mem_low]", waits)
 		}
+		assertNoStartLoad(t, sb, events)
 	})
 
 	t.Run("missing MemAvailable does not stall on low memory", func(t *testing.T) {
@@ -400,10 +427,12 @@ func TestPartialProcRead(t *testing.T) {
 		}
 		sb.Setenv(procEnv, proc)
 		start(t, sb, "run", "--wait-max", "2s", "--", "true").wait(t, 5*time.Second)
-		for _, e := range logged(t, sb) {
+		events := logged(t, sb)
+		for _, e := range events {
 			if e.Event == gate.EventWait {
 				t.Errorf("job waited (%s: %s), want immediate start when MemAvailable is missing", e.Reason, e.Why)
 			}
 		}
+		assertNoStartLoad(t, sb, events)
 	})
 }

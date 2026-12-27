@@ -275,11 +275,17 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 	}
 	s := seen{unread: unreadErr(unread)}
 	l, err := (gate.Machine{Proc: a.Proc}).Read()
+	var viewLoad *gate.Load
 	if err != nil {
 		s.machineErr = err
-	}
-	if err == nil || l != (gate.Load{}) {
+		if l != (gate.Load{}) {
+			// Enforce whichever half was read, but leave load out of the
+			// start event so the unread half is not logged as 0.
+			viewLoad = &l
+		}
+	} else {
 		s.load = &l
+		viewLoad = &l
 	}
 	for _, j := range jobs {
 		if j.ID != job.ID && j.State != gate.Waiting {
@@ -287,7 +293,7 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 		}
 	}
 	a.recover(jobs, unread)
-	view := gate.View{Jobs: jobs, Load: s.load, Boxed: a.boxes.Slice != ""}
+	view := gate.View{Jobs: jobs, Load: viewLoad, Boxed: a.boxes.Slice != ""}
 	if last, ok, err := d.LastSample(); err != nil {
 		a.fail(job.ID, "read the last sample", err)
 	} else if ok {
