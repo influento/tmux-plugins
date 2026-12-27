@@ -47,6 +47,9 @@ const (
 	// guardEvery is how often a sample's guard looks whether its holder
 	// still lives.
 	guardEvery = 500 * time.Millisecond
+	// guardGiveUp is how long a guard's looks may fail in a row before it
+	// ends: the next decision that can read the folder lifts the caps.
+	guardGiveUp = 10 * time.Minute
 	// detachTimeout bounds the guard's move out of its holder's box: past
 	// it the guard works from inside.
 	detachTimeout = 2 * time.Second
@@ -298,7 +301,9 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease, boxes gate.Boxes) (gate.V
 			s.running++
 		}
 	}
-	a.recover(jobs, unread)
+	if err := a.recover(jobs, unread, boxes); err != nil {
+		a.fail("", "read the caps", err)
+	}
 	view := gate.View{Jobs: jobs, Load: viewLoad, Boxed: boxes.Slice != ""}
 	if last, ok, err := d.LastSample(); err != nil {
 		a.fail(job.ID, "read the last sample", err)
@@ -357,35 +362,28 @@ func (a *App) capOthers(job gate.Job, boxes gate.Boxes, now time.Time) {
 	_ = g.Process.Release() // it outlives the holder; nothing waits on it
 }
 
-// uncap lifts the caps of holder's sample, if they are still its own,
-// under the decision lock, and logs the sample's end. Its error says it did
-// not get the lock and changed nothing: without it, it would race the
-// decisions that write the same files. The caps are then the guard's to
-// lift, or the next decision's.
-func (a *App) uncap(holder string, why gate.OffReason) error {
+// endSample lifts the caps of the holder's own sample, if they are still
+// its own, under the decision lock, and logs the sample's end. Without the
+// lock it changes nothing: it would race the decisions that write the same
+// files. The caps are then the guard's to lift, or the next decision's, as
+// they are when their record cannot be read.
+func (a *App) endSample(holder string, why gate.OffReason) {
 	d := a.dir()
 	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
 	defer cancel()
 	unlock, err := lockfile.Lock(ctx, d.LockPath())
 	if err != nil {
-		return err
+		a.fail(holder, "uncap", err)
+		return
 	}
 	defer unlock()
 	caps, ok, err := d.ReadCaps()
 	if err != nil {
 		a.fail(holder, "uncap", err)
-		return nil
+		return
 	}
 	if ok && caps.Holder == holder {
 		a.uncapNow(caps, why)
-	}
-	return nil
-}
-
-// endSample lifts the caps of the holder's own sample.
-func (a *App) endSample(holder string, why gate.OffReason) {
-	if err := a.uncap(holder, why); err != nil {
-		a.fail(holder, "uncap", err)
 	}
 }
 
@@ -414,18 +412,47 @@ func (a *App) uncapNow(caps gate.Caps, why gate.OffReason) {
 }
 
 // recover lifts the caps of a sample whose holder no longer runs it: it
-// died, or it was released and died before it lifted them. Run it under
-// the decision lock, with what Jobs read.
-func (a *App) recover(jobs []gate.Job, unread []gate.Unread) {
-	caps, ok, err := a.dir().ReadCaps()
+// died, or it was released and died before it lifted them. Caps whose
+// record cannot be read name no holder: they go once no sample may run.
+// Run it under the decision lock, with what Jobs read. Its error says that
+// the record cannot be read and the caps stay.
+func (a *App) recover(jobs []gate.Job, unread []gate.Unread, boxes gate.Boxes) error {
+	d := a.dir()
+	caps, ok, err := d.ReadCaps()
 	if err != nil {
+		sampling := slices.ContainsFunc(jobs, func(j gate.Job) bool {
+			return j.Kind == gate.Exclusive && j.State == gate.Running
+		})
+		if sampling || len(unread) > 0 {
+			return err
+		}
+		if uerr := d.UncapLost(boxes); uerr != nil {
+			return errors.Join(err, uerr)
+		}
 		a.fail("", "read the caps", err)
-		return
+		return nil
 	}
-	if !ok || mayRun(caps.Holder, jobs, unread) {
-		return
+	if ok && !mayRun(caps.Holder, jobs, unread) {
+		a.uncapNow(caps, gate.OffRecovered)
 	}
-	a.uncapNow(caps, gate.OffRecovered)
+	return nil
+}
+
+// recoverLocked takes the decision lock and recovers.
+func (a *App) recoverLocked(boxes gate.Boxes) error {
+	d := a.dir()
+	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
+	defer cancel()
+	unlock, err := lockfile.Lock(ctx, d.LockPath())
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	jobs, unread, err := d.Jobs()
+	if err != nil {
+		return err
+	}
+	return a.recover(jobs, unread, boxes)
 }
 
 // mayRun says whether job id runs, or may: its file could not be read.
@@ -448,7 +475,8 @@ func unreadErr(unread []gate.Unread) error {
 }
 
 // guard lifts the caps of the sample of job id once its holder dies, and
-// ends when the caps are gone or another sample's. The holder's kill
+// ends when the caps are gone or another sample's, or its looks failed for
+// guardGiveUp. The holder's kill
 // leaves it: it runs in a session of its own, and outside the holder's box,
 // as a kill of the box stops every process in it.
 func (a *App) guard(args []string) int {
@@ -461,6 +489,7 @@ func (a *App) guard(args []string) int {
 	if err != nil {
 		a.logf("guard: read the box: %v", err)
 	}
+	boxes := gate.FindBoxes(a.Cgroup, self)
 	if agentbox.InCgroup(self) != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), detachTimeout)
 		pid := os.Getpid()
@@ -473,13 +502,20 @@ func (a *App) guard(args []string) int {
 	tick := time.NewTicker(guardEvery)
 	defer tick.Stop()
 	var lastErr string
+	lastGood := time.Now()
 	for range tick.C {
 		jobs, unread, err := d.Jobs()
 		if err == nil && !mayRun(id, jobs, unread) {
-			// Lifts nothing when the caps are gone or another's.
-			if err = a.uncap(id, gate.OffRecovered); err == nil {
+			// Lifts nothing when the caps are gone or a live sample's.
+			if err = a.recoverLocked(boxes); err == nil {
 				return 0
 			}
+		}
+		if err == nil {
+			lastGood = time.Now()
+		} else if time.Since(lastGood) >= guardGiveUp {
+			a.fail(id, "guard gives up", err)
+			return 1
 		}
 		caps, ok, cerr := d.ReadCaps()
 		if cerr == nil && (!ok || caps.Holder != id || caps.Ended) {

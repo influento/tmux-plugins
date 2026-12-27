@@ -21,6 +21,9 @@ import (
 // benchmark; 1% did no better.
 const CapValue = "5000 100000"
 
+// uncappedValue is the cpu.max of a box with no cap: systemd's default.
+const uncappedValue = "max 100000"
+
 // Boxes are the agents' boxes in the user's cgroup tree.
 type Boxes struct {
 	// Slice is the agents' slice folder; "" when the machine has none.
@@ -245,6 +248,34 @@ func (d Dir) Uncap(c Caps, now time.Time) (Sample, error) {
 		errs = append(errs, err)
 	}
 	return s, errors.Join(errs...)
+}
+
+// UncapLost lifts the caps whose record cannot be read, and removes the
+// record. What each box had before is lost with it, so a box at CapValue
+// gets the default. Run it under the decision lock, while no sample runs.
+// The record stays when a box could not be uncapped, for the next try.
+func (d Dir) UncapLost(b Boxes) error {
+	if b.Slice == "" {
+		return errors.New("uncap: no boxes to be seen from here")
+	}
+	names, err := b.List()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, box := range names {
+		v, err := os.ReadFile(b.cpuMax(box))
+		if err == nil && strings.TrimSpace(string(v)) == CapValue {
+			err = os.WriteFile(b.cpuMax(box), []byte(uncappedValue+"\n"), 0)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("uncap %s: %w", box, err))
+		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	return os.Remove(filepath.Join(d.Path, capsName))
 }
 
 // LastSample reads the last sample's end; ok is false for none.

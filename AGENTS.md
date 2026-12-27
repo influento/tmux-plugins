@@ -1421,7 +1421,11 @@ jobgate's usage at a session's start when jobgate is on PATH (`MoreTools`).
   session of its own and, through systemd, a scope of its own in
   `app.slice`: a kill of the holder's box stops all in it) does within
   0.5 s of its death; `gate.caps` can also outlive an ended sample
-  (`Ended`) to retry boxes whose `cpu.max` could not be restored.
+  (`Ended`) to retry boxes whose `cpu.max` could not be restored. A
+  guard whose looks fail for 10 min in a row ends, and leaves them to
+  the next decision. When `gate.caps` cannot be read, the guard or a
+  decision lifts the caps once no sample may run: each box at
+  `gate.CapValue` gets systemd's default, as its own `cpu.max` is lost.
   `gate.sample` keeps
   the last one's end: after a sample that held a job or throttled a box
   (`throttled_usec` in `cpu.stat`), the next waits a gap as long. Two
