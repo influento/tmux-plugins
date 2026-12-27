@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -106,6 +107,39 @@ func TestOtherProtocolVersionRunsTheProgram(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	c := &tmux.Client{Socket: socket}
+	if got, err := c.Output(context.Background(), "list-sessions"); err != nil || got != "from the program" {
+		t.Errorf("Output = %q, %v; want the program's", got, err)
+	}
+}
+
+// A server that refuses the first message can be gone before the client has
+// sent an environment larger than the socket's buffer. The command, sent
+// last, did not run, and the tmux program gets it.
+func TestServerThatClosesDuringTheWriteRunsTheProgram(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "s")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		_, _ = io.ReadFull(conn, make([]byte, 16))
+		_ = conn.Close()
+	}()
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte("#!/bin/sh\necho from the program\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	env := os.Environ()
+	for i := range 40 { // 600 kB: past the buffer, under what exec takes
+		env = append(env, fmt.Sprintf("BIG%d=%s", i, strings.Repeat("x", 15000)))
+	}
+	c := &tmux.Client{Socket: socket, Env: env}
 	if got, err := c.Output(context.Background(), "list-sessions"); err != nil || got != "from the program" {
 		t.Errorf("Output = %q, %v; want the program's", got, err)
 	}

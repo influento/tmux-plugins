@@ -114,7 +114,12 @@ func (c *Client) direct(ctx context.Context, args []string) (stdout, stderr stri
 	}
 	out = appendMsg(out, msgCommand, cmd)
 	if _, err := conn.Write(out); err != nil {
-		return "", "", lost(ctx) // the server went, or refused this user
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		// The command is the last message, and did not arrive whole: the
+		// server went, or refused this user or the protocol version.
+		return "", "", errNotDirect
 	}
 	return converse(ctx, conn)
 }
