@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 
 	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
@@ -55,8 +55,21 @@ func readProc(pid int) (proc, error) {
 	return p, nil
 }
 
-// bootTime is readBootTime's result, read once per process.
-var bootTime = sync.OnceValue(readBootTime)
+// bootTimeRead is the boot time bootTime read; 0 until a read worked.
+var bootTimeRead atomic.Int64
+
+// bootTime is readBootTime's result, kept once known: a failed read must
+// not leave a long-lived watcher without it.
+func bootTime() int64 {
+	if t := bootTimeRead.Load(); t != 0 {
+		return t
+	}
+	t := readBootTime()
+	if t != 0 {
+		bootTimeRead.Store(t)
+	}
+	return t
+}
 
 // readBootTime is when the machine started, in unix seconds; 0 when unknown.
 func readBootTime() int64 {
@@ -79,10 +92,14 @@ const clockTicks = 100
 // startUnix is when process p started, in unix seconds; 0 when unknown.
 func startUnix(p proc) int64 {
 	ticks, err := strconv.ParseInt(p.start, 10, 64)
-	if err != nil || bootTime() == 0 {
+	if err != nil {
 		return 0
 	}
-	return bootTime() + ticks/clockTicks
+	boot := bootTime()
+	if boot == 0 {
+		return 0
+	}
+	return boot + ticks/clockTicks
 }
 
 // isStopped reports whether process pid is stopped by a signal now.

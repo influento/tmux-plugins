@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -39,11 +38,28 @@ func fakeProcs(t *testing.T, procs map[int][]string) {
 	}
 	old := procRoot
 	procRoot = root
-	bootTime = sync.OnceValue(readBootTime) // the cached one is another root's
+	bootTimeRead.Store(0) // the cached one is another root's
 	t.Cleanup(func() {
 		procRoot = old
-		bootTime = sync.OnceValue(readBootTime)
+		bootTimeRead.Store(0)
 	})
+}
+
+// A boot time that could not be read is not kept: the next call reads it
+// again, and keeps what it got.
+func TestBootTimeAfterFailedRead(t *testing.T) {
+	fakeProcs(t, nil)
+	if got := bootTime(); got != 0 {
+		t.Fatalf("with no stat file: %d, want 0", got)
+	}
+	setStarts(t, 1700000000, nil)
+	if got := bootTime(); got != 1700000000 {
+		t.Errorf("once it can be read: %d, want 1700000000", got)
+	}
+	setStarts(t, 1800000000, nil)
+	if got := bootTime(); got != 1700000000 {
+		t.Errorf("after a good read: %d, want 1700000000 kept", got)
+	}
 }
 
 func TestStartUnix(t *testing.T) {
