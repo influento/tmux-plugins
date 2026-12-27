@@ -76,13 +76,15 @@ func (b Boxes) cpuMax(box string) string { return filepath.Join(b.Slice, box, "c
 // Capped is a box under a sample's cap: what its cpu.max was, and its
 // throttled time when the cap began. Carried is true for an unrestored
 // box carried over from an earlier sample that this sample did not cap;
-// Uncap still restores its cpu.max, without charging its throttling to
-// this sample.
+// NoBaseline is true when reading the initial cpu.stat failed; in either
+// case Uncap still restores cpu.max without charging throttling to this
+// sample.
 type Capped struct {
-	Box       string        `json:"box"`
-	Prev      string        `json:"prev"`
-	Throttled time.Duration `json:"throttled"`
-	Carried   bool          `json:"carried,omitempty"`
+	Box        string        `json:"box"`
+	Prev       string        `json:"prev"`
+	Throttled  time.Duration `json:"throttled"`
+	Carried    bool          `json:"carried,omitempty"`
+	NoBaseline bool          `json:"no_baseline,omitempty"`
 }
 
 // Caps is the sample under way: the exclusive job that holds it, and the
@@ -148,6 +150,7 @@ func (d Dir) Cap(b Boxes, holder Job, own string, now time.Time) (Caps, error) {
 		}
 	}
 	seen := make(map[string]bool, len(names))
+	var fromPrior map[string]bool
 	var toCap []string
 	for _, box := range names {
 		if box == own {
@@ -165,12 +168,18 @@ func (d Dir) Cap(b Boxes, holder Job, own string, now time.Time) (Caps, error) {
 				continue
 			}
 			prev = saved
+			if fromPrior == nil {
+				fromPrior = make(map[string]bool)
+			}
+			fromPrior[box] = true
 		}
 		thr, err := b.throttled(box)
+		var noBaseline bool
 		if err != nil {
 			errs = append(errs, err)
+			noBaseline = true
 		}
-		c.Boxes = append(c.Boxes, Capped{Box: box, Prev: prev, Throttled: thr})
+		c.Boxes = append(c.Boxes, Capped{Box: box, Prev: prev, Throttled: thr, NoBaseline: noBaseline})
 		seen[box] = true
 		toCap = append(toCap, box)
 	}
@@ -182,9 +191,28 @@ func (d Dir) Cap(b Boxes, holder Job, own string, now time.Time) (Caps, error) {
 	if err := d.writeJSON(capsName, c); err != nil {
 		return Caps{}, errors.Join(err, errors.Join(errs...))
 	}
+	var failed map[string]bool
 	for _, box := range toCap {
 		if err := os.WriteFile(b.cpuMax(box), []byte(CapValue+"\n"), 0); err != nil {
 			errs = append(errs, fmt.Errorf("cap %s: %w", box, err))
+			if failed == nil {
+				failed = make(map[string]bool)
+			}
+			failed[box] = true
+		}
+	}
+	if len(failed) > 0 {
+		kept := c.Boxes[:0]
+		for _, cb := range c.Boxes {
+			if !failed[cb.Box] {
+				kept = append(kept, cb)
+			} else if fromPrior[cb.Box] {
+				kept = append(kept, Capped{Box: cb.Box, Prev: cb.Prev, Carried: true})
+			}
+		}
+		c.Boxes = kept
+		if err := d.writeJSON(capsName, c); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return c, errors.Join(errs...)
@@ -224,7 +252,7 @@ func (d Dir) Uncap(c Caps, now time.Time) (Sample, error) {
 	}
 	var failed []Capped
 	for _, cb := range c.Boxes {
-		if !c.Ended && !cb.Carried {
+		if !c.Ended && !cb.Carried && !cb.NoBaseline {
 			if thr, err := b.throttled(cb.Box); err == nil && thr > cb.Throttled {
 				s.Throttled += thr - cb.Throttled
 			}

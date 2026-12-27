@@ -447,3 +447,130 @@ func TestCarriedBoxNotChargedToNewSample(t *testing.T) {
 		t.Errorf("ReadCaps after second Uncap: ok=%v err=%v, want ok=false", ok, err)
 	}
 }
+
+// When reading cpu.stat fails during Cap, the box is still capped and
+// restored, but Uncap does not charge its lifetime throttling to the
+// sample (and does not force an unneeded gap).
+func TestCapThrottledReadErrorSkipsThrottledAccounting(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	slice := filepath.Join(dir, "agents.slice")
+	box2 := fakeBox(t, slice, "agent-2.scope")
+	box3 := fakeBox(t, slice, "agent-3.scope")
+	if err := os.Remove(filepath.Join(box2, "cpu.stat")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(box3, "cpu.stat"), []byte("throttled_usec 1000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := Dir{Path: filepath.Join(dir, "jobs")}
+	if err := os.MkdirAll(d.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t0 := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	caps, err := d.Cap(Boxes{Slice: slice}, Job{ID: "j1", Name: "bench"}, "agent-1.scope", t0)
+	if err == nil {
+		t.Fatal("Cap with missing cpu.stat: got nil error, want error")
+	}
+	for _, box := range []string{box2, box3} {
+		got, err := os.ReadFile(filepath.Join(box, "cpu.max"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := strings.TrimSpace(string(got)); v != CapValue {
+			t.Errorf("%s cpu.max = %q, want %q", filepath.Base(box), v, CapValue)
+		}
+	}
+
+	// Simulate cpu.stat becoming readable before Uncap with a large
+	// lifetime throttled_usec, while agent-3 has no new throttling.
+	if err := os.WriteFile(filepath.Join(box2, "cpu.stat"), []byte("throttled_usec 5000000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := d.Uncap(caps, t0.Add(5*time.Second))
+	if err != nil {
+		t.Fatalf("Uncap: %v", err)
+	}
+	if s.Throttled != 0 {
+		t.Errorf("sample Throttled = %v, want 0", s.Throttled)
+	}
+	if s.costly() {
+		t.Errorf("sample costly() = true, want false (sample = %+v)", s)
+	}
+	for _, box := range []string{box2, box3} {
+		got, err := os.ReadFile(filepath.Join(box, "cpu.max"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := strings.TrimSpace(string(got)); v != "max 100000" {
+			t.Errorf("%s cpu.max after Uncap = %q, want max 100000", filepath.Base(box), v)
+		}
+	}
+}
+
+// When writing CapValue to a box's cpu.max fails during Cap, that box is
+// removed from both the returned Caps and gate.caps so it is not reported
+// in EventCapOn or restored/charged during Uncap.
+func TestCapWriteErrorDropsUncappedBox(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	slice := filepath.Join(dir, "agents.slice")
+	box2 := fakeBox(t, slice, "agent-2.scope")
+	box3 := fakeBox(t, slice, "agent-3.scope")
+	if err := os.WriteFile(filepath.Join(box2, "cpu.stat"), []byte("throttled_usec 1000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(box3, "cpu.stat"), []byte("throttled_usec 1000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cpuMax2 := filepath.Join(box2, "cpu.max")
+	if err := os.Chmod(cpuMax2, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(cpuMax2, 0o600) })
+
+	d := Dir{Path: filepath.Join(dir, "jobs")}
+	if err := os.MkdirAll(d.Path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t0 := time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
+	caps, err := d.Cap(Boxes{Slice: slice}, Job{ID: "j1", Name: "bench"}, "agent-1.scope", t0)
+	if err == nil {
+		t.Fatal("Cap with unwritable cpu.max: got nil error, want error")
+	}
+	if len(caps.Boxes) != 1 || caps.Boxes[0].Box != "agent-3.scope" {
+		t.Fatalf("returned caps.Boxes = %+v, want only agent-3.scope", caps.Boxes)
+	}
+	stored, ok, err := d.ReadCaps()
+	if err != nil || !ok {
+		t.Fatalf("ReadCaps: ok=%v err=%v", ok, err)
+	}
+	if len(stored.Boxes) != 1 || stored.Boxes[0].Box != "agent-3.scope" {
+		t.Fatalf("stored gate.caps Boxes = %+v, want only agent-3.scope", stored.Boxes)
+	}
+	got3, err := os.ReadFile(filepath.Join(box3, "cpu.max"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := strings.TrimSpace(string(got3)); v != CapValue {
+		t.Errorf("agent-3 cpu.max = %q, want %q", v, CapValue)
+	}
+
+	// Uncap succeeds cleanly without trying to restore agent-2 or charging
+	// its throttling.
+	if err := os.WriteFile(filepath.Join(box2, "cpu.stat"), []byte("throttled_usec 9000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := d.Uncap(stored, t0.Add(5*time.Second))
+	if err != nil {
+		t.Fatalf("Uncap: %v", err)
+	}
+	if s.Throttled != 0 || s.costly() {
+		t.Errorf("sample = %+v, want Throttled=0 and costly=false", s)
+	}
+	if _, ok, err := d.ReadCaps(); err != nil || ok {
+		t.Errorf("ReadCaps after Uncap: ok=%v err=%v, want ok=false", ok, err)
+	}
+}
