@@ -277,7 +277,7 @@ func launcherRunning(run string) bool {
 		return false
 	}
 	l, err := readProc(pid)
-	return err == nil && l.comm == launcherName && l.state != 'Z'
+	return err == nil && isLauncherComm(l.comm) && l.state != 'Z'
 }
 
 // wasKilled reports whether the session's record says its run was killed,

@@ -1126,9 +1126,16 @@ func TestHandoffOwner(t *testing.T) {
 	h := newHandoff(t, nil)
 	h.answer(t, goodBlock)
 	owned := h.MustTmux(t, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", h.pane)
-	// A pane with a run is one the sweep leaves alone.
-	for _, o := range [][2]string{{"@agent", "claude"}, {"@agent_session", sessionB}, {"@agent_run", "1"}, {"@agent_owner", h.pane}} {
+	// A pane whose launcher still runs is one the sweep leaves alone.
+	run := h.opt(t, "@agent_run")
+	if run == "" {
+		t.Fatal("owner pane has no @agent_run")
+	}
+	for _, o := range [][2]string{{"@agent", "claude"}, {"@agent_session", sessionB}, {"@agent_run", run}, {"@agent_owner", h.pane}} {
 		h.MustTmux(t, "set-option", "-p", "-t", owned, o[0], o[1])
+	}
+	if _, stderr, code := h.tmuxAgent(t, "status"); code != 0 {
+		t.Fatalf("status: exit %d, %q", code, stderr)
 	}
 	h.say(t, "turn")
 	session := h.waitMoved(t)
