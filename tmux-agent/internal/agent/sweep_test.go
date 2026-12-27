@@ -92,3 +92,98 @@ func TestSweepLabelsDirectAgent(t *testing.T) {
 		t.Errorf("labels %q after the agent exited, want no git label", got)
 	}
 }
+
+func TestLauncherRunning(t *testing.T) {
+	fakeProcs(t, map[int][]string{
+		100: {"1", "S", "tmux-agent", "claude", "run", "claude"},
+		101: {"1", "T", "tmux-agent", "claude", "run", "claude"},
+		102: {"1", "Z", "tmux-agent", ""},
+		103: {"1", "S", "bash", "bash"},
+	})
+	for _, tc := range []struct {
+		name string
+		run  string
+		want bool
+	}{
+		{"live launcher", "100", true},
+		{"stopped launcher", "101", true},
+		{"zombie launcher", "102", false},
+		{"reused by another program", "103", false},
+		{"missing pid", "99999", false},
+		{"empty", "", false},
+		{"non-numeric", "abc", false},
+		{"zero", "0", false},
+		{"negative", "-5", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := launcherRunning(tc.run); got != tc.want {
+				t.Errorf("launcherRunning(%q) = %v, want %v", tc.run, got, tc.want)
+			}
+		})
+	}
+}
+
+// A pane whose launcher died without running its finish (SIGKILL, OOM) —
+// leaving @agent_run pointing at a missing pid, a zombie, or a pid reused by
+// another program — is swept along with its run options. A pane whose
+// launcher still runs is left alone.
+func TestSweepDeadLauncher(t *testing.T) {
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	ctx := context.Background()
+	fakeProcs(t, map[int][]string{
+		200: {"1", "S", "bash", "bash"},
+		201: {"1", "Z", "tmux-agent", ""},
+		202: {"1", "S", "tmux-agent", "fakeagent", "run", "fakeagent"},
+	})
+	newPane := func(run, session string) string {
+		p := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
+		for _, kv := range [][2]string{
+			{optAgent, "fakeagent"},
+			{optSession, session},
+			{optRun, run},
+			{optOneShot, "1"},
+			{optResume, session},
+			{optStarted, "100"},
+			{OptName, "proj-a"},
+			{OptNameGiven, "proj-a"},
+			{optHolds, "1"},
+			{OptRevive, "tmux-agent revive fakeagent " + session},
+		} {
+			s.MustTmux(t, "set-option", "-p", "-t", p, kv[0], kv[1])
+		}
+		return p
+	}
+	dead := newPane("99999", "sess-dead")
+	reused := newPane("200", "sess-reused")
+	zombie := newPane("201", "sess-zombie")
+	alive := newPane("202", "sess-alive")
+
+	e := &Env{
+		Tmux:     s.Client,
+		Core:     &attention.Core{Tmux: s.Client},
+		Registry: NewRegistry(fileAgent{}),
+		Store:    &store.Store{Dir: s.StateHome},
+		LockPath: filepath.Join(s.RuntimeDir, "lock"),
+	}
+	if err := e.SweepAgents(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	clearedOpts := []string{optAgent, optSession, optRun, optOneShot, optResume, optStarted, OptName, OptNameGiven, optHolds, OptRevive}
+	for _, tc := range []struct {
+		name, pane string
+	}{
+		{"missing pid", dead},
+		{"reused pid", reused},
+		{"zombie pid", zombie},
+	} {
+		for _, opt := range clearedOpts {
+			if got := s.Display(t, tc.pane, "#{"+opt+"}"); got != "" {
+				t.Errorf("%s: %s = %q after sweep, want empty", tc.name, opt, got)
+			}
+		}
+	}
+	if got := s.Display(t, alive, "#{"+optAgent+"}|#{"+optSession+"}|#{"+optRun+"}"); got != "fakeagent|sess-alive|202" {
+		t.Errorf("live launcher pane = %q, want fakeagent|sess-alive|202", got)
+	}
+}

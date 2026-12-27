@@ -122,7 +122,7 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 		if server == 0 {
 			server = atoi(f[6])
 		}
-		if f[3] != "" {
+		if launcherRunning(f[3]) {
 			continue
 		}
 		pid, err := strconv.Atoi(f[1])
@@ -191,7 +191,7 @@ func (e *Env) sweepLocked(ctx context.Context, maybe, direct []sweepPane) (adopt
 			}
 			return adopted, err
 		}
-		if l.agent == "" || l.run != "" {
+		if l.agent == "" || launcherRunning(l.run) {
 			continue // a run started meanwhile
 		}
 		if err := e.releaseTitle(ctx, p.id, l); err != nil && !isGone(err) {
@@ -242,14 +242,14 @@ func (e *Env) adoptDirect(ctx context.Context, pane, agent string, pid int) (dir
 		return "", nil
 	}
 	l, err := e.liveOf(ctx, pane)
-	if err != nil || l.agent != "" || l.run != "" {
+	if err != nil || l.agent != "" || launcherRunning(l.run) {
 		return "", err // a hook or a launcher came first
 	}
 	dir = startFolder(pid)
 	if dir == "" {
 		return "", nil // the process is gone
 	}
-	if err := e.optsOf(ctx, pane, map[string]string{optAgent: agent, optCwd: dir}); err != nil {
+	if err := e.optsOf(ctx, pane, map[string]string{optAgent: agent, optCwd: dir, optRun: ""}); err != nil {
 		return "", err
 	}
 	return dir, nil
@@ -266,6 +266,18 @@ func (e *Env) labelAdopted(ctx context.Context, p sweepPane) error {
 		return err
 	}
 	return e.Core.Report(ctx, p.id, label)
+}
+
+// launcherRunning reports whether run (the @agent_run option) names a live
+// tmux-agent launcher process. A dead or zombie process, or a pid reused by
+// another program, is not one.
+func launcherRunning(run string) bool {
+	pid, err := strconv.Atoi(run)
+	if err != nil || pid <= 0 {
+		return false
+	}
+	l, err := readProc(pid)
+	return err == nil && l.comm == launcherName && l.state != 'Z'
 }
 
 // wasKilled reports whether the session's record says its run was killed,
