@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
@@ -444,5 +445,9 @@ func truncBytes(s string) string {
 	if len(s) <= maxSubagentText {
 		return s
 	}
-	return s[:maxSubagentText]
+	n := maxSubagentText
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

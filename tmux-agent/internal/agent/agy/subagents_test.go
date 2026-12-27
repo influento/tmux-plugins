@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
@@ -298,5 +299,92 @@ func TestSubagentTypedArgs(t *testing.T) {
 	}
 	if sub.Tokens == nil || sub.Tokens.Input != 1230 || sub.Tokens.CacheRead != 2200 || sub.Tokens.Output != 31 {
 		t.Errorf("ReadSubagent tokens = %+v, want Input=1230 CacheRead=2200 Output=31", sub.Tokens)
+	}
+}
+
+func TestSubagentTruncUTF8(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	const (
+		parentID = "11111111-2222-4333-8444-888888888888"
+		childID  = "22222222-3333-4444-8555-999999999999"
+		limit    = 64 << 10
+	)
+	brain := filepath.Join(home, ".gemini", "antigravity-cli", "brain")
+	parentPath := filepath.Join(brain, parentID, ".system_generated", "logs", "transcript.jsonl")
+	childPath := filepath.Join(brain, childID, ".system_generated", "logs", "transcript.jsonl")
+	for _, p := range []string{parentPath, childPath} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Place a 2-byte rune ("é") and a 4-byte rune ("😀") straddling the 64 KiB byte limit.
+	longPrompt := strings.Repeat("a", limit-1) + "é" + "tail"
+	longResult := strings.Repeat("b", limit-2) + "😀" + "tail"
+
+	invokeLine, err := json.Marshal(map[string]any{
+		"step_index": 1,
+		"source":     "MODEL",
+		"type":       "PLANNER_RESPONSE",
+		"status":     "DONE",
+		"created_at": "2026-12-10T11:12:26Z",
+		"model":      "gemini-4-neon-medium",
+		"tool_calls": []map[string]any{{
+			"name": "invoke_subagent",
+			"args": map[string]any{
+				"Prompt":   longPrompt,
+				"Role":     "UTF-8 Probe",
+				"TypeName": "research",
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resultLine, err := json.Marshal(map[string]any{
+		"step_index": 3,
+		"source":     "SYSTEM",
+		"type":       "SYSTEM_MESSAGE",
+		"status":     "DONE",
+		"created_at": "2026-12-10T11:12:40Z",
+		"content":    "[Message] timestamp=2026-12-10T11:12:39Z sender=" + childID + " priority=MESSAGE_PRIORITY_HIGH content=" + longResult,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentLines := []string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-10T11:10:00Z","content":"check utf8"}`,
+		string(invokeLine),
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-10T11:12:38Z","content":"Created the following subagent:\n{\n  \"conversationId\":  \"` + childID + `\"\n}"}`,
+		string(resultLine),
+	}
+	if err := os.WriteFile(parentPath, []byte(strings.Join(parentLines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	childLines := []string{
+		`{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-10T11:12:38Z","content":"[Message] timestamp=2026-12-10T11:12:38Z sender=` + parentID + ` priority=MESSAGE_PRIORITY_HIGH content=start"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-10T11:12:39Z","model":"gemini-3.5-flash-lite","content":"done"}`,
+	}
+	if err := os.WriteFile(childPath, []byte(strings.Join(childLines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var a agy.Agy
+	sub, err := a.ReadSubagent(parentPath, childID)
+	if err != nil {
+		t.Fatalf("ReadSubagent: %v", err)
+	}
+	if !utf8.ValidString(sub.Prompt) {
+		t.Errorf("sub.Prompt is invalid UTF-8 (len=%d)", len(sub.Prompt))
+	}
+	if want := strings.Repeat("a", limit-1); sub.Prompt != want {
+		t.Errorf("len(sub.Prompt) = %d, want %d", len(sub.Prompt), len(want))
+	}
+	if !utf8.ValidString(sub.Result) {
+		t.Errorf("sub.Result is invalid UTF-8 (len=%d)", len(sub.Result))
+	}
+	if want := strings.Repeat("b", limit-2); sub.Result != want {
+		t.Errorf("len(sub.Result) = %d, want %d", len(sub.Result), len(want))
 	}
 }
