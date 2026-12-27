@@ -41,6 +41,39 @@ func TestPickLinesSteps(t *testing.T) {
 	}
 }
 
+// A control character in what a row shows (a process's arguments, a
+// schedule's text) shifts no field and ends no row; the row's own colours
+// and lines stay.
+func TestPickLinesControlCharacters(t *testing.T) {
+	row := attention.PickRow{
+		Target:  "=proj-a:1",
+		Text:    "\x1b[38;2;1;2;3mname\x1b[0m",
+		Kill:    "kill-1",
+		Key:     "%1",
+		Open:    true,
+		Details: []string{"▣ awk -F\t x", "a\x00b\rc\x1b]d\u009be"},
+	}
+	f := strings.Split(ui.PickLines([]attention.PickRow{row}, "")[0], "\t")
+	if len(f) != 11 {
+		t.Fatalf("%d fields, want 11: %q", len(f), f)
+	}
+	if f[3] != "kill-1" || f[9] != "%1" {
+		t.Errorf("kill %q, key %q, want kill-1, %%1", f[3], f[9])
+	}
+	lines := strings.Split(f[2], "\n")
+	if len(lines) != 3 {
+		t.Fatalf("%d lines, want 3: %q", len(lines), lines)
+	}
+	if lines[0] != row.Text {
+		t.Errorf("line one %q, want %q", lines[0], row.Text)
+	}
+	for i, want := range []string{"▣ awk -F  x", "a b c ]d e"} {
+		if got := strings.TrimSpace(ui.StripANSI(lines[i+1])); got != want {
+			t.Errorf("detail %d: %q, want %q", i, got, want)
+		}
+	}
+}
+
 func TestSendClosesConnection(t *testing.T) {
 	t.Parallel()
 	dir, err := os.MkdirTemp("", "uisend-*")

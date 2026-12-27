@@ -28,6 +28,21 @@ var ansi = regexp.MustCompile("\x1b\\[[0-9;]*m")
 // StripANSI removes colour escapes.
 func StripANSI(s string) string { return ansi.ReplaceAllString(s, "") }
 
+// colourOrControl matches a colour escape whole, or one control character
+// that is no line break.
+var colourOrControl = regexp.MustCompile(ansi.String() + `|[^\n\P{Cc}]`)
+
+// shown is a row's text with a space for each control character but its line
+// breaks and colours: a tab shifts fzf's fields, a NUL ends the row.
+func shown(s string) string {
+	return colourOrControl.ReplaceAllStringFunc(s, func(m string) string {
+		if ansi.MatchString(m) {
+			return m
+		}
+		return " "
+	})
+}
+
 // PanelWidth is how wide the prefix f panel is, in columns; a narrower
 // screen gets all its width.
 const PanelWidth = 40
@@ -101,7 +116,7 @@ func PickLines(rows []attention.PickRow, query string) []string {
 	for i, r := range rows {
 		up, upTo := stepFrom(rows, i, -1, "up")
 		down, downTo := stepFrom(rows, i, 1, "down")
-		out[i] = strings.Join([]string{r.Label, r.Target, r.Display(), r.Kill, r.Give, up, upTo, down, downTo, r.Key, query}, "\t")
+		out[i] = strings.Join([]string{r.Label, r.Target, shown(r.Display()), r.Kill, r.Give, up, upTo, down, downTo, r.Key, query}, "\t")
 	}
 	return out
 }
