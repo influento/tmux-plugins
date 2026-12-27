@@ -90,3 +90,78 @@ func TestBoxRecordErrorsAreLogged(t *testing.T) {
 		})
 	}
 }
+
+func TestJobProcessAlive(t *testing.T) {
+	fakeProcs(t, map[int][]string{
+		10: {"1", "S", "tmux-agent", "tmux-agent", "job", "_worker", "j-1"},
+		11: {"1", "Z", "tmux-agent", "tmux-agent"},
+		12: {"1", "X", "tmux-agent", "tmux-agent"},
+	})
+	setStarts(t, 1700000000, map[int]int64{10: 500, 11: 600, 12: 700})
+
+	if got := ProcStart(10); got != "500" {
+		t.Errorf("ProcStart(10) = %q, want 500", got)
+	}
+	if got := ProcStart(999); got != "" {
+		t.Errorf("ProcStart(999) = %q, want empty", got)
+	}
+	if got := ProcStart(0); got != "" {
+		t.Errorf("ProcStart(0) = %q, want empty", got)
+	}
+
+	cases := []struct {
+		name  string
+		pid   int
+		start string
+		want  bool
+	}{
+		{"live matching start", 10, "500", true},
+		{"live legacy empty start", 10, "", true},
+		{"live reused pid", 10, "499", false},
+		{"zombie matching start", 11, "600", false},
+		{"zombie empty start", 11, "", false},
+		{"dead state X", 12, "700", false},
+		{"missing pid", 999, "500", false},
+		{"non-positive pid", 0, "500", false},
+	}
+	for _, tc := range cases {
+		if got := JobProcessAlive(tc.pid, tc.start); got != tc.want {
+			t.Errorf("%s: JobProcessAlive(%d, %q) = %v, want %v", tc.name, tc.pid, tc.start, got, tc.want)
+		}
+	}
+}
+
+func TestLiveManagedJobsPrunesZombieAndReusedPID(t *testing.T) {
+	fakeProcs(t, map[int][]string{
+		20: {"1", "S", "tmux-agent", "tmux-agent"},
+		21: {"1", "Z", "tmux-agent", "tmux-agent"},
+		22: {"1", "S", "other", "other"},
+	})
+	setStarts(t, 1700000000, map[int]int64{20: 100, 21: 200, 22: 999})
+
+	st := &store.Store{Dir: t.TempDir()}
+	for _, j := range []store.ManagedJob{
+		{ID: "j-live", Pane: "%1", PID: 20, StartTicks: "100"},
+		{ID: "j-zombie", Pane: "%1", PID: 21, StartTicks: "200"},
+		{ID: "j-reused", Pane: "%1", PID: 22, StartTicks: "300"},
+		{ID: "j-missing", Pane: "%1", PID: 99, StartTicks: "400"},
+	} {
+		if err := st.SaveJob(j); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	env := &Env{Store: st}
+	live, err := env.liveManagedJobs()
+	if err != nil {
+		t.Fatalf("liveManagedJobs: %v", err)
+	}
+	if len(live) != 1 || live[0].ID != "j-live" {
+		t.Fatalf("live = %+v, want only j-live", live)
+	}
+	for _, id := range []string{"j-zombie", "j-reused", "j-missing"} {
+		if _, ok, err := st.LoadJob(id); err != nil || ok {
+			t.Errorf("stale job %s still in store (ok=%v, err=%v)", id, ok, err)
+		}
+	}
+}

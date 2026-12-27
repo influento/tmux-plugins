@@ -10,14 +10,15 @@ import (
 // delivers its completion or events to its target pane. It is deleted when
 // the job ends or is cancelled.
 type ManagedJob struct {
-	ID      string   `json:"id"`
-	Kind    string   `json:"kind"` // "shell" or "watch"
-	Pane    string   `json:"pane"`
-	Name    string   `json:"name,omitempty"`
-	Command []string `json:"command,omitempty"`
-	Cwd     string   `json:"cwd,omitempty"`
-	PID     int      `json:"pid,omitempty"`
-	Started int64    `json:"started,omitempty"` // unix seconds
+	ID         string   `json:"id"`
+	Kind       string   `json:"kind"` // "shell" or "watch"
+	Pane       string   `json:"pane"`
+	Name       string   `json:"name,omitempty"`
+	Command    []string `json:"command,omitempty"`
+	Cwd        string   `json:"cwd,omitempty"`
+	PID        int      `json:"pid,omitempty"`
+	StartTicks string   `json:"start_ticks,omitempty"` // /proc/<pid>/stat field 22
+	Started    int64    `json:"started,omitempty"`     // unix seconds
 }
 
 func (s *Store) jobFolder() folder[ManagedJob] {

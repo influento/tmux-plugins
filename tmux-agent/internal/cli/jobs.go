@@ -189,6 +189,7 @@ func (a *app) jobStart(kind string, args []string) error {
 		return err
 	}
 	j.PID = worker.Process.Pid
+	j.StartTicks = agent.ProcStart(j.PID)
 	if err := a.env.Store.SaveJob(j); err != nil {
 		_ = syscall.Kill(-j.PID, syscall.SIGTERM)
 		_, _ = a.env.Store.DeleteJob(j.ID)
@@ -236,7 +237,7 @@ func (a *app) jobGive(args []string) error {
 		unlock()
 		return exitWith(exitNoAgent, "no job %s", id)
 	}
-	if j.PID > 0 && !agent.JobProcessAlive(j.PID) {
+	if j.PID > 0 && !agent.JobProcessAlive(j.PID, j.StartTicks) {
 		_, _ = a.env.Store.DeleteJob(id)
 		unlock()
 		if j.Pane != "" {
@@ -287,7 +288,7 @@ func (a *app) jobCancel(args []string) error {
 		unlock()
 		return exitWith(exitNoAgent, "no job %s", id)
 	}
-	if j.PID > 0 && !agent.JobProcessAlive(j.PID) {
+	if j.PID > 0 && !agent.JobProcessAlive(j.PID, j.StartTicks) {
 		_, _ = a.env.Store.DeleteJob(id)
 		unlock()
 		if j.Pane != "" {

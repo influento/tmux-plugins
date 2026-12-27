@@ -3,10 +3,8 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -112,13 +110,30 @@ func stampJobs(cur, prev []ActiveJob, now int64) []ActiveJob {
 	return out
 }
 
+// ProcStart returns process pid's start time in clock ticks after boot
+// (/proc/<pid>/stat field 22), or "" when the process cannot be read.
+func ProcStart(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	p, err := readProc(pid)
+	if err != nil {
+		return ""
+	}
+	return p.start
+}
+
 // JobProcessAlive reports whether a managed job's runner process is still alive.
-func JobProcessAlive(pid int) bool {
+// When startTicks is non-empty, it also checks that the PID has not been reused.
+func JobProcessAlive(pid int, startTicks string) bool {
 	if pid <= 0 {
 		return false
 	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	p, err := readProc(pid)
+	if err != nil || p.state == 'Z' || p.state == 'X' {
+		return false
+	}
+	return startTicks == "" || p.start == startTicks
 }
 
 // liveManagedJobs returns the live managed jobs in the store, pruning any
@@ -131,7 +146,7 @@ func (e *Env) liveManagedJobs() ([]store.ManagedJob, error) {
 	all, err := e.Store.Jobs()
 	var live []store.ManagedJob
 	for _, j := range all {
-		if j.PID > 0 && !JobProcessAlive(j.PID) {
+		if j.PID > 0 && !JobProcessAlive(j.PID, j.StartTicks) {
 			_, _ = e.Store.DeleteJob(j.ID)
 			continue
 		}
@@ -221,7 +236,7 @@ func (e *Env) ListJobs(ctx context.Context, filterPane string) ([]JobView, error
 		info, ok := panes[m.Pane]
 		if !ok {
 			// Target pane no longer exists; clean up if process is gone.
-			if m.PID > 0 && !JobProcessAlive(m.PID) {
+			if m.PID > 0 && !JobProcessAlive(m.PID, m.StartTicks) {
 				_, _ = e.Store.DeleteJob(m.ID)
 				continue
 			}
