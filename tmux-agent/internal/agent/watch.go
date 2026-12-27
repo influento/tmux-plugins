@@ -218,6 +218,7 @@ type watchState struct {
 	approvalChecks int           // remaining delayed checks after PreToolUse or a file change for ApprovalReader
 	chatChecks     int           // remaining looks for an EmptyChatReader's new chat after a file changed
 	approvalWait   bool          // true while NeedsYou was set by ApprovalReader
+	approvalReason string        // the reason approvalWait's flag was set with
 }
 
 // pids are the processes to follow: the agent, when the watch ends with
@@ -642,7 +643,7 @@ func (e *Env) approvalCheck(ctx context.Context, w *watchState, l live) error {
 		}
 		if reason, waiting := ar.ApprovalPrompt(screen); waiting {
 			w.approvalChecks = 0
-			w.approvalWait = true
+			w.approvalWait, w.approvalReason = true, reason
 			if w.again != nil {
 				w.again.Reset(approvalRecheck)
 			}
@@ -656,7 +657,9 @@ func (e *Env) approvalCheck(ctx context.Context, w *watchState, l live) error {
 			}
 			w.again.Reset(delay)
 		}
-	case l.flag == attention.NeedsYou && w.approvalWait:
+	// Another needs-you can replace the prompt's between two looks, also in
+	// the same words: a turn's asks.
+	case l.flag == attention.NeedsYou && w.approvalWait && l.flagReason == w.approvalReason && l.asks == "":
 		screen, err := e.screen(ctx, e.Pane)
 		if err != nil {
 			return err

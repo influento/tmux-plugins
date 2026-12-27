@@ -162,3 +162,62 @@ func TestApprovalCheckFlagsAndClears(t *testing.T) {
 		t.Fatalf("after approval cleared: flag=%s approvalWait=%v", flag, w.approvalWait)
 	}
 }
+
+// A needs-you that replaced the approval prompt's between two looks is not
+// the watcher's: it stays when the screen shows no prompt.
+func TestApprovalCheckKeepsAnotherNeedsYou(t *testing.T) {
+	t.Parallel()
+	const approval = "Möchten Sie fortfahren?" // not ASCII: compared as tmux gives it back
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	cases := []struct {
+		name     string
+		next     Event // none for the zero Event
+		want     string
+		wantFlag attention.State
+	}{
+		{"no other flag", Event{}, "", attention.Working},
+		{"the turn's asks", Event{Kind: TurnEnd, Answer: "Ready.\n\n## 🔴 Needs you\n\n1. Merge?"}, "1 ask: Merge?", attention.NeedsYou},
+		{"asks in the prompt's words", Event{Kind: TurnEnd, Answer: approval}, approval, attention.NeedsYou},
+		{"a question of the agent's", Event{Kind: NeedsInput, Reason: "question: Deploy?"}, "question: Deploy?", attention.NeedsYou},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			pane := agentWindow(t, s)
+			core := &attention.Core{Tmux: s.Client}
+			a := &fakeApprovalAgent{reason: approval, waiting: true}
+			e := &Env{Tmux: s.Client, Core: core, Registry: NewRegistry(a), Pane: pane}
+			w := &watchState{a: a, approvalChecks: 3}
+			check := func() {
+				t.Helper()
+				l, err := e.readLive(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := e.approvalCheck(ctx, w, l); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: "sess-1"}); err != nil {
+				t.Fatal(err)
+			}
+			check()
+			if flag, reason, err := core.FlagOf(ctx, pane); err != nil || flag != attention.NeedsYou || reason != approval {
+				t.Fatalf("at the approval prompt: flag=%s reason=%q err=%v", flag, reason, err)
+			}
+
+			if c.next.Kind != 0 {
+				c.next.SessionID = "sess-1"
+				if err := e.Apply(ctx, a, c.next); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.waiting = false
+			check()
+			if flag, reason, err := core.FlagOf(ctx, pane); err != nil || flag != c.wantFlag || reason != c.want {
+				t.Errorf("after the recheck: flag=%s reason=%q err=%v, want %s %q", flag, reason, err, c.wantFlag, c.want)
+			}
+		})
+	}
+}
