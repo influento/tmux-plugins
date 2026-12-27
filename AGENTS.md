@@ -1429,7 +1429,9 @@ jobgate's usage at a session's start when jobgate is on PATH (`MoreTools`).
 - Every wait ends: `--wait-max` (an exclusive job's only past heavy jobs),
   a lock or a read that fails, a jobs folder it cannot write: a heavy job
   then runs (at nice 19), an exclusive one exits 1 and runs nothing, as
-  beside unseen jobs a measurement gives wrong times. What no caller sees goes to
+  beside unseen jobs a measurement gives wrong times. A live job's file that
+  cannot be read costs only itself: the other jobs still count, and only an
+  exclusive job refuses to run beside it. What no caller sees goes to
   `$XDG_STATE_HOME/jobgate/log`.
 - `$XDG_STATE_HOME/jobgate/events.jsonl` (to `.old` past 16 MiB) has a
   JSON line for each thing that happens: a job's `ask`, `wait` (a

@@ -189,7 +189,7 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) wait
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
 	var last gate.Verdict
-	var lastMachineErr string
+	var lastMachineErr, lastUnread string
 	for {
 		v, seen, err := a.decide(job, lease)
 		if err != nil {
@@ -198,6 +198,10 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) wait
 		if seen.machineErr != nil && seen.machineErr.Error() != lastMachineErr {
 			lastMachineErr = seen.machineErr.Error()
 			a.fail(job.ID, "read the machine", seen.machineErr)
+		}
+		if seen.unread != nil && seen.unread.Error() != lastUnread {
+			lastUnread = seen.unread.Error()
+			a.fail(job.ID, "read the jobs", seen.unread)
 		}
 		if v.Start {
 			if v.Forced {
@@ -232,17 +236,19 @@ func (a *App) wait(job *gate.Job, lease *gate.Lease, sigs <-chan os.Signal) wait
 }
 
 // seen is what a decision read: the machine, and how many jobs ran;
-// machineErr is why it could not read the machine.
+// machineErr is why it could not read the machine, unread why it could not
+// read some of the jobs.
 type seen struct {
 	load       *gate.Load
 	running    int
 	machineErr error
+	unread     error
 }
 
 // decide says whether the job may start now, and if so marks it running
 // before the lock goes, so the next decision counts it. What it cannot
-// read lets a heavy job start: no failure holds one back. An exclusive job
-// gets the error.
+// read holds no heavy job back. An exclusive job gets the error, also for
+// one job it cannot read: that one may run, and spoil the measurement.
 func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, error) {
 	d := a.dir()
 	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
@@ -252,8 +258,12 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 		defer unlock()
 	}
 	var jobs []gate.Job
+	var unread []gate.Unread
 	if err == nil {
-		jobs, err = d.Jobs()
+		jobs, unread, err = d.Jobs()
+	}
+	if err == nil && job.Kind == gate.Exclusive {
+		err = unreadErr(unread)
 	}
 	if err != nil {
 		if job.Kind == gate.Exclusive {
@@ -263,7 +273,7 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 		a.started(job, lease)
 		return gate.Verdict{Start: true}, seen{}, nil
 	}
-	var s seen
+	s := seen{unread: unreadErr(unread)}
 	if l, err := (gate.Machine{Proc: a.Proc}).Read(); err != nil {
 		s.machineErr = err
 	} else {
@@ -274,7 +284,7 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease) (gate.Verdict, seen, erro
 			s.running++
 		}
 	}
-	a.recover(jobs)
+	a.recover(jobs, unread)
 	view := gate.View{Jobs: jobs, Load: s.load, Boxed: a.boxes.Slice != ""}
 	if last, ok, err := d.LastSample(); err != nil {
 		a.fail(job.ID, "read the last sample", err)
@@ -377,17 +387,36 @@ func (a *App) uncapNow(caps gate.Caps, why gate.OffReason) {
 
 // recover lifts the caps of a sample whose holder no longer runs it: it
 // died, or it was released and died before it lifted them. Run it under
-// the decision lock, with the live jobs.
-func (a *App) recover(jobs []gate.Job) {
+// the decision lock, with what Jobs read.
+func (a *App) recover(jobs []gate.Job, unread []gate.Unread) {
 	caps, ok, err := a.dir().ReadCaps()
 	if err != nil {
 		a.fail("", "read the caps", err)
 		return
 	}
-	if !ok || slices.ContainsFunc(jobs, func(j gate.Job) bool { return j.ID == caps.Holder && j.State == gate.Running }) {
+	if !ok || mayRun(caps.Holder, jobs, unread) {
 		return
 	}
 	a.uncapNow(caps, gate.OffRecovered)
+}
+
+// mayRun says whether job id runs, or may: its file could not be read.
+func mayRun(id string, jobs []gate.Job, unread []gate.Unread) bool {
+	return slices.ContainsFunc(jobs, func(j gate.Job) bool { return j.ID == id && j.State == gate.Running }) ||
+		isUnread(id, unread)
+}
+
+func isUnread(id string, unread []gate.Unread) bool {
+	return slices.ContainsFunc(unread, func(u gate.Unread) bool { return u.ID == id })
+}
+
+// unreadErr is the errors of unread as one; nil for none.
+func unreadErr(unread []gate.Unread) error {
+	var errs []error
+	for _, u := range unread {
+		errs = append(errs, u.Err)
+	}
+	return errors.Join(errs...)
 }
 
 // guard lifts the caps of the sample of job id once its holder dies, and
@@ -409,8 +438,8 @@ func (a *App) guard(args []string) int {
 	defer tick.Stop()
 	var lastErr string
 	for range tick.C {
-		jobs, err := d.Jobs()
-		if err == nil && !slices.ContainsFunc(jobs, func(j gate.Job) bool { return j.ID == id && j.State == gate.Running }) {
+		jobs, unread, err := d.Jobs()
+		if err == nil && !mayRun(id, jobs, unread) {
 			// Lifts nothing when the caps are gone or another's.
 			if err = a.uncap(id, gate.OffRecovered); err == nil {
 				return 0
@@ -420,11 +449,9 @@ func (a *App) guard(args []string) int {
 		if cerr == nil && (!ok || caps.Holder != id) {
 			return 0
 		}
-		if err = errors.Join(err, cerr); err != nil {
-			if err.Error() != lastErr {
-				lastErr = err.Error()
-				a.fail(id, "guard", err)
-			}
+		if err = errors.Join(err, unreadErr(unread), cerr); err != nil && err.Error() != lastErr {
+			lastErr = err.Error()
+			a.fail(id, "guard", err)
 		}
 	}
 	return 0
@@ -438,11 +465,11 @@ func (a *App) inJob() bool {
 	if id == "" {
 		return false
 	}
-	jobs, err := a.dir().Jobs()
+	jobs, unread, err := a.dir().Jobs()
 	if err != nil {
 		return false
 	}
-	return slices.ContainsFunc(jobs, func(j gate.Job) bool { return j.ID == id })
+	return slices.ContainsFunc(jobs, func(j gate.Job) bool { return j.ID == id }) || isUnread(id, unread)
 }
 
 // started marks the job running in its file.

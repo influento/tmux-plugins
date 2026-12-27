@@ -115,26 +115,40 @@ func (l *Lease) Leave() {
 	l.unlock()
 }
 
+// Unread is a job file that Jobs could not read. Its job may be alive, of
+// either kind.
+type Unread struct {
+	ID  string
+	Err error
+}
+
+// orphanAge is how old a lock with no job file is before it goes. Join
+// opens the lock, then takes it: removed in between, the lock would be
+// held where no reader finds it, and its live job would count as dead.
+const orphanAge = time.Minute
+
 // Jobs reads every live job. A job whose lock is free has lost its process:
-// its files go.
-func (d Dir) Jobs() ([]Job, error) {
+// its files go. One that cannot be read is in unread, and the others are
+// still read; err is for the folder as a whole.
+func (d Dir) Jobs() (jobs []Job, unread []Unread, err error) {
 	entries, err := os.ReadDir(d.Path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil // no job has run yet
+		return nil, nil, nil // no job has run yet
 	}
 	if err != nil {
-		return nil, fmt.Errorf("jobs folder: %w", err)
+		return nil, nil, fmt.Errorf("jobs folder: %w", err)
 	}
-	var jobs []Job
 	for _, e := range entries {
 		id, ok := strings.CutSuffix(e.Name(), ".json")
 		if !ok {
+			d.removeOrphan(e)
 			continue
 		}
 		name := filepath.Join(d.Path, e.Name())
 		unlock, free, err := lockfile.TryLock(d.file(id, ".lock"))
 		if err != nil {
-			return nil, err
+			unread = append(unread, Unread{ID: id, Err: fmt.Errorf("job %s: %w", id, err)})
+			continue
 		}
 		if free {
 			_ = os.Remove(name) // a dead job's; another reader may be first
@@ -146,16 +160,33 @@ func (d Dir) Jobs() ([]Job, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // it left meanwhile
 		}
-		if err != nil {
-			return nil, err
-		}
 		var j Job
-		if err := json.Unmarshal(b, &j); err != nil {
-			return nil, fmt.Errorf("job %s: %w", id, err)
+		if err == nil {
+			err = json.Unmarshal(b, &j)
+		}
+		if err != nil {
+			unread = append(unread, Unread{ID: id, Err: fmt.Errorf("job %s: %w", id, err)})
+			continue
 		}
 		jobs = append(jobs, j)
 	}
-	return jobs, nil
+	return jobs, unread, nil
+}
+
+// removeOrphan removes e if it is the lock of a job that died before it
+// wrote its file, or while it left.
+func (d Dir) removeOrphan(e fs.DirEntry) {
+	id, ok := strings.CutSuffix(e.Name(), ".lock")
+	if !ok || e.Name() == lockName {
+		return
+	}
+	if fi, err := e.Info(); err != nil || time.Since(fi.ModTime()) < orphanAge {
+		return // an error: gone already
+	}
+	if unlock, free, err := lockfile.TryLock(d.file(id, ".lock")); err == nil && free {
+		_ = os.Remove(d.file(id, ".lock")) // another reader may be first
+		unlock()
+	}
 }
 
 // LockPath is the lock that each decision holds, so two jobs never both

@@ -191,10 +191,13 @@ func (a *App) status(args []string) int {
 	if code, ok := a.parseOnly(fs, args); !ok {
 		return code
 	}
-	jobs, err := a.dir().Jobs()
+	jobs, unread, err := a.dir().Jobs()
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "jobgate: %v\n", err)
 		return 1
+	}
+	for _, u := range unread {
+		fmt.Fprintf(a.Stderr, "jobgate: %v\n", u.Err)
 	}
 	if *asJSON {
 		if jobs == nil {
