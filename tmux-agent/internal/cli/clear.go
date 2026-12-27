@@ -3,15 +3,12 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"io"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
-
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
 // clearTimeout is how long clear waits for the agent to start a fresh
@@ -37,33 +34,19 @@ func (a *app) clearCommand(args []string) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *timeout <= 0 {
 		return errUsage
 	}
-	target, err := a.targetArg(fs.Args())
-	if err != nil {
-		return err
-	}
 	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	ctx, cancel := context.WithTimeout(sigCtx, commandTimeout+*timeout)
 	defer cancel()
-	p, err := a.agentTarget(ctx, target)
+	target, p, e, err := a.targetEnv(ctx, fs.Args())
 	if err != nil {
 		return err
 	}
-	e := *a.env
-	e.Pane = p.Pane
 	newSession, err := e.ClearSession(ctx, *timeout)
-	switch {
-	case sigCtx.Err() != nil:
+	if sigCtx.Err() != nil {
 		return exitWith(exitSignal, "interrupted")
-	case errors.Is(err, agent.ErrNoAgentRuns):
-		return exitWith(exitNoAgent, "no agent runs in %s", target)
-	case errors.Is(err, agent.ErrClosing):
-		return exitWith(exitNoAgent, "%s: %v", target, err)
-	case errors.Is(err, agent.ErrAgentBusy):
-		return exitWith(exitBusy, "%v", err)
-	case errors.Is(err, agent.ErrNotCleared):
-		return exitWith(exitNoTurn, "%v", err)
-	case err != nil:
+	}
+	if err := mapAgentErr(target, err); err != nil {
 		return err
 	}
 	if *asJSON {

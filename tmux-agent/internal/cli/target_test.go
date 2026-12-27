@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"testing"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
 func TestTargetArg(t *testing.T) {
@@ -26,6 +30,53 @@ func TestTargetArg(t *testing.T) {
 			got, err := a.targetArg(tc.args)
 			if got != tc.want || (err != nil) != tc.wantErr {
 				t.Errorf("targetArg(%q) = %q, %v; want %q, error %v", tc.args, got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestMapAgentErr(t *testing.T) {
+	t.Parallel()
+	other := errors.New("boom")
+	wrappedBusy := fmt.Errorf("%w: draft in box", agent.ErrAgentBusy)
+	for _, tc := range []struct {
+		name     string
+		err      error
+		wantCode int
+		wantMsg  string
+		wantSame error
+	}{
+		{name: "nil", err: nil},
+		{name: "no agent runs", err: agent.ErrNoAgentRuns, wantCode: exitNoAgent, wantMsg: "no agent runs in win-a"},
+		{name: "closing", err: agent.ErrClosing, wantCode: exitNoAgent, wantMsg: "win-a: " + agent.ErrClosing.Error()},
+		{name: "busy", err: agent.ErrAgentBusy, wantCode: exitBusy, wantMsg: agent.ErrAgentBusy.Error()},
+		{name: "wrapped busy", err: wrappedBusy, wantCode: exitBusy, wantMsg: wrappedBusy.Error()},
+		{name: "not compacted", err: agent.ErrNotCompacted, wantCode: exitNoTurn, wantMsg: agent.ErrNotCompacted.Error()},
+		{name: "not cleared", err: agent.ErrNotCleared, wantCode: exitNoTurn, wantMsg: agent.ErrNotCleared.Error()},
+		{name: "other", err: other, wantSame: other},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := mapAgentErr("win-a", tc.err)
+			if tc.err == nil {
+				if got != nil {
+					t.Fatalf("mapAgentErr(nil) = %v, want nil", got)
+				}
+				return
+			}
+			if tc.wantSame != nil {
+				if !errors.Is(got, tc.wantSame) {
+					t.Fatalf("mapAgentErr(%v) = %v, want %v", tc.err, got, tc.wantSame)
+				}
+				var ce *codeError
+				if errors.As(got, &ce) {
+					t.Fatalf("mapAgentErr(%v) wrapped as codeError %+v", tc.err, ce)
+				}
+				return
+			}
+			var ce *codeError
+			if !errors.As(got, &ce) || ce.code != tc.wantCode || ce.msg != tc.wantMsg {
+				t.Fatalf("mapAgentErr(%v) = %v, want exit %d %q", tc.err, got, tc.wantCode, tc.wantMsg)
 			}
 		})
 	}

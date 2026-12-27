@@ -28,21 +28,11 @@ func (a *app) handoffUndo(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
-	target, err := a.targetArg(args)
+	target, p, e, err := a.targetEnv(ctx, args)
 	if err != nil {
 		return err
 	}
-	p, err := a.agentTarget(ctx, target)
-	if err != nil {
-		return err
-	}
-	e := *a.env
-	e.Pane = p.Pane
-	err = e.HandoffUndo(ctx, a.reg.Get(p.Agent))
-	if errors.Is(err, agent.ErrNoAgentRuns) {
-		return exitWith(exitNoAgent, "no agent runs in %s", target)
-	}
-	return err
+	return mapAgentErr(target, e.HandoffUndo(ctx, a.reg.Get(p.Agent)))
 }
 
 // compactTimeout is how long compact waits for the compaction's end:
@@ -57,24 +47,44 @@ func (a *app) compact(args []string) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 1 || *timeout <= 0 {
 		return errUsage
 	}
-	target, err := a.targetArg(fs.Args())
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout+*timeout)
+	defer cancel()
+	target, _, e, err := a.targetEnv(ctx, fs.Args())
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout+*timeout)
-	defer cancel()
+	return mapAgentErr(target, e.Compact(ctx, *timeout))
+}
+
+// targetEnv resolves an optional TARGET argument (else TMUX_PANE) to its agent
+// pane and a copy of a.env pointed at that pane.
+func (a *app) targetEnv(ctx context.Context, args []string) (string, agent.AgentPane, *agent.Env, error) {
+	target, err := a.targetArg(args)
+	if err != nil {
+		return "", agent.AgentPane{}, nil, err
+	}
 	p, err := a.agentTarget(ctx, target)
 	if err != nil {
-		return err
+		return "", agent.AgentPane{}, nil, err
 	}
 	e := *a.env
 	e.Pane = p.Pane
-	switch err := e.Compact(ctx, *timeout); {
+	return target, p, &e, nil
+}
+
+// mapAgentErr maps sentinel errors from targeted agent actions to CLI exit
+// codes.
+func mapAgentErr(target string, err error) error {
+	switch {
+	case err == nil:
+		return nil
 	case errors.Is(err, agent.ErrNoAgentRuns):
 		return exitWith(exitNoAgent, "no agent runs in %s", target)
+	case errors.Is(err, agent.ErrClosing):
+		return exitWith(exitNoAgent, "%s: %v", target, err)
 	case errors.Is(err, agent.ErrAgentBusy):
 		return exitWith(exitBusy, "%v", err)
-	case errors.Is(err, agent.ErrNotCompacted):
+	case errors.Is(err, agent.ErrNotCompacted), errors.Is(err, agent.ErrNotCleared):
 		return exitWith(exitNoTurn, "%v", err)
 	default:
 		return err
