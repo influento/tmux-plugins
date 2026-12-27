@@ -354,9 +354,8 @@ func (a *app) placeRow(ctx context.Context, rows []attention.PickRow, client str
 }
 
 // pickKey prints the fzf actions of a key in the panel. tab switches the
-// view; place puts the cursor on the row pick-rows
-// --place noted, after a reload. The state is the header's label (see
-// ui.Pick).
+// view; place puts the cursor on the client's row in the rows notePlace
+// noted, after a reload. The state is the header's label (see ui.Pick).
 func (a *app) pickKey(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errUsage
