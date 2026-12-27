@@ -214,6 +214,9 @@ func (e *Env) ListJobs(ctx context.Context, filterPane string) ([]JobView, error
 			continue
 		}
 		paneID, sess, win, ag, rawJobs := f[0], f[1], f[2], f[3], f[4]
+		if _, seen := panes[paneID]; seen {
+			continue // a window in two sessions is listed in each
+		}
 		panes[paneID] = paneInfo{session: sess, window: win, agent: ag}
 		if filterPane != "" && paneID != filterPane {
 			continue

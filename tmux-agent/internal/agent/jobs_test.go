@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -162,6 +163,39 @@ func TestLiveManagedJobsPrunesZombieAndReusedPID(t *testing.T) {
 	for _, id := range []string{"j-zombie", "j-reused", "j-missing"} {
 		if _, ok, err := st.LoadJob(id); err != nil || ok {
 			t.Errorf("stale job %s still in store (ok=%v, err=%v)", id, ok, err)
+		}
+	}
+}
+
+// tmux lists a window that is in two sessions once for each: its jobs show
+// once all the same.
+func TestListJobsOfLinkedWindow(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "win-a")
+	s.MustTmux(t, "new-session", "-d", "-s", "proj-b")
+	s.MustTmux(t, "link-window", "-s", "=proj-a:win-a", "-t", "=proj-b:")
+	s.MustTmux(t, "set-option", "-p", "-t", pane, optJobs, formatJobs([]ActiveJob{
+		{ID: "cron-1", Kind: "cron", Source: JobSourceNative},
+		{ID: "shell-1", Kind: "shell", Source: JobSourceNative},
+	}))
+	st := &store.Store{Dir: t.TempDir()}
+	if err := st.SaveJob(store.ManagedJob{ID: "job-a", Pane: pane}); err != nil {
+		t.Fatal(err)
+	}
+	env := &Env{Tmux: s.Client, Store: st}
+
+	for _, filter := range []string{"", pane} {
+		views, err := env.ListJobs(t.Context(), filter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, v := range views {
+			ids = append(ids, v.ID)
+		}
+		if got, want := strings.Join(ids, " "), "cron-1 shell-1 job-a"; got != want {
+			t.Errorf("ListJobs(%q) = %q, want %q", filter, got, want)
 		}
 	}
 }
