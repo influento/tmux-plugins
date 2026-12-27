@@ -594,6 +594,30 @@ func TestPromptInterruptedWait(t *testing.T) {
 	e.touch(t, "agent-a.answer1")
 }
 
+// A signal after a turn that ended with no answer ends the look for one.
+func TestPromptInterruptedAnswer(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	pane := e.startChat(t, "agent-a", sessionA)
+	cmd := e.Command(t, e.pane, "tmux-agent", "send", "--wait", "agent-a", "mute")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	tmuxtest.WaitFor(t, 10*time.Second, "the turn's end", func() bool {
+		return e.paneOpt(t, pane, "@attention") == "done" && e.paneOpt(t, pane, "@attention_wait") == ""
+	})
+	// Nothing outside send shows that it looks for the answer by now; a
+	// signal before that ends the turn's wait, with the same exit.
+	time.Sleep(500 * time.Millisecond)
+	if err := cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	err := cmd.Wait()
+	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != 130 {
+		t.Errorf("prompt: %v; want exit 130", err)
+	}
+}
+
 // sendTurn writes the steps of the boxed stub's next "steps" turn.
 func (h *heldPane) sendTurn(t *testing.T, steps string) {
 	t.Helper()

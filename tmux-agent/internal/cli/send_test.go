@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -9,9 +11,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
@@ -178,6 +182,42 @@ func TestTypingFails(t *testing.T) {
 			if got := s.Display(t, pane, "#{@labels}"); !strings.Contains(got, "prompt not submitted") {
 				t.Errorf("the pane's labels are %q, want one of the failed prompt", got)
 			}
+		})
+	}
+}
+
+// muteAgent is an agent whose transcript never gets an answer.
+type muteAgent struct{ agent.Agent }
+
+func (muteAgent) Answers(string, int) []agent.Answer { return nil }
+
+// TestAnswerWaitEnds: the look for an answer ends with the wait's time, or
+// after answerWait when the wait has longer.
+func TestAnswerWaitEnds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		timeout, took time.Duration
+		code          int
+	}{
+		{name: "the wait's time is over", timeout: 250 * time.Millisecond, took: 250 * time.Millisecond, code: 1},
+		{name: "no answer comes", timeout: time.Minute, took: answerWait, code: exitNoAnswer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), tc.timeout)
+				defer cancel()
+				a := &app{reg: agent.NewRegistry(muteAgent{agent.Generic("mute")})}
+				begin := time.Now()
+				_, err := a.answerSince(ctx, agent.AgentPane{Pane: "%1", Agent: "mute"}, begin)
+				if ce, ok := errors.AsType[*codeError](err); !ok || ce.code != tc.code {
+					t.Errorf("error %v, want one with exit code %d", err, tc.code)
+				}
+				if took := time.Since(begin); took < tc.took || took > tc.took+answerPoll {
+					t.Errorf("the look took %v, want %v and at most one more poll", took, tc.took)
+				}
+			})
 		})
 	}
 }

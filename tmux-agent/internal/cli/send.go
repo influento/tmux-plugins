@@ -285,9 +285,12 @@ func (a *app) sendCommand(args []string, stdin io.Reader) (err error) {
 			}
 			return exitWith(exitBusy, "%s waits on the user: %s", fs.Arg(0), end.Reason)
 		}
-		ans, ok := a.answerSince(p, took)
-		if !ok {
-			return exitWith(exitNoAnswer, "the turn in %s ended without an answer", p.Pane)
+		ans, err := a.answerSince(waitCtx, p, took)
+		if err != nil {
+			if sigCtx.Err() != nil {
+				return exitWith(exitSignal, "interrupted")
+			}
+			return err
 		}
 		out.Answer = &answerJSON{ans.Text, ans.At}
 		if !*asJSON {
@@ -588,20 +591,25 @@ func (a *app) dropWait(ctx context.Context, pane, channel string) {
 // answerSince is the last answer the pane's agent wrote at or after since,
 // when the agent took the prompt.
 // The turn's end can come before the transcript has its last message, so
-// it looks for a while.
-func (a *app) answerSince(p agent.AgentPane, since time.Time) (agent.Answer, bool) {
+// it looks for a while, or until ctx ends.
+func (a *app) answerSince(ctx context.Context, p agent.AgentPane, since time.Time) (agent.Answer, error) {
+	none := exitWith(exitNoAnswer, "the turn in %s ended without an answer", p.Pane)
 	ans, ok := a.reg.Get(p.Agent).(agent.Answerer)
 	if !ok {
-		return agent.Answer{}, false
+		return agent.Answer{}, none
 	}
 	for deadline := time.Now().Add(answerWait); ; {
 		if as := ans.Answers(p.Transcript, 1); len(as) == 1 && !as[0].At.Before(since.Truncate(time.Millisecond)) {
-			return as[0], true
+			return as[0], nil
 		}
 		if time.Now().After(deadline) {
-			return agent.Answer{}, false
+			return agent.Answer{}, none
 		}
-		time.Sleep(answerPoll)
+		select {
+		case <-ctx.Done():
+			return agent.Answer{}, exitWith(1, "no answer from %s in time", p.Pane)
+		case <-time.After(answerPoll):
+		}
 	}
 }
 
