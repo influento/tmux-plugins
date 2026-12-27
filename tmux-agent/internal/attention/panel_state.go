@@ -16,7 +16,7 @@ var stateGroups = []struct {
 	{"NEEDS YOU", func(c Colours) string { return c.NeedsYou }, func(r Row) bool { return State(r.State) == NeedsYou }},
 	{"WORKING", func(c Colours) string { return c.Working }, func(r Row) bool { return State(r.State) == Working }},
 	{"DONE", func(c Colours) string { return c.Done }, func(r Row) bool { return State(r.State) == Done }},
-	{"IDLE", func(c Colours) string { return c.Dim }, func(r Row) bool { return r.Rank == 3 }},
+	{"IDLE", func(c Colours) string { return c.Dim }, func(r Row) bool { return r.Rank == rankIdleAgent }},
 }
 
 // stateUnit is one row of the by-state view: an agent pane, or a task's
@@ -56,7 +56,7 @@ func renderState(rows []Row, p Panel) []PickRow {
 	items := map[string]int{}
 	for _, r := range rows {
 		if r.Task == "" {
-			if r.Rank <= 3 {
+			if r.Rank <= rankIdleAgent {
 				units = append(units, stateUnit{rows: []Row{r}})
 			}
 			continue
@@ -73,7 +73,7 @@ func renderState(rows []Row, p Panel) []PickRow {
 		var members []stateUnit
 		for _, u := range units {
 			r := u.row()
-			if r.Rank > 3 || !g.holds(r) || !MatchesAll(r.Session+" "+r.Window+" "+u.title, p.Words) {
+			if r.Rank > rankIdleAgent || !g.holds(r) || !MatchesAll(r.Session+" "+r.Window+" "+u.title, p.Words) {
 				continue
 			}
 			members = append(members, u)

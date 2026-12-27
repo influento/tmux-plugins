@@ -56,6 +56,13 @@ func ParseState(s string) (State, bool) {
 	return Idle, false
 }
 
+// The ranks of what has no flag, after State.Rank's of the flags.
+const (
+	rankIdleAgent = 3 // an idle agent, or a pane whose flag a sweep dropped
+	rankPlainPane = 4 // a pane with no agent
+	rankNone      = 9 // no flag to rank by: after every other rank
+)
+
 // Rank orders states: lower needs the user sooner.
 func (s State) Rank() int {
 	switch s {
@@ -66,7 +73,7 @@ func (s State) Rank() int {
 	case Working:
 		return 2
 	}
-	return 9
+	return rankNone
 }
 
 // Glyph is the mark the status bar, borders and pickers show.

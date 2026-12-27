@@ -522,11 +522,11 @@ func describe(r *Row, now int64, agent bool) {
 			r.Age = Humanize(now - r.At)
 		}
 	case r.Gone != "":
-		r.Rank, r.Detail = 3, "flag dropped · "+r.Gone
+		r.Rank, r.Detail = rankIdleAgent, "flag dropped · "+r.Gone
 	case agent:
-		r.Rank, r.Detail = 3, "idle · "+trimSpinner(r.Title)
+		r.Rank, r.Detail = rankIdleAgent, "idle · "+trimSpinner(r.Title)
 	default:
-		r.Rank, r.Detail = 4, r.Command
+		r.Rank, r.Detail = rankPlainPane, r.Command
 	}
 }
 
@@ -585,7 +585,7 @@ func RenderSessionRows(sessions []string, windows []Window, col Colours) []Sessi
 	bySession := map[string][]cell{}
 	rank := map[string]int{}
 	for _, s := range sessions {
-		rank[s] = 9
+		rank[s] = rankNone
 	}
 	var widths []int
 	marks := map[State]string{

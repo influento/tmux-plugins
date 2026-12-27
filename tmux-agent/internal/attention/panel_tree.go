@@ -25,14 +25,14 @@ func (w *window) best() Row { return w.panes[0].row }
 // hasAgent reports whether a pane of the window runs an agent, has a flag,
 // or had one a sweep dropped: the window shows in full, not dim.
 func (w *window) hasAgent() bool {
-	return slices.ContainsFunc(w.panes, func(p paneOf) bool { return p.row.Rank < 4 })
+	return slices.ContainsFunc(w.panes, func(p paneOf) bool { return p.row.Rank < rankPlainPane })
 }
 
 // busyPanes are the window's panes that run an agent or have a flag.
 func (w *window) busyPanes() []paneOf {
 	var out []paneOf
 	for _, p := range w.panes {
-		if p.row.Rank < 4 {
+		if p.row.Rank < rankPlainPane {
 			out = append(out, p)
 		}
 	}
@@ -102,7 +102,7 @@ func renderTree(rows []Row, sessions []string, p Panel) []PickRow {
 		if r, ok := rank[s]; ok {
 			return r
 		}
-		return 9
+		return rankNone
 	}
 	ordered := slices.Clone(sessions)
 	slices.SortStableFunc(ordered, func(a, b string) int { return cmp.Compare(rankOf(a), rankOf(b)) })
@@ -307,7 +307,7 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 		c.lead = "   " + glyphOf(pr, p.Col) + " ." + number + " " + markOf(pr, p) + " "
 		c.leadLen = 9 + len(number)
 		c.dimName = true
-		if pr.Rank >= 4 {
+		if pr.Rank >= rankPlainPane {
 			c.share, c.age = "", ""
 		}
 		row := c.render(p)
