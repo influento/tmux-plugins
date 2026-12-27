@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
@@ -50,6 +51,8 @@ type taskCall struct {
 	kind     taskKind
 	summary  string
 	schedule string
+	duration time.Duration // one-shot timer duration
+	started  time.Time     // start step's created_at for timerTask
 }
 
 // callOf is the kind and metadata of the task a tool call starts.
@@ -73,10 +76,15 @@ func callOf(name string, args fields) taskCall {
 		if d := args.str("DurationSeconds"); d != "" {
 			sched = d + "s"
 		}
+		var dur time.Duration
+		if secs, ok := args.num("DurationSeconds"); ok && secs > 0 {
+			dur = time.Duration(secs) * time.Second
+		}
 		return taskCall{
 			kind:     timerTask,
 			summary:  truncRunes(firstLineOf(args.arg("Prompt")), 64),
 			schedule: sched,
+			duration: dur,
 		}
 	}
 	return taskCall{
@@ -114,6 +122,8 @@ func runningTasks(transcript string) (awaited, watchers int, jobs []agent.Active
 	defer func() { _ = f.Close() }()
 
 	var calls []taskCall             // pending tool calls of the last answer, trimmed of trailing no-ops
+	var callAt time.Time             // created_at of that answer, fallback when a result step has none
+	var lastAt time.Time             // latest created_at seen on any parsed step
 	results := 0                     // the result steps since that answer
 	running := map[string]taskCall{} // by task id
 	_ = eachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
@@ -126,6 +136,7 @@ func runningTasks(transcript string) (awaited, watchers int, jobs []agent.Active
 		var s struct {
 			Type      string `json:"type"`
 			Content   string `json:"content"`
+			CreatedAt string `json:"created_at"`
 			ToolCalls []struct {
 				Name string `json:"name"`
 				Args fields `json:"args"`
@@ -134,9 +145,13 @@ func runningTasks(transcript string) (awaited, watchers int, jobs []agent.Active
 		if json.Unmarshal(line, &s) != nil {
 			return
 		}
+		stepAt := parseStepTime(s.CreatedAt)
+		if stepAt.After(lastAt) {
+			lastAt = stepAt
+		}
 		switch s.Type {
 		case "PLANNER_RESPONSE", "USER_INPUT":
-			calls, results = calls[:0], 0
+			calls, results, callAt = calls[:0], 0, stepAt
 			for _, c := range s.ToolCalls {
 				calls = append(calls, callOf(c.Name, c.Args))
 			}
@@ -168,10 +183,18 @@ func runningTasks(transcript string) (awaited, watchers int, jobs []agent.Active
 				return
 			}
 			if m := taskStarted.FindStringSubmatch(s.Content); m != nil && c.kind != daemonTask && c.kind != noTask {
+				if c.kind == timerTask {
+					if !stepAt.IsZero() {
+						c.started = stepAt
+					} else {
+						c.started = callAt
+					}
+				}
 				running[m[1]] = c
 			}
 		}
 	})
+	expireTimers(running, transcript, lastAt)
 	for id, c := range running {
 		var kind string
 		var isAwaited bool
@@ -214,6 +237,57 @@ func mayStartOrEndTask(line []byte, hasRunning bool) bool {
 		return true
 	}
 	return false
+}
+
+// expireTimers drops one-shot timers whose start step's created_at plus
+// DurationSeconds has passed by the transcript's last step timestamp.
+// Timers with a TimerCondition can end without a message naming them.
+func expireTimers(running map[string]taskCall, transcript string, lastAt time.Time) {
+	hasTimer := false
+	for _, c := range running {
+		if c.kind == timerTask && c.duration > 0 && !c.started.IsZero() {
+			hasTimer = true
+			break
+		}
+	}
+	if !hasTimer {
+		return
+	}
+	if tailAt := lastStepTime(transcript); tailAt.After(lastAt) {
+		lastAt = tailAt
+	}
+	for id, c := range running {
+		if c.kind == timerTask && c.duration > 0 && !c.started.IsZero() && lastAt.After(c.started.Add(c.duration)) {
+			delete(running, id)
+		}
+	}
+}
+
+func parseStepTime(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// lastStepTime is the created_at of the last step in the transcript tail
+// that carries one; zero for none.
+func lastStepTime(transcript string) time.Time {
+	for _, line := range slices.Backward(tailLines(transcript)) {
+		var s struct {
+			CreatedAt string `json:"created_at"`
+		}
+		if json.Unmarshal(line, &s) == nil {
+			if t := parseStepTime(s.CreatedAt); !t.IsZero() {
+				return t
+			}
+		}
+	}
+	return time.Time{}
 }
 
 // lastStep is the type of the transcript's last step; "" for none.
