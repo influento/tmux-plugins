@@ -235,7 +235,7 @@ func (s *Store) SubagentSession(agent, id string) (session string, ok bool, err 
 			continue
 		}
 		n := filepath.Join(s.Dir, "sessions", agent, d.Name(), "subagents", id+".json")
-		var sub Subagent
+		var sub numbers
 		found, err := load(n, &sub)
 		if err != nil || !found {
 			continue // a damaged or vanished record names no session

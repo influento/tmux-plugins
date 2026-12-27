@@ -242,6 +242,28 @@ func TestSubagentsDirWithGlobMetacharacters(t *testing.T) {
 	}
 }
 
+// SubagentSession decodes no prompt or result: texts that would not decode
+// as strings do not keep it from the earliest record.
+func TestSubagentSessionSkipsTexts(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	for session, record := range map[string]string{
+		"s1": `{"started":200,"prompt":"later","result":"later"}`,
+		"s2": `{"started":100,"prompt":1,"result":2}`,
+	} {
+		dir := filepath.Join(s.Dir, "sessions", "agent-a", session, "subagents")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "sub-1.json"), []byte(record), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sess, ok, err := s.SubagentSession("agent-a", "sub-1")
+	if err != nil || !ok || sess != "s2" {
+		t.Fatalf("SubagentSession = (%q, %v, %v), want (s2, true, nil)", sess, ok, err)
+	}
+}
+
 // One damaged subagent record is skipped and logged so the rest still load.
 func TestAllSubagentsSkipsDamaged(t *testing.T) {
 	var mu sync.Mutex
