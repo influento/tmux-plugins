@@ -51,3 +51,42 @@ func TestDamagedRecordHidesNoOther(t *testing.T) {
 		t.Errorf("logged %q, want a line for the job and one for the box", logged)
 	}
 }
+
+func TestBoxRecordErrorsAreLogged(t *testing.T) {
+	t.Parallel()
+	const box = "agent-55.scope"
+	tests := []struct {
+		name, record string
+		act          func(*Env)
+		want         string // in the one line logged
+	}{
+		{"damaged record", "{", func(e *Env) {
+			e.recordBox(context.Background(), box, "agent-a", "sess-1", "", "/work/proj-a")
+		}, box},
+		// SaveBox refuses the box name in this record, whoever runs the test.
+		{"rename not saved", `{"box":"a/b","window_id":"@1","window":"proj-a","server":"` + testServer + `"}`, func(e *Env) {
+			e.updateBoxWindow(context.Background(), "@1", "proj-b")
+		}, "a/b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var logged []string
+			st := &store.Store{Dir: t.TempDir()}
+			if err := os.Mkdir(filepath.Join(st.Dir, "boxes"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(st.Dir, "boxes", box+".json"), []byte(tt.record), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			tt.act(&Env{
+				Tmux:  fakeBoxTmux{server: testServer},
+				Store: st,
+				Log:   func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) },
+			})
+			if len(logged) != 1 || !strings.Contains(logged[0], tt.want) {
+				t.Errorf("logged %q, want one line that names %s", logged, tt.want)
+			}
+		})
+	}
+}

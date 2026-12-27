@@ -228,7 +228,10 @@ func (e *Env) recordBox(ctx context.Context, box, agentName, sessionID, pane, cw
 	if e.Store == nil || box == "" || !store.ValidName(box) {
 		return
 	}
-	meta, _, _ := e.Store.LoadBox(box)
+	meta, _, err := e.Store.LoadBox(box)
+	if err != nil {
+		e.logf("box meta %s: %v", box, err) // written anew from what is known now
+	}
 	meta.Box = box
 	if agentName != "" {
 		meta.Agent = agentName
@@ -279,7 +282,9 @@ func (e *Env) updateBoxWindow(ctx context.Context, windowID, windowName string) 
 	for _, m := range boxes {
 		if m.Server == server && m.WindowID == windowID && m.Window != windowName {
 			m.Window = windowName
-			_ = e.Store.SaveBox(m)
+			if err := e.Store.SaveBox(m); err != nil {
+				e.logf("box meta %s: %v", m.Box, err)
+			}
 		}
 	}
 }
