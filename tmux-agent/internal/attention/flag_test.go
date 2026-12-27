@@ -467,7 +467,7 @@ func TestSettleUpdatesStatusWhenPaneCloses(t *testing.T) {
 					killed = true
 					s.MustTmux(t, "kill-pane", "-t", p1)
 					var kept []string
-					for _, l := range strings.Split(out, "\n") {
+					for l := range strings.SplitSeq(out, "\n") {
 						if !strings.HasPrefix(l, scanPane+sep+p1+sep) {
 							kept = append(kept, l)
 						}
