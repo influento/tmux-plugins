@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -81,7 +83,8 @@ func (a *App) run(args []string) int {
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
 
-	if a.inJob() {
+	nested, nestErr := a.inJob()
+	if nested {
 		return a.exec(gate.Job{Cmd: cmd}, nil, false, 0, sigs).code
 	}
 	runs, err := a.runs()
@@ -106,6 +109,11 @@ func (a *App) run(args []string) int {
 		ExpectMS: expect.Milliseconds(), Window: job.Name, Pane: job.Pane, Box: job.Box, Boxed: new(job.Box != ""),
 	})
 	rec := gate.Run{Key: job.Key, Kind: kind, Asked: now, Class: class, ExpectMS: expect.Milliseconds()}
+	if nestErr != nil && kind == gate.Exclusive {
+		// The job it would wait for may be its own parent, and --wait-max
+		// does not end that wait.
+		return a.noExclusive(job.ID, nestErr)
+	}
 	lease, err := a.dir().Join(job)
 	if err != nil && kind == gate.Exclusive {
 		return a.noExclusive(job.ID, err)
@@ -534,17 +542,49 @@ func (a *App) guard(args []string) int {
 
 // inJob says whether this run is inside a live job's command: then it is
 // part of that job, which already has its place, and runs at once, as it
-// is. A job that ended leaves its name to nothing.
-func (a *App) inJob() bool {
-	id := a.Getenv(jobEnv)
-	if id == "" {
-		return false
-	}
+// is. A job that ended leaves its name to nothing. A command can clear its
+// environment, so a job's process above this one tells too. The error says
+// that a job could not be read, so false may be wrong.
+func (a *App) inJob() (bool, error) {
 	jobs, unread, err := a.dir().Jobs()
 	if err != nil {
-		return false
+		return false, err
 	}
-	return slices.ContainsFunc(jobs, func(j gate.Job) bool { return j.ID == id }) || isUnread(id, unread)
+	id := a.Getenv(jobEnv)
+	if id != "" && isUnread(id, unread) {
+		return true, nil
+	}
+	if len(jobs) > 0 {
+		above := a.ancestors()
+		if slices.ContainsFunc(jobs, func(j gate.Job) bool {
+			return j.ID == id || slices.Contains(above, j.PID)
+		}) {
+			return true, nil
+		}
+	}
+	return false, unreadErr(unread)
+}
+
+// ancestors are the processes above this one, the nearest first, up to the
+// first one that cannot be read.
+func (a *App) ancestors() []int {
+	var pids []int
+	for pid := os.Getppid(); pid > 0; {
+		pids = append(pids, pid)
+		b, err := os.ReadFile(filepath.Join(a.Proc, strconv.Itoa(pid), "stat"))
+		if err != nil {
+			break // it ended meanwhile
+		}
+		// "PID (COMM) STATE PPID ...", and COMM can hold spaces and ")".
+		f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+		if len(f) < 2 {
+			break
+		}
+		if pid, err = strconv.Atoi(f[1]); err != nil {
+			break
+		}
+	}
+	return pids
 }
 
 // started marks the job running in its file.

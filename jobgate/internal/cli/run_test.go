@@ -409,6 +409,65 @@ func TestNestedRunStartsAtOnce(t *testing.T) {
 	}
 }
 
+// A command that clears its environment is still part of the job.
+func TestNestedRunWithClearedEnvironment(t *testing.T) {
+	t.Parallel()
+	sb := sandbox(t)
+	// The tests' proc folder has no processes: the shell between the two
+	// runs adds its own.
+	inner := `ln -s /proc/$$ "$` + procEnv + `/$$"; env -u ` + jobEnv + ` jobgate run --exclusive -- echo inner; exit $?`
+	for _, outer := range [][]string{{"run", "--"}, {"run", "--exclusive", "--"}} {
+		out, code := start(t, sb, append(outer, "sh", "-c", inner)...).wait(t, 5*time.Second)
+		if out != "inner" || code != 0 {
+			t.Errorf("%v: %q, exit %d; want inner, 0", outer, out, code)
+		}
+	}
+}
+
+// An exclusive run that could not read whether it is nested does not wait:
+// the job it would wait for may be its own parent.
+func TestExclusiveRefusesWhenNestingUnread(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	d := gate.Dir{Path: filepath.Join(dir, "runtime", "jobgate")}
+	parent := gate.Job{ID: "0-parent", Kind: gate.Exclusive, State: gate.Running, Name: "parent"}
+	l, err := d.Join(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(l.Leave)
+	if err := os.Chmod(d.Path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(d.Path, 0o700) }) // so the folder can go
+	env := map[string]string{
+		"XDG_RUNTIME_DIR": filepath.Dir(d.Path),
+		"XDG_STATE_HOME":  filepath.Join(dir, "state"),
+		jobEnv:            parent.ID,
+	}
+	var out bytes.Buffer
+	a := &App{
+		Stdout: &out, Stderr: &out,
+		Getenv: func(k string) string {
+			if k == "TMUX_PANE" { // read after the nesting: the folder is back
+				_ = os.Chmod(d.Path, 0o700)
+			}
+			return env[k]
+		},
+		Proc: quietProc(t, dir), Cgroup: filepath.Join(dir, "no-cgroup"), Limits: gate.DefaultLimits,
+	}
+	done := make(chan int, 1)
+	go func() { done <- a.Main([]string{"run", "--exclusive", "--", "echo", "RAN"}) }()
+	select {
+	case code := <-done:
+		if code != exitNoExclusive || strings.Contains(out.String(), "RAN") {
+			t.Errorf("%q, exit %d; want exit %d, the command not run", out.String(), code, exitNoExclusive)
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("the exclusive run waits for its own parent")
+	}
+}
+
 func TestNestedRunBesideWaitingExclusive(t *testing.T) {
 	t.Parallel()
 	sb := sandbox(t)

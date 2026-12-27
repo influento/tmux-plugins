@@ -1434,6 +1434,9 @@ jobgate's usage at a session's start when jobgate is on PATH (`MoreTools`).
 - A job's command has `JOBGATE_JOB` (its id): a jobgate run inside it
   (a gate an agent wrapped that wraps its own steps) is part of the job,
   and runs at once, as it is. Waiting there would wait on its own parent.
+  A command can clear its environment, so a job's process above the run
+  tells too. An exclusive run that cannot read whether it is nested exits 1:
+  no `--wait-max` ends its wait for an exclusive parent.
 - Every wait ends: `--wait-max` (an exclusive job's only past heavy jobs),
   a lock or a read that fails, a jobs folder it cannot write: a heavy job
   then runs (at nice 19), an exclusive one exits 1 and runs nothing, as
