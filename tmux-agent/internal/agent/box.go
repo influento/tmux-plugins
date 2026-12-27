@@ -323,7 +323,9 @@ func (e *Env) pruneBoxes(list func() ([]string, error)) ([]string, error) {
 	}
 	for _, box := range saved {
 		if !slices.Contains(names, box) {
-			_ = e.Store.DeleteBox(box)
+			if _, err := e.Store.DeleteBox(box); err != nil {
+				e.logf("delete box %s: %v", box, err)
+			}
 		}
 	}
 	return names, nil
