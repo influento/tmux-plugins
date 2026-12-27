@@ -62,6 +62,9 @@ type Env struct {
 	Now func() time.Time
 	// Git reads a folder's checkout; git.HeadOf when nil.
 	Git func(ctx context.Context, dir string) (git.Head, error)
+	// gitRetry is how long the watcher waits to read a checkout again that
+	// git did not read in time; gitRetryDelay when 0.
+	gitRetry time.Duration
 	// Getenv reads the agent's environment, for its settings; os.Getenv
 	// when nil.
 	Getenv func(string) string

@@ -529,6 +529,94 @@ func TestFollowANewTranscript(t *testing.T) {
 	quiet("another session's file, the transcript there")
 }
 
+// Files not there yet that share a folder, the git folder too, each wake
+// the watch when they come.
+func TestFollowFilesInOneFolder(t *testing.T) {
+	t.Parallel()
+	const pid = 42
+	a := fileAgent{}
+	for _, name := range []string{sessionA + ".jsonl", "status-42.json", "HEAD"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			files, err := newFileWatch()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer files.close()
+			e := &Env{
+				Getenv: func(k string) string { return map[string]string{"XDG_RUNTIME_DIR": dir}[k] },
+				Git:    func(context.Context, string) (git.Head, error) { return git.Head{Dir: dir}, nil },
+			}
+			w := &watchState{a: a, process: pid, files: files}
+			w.follow(e, t.Context(), filepath.Join(dir, sessionA+".jsonl"), dir)
+
+			write(t, filepath.Join(dir, "other"), "")
+			quiet(t, files)
+			write(t, filepath.Join(dir, name), "")
+			changed(t, files, dir)
+		})
+	}
+}
+
+// A checkout git did not read in time is read again, with nothing else to
+// wake the watcher, and a branch switched elsewhere then shows.
+func TestWatchReadsASlowCheckoutAgain(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	ctx := t.Context()
+	pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
+	dir := t.TempDir()
+	gitDir := filepath.Join(dir, ".git")
+	if err := os.Mkdir(gitDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	head := filepath.Join(gitDir, "HEAD")
+	write(t, head, "main")
+	transcript := filepath.Join(dir, sessionA+".jsonl")
+	write(t, transcript, "{}")
+	tmuxEnv := s.Socket + "," + s.Display(t, pane, "#{pid}") + ",0"
+	var slow atomic.Bool
+	var reads atomic.Int32 // since slow
+	a := fileAgent{}
+	e := &Env{
+		Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: pane,
+		Getenv: func(k string) string {
+			return map[string]string{"TMUX": tmuxEnv, "XDG_RUNTIME_DIR": s.RuntimeDir}[k]
+		},
+		Git: func(context.Context, string) (git.Head, error) {
+			reads.Add(1)
+			if slow.Swap(false) {
+				return git.Head{}, errors.Join(git.ErrNotARepo, context.DeadlineExceeded)
+			}
+			branch, err := os.ReadFile(head)
+			return git.Head{Branch: string(branch), Dir: gitDir}, err
+		},
+		gitRetry: 50 * time.Millisecond,
+	}
+	if err := e.Apply(ctx, a, Event{Kind: SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: dir}); err != nil {
+		t.Fatal(err)
+	}
+	reads.Store(0)
+	slow.Store(true)
+	watchCtx, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- e.Watch(watchCtx, a, 0) }()
+	defer func() {
+		stop()
+		if err := <-done; err != nil {
+			t.Errorf("watch: %v", err)
+		}
+	}()
+	// The slow read, the one again, and the label's, after the git folder
+	// is watched.
+	tmuxtest.WaitFor(t, 5*time.Second, "the checkout read again", func() bool { return reads.Load() >= 3 })
+	write(t, head, "topic")
+	tmuxtest.WaitFor(t, 5*time.Second, "the new branch", func() bool {
+		return strings.Contains(s.Display(t, pane, "#{@labels}"), "topic")
+	})
+}
+
 // chatAgent is fileAgent whose screen shows a new, empty chat: one that
 // sends no hook before its first prompt, as agy's /new. Each screen it
 // reads goes to read, when the test listens.

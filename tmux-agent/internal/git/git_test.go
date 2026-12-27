@@ -56,6 +56,19 @@ func TestHeadOf(t *testing.T) {
 	}
 }
 
+// A git that does not answer in time is told from a folder outside git.
+// Serial: it puts a stub git on the process's PATH.
+func TestSlowGit(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec sleep 5\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	if _, err := run(t.Context(), t.TempDir(), "status"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a slow git: %v, want context.DeadlineExceeded", err)
+	}
+}
+
 func writeFile(t *testing.T, path, text string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {

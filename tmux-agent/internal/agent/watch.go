@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 )
 
 // A watcher keeps what a pane shows of its agent live while the agent
@@ -26,6 +28,10 @@ import (
 // watchDelay gathers a burst of changes into one look: the agent writes
 // its transcript in pieces.
 const watchDelay = 100 * time.Millisecond
+
+// gitRetryDelay is long beside git.Timeout: the read holds the lock, and a
+// folder on a disk that hangs times out each time.
+const gitRetryDelay = 30 * time.Second
 
 // startupPoll is how often the watcher checks a LazyStarter's screen while
 // `tmux-agent start` waits for its TUI to be ready.
@@ -104,7 +110,10 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 	heldLook := time.NewTimer(time.Hour)
 	heldLook.Stop()
 	defer heldLook.Stop()
-	w := &watchState{a: a, agentPid: agentPid, process: agentPid, processAt: time.Now(), files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff, heldLook: heldLook, prepared: make(chan *prepRun, 1)}
+	gitAgain := time.NewTimer(time.Hour)
+	gitAgain.Stop()
+	defer gitAgain.Stop()
+	w := &watchState{a: a, agentPid: agentPid, process: agentPid, processAt: time.Now(), files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff, heldLook: heldLook, gitAgain: gitAgain, prepared: make(chan *prepRun, 1)}
 	defer func() {
 		w.endPrep()
 		e.closedMove(ctx, w.record)
@@ -139,6 +148,9 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 		case <-again.C:
 		case <-handoff.C:
 		case <-heldLook.C:
+		case <-gitAgain.C:
+			w.cwd = "" // follow reads the folder again
+			git = true
 		case p := <-w.prepared:
 			p.done = true
 		case p := <-files.changes:
@@ -191,6 +203,7 @@ type watchState struct {
 	again          *time.Timer   // a look asked for another
 	handoff        *time.Timer   // a move's next step is due
 	heldLook       *time.Timer   // a prompt held behind a draft is due a look
+	gitAgain       *time.Timer   // a checkout git did not read in time is due another read
 	heldNext       time.Duration // when heldStep looks again; 0 for never
 	heldTyped      bool          // a typed --wait prompt stays in the hold file until consumed or typedKeep
 	noBoxSince     time.Time     // since when heldStep reads no input box; zero while it reads one
@@ -365,19 +378,37 @@ func (w *watchState) follow(e *Env, ctx context.Context, transcript, cwd string)
 	if cwd != w.cwd {
 		w.cwd, w.gitDir = cwd, ""
 		if cwd != "" {
-			if h, err := e.checkout(ctx, cwd, func() string { return w.start }); err == nil {
+			// checkoutOf reads the start folder when cwd fails: its answer
+			// hides that cwd only timed out.
+			var cwdErr error
+			read := func() (h git.Head, err error) {
+				h, cwdErr = e.headOf(ctx, cwd)
+				return h, cwdErr
+			}
+			h, err := e.checkoutOf(ctx, Event{Cwd: cwd, head: read}, func() string { return w.start })
+			if err == nil {
 				w.gitDir = h.Dir
+			}
+			if errors.Is(errors.Join(cwdErr, err), context.DeadlineExceeded) {
+				w.gitAgain.Reset(cmp.Or(e.gitRetry, gitRetryDelay))
 			}
 		}
 	}
 	w.transcript = transcript
 	paths := map[string]func(string) bool{}
+	// entry watches dir for name, beside what dir is watched for already.
+	entry := func(dir, name string) {
+		keep, ok := paths[dir]
+		if ok && keep == nil {
+			return // every entry
+		}
+		paths[dir] = func(n string) bool { return n == name || ok && keep(n) }
+	}
 	// file watches path, through its folder while it is not there.
 	file := func(path string) {
 		paths[path] = nil
 		if _, err := os.Lstat(path); err != nil {
-			name := filepath.Base(path)
-			paths[filepath.Dir(path)] = func(n string) bool { return n == name }
+			entry(filepath.Dir(path), filepath.Base(path))
 		}
 	}
 	if transcript != "" {
@@ -394,7 +425,7 @@ func (w *watchState) follow(e *Env, ctx context.Context, transcript, cwd string)
 		}
 	}
 	if w.gitDir != "" {
-		paths[w.gitDir] = func(name string) bool { return name == "HEAD" }
+		entry(w.gitDir, "HEAD")
 	}
 	w.files.set(paths)
 }

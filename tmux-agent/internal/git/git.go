@@ -40,7 +40,8 @@ type Head struct {
 // Timeout bounds each git call.
 const Timeout = time.Second
 
-// ErrNotARepo is a folder outside any git checkout, or one git cannot read.
+// ErrNotARepo is a folder outside any git checkout, or one git cannot read;
+// with context.DeadlineExceeded, one git did not read in time.
 var ErrNotARepo = errors.New("git: not a checkout")
 
 // HeadOf reads dir's checkout. dir must be absolute. Ahead, Behind and
@@ -184,7 +185,8 @@ func run(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0")
 	out, err := cmd.Output()
 	if err != nil {
-		return "", errors.Join(ErrNotARepo, err)
+		// A killed git's own error does not name the timeout.
+		return "", errors.Join(ErrNotARepo, err, ctx.Err())
 	}
 	return strings.TrimSuffix(string(out), "\n"), nil
 }
