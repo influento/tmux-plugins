@@ -368,6 +368,16 @@ func (a *app) jobWorker(args []string) error {
 	return a.runShellWorker(sigCtx, j)
 }
 
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+		return ee.ExitCode()
+	}
+	return 1
+}
+
 func (a *app) runShellWorker(sigCtx context.Context, j store.ManagedJob) error {
 	cmd := exec.CommandContext(context.WithoutCancel(sigCtx), j.Command[0], j.Command[1:]...)
 	cmd.Dir = j.Cwd
@@ -396,15 +406,7 @@ func (a *app) runShellWorker(sigCtx context.Context, j store.ManagedJob) error {
 		a.cleanupJob(sigCtx, j)
 		return nil
 	case err := <-done:
-		code := 0
-		if err != nil {
-			if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-				code = ee.ExitCode()
-			} else {
-				code = 1
-			}
-		}
-		msg := fmt.Sprintf("%s exited %d", jobTag(j), code)
+		msg := fmt.Sprintf("%s exited %d", jobTag(j), exitCode(err))
 		if body := strings.TrimSpace(out.buf.String()); body != "" {
 			msg += "\n" + body
 		}
@@ -417,14 +419,16 @@ func (a *app) runWatchWorker(sigCtx context.Context, j store.ManagedJob) error {
 	cmd := exec.CommandContext(context.WithoutCancel(sigCtx), j.Command[0], j.Command[1:]...)
 	cmd.Dir = j.Cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stderr := &tailBuffer{limit: jobOutputLimit}
+	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		a.cleanupJob(sigCtx, j)
-		return err
+		a.finishJobAndDeliver(sigCtx, j, fmt.Sprintf("%s failed to start: %v", jobTag(j), err))
+		return nil
 	}
 	if err := cmd.Start(); err != nil {
-		a.cleanupJob(sigCtx, j)
-		return err
+		a.finishJobAndDeliver(sigCtx, j, fmt.Sprintf("%s failed to start: %v", jobTag(j), err))
+		return nil
 	}
 	watchCtx, cancelWatch := context.WithCancel(sigCtx)
 	defer cancelWatch()
@@ -444,6 +448,7 @@ func (a *app) runWatchWorker(sigCtx context.Context, j store.ManagedJob) error {
 		}
 	}()
 
+	cancelled := false
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 0, 4096), 256*1024)
 	for sc.Scan() {
@@ -456,19 +461,34 @@ func (a *app) runWatchWorker(sigCtx context.Context, j store.ManagedJob) error {
 		}
 		cur, ok := a.currentJob(sigCtx, j.ID)
 		if !ok {
+			cancelled = true
 			cancelWatch()
 			break
 		}
 		_ = a.deliverPrompt(sigCtx, cur.Pane, "job:"+j.ID, jobTag(cur)+" "+line)
 	}
-	if err := sc.Err(); err != nil {
-		a.logf("job %s: read stdout: %v", j.ID, err)
+	scanErr := sc.Err()
+	if scanErr != nil {
+		a.logf("job %s: read stdout: %v", j.ID, scanErr)
 		cancelWatch()
 	}
-	_ = cmd.Wait()
+	waitErr := cmd.Wait()
 	close(done)
 	<-waitDone
-	a.cleanupJob(sigCtx, j)
+	if sigCtx.Err() != nil || cancelled {
+		a.cleanupJob(sigCtx, j)
+		return nil
+	}
+	var msg string
+	if scanErr != nil {
+		msg = fmt.Sprintf("%s failed: read stdout: %v", jobTag(j), scanErr)
+	} else {
+		msg = fmt.Sprintf("%s exited %d", jobTag(j), exitCode(waitErr))
+	}
+	if body := strings.TrimSpace(stderr.buf.String()); body != "" {
+		msg += "\n" + body
+	}
+	a.finishJobAndDeliver(sigCtx, j, msg)
 	return nil
 }
 
@@ -517,6 +537,9 @@ func (a *app) finishJobAndDeliver(parent context.Context, j store.ManagedJob, ms
 	unlock()
 	if err != nil || !ok {
 		return // already cancelled
+	}
+	if cur.Pane == "" {
+		return
 	}
 	_ = a.env.SyncPaneJobsLabel(ctx, cur.Pane)
 	_ = a.deliverPrompt(parent, cur.Pane, "job:"+cur.ID, msg)

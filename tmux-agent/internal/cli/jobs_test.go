@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -139,5 +140,147 @@ func TestRunWatchWorkerCancelDuringDelivery(t *testing.T) {
 	}
 	if got := s.Display(t, pane, "#{@attention}"); got != "" {
 		t.Errorf("pane @attention after cancel = %q, want none", got)
+	}
+}
+
+func readHeldPromptTexts(t *testing.T, runtimeDir, serverPID, pane string) []string {
+	t.Helper()
+	p := filepath.Join(runtimeDir, "tmux-agent", "prompts-"+serverPID+"-"+strings.TrimPrefix(pane, "%")+".json")
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatalf("read held prompts %s: %v", p, err)
+	}
+	var ps []struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(data, &ps); err != nil {
+		t.Fatalf("unmarshal held prompts: %v (%s)", err, string(data))
+	}
+	out := make([]string, len(ps))
+	for i, item := range ps {
+		out[i] = item.Text
+	}
+	return out
+}
+
+func startWorkingWatchPane(t *testing.T) (*tmuxtest.Server, *app, string, string) {
+	t.Helper()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	caller := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	serverPID := s.Display(t, caller, "#{pid}")
+	claude := filepath.Join(t.TempDir(), "claude")
+	if err := os.Symlink("/usr/bin/sleep", claude); err != nil {
+		t.Fatal(err)
+	}
+	pane := s.MustTmux(t, "new-window", "-d", "-t", "proj-a:", "-P", "-F", "#{pane_id}", claude, "60")
+	tmuxtest.WaitFor(t, 3*time.Second, "pane runs claude", func() bool {
+		return s.Display(t, pane, "#{pane_current_command}") == "claude"
+	})
+	s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent", "claude")
+	s.MustTmux(t, "set-option", "-p", "-t", pane, "@agent_session", "sess-1")
+	// Mark the agent working so deliverPrompt holds prompts deterministically.
+	s.MustTmux(t, "set-option", "-p", "-t", pane, "@attention", string(attention.Working))
+
+	env := map[string]string{
+		"TMUX":            s.Socket + "," + serverPID + ",0",
+		"TMUX_PANE":       caller,
+		"XDG_RUNTIME_DIR": s.RuntimeDir,
+		"XDG_STATE_HOME":  s.StateHome,
+		"HOME":            s.Home,
+	}
+	a := newApp("test", io.Discard, io.Discard, func(k string) string { return env[k] })
+	a.tmux, a.core.Tmux, a.env.Tmux = s.Client, s.Client, s.Client
+	return s, a, pane, serverPID
+}
+
+// TestRunWatchWorkerStartFailureReportsToAgent: a watch command that fails to
+// start reports the error to its target agent and cleans up the job.
+func TestRunWatchWorkerStartFailureReportsToAgent(t *testing.T) {
+	t.Parallel()
+	s, a, pane, serverPID := startWorkingWatchPane(t)
+
+	j := store.ManagedJob{
+		ID:      "j-startfail",
+		Kind:    agent.JobKindWatch,
+		Pane:    pane,
+		Name:    "missing",
+		Command: []string{filepath.Join(t.TempDir(), "does-not-exist")},
+		Cwd:     s.Home,
+	}
+	if err := a.env.Store.SaveJob(j); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.runWatchWorker(t.Context(), j); err != nil {
+		t.Fatalf("runWatchWorker: %v", err)
+	}
+	if _, ok, err := a.env.Store.LoadJob(j.ID); err != nil {
+		t.Fatalf("LoadJob: %v", err)
+	} else if ok {
+		t.Fatalf("job %s still present in store after start failure", j.ID)
+	}
+	texts := readHeldPromptTexts(t, s.RuntimeDir, serverPID, pane)
+	if len(texts) != 1 || !strings.HasPrefix(texts[0], "[job j-startfail missing] failed to start: ") {
+		t.Fatalf("held prompts = %q, want one failed-to-start notice", texts)
+	}
+}
+
+// TestRunWatchWorkerExitReportsToAgent: a watch command that exits delivers
+// its exit code (and stderr, if any) to its target agent after stdout lines.
+func TestRunWatchWorkerExitReportsToAgent(t *testing.T) {
+	t.Parallel()
+	s, a, pane, serverPID := startWorkingWatchPane(t)
+
+	jFail := store.ManagedJob{
+		ID:      "j-fail",
+		Kind:    agent.JobKindWatch,
+		Pane:    pane,
+		Command: []string{"sh", "-c", "echo event-one; echo watch-boom >&2; exit 2"},
+		Cwd:     s.Home,
+	}
+	if err := a.env.Store.SaveJob(jFail); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.runWatchWorker(t.Context(), jFail); err != nil {
+		t.Fatalf("runWatchWorker (fail): %v", err)
+	}
+	if _, ok, err := a.env.Store.LoadJob(jFail.ID); err != nil {
+		t.Fatalf("LoadJob: %v", err)
+	} else if ok {
+		t.Fatalf("job %s still present in store after exit", jFail.ID)
+	}
+
+	jOK := store.ManagedJob{
+		ID:      "j-ok",
+		Kind:    agent.JobKindWatch,
+		Pane:    pane,
+		Command: []string{"sh", "-c", "echo all-good"},
+		Cwd:     s.Home,
+	}
+	if err := a.env.Store.SaveJob(jOK); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.runWatchWorker(t.Context(), jOK); err != nil {
+		t.Fatalf("runWatchWorker (ok): %v", err)
+	}
+	if _, ok, err := a.env.Store.LoadJob(jOK.ID); err != nil {
+		t.Fatalf("LoadJob: %v", err)
+	} else if ok {
+		t.Fatalf("job %s still present in store after exit", jOK.ID)
+	}
+
+	texts := readHeldPromptTexts(t, s.RuntimeDir, serverPID, pane)
+	want := []string{
+		"[job j-fail] event-one",
+		"[job j-fail] exited 2\nwatch-boom",
+		"[job j-ok] all-good",
+		"[job j-ok] exited 0",
+	}
+	if len(texts) != len(want) {
+		t.Fatalf("held prompts = %q, want %q", texts, want)
+	}
+	for i := range want {
+		if texts[i] != want[i] {
+			t.Errorf("held prompt[%d] = %q, want %q", i, texts[i], want[i])
+		}
 	}
 }
