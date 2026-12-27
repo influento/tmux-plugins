@@ -42,7 +42,6 @@ func (a *app) resumeCommand(args []string, stdin *os.File) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		return errUsage
 	}
-	a.env.Log, a.env.Debug = a.logf, a.debugf
 	if *client != "" {
 		return a.resumePopup(*client)
 	}

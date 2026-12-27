@@ -162,7 +162,6 @@ func (a *app) moveReport(args []string, now time.Time) int {
 	return a.runTokenReport(reportSpec{
 		cmd: "tokens moves",
 		build: func(td tally.Data, since time.Time, _ string) (reportWriter, error) {
-			a.env.Log, a.env.Debug = a.logf, a.debugf
 			d := tally.MoveData{Calls: map[string][]tally.MoveCall{}, Turns: map[string]tally.MoveTurn{}, Names: map[string]string{}}
 			for _, ag := range a.reg.Agents() {
 				one, err := a.env.MoveData(ag)
@@ -207,7 +206,6 @@ func (a *app) runOwner(name, cwd string) string {
 // one. With wait, a pass waits for the one that runs, then reads what is
 // left; without, it leaves the work to that one.
 func (a *app) scanTokens(wait bool) int {
-	a.env.Log, a.env.Debug = a.logf, a.debugf
 	ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
 	defer cancel()
 	lock := filepath.Join(store.RuntimeDir(a.getenv), "tokens.lock")

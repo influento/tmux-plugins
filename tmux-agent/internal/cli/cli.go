@@ -361,7 +361,6 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 			fmt.Fprint(stderr, usage)
 			return exitUsage
 		}
-		a.env.Log, a.env.Debug = a.logf, a.debugf // the terminal belongs to the agent
 		return a.env.Launch(a.reg.Get(rest[0]), rest[1:], self, stderr)
 	case "start":
 		return a.runCode(cmd, func() error { return a.start(rest) })
@@ -388,7 +387,6 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 			fmt.Fprint(stderr, usage)
 			return exitUsage
 		}
-		a.env.Log, a.env.Debug = a.logf, a.debugf
 		return a.env.Revive(a.reg.Get(rest[0]), rest[1], self, stderr)
 	case "subagents":
 		return a.subagents(rest)
@@ -451,6 +449,8 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 		NotifyLeftover:  a.spawnNotifyLeftover,
 		NotifySchedules: a.tellClosed,
 		Getenv:          getenv,
+		Log:             a.logf,
+		Debug:           a.debugf,
 		NotesDir:        filepath.Join(store.RuntimeDir(getenv), "agents"),
 		Tools:           agentTools(usage),
 		MoreTools:       jobgateTools,
@@ -602,7 +602,6 @@ func (a *app) limits(args []string) error {
 	if len(args) != 1 || !ok || pid < 0 {
 		return errUsage
 	}
-	a.env.Log, a.env.Debug = a.logf, a.debugf
 	if pid > 0 {
 		wait, cancel := context.WithTimeout(context.Background(), limitsHookWait)
 		agent.WaitExit(wait, pid)
@@ -642,7 +641,6 @@ func (a *app) watch(args []string) int {
 		fmt.Fprint(a.stderr, usage)
 		return exitUsage
 	}
-	a.env.Log, a.env.Debug = a.logf, a.debugf
 	a.env.Pane = args[1]
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer stop()
@@ -666,7 +664,6 @@ const scanTimeout = 30 * time.Minute
 // low priority: it reads much and nothing waits on it.
 func (a *app) subagents(args []string) int {
 	_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, 10) // best effort
-	a.env.Log, a.env.Debug = a.logf, a.debugf
 	switch {
 	case len(args) == 1 && args[0] == "scan":
 		ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
@@ -768,7 +765,6 @@ func (a *app) fromAgent(cmd string, args []string, stdin io.Reader, apply func(c
 	if !ok {
 		return 0
 	}
-	a.env.Log, a.env.Debug = a.logf, a.debugf
 	if cmd == "hook" {
 		a.env.Reply = func(b []byte) { _, _ = reply.Write(b) } // the watcher checks that it arrived
 	}

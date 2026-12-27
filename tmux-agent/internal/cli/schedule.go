@@ -64,7 +64,6 @@ func (a *app) scheduleCommand(args []string, stdin io.Reader, now time.Time) err
 	if len(args) == 0 {
 		return errUsage
 	}
-	a.env.Log, a.env.Debug = a.logf, a.debugf
 	cmd, rest := args[0], args[1:]
 	if cmd == "look" { // the clock's
 		ctx, cancel := context.WithTimeout(context.Background(), lookTimeout)

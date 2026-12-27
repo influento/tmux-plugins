@@ -37,7 +37,7 @@ func (a *app) handoffUndo(args []string) error {
 		return err
 	}
 	e := *a.env
-	e.Pane, e.Log = p.Pane, a.logf
+	e.Pane = p.Pane
 	err = e.HandoffUndo(ctx, a.reg.Get(p.Agent))
 	if errors.Is(err, agent.ErrNoAgentRuns) {
 		return exitWith(exitNoAgent, "no agent runs in %s", target)
@@ -68,7 +68,7 @@ func (a *app) compact(args []string) error {
 		return err
 	}
 	e := *a.env
-	e.Pane, e.Log = p.Pane, a.logf
+	e.Pane = p.Pane
 	switch err := e.Compact(ctx, *timeout); {
 	case errors.Is(err, agent.ErrNoAgentRuns):
 		return exitWith(exitNoAgent, "no agent runs in %s", target)

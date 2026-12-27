@@ -50,7 +50,7 @@ func (a *app) clearCommand(args []string) error {
 		return err
 	}
 	e := *a.env
-	e.Pane, e.Log = p.Pane, a.logf
+	e.Pane = p.Pane
 	newSession, err := e.ClearSession(ctx, *timeout)
 	switch {
 	case sigCtx.Err() != nil:
