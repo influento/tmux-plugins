@@ -174,20 +174,10 @@ func agentName(p proc, names []string) string {
 	return filepath.Base(p.argv[1])
 }
 
-// nestedAgents returns, sorted by name, the agent processes below the
-// pane's agent: the first agent process at or below pid. Only those with
-// no other agent process between them and it count; what runs inside one
-// of them is its own.
-func nestedAgents(pid int, names []string, tree map[int][]proc) []string {
-	var runs []string
-	for _, p := range nestedProcs(pid, names, tree) {
-		runs = append(runs, agentName(p, names))
-	}
-	slices.Sort(runs)
-	return runs
-}
-
-// nestedProcs are the processes nestedAgents names, in no order.
+// nestedProcs returns, in no order, the agent processes below the pane's
+// agent: the first agent process at or below pid. Only those with no
+// other agent process between them and it count; what runs inside one of
+// them is its own.
 func nestedProcs(pid int, names []string, tree map[int][]proc) []proc {
 	top := 0
 	if p, err := readProc(pid); err == nil && isAgentProc(p, names) {
