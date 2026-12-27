@@ -486,7 +486,7 @@ func (a *app) receipt(ctx context.Context, p agent.AgentPane, text, from string,
 			return time.Time{}, agent.AgentPane{}, err
 		case !ok:
 			return time.Time{}, agent.AgentPane{}, exitWith(exitNoAnswer, "%s closed", p.Pane)
-		case !now.PromptGot.Before(claimed) && (now.PromptGotKey == "-" || now.PromptGotKey == agent.PromptKey(text)):
+		case !now.PromptGot.Before(claimed) && now.TookPrompt(text):
 			a.logf("prompt %s (%s): taken", p.Pane, p.WindowName)
 			return now.PromptGot, now, nil
 		case !now.PromptGot.Before(claimed):

@@ -29,9 +29,9 @@ type AgentPane struct {
 	Wait string
 	Pid  int // the pane's first process
 	// PromptGot is the receipt of the last prompt the agent took: when,
-	// and its PromptKey ("-" when the agent did not tell the text).
+	// and its PromptKey (TookPrompt compares it).
 	PromptGot    time.Time
-	PromptGotKey string
+	promptGotKey string
 	// Moving tells that tmux-agent changes the session of the pane's agent:
 	// a move to a new one (a handoff), a ping that keeps it warm, a
 	// compaction.
@@ -58,6 +58,12 @@ func (p AgentPane) IsFor(sc store.Schedule) bool {
 		return p.Schedule == sc.ID
 	}
 	return p.Session == sc.Session || p.Session == "" && p.Cleared == sc.Session
+}
+
+// TookPrompt reports whether the receipt of the last prompt the agent took
+// fits text. The receipt of an agent that did not tell the text fits any.
+func (p AgentPane) TookPrompt(text string) bool {
+	return p.promptGotKey == noPromptKey || p.promptGotKey == PromptKey(text)
 }
 
 // live reports whether the pane holds a live interactive agent: either a
@@ -93,7 +99,7 @@ func parseAgentPane(line string, now time.Time) AgentPane {
 	}
 	if ms, key, ok := strings.Cut(f[11], " "); ok {
 		if n, err := strconv.ParseInt(ms, 10, 64); err == nil {
-			p.PromptGot, p.PromptGotKey = time.UnixMilli(n), key
+			p.PromptGot, p.promptGotKey = time.UnixMilli(n), key
 		}
 	}
 	return p
@@ -195,12 +201,16 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane string, pr Prompt) (c Pro
 	return PromptClaimed, "", e.claimPrompt(ctx, pane, a, l.session, l.flag, l.flagReason, pr.Text, pr.From, "")
 }
 
+// noPromptKey is the PromptKey of a prompt with no text: in a receipt, the
+// agent did not tell the text.
+const noPromptKey = "-"
+
 // PromptKey names a prompt's text for its receipt: a hash of the text
-// without its white space, which an input box may change ("-" for none).
+// without its white space, which an input box may change (noPromptKey for none).
 func PromptKey(text string) string {
 	text = strings.Join(strings.FieldsFunc(text, unicode.IsSpace), "")
 	if text == "" {
-		return "-"
+		return noPromptKey
 	}
 	sum := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(sum[:8])

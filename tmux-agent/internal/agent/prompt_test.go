@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,4 +220,30 @@ func TestClaimForPromptSingleDisplayRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTookPrompt(t *testing.T) {
+	for _, c := range []struct {
+		name, got string // got is the text the agent told, "" for none
+		want      bool
+	}{
+		{"same text", "run the tests", true},
+		{"white space changed", "run\n the  tests", true},
+		{"other text", "draft run the tests", false},
+		{"text not told", "", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := make([]string, agentPaneFields)
+			f[11] = "1000 " + PromptKey(c.got) // optPromptGot
+			p := parseAgentPane(strings.Join(f, "\x1f"), time.UnixMilli(2000))
+			if got := p.TookPrompt("run the tests"); got != c.want {
+				t.Errorf("TookPrompt = %v, want %v", got, c.want)
+			}
+		})
+	}
+	t.Run("no receipt", func(t *testing.T) {
+		if (AgentPane{}).TookPrompt("run the tests") {
+			t.Error("TookPrompt = true for a pane with no receipt")
+		}
+	})
 }
