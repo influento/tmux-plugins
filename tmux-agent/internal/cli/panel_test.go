@@ -60,3 +60,68 @@ func TestKillSessionKeepsItsClient(t *testing.T) {
 		t.Errorf("client on %q, want proj-b", got)
 	}
 }
+
+// Killing by pane or window id kills that exact target even after panes
+// renumber, and a stale id whose pane or window is already gone kills
+// nothing.
+func TestKillRowByID(t *testing.T) {
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	p0 := s.Display(t, "=proj-a:0", "#{pane_id}")
+	p1 := s.MustTmux(t, "split-window", "-d", "-t", "=proj-a:0", "-P", "-F", "#{pane_id}")
+	w0 := s.Display(t, "=proj-a:0", "#{window_id}")
+	w1 := s.MustTmux(t, "new-window", "-d", "-t", "=proj-a:1", "-P", "-F", "#{window_id}")
+	s.MustTmux(t, "new-session", "-d", "-s", "proj-b")
+	wb := s.Display(t, "=proj-b:0", "#{window_id}")
+	pb := s.Display(t, "=proj-b:0", "#{pane_id}")
+	s.InPane(t, pb)
+
+	windows := func() string {
+		return s.MustTmux(t, "list-windows", "-a", "-F", "#{session_name}:#{window_id}/#{window_panes}")
+	}
+
+	// Kill pane p0 by id: p1 becomes index 0 and survives.
+	if _, code := run(t, "kill", p0); code != 0 {
+		t.Fatalf("kill %s: exit %d", p0, code)
+	}
+	if got := s.MustTmux(t, "list-panes", "-t", w0, "-F", "#{pane_id}"); got != p1 {
+		t.Fatalf("after kill %s: panes = %q, want %q", p0, got, p1)
+	}
+	// Stale pane id p0 must not kill p1 (which now holds index 0).
+	if _, code := run(t, "kill", p0); code != 0 {
+		t.Fatalf("stale kill %s: exit %d", p0, code)
+	}
+	if got := s.MustTmux(t, "list-panes", "-t", w0, "-F", "#{pane_id}"); got != p1 {
+		t.Fatalf("after stale kill %s: panes = %q, want %q", p0, got, p1)
+	}
+
+	// Kill window w1 by id, then repeat stale w1: w0 must survive.
+	if _, code := run(t, "kill", w1); code != 0 {
+		t.Fatalf("kill %s: exit %d", w1, code)
+	}
+	if _, code := run(t, "kill", w1); code != 0 {
+		t.Fatalf("stale kill %s: exit %d", w1, code)
+	}
+	want := "proj-a:" + w0 + "/1\nproj-b:" + wb + "/1"
+	if got := windows(); got != want {
+		t.Fatalf("after kill %s: windows\n%s\nwant\n%s", w1, got, want)
+	}
+
+	// Kill last pane of proj-a by id: proj-a closes.
+	if _, code := run(t, "kill", p1); code != 0 {
+		t.Fatalf("kill %s: exit %d", p1, code)
+	}
+	want = "proj-b:" + wb + "/1"
+	if got := windows(); got != want {
+		t.Fatalf("after kill %s: windows\n%s\nwant\n%s", p1, got, want)
+	}
+
+	// Last session's window/pane by id: refused.
+	for _, target := range []string{wb, pb} {
+		if _, code := run(t, "kill", target); code != 0 {
+			t.Fatalf("kill %s: exit %d", target, code)
+		}
+		if got := windows(); got != want {
+			t.Fatalf("after kill %s: windows\n%s\nwant\n%s", target, got, want)
+		}
+	}
+}

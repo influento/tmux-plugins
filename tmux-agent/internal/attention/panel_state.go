@@ -95,7 +95,7 @@ func renderState(rows []Row, p Panel) []PickRow {
 				} else {
 					r := u.rows[0]
 					row = cellOf(r, r.Window, p).render(p)
-					row.Session, row.Window, row.Target, row.Kill = r.Session, r.Window, "="+r.Target, "="+r.Target
+					row.Session, row.Window, row.Target, row.Kill = r.Session, r.Window, "="+r.Target, r.paneKey()
 					row.Key = r.paneKey()
 					attachAgentRow(&row, r, p)
 				}

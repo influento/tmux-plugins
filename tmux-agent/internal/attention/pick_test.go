@@ -319,15 +319,15 @@ func itemPanes() []Row {
 		return Label{Source: "git", Text: "⎇ " + branch, Tokens: map[string]string{"repo": repo, "branch": branch}}
 	}
 	return []Row{
-		{Target: "proj-a:4.0", Session: "proj-a", Window: "item-1-demo", State: "needs-you", Rank: 0, Age: "1m", Command: "agent-a", IsAgent: true,
+		{Target: "proj-a:4.0", Pane: "%4", WindowID: "@4", Session: "proj-a", Window: "item-1-demo", State: "needs-you", Rank: 0, Age: "1m", Command: "agent-a", IsAgent: true,
 			Role: "role-d", Task: "tool-a/item-1", TaskTitle: "item one", Labels: []Label{git("repo-x", "item-1")}},
-		{Target: "proj-a:3.0", Session: "proj-a", Window: "item-1", State: "working", Rank: 2, Age: "5m", Command: "agent-a", IsAgent: true,
+		{Target: "proj-a:3.0", Pane: "%3", WindowID: "@3", Session: "proj-a", Window: "item-1", State: "working", Rank: 2, Age: "5m", Command: "agent-a", IsAgent: true,
 			Role: "role-w", Context: 40, Task: "tool-a/item-1", TaskTitle: "item one", Runs: []RoleRun{{Role: "role-r", Start: 1, Age: "2m"}},
 			Labels: []Label{{Source: "tool-a", Text: "step 2"}, git("repo-x", "item-1")}},
-		{Target: "proj-a:2.0", Session: "proj-a", Window: "docs", State: "working", Rank: 2, Age: "3m", Command: "agent-a", IsAgent: true,
+		{Target: "proj-a:2.0", Pane: "%2", WindowID: "@2", Session: "proj-a", Window: "docs", State: "working", Rank: 2, Age: "3m", Command: "agent-a", IsAgent: true,
 			Labels: []Label{git("repo-y", "main")}},
-		{Target: "proj-a:1.0", Session: "proj-a", Window: "notes", State: "done", Rank: 1, Age: "9m", Command: "agent-a", IsAgent: true},
-		{Target: "proj-a:0.0", Session: "proj-a", Window: "fix", Rank: 3, Age: "-", Command: "agent-a", IsAgent: true, IdleAge: "2h",
+		{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "notes", State: "done", Rank: 1, Age: "9m", Command: "agent-a", IsAgent: true},
+		{Target: "proj-a:0.0", Pane: "%0", WindowID: "@0", Session: "proj-a", Window: "fix", Rank: 3, Age: "-", Command: "agent-a", IsAgent: true, IdleAge: "2h",
 			Role: "role-w", Labels: []Label{git("repo-x", "fix")}},
 	}
 }
@@ -365,7 +365,7 @@ func TestRenderItems(t *testing.T) {
 	if !strings.Contains(item.Text, "\x1b[1m") {
 		t.Errorf("item row not bold: %q", item.Text)
 	}
-	if item.Kill != "=proj-a:4" || !slices.Equal(item.Also, []string{"=proj-a:3"}) {
+	if item.Kill != "@4" || !slices.Equal(item.Also, []string{"=proj-a:3"}) {
 		t.Errorf("item kill %q, also %q", item.Kill, item.Also)
 	}
 	if !rows[2].IsLabel() || !rows[5].IsLabel() {
@@ -487,6 +487,40 @@ func TestRowKeys(t *testing.T) {
 		got = append(got, r.Target+"|"+r.Key)
 	}
 	check(t, got, []string{"=proj-a:|", "=proj-a:1|@3", "=proj-a:1.1|%5", "=proj-a:1.2|%6", "=proj-a:2|%7"})
+}
+
+// ctrl-x kills by pane or window id (with session id for a linked window),
+// never by index that a panel join or pane exit could renumber.
+func TestRowKillIDs(t *testing.T) {
+	rows := []Row{
+		{Target: "proj-a:1.1", Pane: "%5", WindowID: "@3", SessionID: "$1", Session: "proj-a", Window: "work", State: "working", Rank: 2, Age: "1m", Command: "agent-a", IsAgent: true},
+		{Target: "proj-a:1.2", Pane: "%6", WindowID: "@3", SessionID: "$1", Session: "proj-a", Window: "work", State: "working", Rank: 2, Age: "1m", Command: "agent-a", IsAgent: true},
+		{Target: "proj-a:2.0", Pane: "%7", WindowID: "@4", SessionID: "$1", Session: "proj-a", Window: "solo", State: "done", Rank: 1, Age: "1m", Command: "agent-a", IsAgent: true},
+		{Target: "proj-a:3.0", Pane: "%8", WindowID: "@5", SessionID: "$1", Linked: true, Session: "proj-a", Window: "shared", Rank: 4, Age: "-", Command: "zsh"},
+	}
+	var treeKills []string
+	for _, r := range RenderPickRows(rows, []string{"proj-a"}, Panel{View: TreeView, Width: 39}) {
+		treeKills = append(treeKills, r.Target+"|"+r.Kill)
+	}
+	check(t, treeKills, []string{
+		"=proj-a:|",
+		"=proj-a:1|@3",
+		"=proj-a:1.1|%5",
+		"=proj-a:1.2|%6",
+		"=proj-a:2|@4",
+		"=proj-a:3|$1:@5",
+	})
+	var stateKills []string
+	for _, r := range RenderPickRows(rows, []string{"proj-a"}, Panel{View: StateView, Width: 39}) {
+		if !r.IsLabel() {
+			stateKills = append(stateKills, r.Target+"|"+r.Kill)
+		}
+	}
+	check(t, stateKills, []string{
+		"=proj-a:1.1|%5",
+		"=proj-a:1.2|%6",
+		"=proj-a:2.0|%7",
+	})
 }
 
 // A task's row is keyed by the pane it stands for, the one that needs

@@ -112,10 +112,11 @@ func itemRow(rows []Row, title string, p Panel, depth int) PickRow {
 	row := c.render(p)
 	row.Session, row.Window, row.Target = r.Session, r.Window, "="+r.Target
 	win, _, _ := strings.Cut(r.Target, ".")
-	row.Kill = "=" + win
+	winTarget := "=" + win
+	row.Kill = r.windowKey()
 	for _, o := range rows {
 		w, _, _ := strings.Cut(o.Target, ".")
-		if w = "=" + w; w != row.Kill && !slices.Contains(row.Also, w) {
+		if w = "=" + w; w != winTarget && !slices.Contains(row.Also, w) {
 			row.Also = append(row.Also, w)
 		}
 	}

@@ -399,6 +399,36 @@ func TestEvacuate(t *testing.T) {
 	}
 }
 
+// Evacuate accepts window and pane ids, leaves the panel when a split
+// window still has another pane, and ignores stale ids.
+func TestEvacuateByID(t *testing.T) {
+	e := newEnv(t)
+	w0 := e.Display(t, "=proj-a:", "#{window_id}")
+	p0 := e.Display(t, w0, "#{pane_id}")
+	p1 := e.MustTmux(t, "split-window", "-d", "-t", w0, "-P", "-F", "#{pane_id}")
+	w1 := e.MustTmux(t, "new-window", "-d", "-t", "=proj-a:1", "-P", "-F", "#{window_id}")
+	must(t, e.side.Toggle(e.ctx(), e.client))
+
+	// Killing one of two main panes leaves the window open: panel stays.
+	must(t, e.side.Evacuate(e.ctx(), p0))
+	e.wantPanel(t, w0)
+
+	// Kill p0 so only p1 + panel remain; a stale id must not evacuate w0.
+	e.MustTmux(t, "kill-pane", "-t", p0)
+	must(t, e.side.Evacuate(e.ctx(), p0))
+	e.wantPanel(t, w0)
+
+	// Evacuating the last main pane by id moves the panel to w1.
+	must(t, e.side.Evacuate(e.ctx(), p1))
+	e.wantPanel(t, w1)
+	e.wantFull(t, w0)
+
+	// Evacuating w1 by window id moves the panel back to w0.
+	must(t, e.side.Evacuate(e.ctx(), w1))
+	e.wantPanel(t, w0)
+	e.wantFull(t, w1)
+}
+
 // A split key pressed with the focus in the panel splits the panel: the
 // new pane moves to the main pane that had the focus last, split the same
 // way at half its size, its shell started again in that pane's folder.

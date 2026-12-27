@@ -49,29 +49,86 @@ func (c *Core) KillSession(ctx context.Context, name string) error {
 	return err
 }
 
-// Kill kills what a picker row names: a session ("=name:"), a window
-// ("=name:index") or a pane ("=name:index.pane"). Killing a window's last
-// pane kills the window, and a session's last window the session, so those
-// follow KillSession's rule.
-func (c *Core) Kill(ctx context.Context, target string) error {
+// killTarget is a parsed target for Kill: a session ("=name:" or "$id:"),
+// a window ("@id", "$sid:@id", "=name:@id" or "=name:index") or a pane
+// ("%id", "$sid:@id.%id", "=name:@id.%id" or "=name:index.pane").
+type killTarget struct {
+	session    string
+	isSession  bool
+	isPane     bool
+	wantWindow string
+	wantPane   string
+}
+
+func parseKillTarget(target string) (killTarget, bool) {
+	if target == "" {
+		return killTarget{}, false
+	}
+	if strings.HasPrefix(target, "%") {
+		return killTarget{isPane: true, wantPane: target}, len(target) > 1
+	}
+	if strings.HasPrefix(target, "@") {
+		return killTarget{wantWindow: target}, len(target) > 1
+	}
 	session, rest, ok := strings.Cut(strings.TrimPrefix(target, "="), ":")
 	if !ok || session == "" {
-		return fmt.Errorf("not a picker target: %q", target)
+		return killTarget{}, false
 	}
 	if rest == "" {
+		return killTarget{session: session, isSession: true}, true
+	}
+	win, pane, hasDot := strings.Cut(rest, ".")
+	kt := killTarget{isPane: hasDot || strings.HasPrefix(rest, "%")}
+	if strings.HasPrefix(win, "@") {
+		kt.wantWindow = win
+	}
+	if hasDot && strings.HasPrefix(pane, "%") {
+		kt.wantPane = pane
+	} else if !hasDot && strings.HasPrefix(rest, "%") {
+		kt.wantPane = rest
+	}
+	return kt, true
+}
+
+// Kill kills what a picker row names: a session ("=name:"), a window
+// ("@id", "$sid:@id", "=name:@id" or "=name:index") or a pane ("%id",
+// "$sid:@id.%id" or "=name:index.pane"). Killing a window's last pane
+// kills the window, and a session's last window the session, so those
+// follow KillSession's rule.
+func (c *Core) Kill(ctx context.Context, target string) error {
+	kt, ok := parseKillTarget(target)
+	if !ok {
+		return fmt.Errorf("not a picker target: %q", target)
+	}
+	if kt.isSession {
+		session := kt.session
+		if strings.HasPrefix(session, "$") {
+			out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", target, "#{session_name}")
+			if err != nil {
+				return err
+			}
+			session = strings.TrimSpace(out)
+			if session == "" {
+				return nil
+			}
+		}
 		return c.KillSession(ctx, session)
 	}
-	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", target, "#{session_windows}"+sep+"#{window_panes}")
+	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", target,
+		"#{session_name}"+sep+"#{window_id}"+sep+"#{pane_id}"+sep+"#{session_windows}"+sep+"#{window_panes}")
 	if err != nil {
 		return err
 	}
-	f := split(out, 2)
-	lastWindow, lastPane := f[0] == "1", f[1] == "1"
-	isPane := strings.Contains(rest, ".")
+	f := split(out, 5)
+	session, wid, pid := f[0], f[1], f[2]
+	if (kt.wantWindow != "" && wid != kt.wantWindow) || (kt.wantPane != "" && pid != kt.wantPane) {
+		return nil
+	}
+	lastWindow, lastPane := f[3] == "1", f[4] == "1"
 	switch {
-	case lastWindow && (lastPane || !isPane):
+	case lastWindow && (lastPane || !kt.isPane):
 		return c.KillSession(ctx, session)
-	case isPane && !lastPane:
+	case kt.isPane && !lastPane:
 		_, err = c.Tmux.Run(ctx, "kill-pane", "-t", target)
 	default:
 		_, err = c.Tmux.Run(ctx, "kill-window", "-t", target)

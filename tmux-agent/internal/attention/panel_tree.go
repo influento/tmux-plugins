@@ -270,7 +270,7 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 		c = c.nest(depth, glyphOf(r, p.Col), markOf(r, p))
 		row = c.render(p)
 	}
-	row.Session, row.Window, row.Target, row.Kill = w.session, r.Window, w.target(), w.target()
+	row.Session, row.Window, row.Target, row.Kill = w.session, r.Window, w.target(), r.windowKey()
 	row.Key = r.paneKey()
 	switch len(busy) {
 	case 0: // its window: a go keeps the pane the window has focused
@@ -313,7 +313,7 @@ func windowRows(w *window, agent bool, p Panel, depth int) []PickRow {
 		row := c.render(p)
 		attachAgentRow(&row, pr, p)
 		target := w.target() + "." + strconv.Itoa(pn.index)
-		row.Session, row.Window, row.Target, row.Kill = w.session, r.Window, target, target
+		row.Session, row.Window, row.Target, row.Kill = w.session, r.Window, target, pr.paneKey()
 		row.Key = pr.paneKey()
 		out = append(out, row)
 	}

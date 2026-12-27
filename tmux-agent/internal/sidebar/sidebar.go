@@ -1311,13 +1311,40 @@ func (s *Sidebar) Evacuate(ctx context.Context, target string) error {
 		return err
 	}
 	defer unlock()
-	session, rest, _ := strings.Cut(strings.TrimPrefix(target, "="), ":")
-	out, err := s.Tmux.Output(ctx, "display-message", "-p", "-t", target, "#{window_id}"+sep+"#{window_panes}")
+	session, rest, ok := strings.Cut(strings.TrimPrefix(target, "="), ":")
+	isSession := ok && rest == ""
+	var isPane bool
+	var wantWindow, wantPane string
+	switch {
+	case strings.HasPrefix(target, "%"):
+		isPane, wantPane = true, target
+	case strings.HasPrefix(target, "@"):
+		wantWindow = target
+	case ok && rest != "":
+		win, pane, hasDot := strings.Cut(rest, ".")
+		isPane = hasDot || strings.HasPrefix(rest, "%")
+		if strings.HasPrefix(win, "@") {
+			wantWindow = win
+		}
+		if hasDot && strings.HasPrefix(pane, "%") {
+			wantPane = pane
+		} else if !hasDot && strings.HasPrefix(rest, "%") {
+			wantPane = rest
+		}
+	}
+	out, err := s.Tmux.Output(ctx, "display-message", "-p", "-t", target,
+		"#{session_name}"+sep+"#{window_id}"+sep+"#{pane_id}"+sep+"#{window_panes}")
 	if err != nil {
 		return err
 	}
-	f := split(out, 2)
-	wid, panes := f[0], f[1]
+	f := split(out, 4)
+	if isSession && f[0] != "" {
+		session = f[0]
+	}
+	wid, pid, panes := f[1], f[2], f[3]
+	if (wantWindow != "" && wid != wantWindow) || (wantPane != "" && pid != wantPane) {
+		return nil
+	}
 	ps, err := s.panels(ctx)
 	if err != nil {
 		return err
@@ -1326,7 +1353,6 @@ func (s *Sidebar) Evacuate(ctx context.Context, target string) error {
 	if err != nil {
 		return err
 	}
-	isSession, isPane := rest == "", strings.Contains(rest, ".")
 	var errs []error
 	left := len(ps)
 	for _, p := range ps {
