@@ -18,13 +18,34 @@ import (
 // other way round, an agent running under tmux's automatic name gets its
 // session's recorded title back.
 func (e *Env) SweepTitles(ctx context.Context) error {
+	// Most sweeps find nothing to do, and need no lock for that.
+	if fixes, err := e.titleFixes(ctx); err != nil || len(fixes) == 0 {
+		return err
+	}
+	defer e.lock(ctx)()
+	// An agent can have started or named its window before the lock.
+	fixes, err := e.titleFixes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, args := range fixes {
+		if _, err := e.Tmux.Run(ctx, args...); err != nil && !isGone(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// titleFixes is the tmux command for each window whose title SweepTitles
+// has to change.
+func (e *Env) titleFixes(ctx context.Context) ([][]string, error) {
 	format := strings.Join([]string{
 		"#{window_id}", "#{window_name}", "#{" + OptTitle + "}", "#{automatic-rename}",
 		"#{pane_id}", "#{pane_current_command}", "#{" + optAgent + "}", "#{" + optSession + "}",
 	}, "\x1f")
 	out, err := e.Tmux.Output(ctx, "list-panes", "-a", "-F", format)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	type pane struct{ id, agent, session string }
 	type window struct {
@@ -51,6 +72,7 @@ func (e *Env) SweepTitles(ctx context.Context) error {
 			w.agents = append(w.agents, pane{id: f[4], agent: launched, session: f[7]})
 		}
 	}
+	var fixes [][]string
 	for _, id := range order {
 		w := windows[id]
 		switch {
@@ -59,26 +81,21 @@ func (e *Env) SweepTitles(ctx context.Context) error {
 			if w.title == w.name {
 				args = append(args, ";", "set-option", "-w", "-t", w.id, "automatic-rename", "on")
 			}
-			if _, err := e.Tmux.Run(ctx, args...); err != nil && !isGone(err) {
-				return err
-			}
+			fixes = append(fixes, args)
 		case w.auto && len(w.agents) > 0 && e.Store != nil:
 			for _, p := range w.agents {
 				title := e.recordedTitle(p.agent, p.session)
 				if title == "" {
 					continue
 				}
-				_, err := e.Tmux.Run(ctx, append(renameWindow(w.id, title), ";",
+				fixes = append(fixes, append(renameWindow(w.id, title), ";",
 					"set-option", "-w", "-t", w.id, OptTitle, title, ";",
-					"set-option", "-p", "-t", p.id, optNamed, title)...)
-				if err != nil && !isGone(err) {
-					return err
-				}
+					"set-option", "-p", "-t", p.id, optNamed, title))
 				break
 			}
 		}
 	}
-	return nil
+	return fixes, nil
 }
 
 func (e *Env) recordedTitle(agent, session string) string {

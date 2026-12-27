@@ -706,7 +706,7 @@ func (e *Env) nestedFor(ctx context.Context, pane string, l live) (pids []int, e
 	if tree == nil {
 		return nil, false, nil
 	}
-	pids, changed, ended, err := e.syncNested(ctx, pane, l.panePid, l.nested, l.heldBy, e.Registry.ProcessNames(), tree)
+	pids, changed, ended, err := e.syncNested(ctx, pane, l.panePid, l.nested, l.heldBy, e.Registry.ProcessNames(), tree, processTree)
 	if changed {
 		e.changed(ctx)
 	}

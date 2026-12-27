@@ -187,3 +187,59 @@ func TestSweepDeadLauncher(t *testing.T) {
 		t.Errorf("live launcher pane = %q, want fakeagent|sess-alive|202", got)
 	}
 }
+
+// betweenAgent is a fileAgent that runs between, once, when the title sweep
+// has read the windows and asks for the agents' commands.
+type betweenAgent struct {
+	fileAgent
+	between func()
+}
+
+func (a *betweenAgent) Command() string {
+	if f := a.between; f != nil {
+		a.between = nil
+		f()
+	}
+	return a.fileAgent.Command()
+}
+
+// A name an agent gave its window after the sweep read the windows stands.
+func TestSweepTitlesReadsAgain(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	for _, tc := range []struct {
+		name  string
+		named bool // an agent names the window during the sweep
+		want  string
+	}{
+		{name: "title of a gone agent", want: "|1"},
+		{name: "title given meanwhile", named: true, want: "new|0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "old")
+			s.MustTmux(t, "set-option", "-w", "-t", pane, OptTitle, "old")
+			a := &betweenAgent{}
+			e := &Env{
+				Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: pane,
+				LockPath: filepath.Join(s.RuntimeDir, "lock"),
+			}
+			if tc.named {
+				a.between = func() {
+					s.MustTmux(t, "respawn-pane", "-k", "-t", pane, "exec bash -c 'exec -a fakeagent sleep 600'")
+					if err := e.applyTitle(t.Context(), "new"); err != nil {
+						t.Error(err)
+					}
+					tmuxtest.WaitFor(t, 5*time.Second, "the agent", func() bool {
+						return s.Display(t, pane, "#{pane_current_command}") == "fakeagent"
+					})
+				}
+			}
+			if err := e.SweepTitles(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Display(t, pane, "#{"+OptTitle+"}|#{automatic-rename}"); got != tc.want {
+				t.Errorf("title|automatic-rename = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

@@ -70,29 +70,51 @@ func (e *Env) changed(ctx context.Context) {
 	}
 }
 
-// syncNested brings pane's list of nested runs up to date from tree, and
-// ends its held turn when they all ended. It returns the running nested
-// processes' pids, whether the pane's listed runs changed, and whether a
-// held turn was ended.
-func (e *Env) syncNested(ctx context.Context, pane string, panePid int, listed []string, heldBy string, names []string, tree map[int][]proc) (pids []int, changed, ended bool, err error) {
+// syncNested brings pane's list of nested runs up to date, and ends its held
+// turn when they all ended. listed, heldBy and tree are what the caller read
+// without the lock: they only tell whether there is something to do. What is
+// written comes from the pane and from fresh, a new read of the processes,
+// under the lock. It returns the running nested processes' pids, whether the
+// pane's listed runs changed, and whether a held turn was ended.
+func (e *Env) syncNested(ctx context.Context, pane string, panePid int, listed []string, heldBy string, names []string, tree map[int][]proc, fresh func() map[int][]proc) (pids []int, changed, ended bool, err error) {
 	procs := nestedProcs(panePid, names, tree)
-	for _, p := range procs {
-		pids = append(pids, p.pid)
+	runs, _ := e.runsOf(procs)
+	if slices.Equal(runs, listed) && (heldBy != heldRuns || len(runs) > 0) {
+		return pidsOf(procs), false, false, nil
 	}
+	defer e.lock(ctx)()
+	l, err := e.liveOf(ctx, pane)
+	if err != nil || l.agent == "" {
+		return nil, false, false, err
+	}
+	if tree = fresh(); tree == nil {
+		return nil, false, false, nil
+	}
+	procs = nestedProcs(panePid, names, tree)
 	runs, roles := e.runsOf(procs)
-	if !slices.Equal(runs, listed) {
+	if !slices.Equal(runs, l.nested) {
 		if err := e.optsOf(ctx, pane, map[string]string{attention.OptNested: strings.Join(runs, " "), attention.OptNestedRoles: roles}); err != nil {
 			return nil, false, false, err
 		}
 		changed = true
 	}
-	if heldBy == heldRuns && len(runs) == 0 {
-		if err := e.endHeld(ctx, pane); err != nil {
+	if l.heldBy == heldRuns && len(runs) == 0 {
+		pe := *e
+		pe.Pane = pane
+		if err := pe.markTurnEnd(ctx, e.Registry.Get(l.agent), l.heldEnd(), l, l.session); err != nil {
 			return nil, changed, false, err
 		}
 		ended = true
 	}
-	return pids, changed, ended, nil
+	return pidsOf(procs), changed, ended, nil
+}
+
+func pidsOf(procs []proc) []int {
+	var pids []int
+	for _, p := range procs {
+		pids = append(pids, p.pid)
+	}
+	return pids
 }
 
 // SweepNested brings each agent pane's list of nested runs up to date,
@@ -128,7 +150,7 @@ func (e *Env) SweepNested(ctx context.Context) error {
 	names := e.Registry.ProcessNames()
 	listed := false
 	for _, p := range panes {
-		_, ch, _, err := e.syncNested(ctx, p.id, p.pid, p.nested, p.heldBy, names, tree)
+		_, ch, _, err := e.syncNested(ctx, p.id, p.pid, p.nested, p.heldBy, names, tree, processTree)
 		if ch {
 			listed = true
 		}
@@ -147,19 +169,6 @@ func (e *Env) SweepNested(ctx context.Context) error {
 		e.changed(ctx)
 	}
 	return nil
-}
-
-// endHeld ends the turn of a pane held by runs that are over, as its turn
-// end would have, unless the agent took a turn since.
-func (e *Env) endHeld(ctx context.Context, pane string) error {
-	defer e.lock(ctx)()
-	pe := *e
-	pe.Pane = pane
-	l, err := pe.readLive(ctx)
-	if err != nil || !l.held || l.agent == "" {
-		return err
-	}
-	return pe.markTurnEnd(ctx, e.Registry.Get(l.agent), l.heldEnd(), l, l.session)
 }
 
 // endHooksHeldIdle ends the turn of pane held by its agent's turn-end

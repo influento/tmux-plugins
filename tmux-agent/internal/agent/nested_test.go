@@ -3,10 +3,12 @@ package agent
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
@@ -117,7 +119,7 @@ func TestSyncNested(t *testing.T) {
 		agentPid: {{pid: nestedPid, ppid: agentPid, state: 'S', comm: "fakeagent"}},
 	}
 
-	pids, changed, ended, err := e.syncNested(ctx, e.Pane, shellPid, nil, "", names, runningTree)
+	pids, changed, ended, err := e.syncNested(ctx, e.Pane, shellPid, nil, "", names, runningTree, func() map[int][]proc { return runningTree })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +130,7 @@ func TestSyncNested(t *testing.T) {
 		t.Fatalf("nested = %q, want fakeagent", got)
 	}
 
-	pids, changed, ended, err = e.syncNested(ctx, e.Pane, shellPid, []string{"fakeagent"}, "", names, runningTree)
+	pids, changed, ended, err = e.syncNested(ctx, e.Pane, shellPid, []string{"fakeagent"}, "", names, runningTree, func() map[int][]proc { return runningTree })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +144,7 @@ func TestSyncNested(t *testing.T) {
 	idleTree := map[int][]proc{
 		shellPid: {{pid: agentPid, ppid: shellPid, state: 'S', comm: "fakeagent"}},
 	}
-	pids, changed, ended, err = e.syncNested(ctx, e.Pane, shellPid, []string{"fakeagent"}, heldRuns, names, idleTree)
+	pids, changed, ended, err = e.syncNested(ctx, e.Pane, shellPid, []string{"fakeagent"}, heldRuns, names, idleTree, func() map[int][]proc { return idleTree })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,6 +156,57 @@ func TestSyncNested(t *testing.T) {
 	}
 	if st, reason, err := e.Core.FlagOf(ctx, e.Pane); err != nil || st != attention.Done || reason != "turn ended" {
 		t.Errorf("flag = %s %q (err=%v), want done, turn ended", st, reason, err)
+	}
+}
+
+// What a hook wrote after the caller read the pane and the processes stands:
+// the sync writes only from a read under the lock.
+func TestSyncNestedReadsAgain(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e, _, _, s := subEnv(t)
+	names := []string{"fakeagent"}
+	const shellPid, agentPid, nestedPid = 100, 200, 300
+	idle := map[int][]proc{shellPid: {{pid: agentPid, ppid: shellPid, state: 'S', comm: "fakeagent"}}}
+	running := map[int][]proc{
+		shellPid: idle[shellPid],
+		agentPid: {{pid: nestedPid, ppid: agentPid, state: 'S', comm: "fakeagent"}},
+	}
+	e.LockPath = filepath.Join(s.RuntimeDir, "lock")
+	fresh := func(tree map[int][]proc) func() map[int][]proc {
+		return func() map[int][]proc {
+			// Not TryLock: see unlockedGitEnv.
+			ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+			defer cancel()
+			if unlock, err := lockfile.Lock(ctx, e.LockPath); err == nil {
+				unlock()
+				t.Error("the processes were read again without the lock")
+			}
+			return tree
+		}
+	}
+	nested := "#{" + optHeld + "}|#{" + attention.OptNested + "}"
+
+	if err := e.paneOpts(ctx, map[string]string{optHeld: heldRuns, attention.OptNested: "fakeagent"}); err != nil {
+		t.Fatal(err)
+	}
+	pids, changed, ended, err := e.syncNested(ctx, e.Pane, shellPid, nil, heldRuns, names, idle, fresh(running))
+	if err != nil || !slices.Equal(pids, []int{nestedPid}) || changed || ended {
+		t.Errorf("a run started meanwhile: sync = (%v, %v, %v, %v), want ([%d], false, false, nil)", pids, changed, ended, err, nestedPid)
+	}
+	if got := s.Display(t, e.Pane, nested); got != heldRuns+"|fakeagent" {
+		t.Errorf("a run started meanwhile: held|nested = %q, want both kept", got)
+	}
+
+	if err := e.paneOpts(ctx, clearOpts(sessionOpts)); err != nil {
+		t.Fatal(err)
+	}
+	pids, changed, ended, err = e.syncNested(ctx, e.Pane, shellPid, nil, "", names, running, fresh(running))
+	if err != nil || len(pids) != 0 || changed || ended {
+		t.Errorf("the session ended meanwhile: sync = (%v, %v, %v, %v), want ([], false, false, nil)", pids, changed, ended, err)
+	}
+	if got := s.Display(t, e.Pane, nested); got != "|" {
+		t.Errorf("the session ended meanwhile: held|nested = %q, want none", got)
 	}
 }
 
