@@ -149,6 +149,34 @@ func TestRestoredResumeFails(t *testing.T) {
 	}
 }
 
+// A resume that starts while the lock stays taken past its wait for it
+// still sees that its session's transcript is gone, and starts no agent:
+// the check has its time after the wait.
+func TestReviveOfAGoneSessionWhileLockBusy(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	st := &store.Store{Dir: filepath.Join(e.StateHome, "tmux-agent")}
+	if err := st.Save(store.Session{
+		Agent: "claude", ID: sessionA, Cwd: e.Home, Transcript: filepath.Join(e.Home, "transcript.jsonl"),
+		End: "killed", Updated: time.Now().Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cmd, ok := agent.ReviveCommand(claude.Claude{}, sessionA)
+	if !ok {
+		t.Fatal("no resume command")
+	}
+	e.MustTmux(t, "set-option", "-p", "-t", e.pane, "@revive_cmd", cmd)
+	e.holdLockUntilGivenUp(t, "", func() { e.launch(t, "rc", "STUB_CODE=1 "+cmd) })
+	if rc := e.number(t, "rc"); rc != 0 {
+		t.Errorf("exit code = %d, want 0", rc)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "agent.pid")); err == nil {
+		t.Error("the agent started, want none")
+	}
+	e.wantOpt(t, "@revive_cmd", "")
+}
+
 // The resume command a restore types brings the session back through the
 // launcher, with its title; the title goes when the run ends.
 func TestRestoredResume(t *testing.T) {

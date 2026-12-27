@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
-	"time"
 
 	"github.com/influento/tmux-plugins/internal/shell"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -40,9 +39,7 @@ func (e *Env) Revive(a Agent, session string, self []string, stderr io.Writer) i
 		return 2
 	}
 	if e.Pane != "" && !InsideAgent(e.Registry.ProcessNames()) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		gone, err := e.prepareRevive(ctx, a, session)
-		cancel()
+		gone, err := e.prepareRevive(a, session)
 		if err != nil {
 			e.logf("revive %s: %v", session, err)
 		}
@@ -58,8 +55,10 @@ func (e *Env) Revive(a Agent, session string, self []string, stderr io.Writer) i
 
 // prepareRevive gets the pane and its window ready for the resume, and
 // reports whether the session is gone.
-func (e *Env) prepareRevive(ctx context.Context, a Agent, session string) (gone bool, err error) {
-	defer e.lock(ctx)()
+func (e *Env) prepareRevive(a Agent, session string) (gone bool, err error) {
+	defer e.lock(context.Background())()
+	ctx, cancel := context.WithTimeout(context.Background(), launchWorkTimeout)
+	defer cancel()
 	var rec store.Session
 	if e.Store != nil {
 		r, ok, err := e.Store.Load(a.Name(), session)

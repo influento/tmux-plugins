@@ -346,9 +346,9 @@ func dieBy(sig syscall.Signal) {
 	os.Exit(128 + int(sig))
 }
 
-// launchWorkTimeout bounds what the launcher records at its run's start and
-// end, after the lock: a lock another process keeps for its whole wait
-// must not leave the work no time.
+// launchWorkTimeout bounds what the launcher does before a resume and
+// records at its run's start and end, after the lock: a lock another
+// process keeps for its whole wait must not leave the work no time.
 const launchWorkTimeout = 2 * time.Second
 
 // register marks the pane as running this launcher's run, before the agent
