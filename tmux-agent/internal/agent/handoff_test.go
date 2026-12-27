@@ -401,6 +401,8 @@ func TestHandoffBlock(t *testing.T) {
 		{name: "a nested fence with no name", text: "~~~handoff\nGoal: proj-a.\n~~~\nls\n~~~\nNext: proj-b.\n~~~", err: goesOn},
 		{name: "text after it", text: "~~~handoff\nGoal: proj-a.\n~~~\nThat is all.", err: goesOn},
 		{name: "two blocks", text: "~~~handoff\nGoal: proj-a.\n~~~\n~~~handoff\nGoal: proj-b.\n~~~", err: "the answer has 2 handoff blocks"},
+		{name: "a second block with no end", text: "~~~handoff\nGoal: proj-a.\n~~~\n~~~handoff\nGoal: proj-b.", err: goesOn},
+		{name: "a second block with no end and no body", text: "~~~handoff\nGoal: proj-a.\n~~~\n~~~handoff", err: goesOn},
 		{name: "no block", text: "No block here.", err: "the answer has no handoff block"},
 		{name: "a block with no end", text: "~~~handoff\nGoal: proj-a.", err: "the answer has no handoff block"},
 		{name: "an empty block", text: "~~~handoff\n\n~~~", err: "the handoff block is empty"},
