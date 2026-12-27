@@ -519,23 +519,23 @@ func TestUncapRetryEmitsCapOffOnceAndDedupsError(t *testing.T) {
 	// First uncap fails, records sample, emits cap_off once, and logs the error.
 	a.uncapNow(caps, gate.OffEnd)
 
-	// Repeated recover polls on the same App and on a separate waiting App
+	// Repeated recoverCaps polls on the same App and on a separate waiting App
 	// must not emit extra cap_off events or repeat the same retry error.
 	for range 5 {
-		_ = a.recover(nil, nil, gate.Boxes{Slice: slice})
+		_ = a.recoverCaps(nil, nil, gate.Boxes{Slice: slice})
 	}
 	waiter := newApp()
 	for range 5 {
-		_ = waiter.recover(nil, nil, gate.Boxes{Slice: slice})
+		_ = waiter.recoverCaps(nil, nil, gate.Boxes{Slice: slice})
 	}
 
-	// Once writable again, recover restores cpu.max and removes gate.caps
+	// Once writable again, recoverCaps restores cpu.max and removes gate.caps
 	// without emitting another cap_off.
 	if err := os.Chmod(cpuMax, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := waiter.recover(nil, nil, gate.Boxes{Slice: slice}); err != nil {
-		t.Fatalf("recover after chmod: %v", err)
+	if err := waiter.recoverCaps(nil, nil, gate.Boxes{Slice: slice}); err != nil {
+		t.Fatalf("recoverCaps after chmod: %v", err)
 	}
 
 	got, err := os.ReadFile(cpuMax)

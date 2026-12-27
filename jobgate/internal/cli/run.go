@@ -312,7 +312,7 @@ func (a *App) decide(job *gate.Job, lease *gate.Lease, boxes gate.Boxes) (gate.V
 			s.running++
 		}
 	}
-	if err := a.recover(jobs, unread, boxes); err != nil {
+	if err := a.recoverCaps(jobs, unread, boxes); err != nil {
 		a.fail("", "read the caps", err)
 	}
 	view := gate.View{Jobs: jobs, Load: viewLoad, Boxed: boxes.Slice != ""}
@@ -422,12 +422,12 @@ func (a *App) uncapNow(caps gate.Caps, why gate.OffReason) {
 	})
 }
 
-// recover lifts the caps of a sample whose holder no longer runs it: it
+// recoverCaps lifts the caps of a sample whose holder no longer runs it: it
 // died, or it was released and died before it lifted them. Caps whose
 // record cannot be read name no holder: they go once no sample may run.
 // Run it under the decision lock, with what Jobs read. Its error says that
 // the record cannot be read and the caps stay.
-func (a *App) recover(jobs []gate.Job, unread []gate.Unread, boxes gate.Boxes) error {
+func (a *App) recoverCaps(jobs []gate.Job, unread []gate.Unread, boxes gate.Boxes) error {
 	d := a.dir()
 	caps, ok, err := d.ReadCaps()
 	if err != nil {
@@ -449,8 +449,8 @@ func (a *App) recover(jobs []gate.Job, unread []gate.Unread, boxes gate.Boxes) e
 	return nil
 }
 
-// recoverLocked takes the decision lock and recovers.
-func (a *App) recoverLocked(boxes gate.Boxes) error {
+// recoverCapsLocked takes the decision lock and recovers caps.
+func (a *App) recoverCapsLocked(boxes gate.Boxes) error {
 	d := a.dir()
 	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
 	defer cancel()
@@ -463,7 +463,7 @@ func (a *App) recoverLocked(boxes gate.Boxes) error {
 	if err != nil {
 		return err
 	}
-	return a.recover(jobs, unread, boxes)
+	return a.recoverCaps(jobs, unread, boxes)
 }
 
 // mayRun says whether job id runs, or may: its file could not be read.
@@ -518,7 +518,7 @@ func (a *App) guard(args []string) int {
 		jobs, unread, err := d.Jobs()
 		if err == nil && !mayRun(id, jobs, unread) {
 			// Lifts nothing when the caps are gone or a live sample's.
-			if err = a.recoverLocked(boxes); err == nil {
+			if err = a.recoverCapsLocked(boxes); err == nil {
 				return 0
 			}
 		}
