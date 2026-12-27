@@ -456,9 +456,14 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 		ev.head = e.readAhead(ctx, ev.Cwd)
 		defer func() { _, _ = ev.head() }() // no git runs on after the hook
 	}
-	if ev.Kind == TurnEnd {
+	if ev.Kind == TurnEnd && !ev.Canceled {
 		ev.procs = sync.OnceValue(processTree)
-		go ev.procs()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			ev.procs()
+		}()
+		defer func() { <-done }() // no /proc scan runs on after the hook
 	}
 	changed := e.holdChanged()
 	err = e.applyLocked(ctx, a, ev)

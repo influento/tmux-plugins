@@ -3,9 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -526,5 +529,106 @@ func TestOptionGroups(t *testing.T) {
 		if v != "" {
 			t.Errorf("clearOpts[%q] = %q, want empty", k, v)
 		}
+	}
+}
+
+type errHookTmux struct {
+	err    error
+	called chan struct{}
+}
+
+func (f *errHookTmux) Run(context.Context, ...string) (string, error) { return "", f.err }
+func (f *errHookTmux) Output(context.Context, ...string) (string, error) {
+	close(f.called)
+	return "", f.err
+}
+func (f *errHookTmux) Option(context.Context, string, string, string) (string, bool, error) {
+	return "", false, f.err
+}
+func (f *errHookTmux) LoadBuffer(context.Context, string, []byte) error { return f.err }
+
+// Hook must join its TurnEnd /proc scan goroutine before returning, even when
+// applyLocked returns early on an error.
+func TestHookTurnEndJoinsProcScan(t *testing.T) {
+	root := t.TempDir()
+	pidDir := filepath.Join(root, "42")
+	if err := os.MkdirAll(pidDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(pidDir, "stat")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := procRoot
+	procRoot = root
+	t.Cleanup(func() { procRoot = old })
+
+	opened := make(chan *os.File, 1)
+	go func() {
+		defer close(opened)
+		if f, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil {
+			opened <- f
+		}
+	}()
+	var writer *os.File
+	t.Cleanup(func() {
+		if writer != nil {
+			_ = writer.Close()
+			return
+		}
+		if r, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+			_ = r.Close()
+		}
+		if f, ok := <-opened; ok && f != nil {
+			_ = f.Close()
+		}
+	})
+
+	wantErr := errors.New("tmux unavailable")
+	ft := &errHookTmux{err: wantErr, called: make(chan struct{})}
+	a := emptyReplyAgent{Generic: "fakeagent", ev: Event{Kind: TurnEnd}, ok: true}
+	e := &Env{
+		Tmux:     ft,
+		Core:     &attention.Core{Tmux: ft},
+		Registry: NewRegistry(a),
+		Pane:     "%1",
+		Nested:   func([]string, int) bool { return false },
+		Lineage:  func([]string) (string, string) { return "", "" },
+	}
+
+	hookDone := make(chan error, 1)
+	go func() {
+		hookDone <- e.Hook(context.Background(), a, []byte(`{}`))
+	}()
+
+	select {
+	case <-ft.called:
+	case <-time.After(2 * time.Second):
+		t.Fatal("readHook was not called")
+	}
+	select {
+	case writer = <-opened:
+	case <-time.After(2 * time.Second):
+		t.Fatal("processTree did not open stat FIFO")
+	}
+
+	select {
+	case err := <-hookDone:
+		t.Fatalf("Hook returned before /proc scan finished (err=%v)", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writer = nil
+
+	select {
+	case err := <-hookDone:
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("Hook err = %v, want %v", err, wantErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Hook did not return after /proc scan finished")
 	}
 }
