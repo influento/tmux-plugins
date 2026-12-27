@@ -747,14 +747,16 @@ func writeFileAtomic(path string, data []byte) error {
 // up in time, since the agent waits.
 func (a *app) fromAgent(cmd string, args []string, stdin io.Reader, apply func(context.Context, agent.Agent, []byte) error) (code int) {
 	reply := a.stdout
-	if fd, _, errno := syscall.Syscall(syscall.SYS_FCNTL, 1, syscall.F_DUPFD_CLOEXEC, 0); errno == 0 && a.stdout == os.Stdout {
-		f := os.NewFile(fd, "stdout")
-		defer f.Close()
-		reply = f
-	}
-	if devnull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
-		_ = syscall.Dup3(int(devnull.Fd()), 1, 0) // nothing can reach the agent through fd 1
-		devnull.Close()
+	if a.stdout == os.Stdout {
+		if fd, _, errno := syscall.Syscall(syscall.SYS_FCNTL, 1, syscall.F_DUPFD_CLOEXEC, 0); errno == 0 {
+			f := os.NewFile(fd, "stdout")
+			defer f.Close()
+			reply = f
+		}
+		if devnull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
+			_ = syscall.Dup3(int(devnull.Fd()), 1, 0) // nothing can reach the agent through fd 1
+			devnull.Close()
+		}
 	}
 	a.stdout = io.Discard
 	defer func() {
