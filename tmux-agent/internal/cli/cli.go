@@ -290,6 +290,7 @@ const thenShellFlag = "--then-shell"
 // app is one run of the command.
 type app struct {
 	version string
+	stdin   io.Reader // the panel's terminal; nil: none
 	stdout  io.Writer
 	stderr  io.Writer
 	getenv  func(string) string
@@ -346,7 +347,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 	}
 	a := newApp(version, stdout, stderr, serverEnv(context.Background(), &tmux.Client{}, os.Getenv))
 	cmd, rest := args[0], args[1:]
-	a.by = cmd
+	a.by, a.stdin = cmd, stdin
 	switch cmd {
 	case "hook":
 		a.hook = true
@@ -393,11 +394,11 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 	case "limits":
 		return a.runCode(cmd, func() error { return a.limits(rest) })
 	case "dashboard":
-		return a.dashboard(rest, os.Stdin)
+		return a.dashboard(rest, stdin)
 	case "tokens":
 		return a.tokenReport(rest, time.Now())
 	case "resume":
-		return a.runCode(cmd, func() error { return a.resumeCommand(rest, os.Stdin) })
+		return a.runCode(cmd, func() error { return a.resumeCommand(rest, stdin) })
 	case "log":
 		return a.logCommand(rest, time.Now())
 	case "handoff":

@@ -35,7 +35,7 @@ const dashRedraw = time.Minute
 
 // dashboard shows where the agents' spend goes, and when each plan runs
 // out: on the terminal until q, or once as JSON.
-func (a *app) dashboard(args []string, stdin *os.File) int {
+func (a *app) dashboard(args []string, stdin io.Reader) int {
 	fs := flag.NewFlagSet("dashboard", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	period := fs.String("period", "7d", "")
@@ -282,10 +282,14 @@ type term struct {
 	saved   syscall.Termios
 }
 
-func openTerm(in *os.File, out io.Writer) (*term, error) {
-	f, ok := out.(*os.File)
+func openTerm(stdin io.Reader, stdout io.Writer) (*term, error) {
+	f, ok := stdout.(*os.File)
 	if !ok {
 		return nil, fmt.Errorf("stdout is no terminal")
+	}
+	in, ok := stdin.(*os.File)
+	if !ok {
+		return nil, fmt.Errorf("stdin is no terminal")
 	}
 	t := &term{in: in, out: f}
 	if err := ioctl(in.Fd(), syscall.TCGETS, unsafe.Pointer(&t.saved)); err != nil {

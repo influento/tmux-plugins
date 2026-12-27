@@ -493,9 +493,13 @@ func Header(current attention.View, width int) string {
 	return b.String() + strings.Repeat(" ", gap) + "\x1b[2m" + hint + "\x1b[0m"
 }
 
-// RowWidth is how many columns a panel row has in the terminal f: fzf
-// takes one for its pointer. PanelWidth's when f is no terminal.
-func RowWidth(f *os.File) int {
+// RowWidth is how many columns a panel row has in the terminal in: fzf
+// takes one for its pointer. PanelWidth's when in is no terminal.
+func RowWidth(in io.Reader) int {
+	f, ok := in.(*os.File)
+	if !ok {
+		return PanelWidth - 1
+	}
 	var ws struct{ Row, Col, X, Y uint16 }
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
 	if errno != 0 || ws.Col < 2 {

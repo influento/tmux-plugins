@@ -503,7 +503,7 @@ func (a *app) pick(ctx context.Context, client, origin string) error {
 		return err
 	}
 	state := ui.PanelState{View: attention.TreeView}
-	width := ui.RowWidth(os.Stdin)
+	width := ui.RowWidth(a.stdin)
 	rows, next, err := a.core.PickRowsNext(ctx, attention.Panel{View: state.View, Width: width})
 	if err != nil {
 		return err

@@ -33,7 +33,7 @@ const typeHereTimeout = 8 * time.Second
 
 // resumeCommand shows the sessions of every agent that can go on: on the
 // terminal, in a popup on a client, or as JSON.
-func (a *app) resumeCommand(args []string, stdin *os.File) error {
+func (a *app) resumeCommand(args []string, stdin io.Reader) error {
 	fs := flag.NewFlagSet("resume", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	client := fs.String("popup", "", "")
@@ -120,7 +120,7 @@ func (a *app) resumeFrom(ctx context.Context, pane string) (resumeFrom, error) {
 
 // resumeLoop draws p on the terminal until a session goes on or the user
 // closes it.
-func (a *app) resumeLoop(p *resume.Popup, from resumeFrom, stdin *os.File) error {
+func (a *app) resumeLoop(p *resume.Popup, from resumeFrom, stdin io.Reader) error {
 	t, err := openTerm(stdin, a.stdout)
 	if err != nil {
 		return err
