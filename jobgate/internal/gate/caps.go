@@ -34,17 +34,7 @@ type Boxes struct {
 // /proc/self/cgroup path), under the cgroup root. A process outside the
 // user's systemd finds none.
 func FindBoxes(root, self string) Boxes {
-	parts := strings.Split(self, "/")
-	for i, p := range parts {
-		if strings.HasPrefix(p, "user@") && strings.HasSuffix(p, ".service") {
-			slice := filepath.Join(root, strings.Join(parts[:i+1], "/"), agentbox.Slice)
-			if fi, err := os.Stat(slice); err == nil && fi.IsDir() {
-				return Boxes{Slice: slice}
-			}
-			return Boxes{}
-		}
-	}
-	return Boxes{}
+	return Boxes{Slice: agentbox.SliceDir(root, self)}
 }
 
 // List is the boxes' names.

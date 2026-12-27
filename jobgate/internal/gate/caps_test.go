@@ -110,6 +110,25 @@ func TestCapListErrorReturnsEmptyCaps(t *testing.T) {
 	}
 }
 
+func TestFindBoxes(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	slice := filepath.Join(root, "user.slice/user-1000.slice/user@1000.service/agents.slice")
+	if err := os.MkdirAll(slice, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	self := "/user.slice/user-1000.slice/user@1000.service/app.slice/tmux.service"
+	if got := FindBoxes(root, self); got.Slice != slice {
+		t.Errorf("FindBoxes = %q, want %q", got.Slice, slice)
+	}
+	if got := FindBoxes(root, "/system.slice/sshd.service"); got.Slice != "" {
+		t.Errorf("FindBoxes outside user manager = %q, want empty", got.Slice)
+	}
+	if got := FindBoxes(t.TempDir(), self); got.Slice != "" {
+		t.Errorf("FindBoxes with missing slice = %q, want empty", got.Slice)
+	}
+}
+
 func TestBoxesListFiltersInvalidNames(t *testing.T) {
 	t.Parallel()
 	slice := t.TempDir()
@@ -125,6 +144,10 @@ func TestBoxesListFiltersInvalidNames(t *testing.T) {
 	want := []string{"agent-10.scope", "agent-2.scope"}
 	if !slices.Equal(got, want) {
 		t.Errorf("List = %v, want %v", got, want)
+	}
+	missing, err := (Boxes{Slice: filepath.Join(slice, "missing")}).List()
+	if err != nil || len(missing) != 0 {
+		t.Errorf("List(missing) = (%v, %v), want (nil, nil)", missing, err)
 	}
 }
 
