@@ -14,7 +14,7 @@ import (
 // would go too. Clients on the session move to another one first, as tmux
 // detaches them otherwise (detach-on-destroy).
 func (c *Core) KillSession(ctx context.Context, name string) error {
-	skip, err := c.skipper(ctx)
+	skip, err := c.Skipper(ctx)
 	if err != nil {
 		return err
 	}

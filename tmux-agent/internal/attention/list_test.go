@@ -93,3 +93,37 @@ func TestListFields(t *testing.T) {
 		t.Errorf("idle row = %+v, want idle at 999880 for 2m in its pane's folder", got)
 	}
 }
+
+func TestSkipper(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	ctx := context.Background()
+	c := &Core{Tmux: s.Client}
+
+	skip, err := c.Skipper(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !skip("ov-1") || skip("proj-a") {
+		t.Errorf("default skipper: ov-1=%v proj-a=%v, want true false", skip("ov-1"), skip("proj-a"))
+	}
+
+	s.MustTmux(t, "set-option", "-g", "@skip_sessions", "tmp-* scratch")
+	skip, err = c.Skipper(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !skip("tmp-1") || !skip("scratch") || skip("ov-1") || skip("proj-a") {
+		t.Errorf("custom skipper: tmp-1=%v scratch=%v ov-1=%v proj-a=%v, want true true false false",
+			skip("tmp-1"), skip("scratch"), skip("ov-1"), skip("proj-a"))
+	}
+
+	s.MustTmux(t, "set-option", "-g", "@skip_sessions", "")
+	skip, err = c.Skipper(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skip("ov-1") || skip("proj-a") {
+		t.Errorf("empty skipper: ov-1=%v proj-a=%v, want false false", skip("ov-1"), skip("proj-a"))
+	}
+}

@@ -18,15 +18,10 @@ import (
 // @skip_sessions is unset. Set it to "" to list every session.
 const DefaultSkipSessions = "ov-*"
 
-// skipper returns a test for sessions the list, the pickers and the jump
+// Skipper returns a test for sessions the list, the pickers and the jump
 // leave out: names matching a pattern in @skip_sessions (globs, space
 // separated).
-// Skipper reports the sessions @skip_sessions leaves out of the lists.
 func (c *Core) Skipper(ctx context.Context) (func(session string) bool, error) {
-	return c.skipper(ctx)
-}
-
-func (c *Core) skipper(ctx context.Context) (func(session string) bool, error) {
 	v, ok, err := c.Tmux.Option(ctx, "-g", "", "@skip_sessions")
 	if err != nil {
 		return nil, err
@@ -396,7 +391,7 @@ func (c *Core) list(ctx context.Context) ([]Row, int64, error) {
 			return nil, 0, err
 		}
 	}
-	skip, err := c.skipper(ctx)
+	skip, err := c.Skipper(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -639,7 +634,7 @@ func (c *Core) SessionRows(ctx context.Context) ([]SessionRow, error) {
 			return nil, err
 		}
 	}
-	skip, err := c.skipper(ctx)
+	skip, err := c.Skipper(ctx)
 	if err != nil {
 		return nil, err
 	}
