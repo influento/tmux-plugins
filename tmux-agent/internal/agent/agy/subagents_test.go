@@ -180,9 +180,16 @@ func TestReadHookFailedLookup(t *testing.T) {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		},
 		"over 1 MiB": func(w http.ResponseWriter, _ *http.Request) {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"history":  strings.Repeat("x", 1<<20),
-				"metadata": map[string]any{"parentConversationId": rootID, "rootConversationId": rootID},
+			type meta struct {
+				Parent string `json:"parentConversationId"`
+				Root   string `json:"rootConversationId"`
+			}
+			_ = json.NewEncoder(w).Encode(struct {
+				History  string `json:"history"`
+				Metadata meta   `json:"metadata"`
+			}{
+				History:  strings.Repeat("x", 1<<20),
+				Metadata: meta{Parent: rootID, Root: rootID},
 			})
 		},
 	}
