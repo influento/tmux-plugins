@@ -61,14 +61,6 @@ func (s *Store) logf(format string, args ...any) {
 	}
 }
 
-func isBadJSON(err error) bool {
-	if _, ok := errors.AsType[*json.SyntaxError](err); ok {
-		return true
-	}
-	_, ok := errors.AsType[*json.UnmarshalTypeError](err)
-	return ok
-}
-
 // StateDir is tmux-agent's folder under $XDG_STATE_HOME.
 func StateDir(getenv func(string) string) string {
 	if d := getenv("XDG_STATE_HOME"); filepath.IsAbs(d) {

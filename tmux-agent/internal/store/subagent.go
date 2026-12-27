@@ -156,7 +156,7 @@ func (s *Store) numbers(agent, session string) ([]Subagent, error) {
 		var r numbers
 		ok, err := load(p, &r)
 		if err != nil {
-			if isBadJSON(err) {
+			if IsDamagedJSON(err) {
 				s.logf("skip damaged subagent record: %v", err)
 				continue
 			}
