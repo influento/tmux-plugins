@@ -701,3 +701,68 @@ func TestReadHookLiveFieldWithDelimiter(t *testing.T) {
 		}
 	})
 }
+
+type recordRunTmux struct {
+	calls [][]string
+}
+
+func (r *recordRunTmux) Run(_ context.Context, args ...string) (string, error) {
+	r.calls = append(r.calls, slices.Clone(args))
+	return "", nil
+}
+func (r *recordRunTmux) Output(context.Context, ...string) (string, error) { return "", nil }
+func (r *recordRunTmux) Option(context.Context, string, string, string) (string, bool, error) {
+	return "", false, nil
+}
+func (r *recordRunTmux) LoadBuffer(context.Context, string, []byte) error { return nil }
+
+func TestOptsOfSorted(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+
+	t.Run("empty", func(t *testing.T) {
+		t.Parallel()
+		rec := &recordRunTmux{}
+		e := &Env{Tmux: rec}
+		if err := e.optsOf(ctx, "%1", nil); err != nil {
+			t.Fatalf("optsOf(nil): %v", err)
+		}
+		if err := e.optsOf(ctx, "%1", map[string]string{}); err != nil {
+			t.Fatalf("optsOf(empty): %v", err)
+		}
+		if len(rec.calls) != 0 {
+			t.Fatalf("calls = %v, want none", rec.calls)
+		}
+	})
+
+	t.Run("sorted keys", func(t *testing.T) {
+		t.Parallel()
+		rec := &recordRunTmux{}
+		e := &Env{Tmux: rec}
+		opts := map[string]string{
+			"@z_opt": "last",
+			"@a_opt": "first",
+			"@m_opt": "",
+			"@b_opt": "second",
+			"@d_opt": "",
+		}
+		want := []string{
+			"set-option", "-p", "-t", "%7", "@a_opt", "first",
+			";", "set-option", "-p", "-t", "%7", "@b_opt", "second",
+			";", "set-option", "-pu", "-t", "%7", "@d_opt",
+			";", "set-option", "-pu", "-t", "%7", "@m_opt",
+			";", "set-option", "-p", "-t", "%7", "@z_opt", "last",
+		}
+		for range 10 {
+			if err := e.optsOf(ctx, "%7", opts); err != nil {
+				t.Fatalf("optsOf: %v", err)
+			}
+		}
+		for i, got := range rec.calls {
+			if !slices.Equal(got, want) {
+				t.Fatalf("call %d = %q, want %q", i, got, want)
+			}
+		}
+	})
+}

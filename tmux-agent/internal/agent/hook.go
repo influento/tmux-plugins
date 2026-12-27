@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -344,19 +345,19 @@ func (e *Env) paneOpts(ctx context.Context, opts map[string]string) error {
 
 // optsOf writes options of pane in one call: a value of "" unsets.
 func (e *Env) optsOf(ctx context.Context, pane string, opts map[string]string) error {
+	if len(opts) == 0 {
+		return nil
+	}
 	var args []string
-	for name, v := range opts {
+	for _, name := range slices.Sorted(maps.Keys(opts)) {
 		if len(args) > 0 {
 			args = append(args, ";")
 		}
-		if v == "" {
+		if v := opts[name]; v == "" {
 			args = append(args, "set-option", "-pu", "-t", pane, name)
 		} else {
 			args = append(args, "set-option", "-p", "-t", pane, name, v)
 		}
-	}
-	if len(args) == 0 {
-		return nil
 	}
 	_, err := e.Tmux.Run(ctx, args...)
 	return err
