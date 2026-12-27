@@ -618,7 +618,7 @@ type Kind int
 
 // The neutral events. The zero Kind is no event.
 const (
-	KindNone      Kind = iota
+	_             Kind = iota
 	SessionStart       // a session began, resumed, or replaced the last one (/clear)
 	Working            // a turn started, or a tool started or finished
 	NeedsInput         // the agent waits on a decision
