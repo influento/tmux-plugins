@@ -92,7 +92,15 @@ func parseState(s string) (pid int, at cursor, err error) {
 	if len(f) != 4 {
 		return 0, cursor{}, fmt.Errorf("display-message: unexpected output %q", s)
 	}
-	return atoi(f[0]), cursor{x: atoi(f[1]), y: atoi(f[2]), history: atoi(f[3])}, nil
+	var n [4]int
+	for i, field := range f {
+		v, err := strconv.Atoi(field)
+		if err != nil {
+			return 0, cursor{}, fmt.Errorf("display-message: unexpected output %q: %w", s, err)
+		}
+		n[i] = v
+	}
+	return n[0], cursor{x: n[1], y: n[2], history: n[3]}, nil
 }
 
 // paneState reads the pane's process and cursor.
@@ -218,11 +226,6 @@ func (r typer) waitStart(ctx context.Context, pane, shell string, echoed cursor)
 			return
 		}
 	}
-}
-
-func atoi(s string) int {
-	n, _ := strconv.Atoi(s) // tmux prints numbers; a blank field is 0
-	return n
 }
 
 // sleep waits d, or until ctx ends.

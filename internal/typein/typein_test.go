@@ -105,3 +105,35 @@ func waitRan(t *testing.T, s *tmuxtest.Server, name string) {
 		return err == nil
 	})
 }
+
+func TestParseState(t *testing.T) {
+	t.Parallel()
+	pid, at, err := parseState("1234 5 10 200")
+	if err != nil {
+		t.Fatalf("parseState valid: unexpected error: %v", err)
+	}
+	want := cursor{x: 5, y: 10, history: 200}
+	if pid != 1234 || at != want {
+		t.Fatalf("parseState valid = (%d, %+v), want (1234, %+v)", pid, at, want)
+	}
+
+	for _, c := range []struct {
+		name string
+		in   string
+	}{
+		{"empty", ""},
+		{"too few fields", "1234 5 10"},
+		{"too many fields", "1234 5 10 200 1"},
+		{"malformed pid", "abc 5 10 200"},
+		{"malformed cursor_x", "1234 x 10 200"},
+		{"malformed cursor_y", "1234 5 y 200"},
+		{"malformed history_size", "1234 5 10 z"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if _, _, err := parseState(c.in); err == nil {
+				t.Errorf("parseState(%q) succeeded, want error", c.in)
+			}
+		})
+	}
+}
