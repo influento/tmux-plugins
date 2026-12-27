@@ -302,27 +302,75 @@ func NestedHook(names []string, run, server int) bool {
 // Linux), an agent starts the hooks of one event: it starts them together.
 const hookSpread = clockTicks
 
-// OtherHooksRun reports whether hooks the agent started with the calling
-// hook, for the same event, still run: other children of the agent
-// process that started within hookSpread of the calling hook's own. Claude
-// Code ends a turn only after its last Stop hook, and one can take the
-// turn on. A background shell that started that close to the turn's end
-// counts too; it is rare, and costs only a later done. Only an agent in
-// the hook's pane of server has them: a hook run below some other agent
-// (a test's, under that agent's Stop hook) is not one of its hooks.
-func OtherHooksRun(names []string, server int) bool {
-	return len(otherHooksIn(os.Getppid(), names, server, nil)) > 0
+// childrenOf returns the current direct children of pid. It reads
+// /proc/<pid>/task/*/children and readProc on each listed pid to avoid a
+// full /proc scan, falling back to processTree when task/*/children is
+// unavailable (kernels without CONFIG_PROC_CHILDREN or synthetic test trees).
+func childrenOf(pid int) []proc {
+	if kids, ok := procChildren(pid); ok {
+		return kids
+	}
+	return processTree()[pid]
 }
 
-// otherHooks is OtherHooksRun for a hook whose parent is pid: the pids of
-// the other hooks.
+// procChildren reads pid's direct children from /proc/<pid>/task/*/children.
+// ok is false when task/*/children cannot be read, so the caller falls back
+// to processTree.
+func procChildren(pid int) ([]proc, bool) {
+	taskDir := filepath.Join(procRoot, strconv.Itoa(pid), "task")
+	tasks, err := os.ReadDir(taskDir)
+	if err != nil || len(tasks) == 0 {
+		return nil, false
+	}
+	var (
+		out     []proc
+		seen    map[int]bool
+		readAny bool
+	)
+	for _, t := range tasks {
+		data, err := os.ReadFile(filepath.Join(taskDir, t.Name(), "children"))
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, false
+		}
+		readAny = true
+		for _, field := range strings.Fields(string(data)) {
+			cpid, err := strconv.Atoi(field)
+			if err != nil {
+				continue
+			}
+			if seen == nil {
+				seen = make(map[int]bool)
+			}
+			if seen[cpid] {
+				continue
+			}
+			seen[cpid] = true
+			p, err := readProc(cpid)
+			if err != nil || p.ppid != pid {
+				continue
+			}
+			out = append(out, p)
+		}
+	}
+	if !readAny {
+		return nil, false
+	}
+	return out, true
+}
+
+// otherHooks reports the pids of hooks the agent started with the calling
+// hook (whose parent is pid), for the same event, that still run: other
+// children of the agent process that started within hookSpread of the
+// calling hook's own. Claude Code ends a turn only after its last Stop
+// hook, and one can take the turn on. A background shell that started that
+// close to the turn's end counts too; it is rare, and costs only a later
+// done. Only an agent in the hook's pane of server has them: a hook run
+// below some other agent (a test's, under that agent's Stop hook) is not
+// one of its hooks.
 func otherHooks(pid int, names []string, server int) []int {
-	return otherHooksIn(pid, names, server, nil)
-}
-
-// otherHooksIn is otherHooks using tree when non-nil (read ahead before
-// the lock, so each match is checked again in /proc).
-func otherHooksIn(pid int, names []string, server int, tree func() map[int][]proc) []int {
 	var own proc // the child of the agent the calling hook runs in
 	chain := inPane(pid, server)
 	for i := 0; i+1 < len(chain); i++ {
@@ -335,21 +383,11 @@ func otherHooksIn(pid int, names []string, server int, tree func() map[int][]pro
 	if own.pid == 0 || err != nil {
 		return nil
 	}
-	recheck := tree != nil
-	if tree == nil {
-		tree = processTree
-	}
 	var out []int
-	for _, c := range tree()[own.ppid] {
+	for _, c := range childrenOf(own.ppid) {
 		at, err := strconv.ParseInt(c.start, 10, 64)
 		if c.pid == own.pid || c.state == 'Z' || err != nil || at < started-hookSpread || at > started+hookSpread {
 			continue
-		}
-		if recheck {
-			now, err := readProc(c.pid)
-			if err != nil || now.start != c.start || now.state == 'Z' {
-				continue
-			}
 		}
 		out = append(out, c.pid)
 	}
