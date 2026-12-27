@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/internal/tmux"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
@@ -75,6 +76,60 @@ func TestErrorCarriesStderr(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "no-such-session") {
 		t.Errorf("error %q does not name the target", err)
+	}
+}
+
+func TestErrorTruncatesArgs(t *testing.T) {
+	short := &tmux.Error{
+		Args:   []string{"select-window", "-t", "s1:0"},
+		Stderr: "can't find session: s1\n",
+	}
+	if got, want := short.Error(), "tmux select-window -t s1:0: can't find session: s1"; got != want {
+		t.Errorf("short = %q, want %q", got, want)
+	}
+
+	empty := &tmux.Error{Stderr: "no server running\n"}
+	if got, want := empty.Error(), "tmux: no server running"; got != want {
+		t.Errorf("empty = %q, want %q", got, want)
+	}
+
+	var batch []string
+	for i := range 200 {
+		if i > 0 {
+			batch = append(batch, ";")
+		}
+		batch = append(batch, "set-option", "-p", "-t", "%1", "@k"+strconv.Itoa(i), strings.Repeat("v", 20))
+	}
+	batchErr := &tmux.Error{Args: batch, Stderr: "can't find pane: %1\n"}
+	got := batchErr.Error()
+	if !strings.HasPrefix(got, "tmux set-option ") {
+		t.Errorf("batch error %q does not start with command name", got)
+	}
+	if !strings.HasSuffix(got, "...: can't find pane: %1") {
+		t.Errorf("batch error %q does not end with ellipsis and stderr", got)
+	}
+	if len(got) > 200 {
+		t.Errorf("batch error length = %d, want <= 200", len(got))
+	}
+	if len(batchErr.Args) != len(batch) {
+		t.Errorf("Args mutated: got %d, want %d", len(batchErr.Args), len(batch))
+	}
+
+	// Truncating a multi-byte UTF-8 argument must stay valid UTF-8.
+	huge := strings.Repeat("日", 200)
+	utf8Err := &tmux.Error{
+		Args:   []string{"send-keys", "-l", "-t", "%1", huge},
+		Stderr: "can't find pane: %1\n",
+	}
+	gotUTF8 := utf8Err.Error()
+	if !utf8.ValidString(gotUTF8) {
+		t.Errorf("utf8 error is not valid UTF-8: %q", gotUTF8)
+	}
+	if !strings.HasSuffix(gotUTF8, "...: can't find pane: %1") {
+		t.Errorf("utf8 error %q does not end with ellipsis and stderr", gotUTF8)
+	}
+	if utf8Err.Args[4] != huge {
+		t.Errorf("Args[4] was modified")
 	}
 }
 

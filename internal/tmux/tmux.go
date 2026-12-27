@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // DefaultTimeout bounds one tmux command when the Client sets none.
@@ -49,15 +50,58 @@ const unsafeSocketDir = "has unsafe permissions"
 // a sandbox, and nothing the caller changes inside it helps.
 const sandboxHint = " (in a sandbox? run the command outside the sandbox)"
 
+// maxErrorArgs bounds how many bytes of arguments Error.Error prints
+// after the command name; Error.Args keeps the full command line.
+const maxErrorArgs = 120
+
 func (e *Error) Error() string {
 	msg := strings.TrimSpace(e.Stderr)
-	if msg == "" {
+	if msg == "" && e.Err != nil {
 		msg = e.Err.Error()
 	}
 	if strings.Contains(msg, unsafeSocketDir) {
 		msg += sandboxHint
 	}
-	return fmt.Sprintf("tmux %s: %s", strings.Join(e.Args, " "), msg)
+	if len(e.Args) == 0 {
+		return fmt.Sprintf("tmux: %s", msg)
+	}
+	return fmt.Sprintf("tmux %s: %s", formatErrorArgs(e.Args), msg)
+}
+
+func formatErrorArgs(args []string) string {
+	var b strings.Builder
+	b.WriteString(args[0])
+	used := 0
+	for _, a := range args[1:] {
+		if used+1+len(a) <= maxErrorArgs {
+			b.WriteByte(' ')
+			b.WriteString(a)
+			used += 1 + len(a)
+			continue
+		}
+		if cut := truncateUTF8(a, maxErrorArgs-used-1); cut != "" {
+			b.WriteByte(' ')
+			b.WriteString(cut)
+			b.WriteString("...")
+		} else {
+			b.WriteString(" ...")
+		}
+		break
+	}
+	return b.String()
+}
+
+func truncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	for maxBytes > 0 && !utf8.RuneStart(s[maxBytes]) {
+		maxBytes--
+	}
+	return s[:maxBytes]
 }
 
 func (e *Error) Unwrap() error { return e.Err }
