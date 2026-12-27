@@ -221,6 +221,7 @@ type watchState struct {
 	arrivedAt      time.Time // when a switch was seen to have happened, its hook not yet
 	idleAt         time.Time // when a handoff turn was seen over, its end not yet
 	wake           wakeState
+	goal           GoalRead      // the last read of the session's goal
 	given          []held        // given to the session; the box can still hold their text
 	next           time.Duration // when the look's steps are due again; 0 for never
 	approvalChecks int           // remaining delayed checks after PreToolUse or a file change for ApprovalReader

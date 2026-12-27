@@ -408,7 +408,16 @@ type Warmer interface {
 // A ping or a move types a prompt, so neither goes to a session whose goal
 // is open (keep.go).
 type GoalReader interface {
-	GoalOpen(transcript string) bool
+	// ReadGoal goes on from last, its previous answer (zero for none): the
+	// watcher asks again every few seconds, of transcripts of 100 MB and more.
+	ReadGoal(transcript string, last GoalRead) GoalRead
+}
+
+// GoalRead is what a transcript told of its session's goal.
+type GoalRead struct {
+	Transcript string
+	To         int64 // the offset after the last whole line read
+	Open       bool
 }
 
 // InputClearer inspects the agent's input box on screen and gives the tmux

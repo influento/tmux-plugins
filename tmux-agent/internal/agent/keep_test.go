@@ -632,7 +632,9 @@ type goalWarmer struct {
 	open bool
 }
 
-func (g goalWarmer) GoalOpen(string) bool { return g.open }
+func (g goalWarmer) ReadGoal(transcript string, last GoalRead) GoalRead {
+	return GoalRead{Transcript: transcript, To: last.To + 1, Open: g.open}
+}
 
 // goalMover moves a session whose goal is open or not.
 type goalMover struct {
@@ -640,7 +642,21 @@ type goalMover struct {
 	open bool
 }
 
-func (g goalMover) GoalOpen(string) bool { return g.open }
+func (g goalMover) ReadGoal(string, GoalRead) GoalRead { return GoalRead{Open: g.open} }
+
+// Each try to keep a session warm reads its goal on from the last try's read.
+func TestGoalReadGoesOn(t *testing.T) {
+	t.Parallel()
+	w := &watchState{a: goalWarmer{open: true}}
+	for range 2 {
+		if why, _, err := (&Env{}).keepOrMove(context.Background(), w, nil, live{transcript: "t.jsonl"}, move{}, time.Hour); err != nil || why != whyGoal {
+			t.Fatalf("keepOrMove = %q, %v; want %q", why, err, whyGoal)
+		}
+	}
+	if want := (GoalRead{Transcript: "t.jsonl", To: 2, Open: true}); w.goal != want {
+		t.Errorf("goal read = %+v, want %+v", w.goal, want)
+	}
+}
 
 // A ping or a move types a prompt, which wakes a session's open goal:
 // neither goes to such a session, and the session shows why once its

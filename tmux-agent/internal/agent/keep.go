@@ -180,7 +180,10 @@ func (e *Env) logKeep(k keep, what store.HandoffWhat, why string) {
 func (e *Env) keepOrMove(ctx context.Context, w *watchState, h HandoffTurner, l live, m move, warmFor time.Duration) (why, cold string, err error) {
 	o := l.handoff
 	g, goals := w.a.(GoalReader)
-	goalOpen := goals && g.GoalOpen(l.transcript)
+	if goals {
+		w.goal = g.ReadGoal(l.transcript, w.goal)
+	}
+	goalOpen := goals && w.goal.Open
 	if o.mode == HandoffMove {
 		if h == nil {
 			return "", "", e.disarm(ctx)
