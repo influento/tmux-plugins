@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/internal/lockfile"
@@ -579,12 +580,21 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 		c.Env = append(os.Environ(), jobEnv+"="+job.ID)
 	}
 	c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
+	// A signal from before the command started reached jobgate alone.
+	var early os.Signal
+	select {
+	case early = <-sigs:
+	default:
+	}
 	if err := c.Start(); err != nil {
 		fmt.Fprintf(a.Stderr, "jobgate: %v\n", err)
 		if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
 			return execResult{code: exitNotFound}
 		}
 		return execResult{code: 1}
+	}
+	if early != nil {
+		_ = c.Process.Signal(early) // gone already is fine
 	}
 	done := make(chan struct{})
 	var release <-chan time.Time
@@ -600,6 +610,9 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 		for {
 			select {
 			case s := <-sigs:
+				if s == syscall.SIGINT && sharesTerminal(c.Process.Pid) {
+					continue
+				}
 				_ = c.Process.Signal(s) // gone already is fine
 			case <-release:
 				// Caps first: a decision that saw it released with its
@@ -635,6 +648,25 @@ func (a *App) exec(job gate.Job, lease *gate.Lease, nice bool, maxRun time.Durat
 	}
 	fmt.Fprintf(a.Stderr, "jobgate: %v\n", err)
 	return r
+}
+
+// sharesTerminal says whether process pid gets the terminal's Ctrl-C along
+// with jobgate: both are in the terminal's foreground process group. Some
+// tools take a second SIGINT for a forced quit. A SIGINT sent to jobgate
+// alone looks the same there, and does not reach the command.
+func sharesTerminal(pid int) bool {
+	pgrp, err := syscall.Getpgid(pid)
+	if err != nil || pgrp != syscall.Getpgrp() {
+		return false
+	}
+	tty, err := os.Open("/dev/tty")
+	if err != nil {
+		return false // no terminal
+	}
+	defer func() { _ = tty.Close() }()
+	var foreground int32
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, tty.Fd(), syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&foreground)))
+	return errno == 0 && int(foreground) == pgrp
 }
 
 // report sets or clears the wait's label on the agent's pane through
