@@ -74,8 +74,7 @@ type Sidebar struct {
 	// Trace notes each move of a client or a panel, and why, and each
 	// switch the follow hook sees; none when nil.
 	Trace   func(format string, args ...any)
-	went    func(pane, window string) // see Step
-	isFresh func(pid int) bool        // nil uses isFreshPane("/proc", pid)
+	isFresh func(pid int) bool // nil uses isFreshPane("/proc", pid)
 }
 
 func (s *Sidebar) trace(format string, args ...any) {
@@ -464,7 +463,7 @@ func forget(w string) []string {
 // a panel the client goes to target's window and the focus stays where
 // it was; without one, to target itself.
 func (s *Sidebar) Go(ctx context.Context, clientName, target string) error {
-	_, err := s.goTo(ctx, clientName, target, false, "go")
+	_, err := s.goTo(ctx, clientName, target, false, "go", nil)
 	return err
 }
 
@@ -472,7 +471,7 @@ func (s *Sidebar) Go(ctx context.Context, clientName, target string) error {
 // window the panel went to or placed its cursor in last does nothing, and
 // moved is false.
 func (s *Sidebar) GoFocus(ctx context.Context, clientName, target string) (moved bool, err error) {
-	return s.goTo(ctx, clientName, target, true, "go to the cursor's row")
+	return s.goTo(ctx, clientName, target, true, "go to the cursor's row", nil)
 }
 
 // GoWant takes the client's panel and the client to the row the panel's
@@ -525,22 +524,22 @@ func (s *Sidebar) GoWant(ctx context.Context, clientName string, want func() str
 	if err != nil {
 		return target, false, err
 	}
-	moved, err = s.goLocked(ctx, clientName, at, false, ps, "go to the row in .want")
+	moved, err = s.goLocked(ctx, clientName, at, false, ps, "go to the row in .want", nil)
 	return target, moved, err
 }
 
-func (s *Sidebar) goTo(ctx context.Context, clientName, target string, once bool, why string) (moved bool, err error) {
+func (s *Sidebar) goTo(ctx context.Context, clientName, target string, once bool, why string, went func(pane, window string)) (moved bool, err error) {
 	unlock, err := s.lock(ctx)
 	if err != nil {
 		return false, err
 	}
 	defer unlock()
-	return s.goLocked(ctx, clientName, target, once, nil, why)
+	return s.goLocked(ctx, clientName, target, once, nil, why, went)
 }
 
 // goLocked is goTo under the lock, with the panels read already (nil:
 // not yet). why goes to the trace.
-func (s *Sidebar) goLocked(ctx context.Context, clientName, target string, once bool, ps []panel, why string) (moved bool, err error) {
+func (s *Sidebar) goLocked(ctx context.Context, clientName, target string, once bool, ps []panel, why string, went func(pane, window string)) (moved bool, err error) {
 	if ps == nil {
 		if ps, err = s.panels(ctx); err != nil {
 			return false, err
@@ -550,11 +549,11 @@ func (s *Sidebar) goLocked(ctx context.Context, clientName, target string, once 
 	if err != nil {
 		return false, err
 	}
-	return s.goFrom(ctx, clientName, target, once, ps, cs, why)
+	return s.goFrom(ctx, clientName, target, once, ps, cs, why, went)
 }
 
 // goFrom is goLocked with the panels and the clients read.
-func (s *Sidebar) goFrom(ctx context.Context, clientName, target string, once bool, ps []panel, cs map[string]client, why string) (moved bool, err error) {
+func (s *Sidebar) goFrom(ctx context.Context, clientName, target string, once bool, ps []panel, cs map[string]client, why string, went func(pane, window string)) (moved bool, err error) {
 	c, ok := cs[clientName]
 	for _, p := range ps {
 		if ok && p.client == clientName {
@@ -565,7 +564,7 @@ func (s *Sidebar) goFrom(ctx context.Context, clientName, target string, once bo
 			if once && p.went == to.id {
 				return false, nil
 			}
-			closed, err := s.moveTo(ctx, c, p, to, true, why+" "+target)
+			closed, err := s.moveTo(ctx, c, p, to, true, why+" "+target, went)
 			if err != nil || closed {
 				return true, err
 			}
@@ -604,12 +603,12 @@ func (s *Sidebar) move(ctx context.Context, c client, p panel, target string, ta
 	if err != nil {
 		return false, err
 	}
-	return s.moveTo(ctx, c, p, to, take, why)
+	return s.moveTo(ctx, c, p, to, take, why, nil)
 }
 
 // moveTo is move, to the window read already. why goes to the trace. A
 // panel whose way is barred by another panel closes: closed is true.
-func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take bool, why string) (closed bool, err error) {
+func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take bool, why string, went func(pane, window string)) (closed bool, err error) {
 	if to.id != p.window {
 		other, err := s.panelIn(ctx, to.id, p.pane)
 		if err != nil {
@@ -685,8 +684,8 @@ func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take
 	if _, err := s.Tmux.Run(ctx, args...); err != nil {
 		return false, err
 	}
-	if s.went != nil {
-		s.went(p.pane, to.id)
+	if went != nil {
+		went(p.pane, to.id)
 	}
 	// Again: a window shown for the first time gets the client's size after
 	// the list.
@@ -744,9 +743,7 @@ func (s *Sidebar) Step(ctx context.Context, clientName, spec string, went func(p
 		_, err := s.Tmux.Run(ctx, "display-message", "-c", clientName, "no window "+spec)
 		return err
 	}
-	step := *s
-	step.went = went
-	_, err = step.goTo(ctx, clientName, target, false, "step "+spec)
+	_, err = s.goTo(ctx, clientName, target, false, "step "+spec, went)
 	return err
 }
 

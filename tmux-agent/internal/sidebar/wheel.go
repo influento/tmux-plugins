@@ -65,7 +65,7 @@ func (s *Sidebar) wheelTo(ctx context.Context, clientName string, toward func(pa
 	if at := slices.IndexFunc(ps, func(p panel) bool { return p.client == clientName }); at >= 0 && toward != nil {
 		defer toward(ps[at].pane, to)()
 	}
-	_, err = s.goFrom(ctx, clientName, to, false, ps, cs, fmt.Sprintf("wheel %+d", n))
+	_, err = s.goFrom(ctx, clientName, to, false, ps, cs, fmt.Sprintf("wheel %+d", n), nil)
 	return err
 }
 

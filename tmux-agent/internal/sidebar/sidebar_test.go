@@ -247,8 +247,15 @@ func TestStep(t *testing.T) {
 	w0 := e.Display(t, "=proj-a:", "#{window_id}")
 	w1 := e.MustTmux(t, "new-window", "-d", "-t", "=proj-a:1", "-P", "-F", "#{window_id}")
 	must(t, e.side.Toggle(e.ctx(), e.client))
-	must(t, e.side.Step(e.ctx(), e.client, "+", nil))
+	p := e.panel(t)
+	var wentPane, wentWin string
+	must(t, e.side.Step(e.ctx(), e.client, "+", func(pane, window string) {
+		wentPane, wentWin = pane, window
+	}))
 	e.wantPanel(t, w1)
+	if wentPane != p || wentWin != w1 {
+		t.Errorf("Step went callback got (%q, %q), want (%q, %q)", wentPane, wentWin, p, w1)
+	}
 	must(t, e.side.Step(e.ctx(), e.client, "+", nil)) // wraps
 	e.wantPanel(t, w0)
 	must(t, e.side.Step(e.ctx(), e.client, "1", nil))
