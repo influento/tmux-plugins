@@ -663,3 +663,124 @@ func TestHoldFileUnreadable(t *testing.T) {
 		}
 	})
 }
+
+func TestPruneHeldPrompts(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	hold := time.Hour
+	var emitted []events.Event
+	e := &Env{
+		Pane: "%1",
+		Emit: func(ev events.Event) { emitted = append(emitted, ev) },
+	}
+	all := []heldPrompt{
+		{ID: "expired-typed", At: now.Add(-2 * time.Hour).UnixMilli(), Typed: now.Add(-2 * typedKeep).UnixMilli(), From: "peer-a"},
+		{ID: "fresh-typed", At: now.Add(-2 * time.Hour).UnixMilli(), Typed: now.Add(-time.Second).UnixMilli(), From: "peer-b"},
+		{ID: "expired-wait", At: now.Add(-hold).UnixMilli(), From: "peer-c", Text: "too old"},
+		{ID: "fresh-wait", At: now.Add(-time.Minute).UnixMilli(), From: "peer-d", Text: "still good"},
+	}
+
+	ps, between := e.pruneHeldPrompts(context.Background(), live{windowName: "proj-a"}, all, now, hold)
+	if between {
+		t.Errorf("between = true, want false")
+	}
+	var gotIDs []string
+	for _, p := range ps {
+		gotIDs = append(gotIDs, p.ID)
+	}
+	if want := []string{"fresh-typed", "fresh-wait"}; !slices.Equal(gotIDs, want) {
+		t.Errorf("kept IDs = %v, want %v", gotIDs, want)
+	}
+	if len(emitted) != 1 || emitted[0].Kind != events.SendDropped || emitted[0].From != "peer-c" {
+		t.Errorf("emitted = %+v, want one SendDropped from peer-c", emitted)
+	}
+}
+
+func TestMarkPromptTypedDoesNotMutateInput(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+
+	t.Run("wait prompt keeps typed timestamp", func(t *testing.T) {
+		t.Parallel()
+		orig := []heldPrompt{{ID: "p1", Wait: "chan-1"}, {ID: "p2"}}
+		got := markPromptTyped(orig, orig[0], now)
+		if orig[0].Typed != 0 {
+			t.Errorf("orig[0].Typed = %d, want 0 (input mutated)", orig[0].Typed)
+		}
+		if len(got) != 2 || got[0].Typed != now.UnixMilli() || got[1].Typed != 0 {
+			t.Errorf("got = %+v, want p1 typed at %d and p2 untyped", got, now.UnixMilli())
+		}
+	})
+
+	t.Run("plain prompt removed", func(t *testing.T) {
+		t.Parallel()
+		orig := []heldPrompt{{ID: "p1"}, {ID: "p2"}}
+		got := markPromptTyped(orig, orig[0], now)
+		if len(orig) != 2 || orig[0].ID != "p1" {
+			t.Errorf("orig = %+v, want unchanged", orig)
+		}
+		if len(got) != 1 || got[0].ID != "p2" {
+			t.Errorf("got = %+v, want only p2", got)
+		}
+	})
+}
+
+func TestTypeHeldPromptWriteFailDoesNotUnclaim(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	pane := s.MustTmux(t, "display-message", "-p", "#{pane_id}")
+	a := apiOnlyIdler{}
+	e := newPromptHeldTestEnv(t, s, pane, a)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+
+	if err := e.optsOf(ctx, pane, map[string]string{
+		optAgent:          a.Name(),
+		optSession:        "sess-1",
+		"@attention":      string(attention.Done),
+		attention.OptWait: "existing-wait",
+	}); err != nil {
+		t.Fatalf("optsOf: %v", err)
+	}
+	id, err := e.holdPrompt(ctx, pane, a, Prompt{Text: "hello", From: "peer-a", Wait: "chan-w"}, "")
+	if err != nil {
+		t.Fatalf("holdPrompt: %v", err)
+	}
+	path, err := e.heldPath(ctx, pane)
+	if err != nil {
+		t.Fatalf("heldPath: %v", err)
+	}
+	ps, err := readHeldPrompts(path)
+	if err != nil {
+		t.Fatalf("readHeldPrompts: %v", err)
+	}
+	l, err := e.readLive(ctx)
+	if err != nil {
+		t.Fatalf("readLive: %v", err)
+	}
+
+	// Fail writeHeld's option update before claimPrompt ever runs.
+	e.Tmux = &failingTmux{Tmux: s.Client, at: OptPromptHeld}
+	w := &watchState{a: a, process: os.Getpid()}
+	q := heldQueue{
+		path:    path,
+		ps:      ps,
+		first:   ps[0],
+		last:    true,
+		now:     now,
+		expires: time.Hour,
+	}
+	typed, err := e.typeHeldPrompt(ctx, w, l, q)
+	if typed || !errors.Is(err, errFailingTmux) {
+		t.Fatalf("typeHeldPrompt = (%v, %v), want (false, %v)", typed, err, errFailingTmux)
+	}
+	if !w.heldTyped || w.heldNext <= 0 {
+		t.Errorf("watchState = (heldTyped=%v, heldNext=%v), want retry scheduled", w.heldTyped, w.heldNext)
+	}
+	if got := s.Display(t, pane, "#{@attention}|#{"+attention.OptWait+"}|#{"+OptPromptHeld+"}"); got != "done|existing-wait|1" {
+		t.Errorf("pane state = %q, want done|existing-wait|1 (unclaimed state preserved)", got)
+	}
+	if _, waits, err := e.HeldPrompt(ctx, pane, id); err != nil || !waits {
+		t.Errorf("HeldPrompt = (%v, %v), want prompt still waiting", waits, err)
+	}
+}

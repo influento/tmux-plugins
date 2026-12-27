@@ -357,6 +357,16 @@ func (e *Env) claimPrompt(ctx context.Context, pane string, a Agent, session str
 	return pe.markWorking(ctx, a, session)
 }
 
+// heldQueue carries the pruned queue state for one heldStep look.
+type heldQueue struct {
+	path    string
+	ps      []heldPrompt
+	first   heldPrompt
+	last    bool // first is the only waiting prompt
+	now     time.Time
+	expires time.Duration
+}
+
 // heldStep goes on with the prompts held on the pane: it drops those held
 // too long, and types the oldest once the agent idles at an empty box with
 // no key just now; else it says when to look again (w.heldNext), and flags
@@ -379,23 +389,7 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	}
 	now := e.now()
 	hold := duration(e.globalOpt(ctx, optPromptHold), defaultPromptHold)
-	var ps []heldPrompt
-	between := false // a schedule's prompt waits for the pane's next session
-	for _, p := range keepTyped(all, now) {
-		if p.Typed == 0 && !p.Schedule && now.Sub(time.UnixMilli(p.At)) >= hold {
-			e.logf("prompt %s: dropped a prompt from %s, held %s", e.Pane, p.From, hold)
-			e.emitFor(l, events.Event{Kind: events.SendDropped, From: p.From, To: l.windowName, Reason: "held " + hold.String()})
-			continue
-		}
-		if p.Typed == 0 && p.Schedule {
-			here, away := e.scheduleHere(ctx, l, p.ID)
-			if away {
-				continue
-			}
-			between = between || !here
-		}
-		ps = append(ps, p)
-	}
+	ps, between := e.pruneHeldPrompts(ctx, l, all, now, hold)
 	waiting := waitingOf(ps)
 	if len(waiting) == 0 {
 		w.heldNext = typedPruneIn(ps, now)
@@ -419,95 +413,152 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 	if err != nil {
 		return false, err
 	}
+	q := heldQueue{
+		path:    path,
+		ps:      ps,
+		first:   first,
+		last:    len(waiting) == 1,
+		now:     now,
+		expires: expires,
+	}
 	if why != "" {
-		next := heldLookEvery
-		switch {
-		case why == whyKeys:
-			next = pauseRetry
-		case now.Before(time.UnixMilli(first.At).Add(heldFirstLook)):
-			next = time.UnixMilli(first.At).Add(heldFirstLook).Sub(now)
-		}
-		w.heldNext = min(next, expires)
-		e.debugf("prompt %s: held, %s; looks again in %v", e.Pane, why, w.heldNext.Round(time.Millisecond))
-		by, err := e.userInWay(ctx, w.a, why)
-		if err != nil {
-			return false, err
-		}
-		if by != heldByNoBox {
-			w.noBoxSince = time.Time{}
-		}
-		switch by {
-		case "":
-			return false, nil // the agent is not idle yet
-		case heldByNoBox:
-			if w.noBoxSince.IsZero() {
-				w.noBoxSince = now
-			}
-			if wait := noBoxGrace - now.Sub(w.noBoxSince); wait > 0 {
-				w.heldNext = min(w.heldNext, wait)
-				return false, nil
-			}
-		}
-		return false, e.flagHeld(ctx, e.Pane, w.a, first.From, by)
+		return false, e.heldBlocked(ctx, w, q, why)
 	}
 	w.noBoxSince = time.Time{}
+	return e.typeHeldPrompt(ctx, w, l, q)
+}
+
+// pruneHeldPrompts drops expired typed prompts, waiting prompts held past
+// hold, and schedule prompts whose conversation moved off the pane. between
+// reports that a schedule prompt waits for the pane's next conversation.
+func (e *Env) pruneHeldPrompts(ctx context.Context, l live, all []heldPrompt, now time.Time, hold time.Duration) (ps []heldPrompt, between bool) {
+	for _, p := range keepTyped(all, now) {
+		if p.Typed == 0 && !p.Schedule && now.Sub(time.UnixMilli(p.At)) >= hold {
+			e.logf("prompt %s: dropped a prompt from %s, held %s", e.Pane, p.From, hold)
+			e.emitFor(l, events.Event{Kind: events.SendDropped, From: p.From, To: l.windowName, Reason: "held " + hold.String()})
+			continue
+		}
+		if p.Typed == 0 && p.Schedule {
+			here, away := e.scheduleHere(ctx, l, p.ID)
+			if away {
+				continue
+			}
+			between = between || !here
+		}
+		ps = append(ps, p)
+	}
+	return ps, between
+}
+
+// heldBlocked schedules the next look when readyFor reports why the pane
+// cannot take q.first yet, and flags the pane once the user (or a missing
+// box past noBoxGrace) is in the way.
+func (e *Env) heldBlocked(ctx context.Context, w *watchState, q heldQueue, why string) error {
+	next := heldLookEvery
+	switch {
+	case why == whyKeys:
+		next = pauseRetry
+	case q.now.Before(time.UnixMilli(q.first.At).Add(heldFirstLook)):
+		next = time.UnixMilli(q.first.At).Add(heldFirstLook).Sub(q.now)
+	}
+	w.heldNext = min(next, q.expires)
+	e.debugf("prompt %s: held, %s; looks again in %v", e.Pane, why, w.heldNext.Round(time.Millisecond))
+	by, err := e.userInWay(ctx, w.a, why)
+	if err != nil {
+		return err
+	}
+	if by != heldByNoBox {
+		w.noBoxSince = time.Time{}
+	}
+	switch by {
+	case "":
+		return nil // the agent is not idle yet
+	case heldByNoBox:
+		if w.noBoxSince.IsZero() {
+			w.noBoxSince = q.now
+		}
+		if wait := noBoxGrace - q.now.Sub(w.noBoxSince); wait > 0 {
+			w.heldNext = min(w.heldNext, wait)
+			return nil
+		}
+	}
+	return e.flagHeld(ctx, e.Pane, w.a, q.first.From, by)
+}
+
+// markPromptTyped returns a copy of ps updated for typing first: prompts
+// with a waiter or schedule keep a typed timestamp until typedKeep; others
+// are removed.
+func markPromptTyped(ps []heldPrompt, first heldPrompt, now time.Time) []heldPrompt {
+	updated := slices.Clone(ps)
+	if first.Wait != "" || first.Schedule {
+		for i := range updated {
+			if updated[i].ID == first.ID {
+				updated[i].Typed = now.UnixMilli()
+			}
+		}
+		return updated
+	}
+	return slices.DeleteFunc(updated, func(p heldPrompt) bool { return p.ID == first.ID })
+}
+
+// typeHeldPrompt persists the queue update, claims the pane, types q.first,
+// and signals any waiter. If persisting, claiming, or typing fails before
+// the text reaches the pane, it rolls back the side effects that ran and
+// schedules another look.
+func (e *Env) typeHeldPrompt(ctx context.Context, w *watchState, l live, q heldQueue) (bool, error) {
 	_, reason, err := e.Core.FlagOf(ctx, e.Pane)
 	if err != nil {
 		return false, err
 	}
-	untyped := slices.Clone(ps)
-	giveBack := func(err error) (bool, error) {
+	updated := markPromptTyped(q.ps, q.first, q.now)
+	rollback := func(cause error, claimed bool) (bool, error) {
 		w.heldTyped = true // look again, also when the count can't be set
-		w.heldNext = min(heldLookEvery, expires)
-		return false, errors.Join(err, e.giveBackHeld(ctx, w.a, l.session, path, untyped, first))
+		w.heldNext = min(heldLookEvery, q.expires)
+		return false, errors.Join(cause, e.giveBackHeld(ctx, w.a, l.session, q.path, q.ps, q.first, claimed))
 	}
-	if first.Wait != "" || first.Schedule { // who waits on it reads when it was typed
-		for i := range ps {
-			if ps[i].ID == first.ID {
-				ps[i].Typed = now.UnixMilli()
-			}
-		}
+	if err := e.writeHeld(ctx, e.Pane, q.path, updated); err != nil {
+		return rollback(err, false)
+	}
+	if err := e.claimPrompt(ctx, e.Pane, w.a, l.session, l.flag, reason, q.first.Text, q.first.From, q.first.Wait); err != nil {
+		return rollback(err, true)
+	}
+	if err := e.SendText(ctx, w.a, e.Pane, q.first.Text); err != nil && !errors.Is(err, errPasted) {
+		return rollback(err, true)
+	}
+	if q.first.Wait != "" || q.first.Schedule {
 		w.heldTyped = true
-		if len(waiting) == 1 {
-			w.heldNext = typedPruneIn(ps, now)
+		if q.last {
+			w.heldNext = typedPruneIn(updated, q.now)
 		}
-	} else {
-		ps = slices.DeleteFunc(ps, func(p heldPrompt) bool { return p.ID == first.ID })
-		if len(waiting) == 1 {
-			w.heldNext = typedPruneIn(ps, now)
-			w.heldTyped = w.heldNext > 0
-		}
+	} else if q.last {
+		w.heldNext = typedPruneIn(updated, q.now)
+		w.heldTyped = w.heldNext > 0
 	}
-	if err := e.writeHeld(ctx, e.Pane, path, ps); err != nil {
-		return giveBack(err)
-	}
-	if err := e.claimPrompt(ctx, e.Pane, w.a, l.session, l.flag, reason, first.Text, first.From, first.Wait); err != nil {
-		return giveBack(err)
-	}
-	if err := e.SendText(ctx, w.a, e.Pane, first.Text); err != nil && !errors.Is(err, errPasted) {
-		return giveBack(err)
-	}
-	if first.Wait != "" {
+	if q.first.Wait != "" {
 		// Also past the end of ctx, which can be why SendText gave errPasted.
-		if _, err := e.Tmux.Run(context.WithoutCancel(ctx), "wait-for", "-S", first.Wait); err != nil {
+		if _, err := e.Tmux.Run(context.WithoutCancel(ctx), "wait-for", "-S", q.first.Wait); err != nil {
 			return true, err
 		}
 	}
-	e.emitFor(l, events.Event{Kind: events.SendTyped, From: first.From, To: l.windowName})
-	e.logf("prompt %s: typed the prompt from %s held since %s", e.Pane, first.From, time.UnixMilli(first.At).Format(time.TimeOnly))
+	e.emitFor(l, events.Event{Kind: events.SendTyped, From: q.first.From, To: l.windowName})
+	e.logf("prompt %s: typed the prompt from %s held since %s", e.Pane, q.first.From, time.UnixMilli(q.first.At).Format(time.TimeOnly))
 	return true, nil
 }
 
-// giveBackHeld holds first again after heldStep could not type it: ps, the
-// prompts as they were, go back to path, and the claim goes. It works on
-// past the end of ctx, which can be why the typing failed.
-func (e *Env) giveBackHeld(ctx context.Context, a Agent, session, path string, ps []heldPrompt, first heldPrompt) error {
+// giveBackHeld holds first again after typeHeldPrompt could not type it: ps,
+// the prompts as they were, go back to path, and when claimed is true the
+// wait option and claim are undone too. It works on past the end of ctx,
+// which can be why the typing failed.
+func (e *Env) giveBackHeld(ctx context.Context, a Agent, session, path string, ps []heldPrompt, first heldPrompt, claimed bool) error {
 	ctx = context.WithoutCancel(ctx)
 	errs := []error{e.writeHeld(ctx, e.Pane, path, ps)}
-	if first.Wait != "" {
-		errs = append(errs, e.optsOf(ctx, e.Pane, map[string]string{attention.OptWait: ""}))
+	if claimed {
+		if first.Wait != "" {
+			errs = append(errs, e.optsOf(ctx, e.Pane, map[string]string{attention.OptWait: ""}))
+		}
+		errs = append(errs, e.unclaimPrompt(ctx, e.Pane, a, session))
 	}
-	return errors.Join(append(errs, e.unclaimPrompt(ctx, e.Pane, a, session))...)
+	return errors.Join(errs...)
 }
 
 // userInWay says what of the user's keeps a held prompt from being typed,
