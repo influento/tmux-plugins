@@ -2,12 +2,17 @@ package agentbox
 
 import (
 	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -144,6 +149,38 @@ func TestMove(t *testing.T) {
 
 	if err := Move(slice, "agent-999.scope", []int{42}); err == nil {
 		t.Error("Move to missing box succeeded, want error")
+	}
+}
+
+func TestMoveFailsWhenTheBoxGoes(t *testing.T) {
+	t.Parallel()
+	slice := t.TempDir()
+	dst := filepath.Join(slice, "agent-20.scope")
+	if err := os.Mkdir(dst, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A FIFO holds Move inside its loop: it blocks until the test reads,
+	// and more pids than a pipe takes (64 KiB) keep it from finishing first.
+	procsPath := filepath.Join(dst, "cgroup.procs")
+	if err := syscall.Mkfifo(procsPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	moved := make(chan error, 1)
+	go func() { moved <- Move(slice, "agent-20.scope", slices.Repeat([]int{math.MaxInt}, 5000)) }()
+
+	r, err := os.Open(procsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	if err := os.Rename(dst, filepath.Join(slice, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-moved; !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Move = %v, want fs.ErrNotExist", err)
 	}
 }
 

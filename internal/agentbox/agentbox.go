@@ -276,7 +276,7 @@ func Move(sliceDir, dstBox string, pids []int) error {
 		if err == nil {
 			continue
 		}
-		if errors.Is(err, syscall.ESRCH) || errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, syscall.ESRCH) {
 			continue
 		}
 		return fmt.Errorf("agentbox: move pid %d to %s: %w", pid, dstBox, err)
