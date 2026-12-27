@@ -14,14 +14,7 @@ func (Claude) LastCommand(transcript string) string {
 		if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"tool_use"`)) {
 			continue
 		}
-		var e struct {
-			Type      string `json:"type"`
-			Sidechain bool   `json:"isSidechain"`
-			Meta      bool   `json:"isMeta"`
-			Message   struct {
-				Content json.RawMessage `json:"content"`
-			} `json:"message"`
-		}
+		var e transcriptRow
 		if json.Unmarshal(line, &e) != nil || e.Sidechain || e.Meta {
 			continue
 		}

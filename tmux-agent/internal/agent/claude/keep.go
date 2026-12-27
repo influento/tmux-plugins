@@ -17,11 +17,7 @@ func (Claude) Compacted(transcript string, since time.Time) bool {
 		if !bytes.Contains(line, []byte(`"compact_boundary"`)) {
 			continue
 		}
-		var e struct {
-			Type      string    `json:"type"`
-			Subtype   string    `json:"subtype"`
-			Timestamp time.Time `json:"timestamp"`
-		}
+		var e transcriptRow
 		if json.Unmarshal(line, &e) == nil && e.Type == "system" && e.Subtype == "compact_boundary" {
 			return !e.Timestamp.Before(since)
 		}

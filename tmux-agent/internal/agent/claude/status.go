@@ -83,15 +83,8 @@ func (c Claude) IdleSince(_ context.Context, pid int, session string, getenv fun
 func (Claude) AwaitsSubagents(transcript string) (time.Time, bool) {
 	for _, line := range slices.Backward(tailLines(transcript, interruptTail)) {
 		var e struct {
-			Type      string    `json:"type"`
-			Subtype   string    `json:"subtype"`
-			Sidechain bool      `json:"isSidechain"`
-			Meta      bool      `json:"isMeta"`
-			Timestamp time.Time `json:"timestamp"`
-			Pending   int       `json:"pendingBackgroundAgentCount"`
-			Message   struct {
-				Content json.RawMessage `json:"content"`
-			} `json:"message"`
+			transcriptRow
+			Pending int `json:"pendingBackgroundAgentCount"`
 		}
 		if json.Unmarshal(line, &e) != nil || e.Sidechain || e.Meta {
 			continue

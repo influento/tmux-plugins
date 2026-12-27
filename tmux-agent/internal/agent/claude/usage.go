@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
@@ -56,16 +55,9 @@ func configDir(getenv func(string) string) string {
 
 // usageLine is the part of a transcript line a tally reads.
 type usageLine struct {
-	Type       string `json:"type"`
-	Sidechain  bool   `json:"isSidechain"`
-	Timestamp  string `json:"timestamp"`
-	Effort     loose  `json:"effort"`
-	TurnEffort loose  `json:"perTurnEffort"`
-	Message    struct {
-		ID    string     `json:"id"`
-		Model string     `json:"model"`
-		Usage *callUsage `json:"usage"`
-	} `json:"message"`
+	transcriptRow
+	Effort     loose `json:"effort"`
+	TurnEffort loose `json:"perTurnEffort"`
 }
 
 // callUsage is what a model call used, as its lines tell.
@@ -75,7 +67,8 @@ type callUsage struct {
 	CacheRead  int64 `json:"cache_read_input_tokens"`
 	Output     int64 `json:"output_tokens"`
 	Writes     struct {
-		Hour int64 `json:"ephemeral_1h_input_tokens"`
+		Hour  int64 `json:"ephemeral_1h_input_tokens"`
+		Short int64 `json:"ephemeral_5m_input_tokens"`
 	} `json:"cache_creation"`
 }
 
@@ -168,7 +161,7 @@ func (Claude) ReadUsage(transcript string, from int64, recent []string) (agent.U
 			return
 		}
 		u := l.Message.Usage
-		if u == nil || l.Message.Model == "<synthetic>" {
+		if u == nil || l.Message.Model == syntheticModel {
 			return
 		}
 		if id := l.Message.ID; id != "" {
@@ -178,11 +171,10 @@ func (Claude) ReadUsage(transcript string, from int64, recent []string) (agent.U
 			seen[id] = true
 			ids = append(ids, id)
 		}
-		at, err := time.Parse(time.RFC3339Nano, l.Timestamp)
-		if err != nil {
+		if l.Timestamp.IsZero() {
 			return
 		}
-		read.Calls = append(read.Calls, agent.Call{At: at, Model: l.Message.Model, Effort: string(cmp.Or(l.TurnEffort, l.Effort)), Tokens: u.tokens(l.Message.Model)})
+		read.Calls = append(read.Calls, agent.Call{At: l.Timestamp, Model: l.Message.Model, Effort: string(cmp.Or(l.TurnEffort, l.Effort)), Tokens: u.tokens(l.Message.Model)})
 	})
 	if err != nil {
 		return agent.UsageRead{To: from, Recent: recent}, err

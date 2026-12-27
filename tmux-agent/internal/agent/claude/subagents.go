@@ -337,15 +337,9 @@ func (h *history) add(later history) {
 
 // historyLine is the part of a history line a record keeps.
 type historyLine struct {
-	Type       string `json:"type"`
-	Effort     loose  `json:"effort"`
-	TurnEffort loose  `json:"perTurnEffort"`
-	Message    struct {
-		ID      string          `json:"id"`
-		Model   string          `json:"model"`
-		Content json.RawMessage `json:"content"`
-		Usage   *callUsage      `json:"usage"`
-	} `json:"message"`
+	transcriptRow
+	Effort     loose `json:"effort"`
+	TurnEffort loose `json:"perTurnEffort"`
 }
 
 // block is one block of a message's content.

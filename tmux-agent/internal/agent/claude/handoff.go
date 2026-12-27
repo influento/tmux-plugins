@@ -47,31 +47,17 @@ func (Claude) CacheExpiry(transcript string) (last, expiry time.Time, short, ok 
 		if !bytes.Contains(line, []byte(`"assistant"`)) || !bytes.Contains(line, []byte(`"usage"`)) {
 			continue
 		}
-		var e struct {
-			Type      string    `json:"type"`
-			Sidechain bool      `json:"isSidechain"`
-			Timestamp time.Time `json:"timestamp"`
-			Message   struct {
-				Model string `json:"model"`
-				ID    string `json:"id"`
-				Usage *struct {
-					Creation *struct {
-						Long  int64 `json:"ephemeral_1h_input_tokens"`
-						Short int64 `json:"ephemeral_5m_input_tokens"`
-					} `json:"cache_creation"`
-				} `json:"usage"`
-			} `json:"message"`
-		}
-		if json.Unmarshal(line, &e) != nil || e.Type != "assistant" || e.Sidechain || e.Message.Usage == nil || e.Message.Model == "<synthetic>" {
+		var e transcriptRow
+		if json.Unmarshal(line, &e) != nil || e.Type != "assistant" || e.Sidechain || e.Message.Usage == nil || e.Message.Model == syntheticModel {
 			continue
 		}
 		if last.IsZero() {
 			last = e.Timestamp
 			since = requestOf(lines[:i+1], e.Message.ID, last)
 		}
-		c := e.Message.Usage.Creation
+		c := e.Message.Usage.Writes
 		switch {
-		case c == nil || (c.Long == 0 && c.Short == 0):
+		case c.Hour == 0 && c.Short == 0:
 			continue // read only: an earlier write tells the time
 		case c.Short > 0:
 			return last, since.Add(ttlShort), true, true
@@ -87,14 +73,7 @@ func (Claude) CacheExpiry(transcript string) (last, expiry time.Time, short, ok 
 // lines end with the call's last line.
 func requestOf(lines [][]byte, id string, at time.Time) time.Time {
 	for _, line := range slices.Backward(lines) {
-		var e struct {
-			Type      string    `json:"type"`
-			Sidechain bool      `json:"isSidechain"`
-			Timestamp time.Time `json:"timestamp"`
-			Message   struct {
-				ID string `json:"id"`
-			} `json:"message"`
-		}
+		var e transcriptRow
 		if json.Unmarshal(line, &e) != nil {
 			continue
 		}
@@ -122,20 +101,14 @@ const stopFeedback = "Stop hook feedback"
 func (Claude) LastCallWritten(transcript string, ended time.Time) bool {
 	for _, line := range slices.Backward(tailLines(transcript, contextTail)) {
 		var e struct {
-			Type           string    `json:"type"`
-			Sidechain      bool      `json:"isSidechain"`
-			CompactSummary bool      `json:"isCompactSummary"`
-			Timestamp      time.Time `json:"timestamp"`
-			Message        struct {
-				Model   string          `json:"model"`
-				Content json.RawMessage `json:"content"`
-			} `json:"message"`
+			transcriptRow
+			CompactSummary bool `json:"isCompactSummary"`
 		}
 		if json.Unmarshal(line, &e) != nil || e.Sidechain || e.CompactSummary {
 			continue
 		}
 		switch {
-		case e.Type == "assistant" && e.Message.Model != "<synthetic>":
+		case e.Type == "assistant" && e.Message.Model != syntheticModel:
 			return true
 		case e.Type == "user" && !e.Timestamp.After(ended) && !strings.HasPrefix(firstText(e.Message.Content), stopFeedback):
 			return false
@@ -375,9 +348,7 @@ func (Claude) Joined(transcript string, since time.Time) bool {
 			continue
 		}
 		var e struct {
-			Type       string    `json:"type"`
-			Sidechain  bool      `json:"isSidechain"`
-			Timestamp  time.Time `json:"timestamp"`
+			transcriptRow
 			Attachment struct {
 				Type string `json:"type"`
 			} `json:"attachment"`
@@ -402,10 +373,8 @@ func (Claude) UsageLimited(transcript string, since time.Time) bool {
 			continue
 		}
 		var e struct {
-			Type      string    `json:"type"`
-			Sidechain bool      `json:"isSidechain"`
-			Timestamp time.Time `json:"timestamp"`
-			Error     string    `json:"error"`
+			transcriptRow
+			Error string `json:"error"`
 		}
 		if json.Unmarshal(line, &e) != nil || e.Type != "assistant" || e.Sidechain {
 			continue
@@ -541,7 +510,7 @@ func closeBlocked(transcript string) error {
 		return nil
 	}
 	return appendRow(transcript, newRow{Type: "assistant", Message: &syntheticMessage{
-		ID: agent.NewUUID(), Type: "message", Role: "assistant", Model: "<synthetic>", StopReason: "stop_sequence",
+		ID: agent.NewUUID(), Type: "message", Role: "assistant", Model: syntheticModel, StopReason: "stop_sequence",
 		Usage:   map[string]int{"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
 		Content: []textBlock{{Type: "text", Text: noResponse}},
 	}})
@@ -577,13 +546,8 @@ type newRow struct {
 // answer, a model an assistant line of its own.
 func (c Claude) Prepared(transcript, text string) bool {
 	for _, line := range tailLines(transcript, handoffTail) {
-		var e struct {
-			Type    string `json:"type"`
-			Message struct {
-				Model string `json:"model"`
-			} `json:"message"`
-		}
-		if bytes.Contains(line, []byte(`"assistant"`)) && json.Unmarshal(line, &e) == nil && e.Type == "assistant" && e.Message.Model != "<synthetic>" {
+		var e transcriptRow
+		if bytes.Contains(line, []byte(`"assistant"`)) && json.Unmarshal(line, &e) == nil && e.Type == "assistant" && e.Message.Model != syntheticModel {
 			return false
 		}
 	}
@@ -722,17 +686,13 @@ func knownJobs(transcript string) (known map[string]carryTask, wakeups []string,
 			return
 		}
 		var e struct {
-			Sidechain  bool            `json:"isSidechain"`
-			Timestamp  time.Time       `json:"timestamp"`
+			transcriptRow
 			Result     json.RawMessage `json:"toolUseResult"`
 			Attachment struct {
 				Type       string      `json:"type"`
 				Tasks      []carryTask `json:"tasks"`
 				OtherArmed []carryTask `json:"otherArmed"`
 			} `json:"attachment"`
-			Message struct {
-				Content json.RawMessage `json:"content"`
-			} `json:"message"`
 		}
 		if json.Unmarshal(line, &e) != nil || e.Sidechain {
 			return

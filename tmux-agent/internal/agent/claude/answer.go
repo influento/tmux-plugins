@@ -73,13 +73,7 @@ func answers(r *bufio.Reader, n int) []agent.Answer {
 	ping := false // the answers to the warm prompt, which a rewind took back
 	_ = agent.EachLine(r, func(line []byte) {
 		if bytes.Contains(line, []byte(`"user"`)) {
-			var e struct {
-				Type      string `json:"type"`
-				Sidechain bool   `json:"isSidechain"`
-				Message   struct {
-					Content json.RawMessage `json:"content"`
-				} `json:"message"`
-			}
+			var e transcriptRow
 			var prompt string
 			if json.Unmarshal(line, &e) == nil && e.Type == "user" && !e.Sidechain && json.Unmarshal(e.Message.Content, &prompt) == nil {
 				flush()
@@ -87,26 +81,18 @@ func answers(r *bufio.Reader, n int) []agent.Answer {
 			}
 		}
 		if bytes.Contains(line, []byte(`"assistant"`)) && !ping {
-			var e struct {
-				Type      string    `json:"type"`
-				Sidechain bool      `json:"isSidechain"`
-				Timestamp time.Time `json:"timestamp"`
-				Message   struct {
-					ID         string `json:"id"`
-					StopReason string `json:"stop_reason"`
-					Content    []struct {
-						Type string `json:"type"`
-						Text string `json:"text"`
-					} `json:"content"`
-				} `json:"message"`
-			}
+			var e transcriptRow
 			if json.Unmarshal(line, &e) == nil && e.Type == "assistant" && !e.Sidechain && e.Message.ID != "" {
+				var content []textBlock
+				if len(e.Message.Content) > 0 && json.Unmarshal(e.Message.Content, &content) != nil {
+					return
+				}
 				if e.Message.ID != id {
 					flush()
 					id = e.Message.ID
 				}
 				stop, at = e.Message.StopReason, e.Timestamp
-				for _, c := range e.Message.Content {
+				for _, c := range content {
 					if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
 						text = append(text, c.Text)
 					}

@@ -24,15 +24,7 @@ const interruptMark = "[Request interrupted by user"
 func (Claude) Interrupted(transcript string) (time.Time, bool) {
 	lines := tailLines(transcript, interruptTail)
 	for i := len(lines) - 1; i >= 0; i-- {
-		var e struct {
-			Type      string    `json:"type"`
-			Sidechain bool      `json:"isSidechain"`
-			Meta      bool      `json:"isMeta"`
-			Timestamp time.Time `json:"timestamp"`
-			Message   struct {
-				Content json.RawMessage `json:"content"`
-			} `json:"message"`
-		}
+		var e transcriptRow
 		if json.Unmarshal(lines[i], &e) != nil || (e.Type != "user" && e.Type != "assistant") || e.Sidechain || e.Meta {
 			continue
 		}

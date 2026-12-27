@@ -20,23 +20,15 @@ var recapTails = []int64{contextTail, maxTranscript}
 
 // recapLine is the part of a transcript line a recap reads.
 type recapLine struct {
-	Type       string    `json:"type"`
-	Sidechain  bool      `json:"isSidechain"`
-	Meta       bool      `json:"isMeta"`
-	Summary    bool      `json:"isCompactSummary"`
-	RowSource  string    `json:"rowSource"`    // who wrote a user line, when not the user (2.1.347)
-	Source     string    `json:"promptSource"` // typed or queued for the user's own
-	Timestamp  time.Time `json:"timestamp"`
-	Cwd        string    `json:"cwd"`
-	Branch     string    `json:"gitBranch"`
-	Entrypoint string    `json:"entrypoint"`
-	AgentName  string    `json:"agentName"`
-	Role       string    `json:"agentSetting"`
-	Message    struct {
-		ID         string          `json:"id"`
-		StopReason string          `json:"stop_reason"`
-		Content    json.RawMessage `json:"content"`
-	} `json:"message"`
+	transcriptRow
+	Summary    bool   `json:"isCompactSummary"`
+	RowSource  string `json:"rowSource"`    // who wrote a user line, when not the user (2.1.347)
+	Source     string `json:"promptSource"` // typed or queued for the user's own
+	Cwd        string `json:"cwd"`
+	Branch     string `json:"gitBranch"`
+	Entrypoint string `json:"entrypoint"`
+	AgentName  string `json:"agentName"`
+	Role       string `json:"agentSetting"`
 }
 
 // requestMark starts a line that holds a whole request: the session's

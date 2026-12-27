@@ -27,17 +27,12 @@ func (Claude) Blocked(transcript string) string {
 			continue
 		}
 		var e struct {
-			Type       string `json:"type"`
-			Sidechain  bool   `json:"isSidechain"`
-			Meta       bool   `json:"isMeta"`
+			transcriptRow
 			DenialKind string `json:"toolDenialKind"`
 			AskedLater bool   `json:"toolDenialAskedLater"`
 			Decision   struct {
 				Category string `json:"classifierCategory"`
 			} `json:"permissionDecision"`
-			Message struct {
-				Content json.RawMessage `json:"content"`
-			} `json:"message"`
 		}
 		if json.Unmarshal(line, &e) != nil || e.Sidechain || e.Meta {
 			continue

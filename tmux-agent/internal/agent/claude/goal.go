@@ -35,7 +35,7 @@ func (Claude) ReadGoal(transcript string, last agent.GoalRead) agent.GoalRead {
 			return
 		}
 		var e struct {
-			Sidechain  bool `json:"isSidechain"`
+			transcriptRow
 			Attachment struct {
 				Type string `json:"type"`
 				Met  bool   `json:"met"`

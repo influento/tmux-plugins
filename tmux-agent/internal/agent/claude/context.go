@@ -129,20 +129,10 @@ func lastContext(lines [][]byte) (used int64, model string, ok bool) {
 			continue
 		}
 		var e struct {
-			Type      string `json:"type"`
-			Subtype   string `json:"subtype"`
-			Sidechain bool   `json:"isSidechain"`
-			Compact   *struct {
+			transcriptRow
+			Compact *struct {
 				Post int64 `json:"postTokens"`
 			} `json:"compactMetadata"`
-			Message struct {
-				Model string `json:"model"`
-				Usage *struct {
-					Input      int64 `json:"input_tokens"`
-					CacheWrite int64 `json:"cache_creation_input_tokens"`
-					CacheRead  int64 `json:"cache_read_input_tokens"`
-				} `json:"usage"`
-			} `json:"message"`
 		}
 		if json.Unmarshal(line, &e) != nil || e.Sidechain {
 			continue
@@ -150,7 +140,7 @@ func lastContext(lines [][]byte) (used int64, model string, ok bool) {
 		switch {
 		case e.Type == "assistant" && e.Message.Usage != nil:
 			u := e.Message.Usage
-			if n := u.Input + u.CacheWrite + u.CacheRead; n > 0 && e.Message.Model != "<synthetic>" {
+			if n := u.Input + u.CacheWrite + u.CacheRead; n > 0 && e.Message.Model != syntheticModel {
 				if !ok {
 					used = n
 				}

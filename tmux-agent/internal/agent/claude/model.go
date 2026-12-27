@@ -52,7 +52,7 @@ func lastModel(lines [][]byte) (model, effort string) {
 		if json.Unmarshal(line, &e) != nil || e.Type != "assistant" || e.Sidechain || e.Message.Usage == nil {
 			continue
 		}
-		if m := e.Message.Model; m != "" && m != "<synthetic>" {
+		if m := e.Message.Model; m != "" && m != syntheticModel {
 			return m, or(string(e.TurnEffort), string(e.Effort))
 		}
 	}

@@ -103,13 +103,7 @@ func cutAtWord(s string, n int) string {
 // user typed. Text Claude Code adds as the user's (a skill's body) is
 // marked isMeta.
 func promptText(line []byte) (string, bool) {
-	var entry struct {
-		Type    string `json:"type"`
-		Meta    bool   `json:"isMeta"`
-		Message struct {
-			Content json.RawMessage `json:"content"`
-		} `json:"message"`
-	}
+	var entry transcriptRow
 	if json.Unmarshal(line, &entry) != nil || entry.Type != "user" || entry.Meta {
 		return "", false
 	}
