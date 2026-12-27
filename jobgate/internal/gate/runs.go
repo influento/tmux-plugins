@@ -111,9 +111,11 @@ func expect(runs []Run, key string) (d time.Duration, ok bool) {
 	return time.Duration(percentile(ms, 0.5)) * time.Millisecond, true
 }
 
-// Spread is a median, a p90 and the worst of a list of times.
+// Spread is a median, a p90 and the worst of a list of times, in ms.
 type Spread struct {
-	P50, P90, Max int64 // ms
+	P50 int64 `json:"p50"`
+	P90 int64 `json:"p90"`
+	Max int64 `json:"max"`
 }
 
 // KeyStats are one key's runs.

@@ -1,11 +1,24 @@
 package gate
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestSpreadJSON(t *testing.T) {
+	t.Parallel()
+	b, err := json.Marshal(Spread{P50: 100, P90: 200, Max: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"p50":100,"p90":200,"max":300}`
+	if string(b) != want {
+		t.Errorf("Marshal(Spread) = %s, want %s", b, want)
+	}
+}
 
 func TestStats(t *testing.T) {
 	t.Parallel()
