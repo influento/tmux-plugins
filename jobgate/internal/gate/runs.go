@@ -40,7 +40,7 @@ const (
 	Short Class = "short"
 	// Long runs longer than ShortMax.
 	Long Class = "long"
-	// Unknown has no past runs.
+	// Unknown has no passing runs.
 	Unknown Class = "unknown"
 )
 
@@ -86,7 +86,7 @@ func readLines[T any](path string) ([]T, error) {
 	return out, s.Err()
 }
 
-// UnknownExpect is the run time of a key with no runs yet: a new command
+// UnknownExpect is the run time of a key with no passing runs: a new command
 // neither jumps ahead of a short gate nor starves behind long ones.
 const UnknownExpect = 60 * time.Second
 
