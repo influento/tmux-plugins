@@ -400,7 +400,7 @@ Rules:
   the process tree tells: the agent processes below the pane's agent with
   no agent between, by name, in `@agent_nested`; the panel shows each
   kind's mark and count after ⑂ (`✳6`). A turn that ends while they run
-  stays working, held (`@agent_held`); the agent's next turn drops the
+  stays working, held (`@agent_held`), unless the user cut it short; the agent's next turn drops the
   hold, and the watcher ends the held turn when the last run ends.
 - `send` and `read`: one agent drives another as the user would; `send`
   is the one way to reach an agent (it replaced `prompt`). The user's

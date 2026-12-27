@@ -2,7 +2,12 @@ package agent
 
 import (
 	"context"
+<<<<<<< HEAD
 	"slices"
+||||||| parent of 0aa97c9 (tmux-agent: a held turn's prose question leaves the agent done)
+=======
+	"os"
+>>>>>>> 0aa97c9 (tmux-agent: a held turn's prose question leaves the agent done)
 	"testing"
 	"time"
 
@@ -153,5 +158,78 @@ func TestSyncNested(t *testing.T) {
 	}
 	if st, reason, err := e.Core.FlagOf(ctx, e.Pane); err != nil || st != attention.Done || reason != "turn ended" {
 		t.Errorf("flag = %s %q (err=%v), want done, turn ended", st, reason, err)
+	}
+}
+
+// answerAgent is an agent whose transcript ends with answer.
+type answerAgent struct {
+	*subAgent
+	answer Answer
+}
+
+func (answerAgent) ProcessNames() []string         { return []string{"fakeagent"} }
+func (a answerAgent) Answers(string, int) []Answer { return []Answer{a.answer} }
+
+// withRun is ev, a turn's end, with one run alive below the pane's agent:
+// the test's own process, under the agent's name.
+func withRun(t *testing.T, e *Env, ev Event) Event {
+	t.Helper()
+	l, err := e.readLive(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := readProc(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.comm = "fakeagent"
+	const agentPid = -1 // in the tree alone
+	ev.procs = func() map[int][]proc {
+		return map[int][]proc{l.panePid: {{pid: agentPid, comm: "fakeagent"}}, agentPid: {run}}
+	}
+	return ev
+}
+
+// A held turn that ended on a question in prose flags the pane needs-you
+// and leaves the agent done, also when the hold set the working flag after
+// the answer: the turn's end came at a pane that was not working.
+func TestHeldTurnKeepsItsQuestion(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name, message, asks string
+		own                 attention.State
+	}{
+		{"a question", "The docs are written. Merge them?", "Merge them?", attention.Done},
+		{"asks", "The docs are written.\n\n## Needs you\n\n1. Merge them?\n", "1 ask: Merge them?", attention.NeedsYou},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e, sub, _, s := subEnv(t)
+			a := answerAgent{sub, Answer{Text: c.message, At: time.Now().Add(-time.Minute)}}
+			e.Registry = NewRegistry(a)
+			if err := e.Apply(ctx, a, withRun(t, e, Event{Kind: TurnEnd, SessionID: sessionA, Answer: c.message})); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Display(t, e.Pane, "#{@attention}|#{"+optHeld+"}|#{"+optAsks+"}"); got != "working|"+heldRuns+"|"+c.asks {
+				t.Fatalf("flag|held|asks = %q while the run lives, want working|%s|%s", got, heldRuns, c.asks)
+			}
+			if err := e.SweepNested(ctx); err != nil {
+				t.Fatal(err)
+			}
+			wantFlag(t, e, attention.NeedsYou, c.asks)
+			if got := s.Display(t, e.Pane, "#{"+optState+"}"); got != string(c.own) {
+				t.Errorf("%s = %q, want %q", optState, got, c.own)
+			}
+		})
+	}
+}
+
+// A turn the user cuts short is not held by the agent's nested runs.
+func TestCanceledTurnNotHeldByRuns(t *testing.T) {
+	e, sub, s, apply, _ := tasksEnv(t)
+	e.Registry = NewRegistry(answerAgent{subAgent: sub})
+	apply(withRun(t, e, Event{Kind: TurnEnd, Canceled: true}))
+	wantFlag(t, e, "", "")
+	if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
+		t.Errorf("held = %q after a cancel, want gone", got)
 	}
 }

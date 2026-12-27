@@ -1073,7 +1073,11 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 	if l.subagentWaits(ev) {
 		return e.paneOpts(ctx, map[string]string{optHeld: heldTasks})
 	}
-	if runs := e.nestedRunsAt(l.panePid, ev); len(runs) > 0 {
+	var runs []proc
+	if !ev.Canceled {
+		runs = e.nestedRunsAt(l.panePid, ev)
+	}
+	if len(runs) > 0 {
 		if err := e.markWorking(ctx, a, session); err != nil {
 			return err
 		}
@@ -1114,11 +1118,8 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 	// The agent's own state: a question in prose leaves the agent done, so
 	// a send --wait gets its answer, though the flag asks the user.
 	own, ownReason := state, reason
-	if l.asks != "" {
-		message := e.turnMessage(ctx, a, ev, l)
-		if AsksReason(message) == "" && l.asks == QuestionReason(message) {
-			own, ownReason = attention.Done, "turn ended"
-		}
+	if l.asks != "" && asksInProse(a, ev, l) {
+		own, ownReason = attention.Done, "turn ended"
 	}
 	// Before the flag, which wakes a prompt that waits: it reads them.
 	opts := map[string]string{optState: string(own), optReason: ownReason, optWait: "", optWaitBy: "", optAsks: l.asks}

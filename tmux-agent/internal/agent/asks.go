@@ -19,16 +19,9 @@ const asksReasonMax = 64
 // transcript. An answer from before the turn's working flag is an earlier
 // turn's, and none.
 func (e *Env) turnMessage(ctx context.Context, a Agent, ev Event, l live) string {
-	if ev.Answer != "" {
-		return ev.Answer
-	}
-	an, ok := a.(Answerer)
-	if !ok {
-		return ""
-	}
-	as := an.Answers(or(ev.Transcript, l.transcript), 1)
-	if len(as) == 0 {
-		return ""
+	last := lastAnswer(a, ev, l)
+	if ev.Answer != "" || last.Text == "" {
+		return last.Text
 	}
 	out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{@attention}\x1f#{@attention_at}\x1f#{"+attention.OptAtMs+"}")
 	f := strings.SplitN(out, "\x1f", 3)
@@ -37,10 +30,34 @@ func (e *Env) turnMessage(ctx context.Context, a Agent, ev Event, l live) string
 	}
 	start, ok := flagTime(f[1], f[2])
 	// An answer's time can be whole seconds (agy's).
-	if !ok || as[0].At.Before(start.Truncate(time.Second)) {
+	if !ok || last.At.Before(start.Truncate(time.Second)) {
 		return ""
 	}
-	return as[0].Text
+	return last.Text
+}
+
+// lastAnswer is the message that ev carries, else the last answer in the
+// transcript, which can be an earlier turn's.
+func lastAnswer(a Agent, ev Event, l live) Answer {
+	if ev.Answer != "" {
+		return Answer{Text: ev.Answer}
+	}
+	if an, ok := a.(Answerer); ok {
+		if as := an.Answers(or(ev.Transcript, l.transcript), 1); len(as) > 0 {
+			return as[0]
+		}
+	}
+	return Answer{}
+}
+
+// asksInProse reports whether l.asks, the asks of the turn that ev ends,
+// are the question its message ends on. A held turn's end comes after its
+// asks were read, and the hold can have set the working flag after the
+// answer: the match with the asks, not the flag's time, tells that the
+// answer is the turn's.
+func asksInProse(a Agent, ev Event, l live) bool {
+	message := lastAnswer(a, ev, l).Text
+	return AsksReason(message) == "" && l.asks == QuestionReason(message)
 }
 
 // summaryReason is the reason of a turn whose last command showed the user
