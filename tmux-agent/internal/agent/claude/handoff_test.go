@@ -1,14 +1,18 @@
 package claude
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -661,5 +665,65 @@ func TestPrepareNamesSession(t *testing.T) {
 	}
 	if named["custom-title"] != 1 || named["agent-name"] != 1 {
 		t.Errorf("rows that name the session = %v; want one custom-title and one agent-name of %q", named, p.Name)
+	}
+}
+
+// A canceled run takes what it started with it. The child holds a fifo
+// open: the fifo's end tells that the child is gone.
+// Not parallel: Prepare finds claude on the process's PATH.
+func TestPrepareCancelKillsChildren(t *testing.T) {
+	bin := t.TempDir()
+	stub := "#!/bin/sh\nexec 3>\"$HOLD\"\nsleep 60 &\necho $! >&3\nwait\n"
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(stub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hold := filepath.Join(t.TempDir(), "hold")
+	if err := syscall.Mkfifo(hold, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := os.OpenFile(hold, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	w, err := os.OpenFile(hold, os.O_WRONLY, 0) // no end before the child has it open
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = w.Close() }()
+
+	path := bin + string(os.PathListSeparator) + os.Getenv("PATH")
+	t.Setenv("PATH", path)
+	p := agent.Preparation{Session: "s-new", Dir: t.TempDir(), Files: t.TempDir(), Env: []string{"PATH=" + path, "HOLD=" + hold}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- (Claude{}).Prepare(ctx, p) }()
+
+	if err := r.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	out := bufio.NewReader(r)
+	line, err := out.ReadString('\n')
+	if err != nil {
+		t.Fatalf("the run started no child: %v", err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := <-done; err == nil {
+		t.Error("Prepare = nil; want the canceled run's error")
+	}
+	if err := r.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := out.ReadByte(); !errors.Is(err, io.EOF) {
+		_ = syscall.Kill(child, syscall.SIGKILL)
+		t.Errorf("the run's child outlives the canceled run: %v", err)
 	}
 }

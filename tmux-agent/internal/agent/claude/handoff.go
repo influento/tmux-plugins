@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -467,6 +468,8 @@ func (c Claude) Prepare(ctx context.Context, p agent.Preparation) error {
 	args := []string{"-p", "--setting-sources=", "--strict-mcp-config", "--settings", string(settings), "--session-id", p.Session, preparePrompt}
 	cmd := exec.CommandContext(ctx, c.Command(), args...)
 	cmd.Dir = p.Dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	cmd.Env = slices.DeleteFunc(slices.Clone(p.Env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
