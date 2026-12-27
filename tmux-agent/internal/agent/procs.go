@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/influento/tmux-plugins/internal/agentbox"
+	"github.com/influento/tmux-plugins/internal/foreground"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
 )
 
@@ -27,28 +26,11 @@ type proc struct {
 var procRoot = "/proc"
 
 func readProc(pid int) (proc, error) {
-	stat, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "stat"))
+	st, err := foreground.ReadStat(procRoot, pid)
 	if err != nil {
 		return proc{}, err
 	}
-	// The name sits in parentheses and may hold spaces and parentheses
-	// itself; the fields after the last ")" are plain.
-	open, end := bytes.IndexByte(stat, '('), bytes.LastIndexByte(stat, ')')
-	if open < 0 || end < open {
-		return proc{}, fmt.Errorf("process %d: malformed stat", pid)
-	}
-	rest := strings.Fields(string(stat[end+1:]))
-	if len(rest) < 2 {
-		return proc{}, fmt.Errorf("process %d: malformed stat", pid)
-	}
-	ppid, err := strconv.Atoi(rest[1])
-	if err != nil {
-		return proc{}, fmt.Errorf("process %d: parent: %w", pid, err)
-	}
-	p := proc{pid: pid, ppid: ppid, state: rest[0][0], comm: string(stat[open+1 : end])}
-	if len(rest) > 19 {
-		p.start = rest[19]
-	}
+	p := proc{pid: st.PID, ppid: st.PPID, state: st.State, comm: st.Comm, start: st.Start}
 	if cmdline, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "cmdline")); err == nil {
 		p.argv = strings.Split(strings.TrimSuffix(string(cmdline), "\x00"), "\x00")
 	}
@@ -86,9 +68,6 @@ func readBootTime() int64 {
 	return 0
 }
 
-// clockTicks is USER_HZ, the unit of a process's start time: 100 on Linux.
-const clockTicks = 100
-
 // startUnix is when process p started, in unix seconds; 0 when unknown.
 func startUnix(p proc) int64 {
 	ticks, err := strconv.ParseInt(p.start, 10, 64)
@@ -99,7 +78,7 @@ func startUnix(p proc) int64 {
 	if boot == 0 {
 		return 0
 	}
-	return boot + ticks/clockTicks
+	return boot + ticks/foreground.ClockTicks
 }
 
 // isStopped reports whether process pid is stopped by a signal now.
@@ -337,7 +316,7 @@ func NestedHook(names []string, run, server int) bool {
 
 // hookSpread is how far apart, in clock ticks (USER_HZ, 100 a second on
 // Linux), an agent starts the hooks of one event: it starts them together.
-const hookSpread = clockTicks
+const hookSpread = foreground.ClockTicks
 
 // childrenOf returns the current direct children of pid. It reads
 // /proc/<pid>/task/*/children and readProc on each listed pid to avoid a
@@ -354,46 +333,17 @@ func childrenOf(pid int) []proc {
 // ok is false when task/*/children cannot be read, so the caller falls back
 // to processTree.
 func procChildren(pid int) ([]proc, bool) {
-	taskDir := filepath.Join(procRoot, strconv.Itoa(pid), "task")
-	tasks, err := os.ReadDir(taskDir)
-	if err != nil || len(tasks) == 0 {
+	cpids, ok := foreground.ChildPIDs(procRoot, pid)
+	if !ok {
 		return nil, false
 	}
-	var (
-		out     []proc
-		seen    map[int]bool
-		readAny bool
-	)
-	for _, t := range tasks {
-		data, err := os.ReadFile(filepath.Join(taskDir, t.Name(), "children"))
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, false
+	var out []proc
+	for _, cpid := range cpids {
+		p, err := readProc(cpid)
+		if err != nil || p.ppid != pid {
+			continue
 		}
-		readAny = true
-		for _, field := range strings.Fields(string(data)) {
-			cpid, err := strconv.Atoi(field)
-			if err != nil {
-				continue
-			}
-			if seen == nil {
-				seen = make(map[int]bool)
-			}
-			if seen[cpid] {
-				continue
-			}
-			seen[cpid] = true
-			p, err := readProc(cpid)
-			if err != nil || p.ppid != pid {
-				continue
-			}
-			out = append(out, p)
-		}
-	}
-	if !readAny {
-		return nil, false
+		out = append(out, p)
 	}
 	return out, true
 }

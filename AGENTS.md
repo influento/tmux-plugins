@@ -747,8 +747,9 @@ Rules:
   folder, through `run-shell -C` with no process: tmux draws once. A split
   of the panel some other way (the mouse, tmux's own keys) splits the
   panel: keep moves the new pane to that main pane, split the same way at
-  half its size, a default shell started again in that pane's folder; the
-  panel's split shows for a moment. A panel left alone in its window moves
+  half its size, and starts a default shell again in that pane's folder
+  only if the folder differs and the pane is under 2 s old or at an idle
+  prompt with no child processes; the panel's split shows for a moment. A panel left alone in its window moves
   elsewhere with its client; kill and kill-session move it out first. The panel is no
   row and carries `@revive_skip`. Its window shows no label lines (tmux
   sets `pane-border-status` per window): the panel stays the window's full

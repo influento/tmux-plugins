@@ -4,7 +4,6 @@ package foreground
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,29 +14,18 @@ import (
 // terminal that pid controls, and its command line, from the process table
 // at root (/proc). leader is 0 when the terminal has no foreground group.
 func Of(root string, pid int) (leader int, argv []string, err error) {
-	b, err := os.ReadFile(filepath.Join(root, strconv.Itoa(pid), "stat"))
+	st, err := ReadStat(root, pid)
 	if err != nil {
 		return 0, nil, err
 	}
-	// The command name, in parentheses, may hold spaces; the fields after
-	// it are: state ppid pgrp session tty_nr tpgid ...
-	i := bytes.LastIndexByte(b, ')')
-	if i < 0 {
-		return 0, nil, fmt.Errorf("stat of %d: no command name", pid)
-	}
-	f := strings.Fields(string(b[i+1:]))
-	if len(f) < 6 {
-		return 0, nil, fmt.Errorf("stat of %d: %d fields", pid, len(f))
-	}
-	tpgid, err := strconv.Atoi(f[5])
-	if err != nil || tpgid <= 0 {
+	if st.TPGID <= 0 {
 		return 0, nil, nil
 	}
-	argv, err = cmdline(root, tpgid)
+	argv, err = cmdline(root, st.TPGID)
 	if err != nil {
 		return 0, nil, err
 	}
-	return tpgid, argv, nil
+	return st.TPGID, argv, nil
 }
 
 // cmdline is a process's arguments, exactly as it was started.

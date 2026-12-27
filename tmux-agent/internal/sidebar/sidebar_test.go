@@ -437,8 +437,8 @@ func TestAdoptKeepsLiveProgram(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	w := e.Display(t, "=proj-a:", "#{window_id}")
-	started := time.Now()
 	other := e.MustTmux(t, "new-window", "-d", "-t", "=proj-a:", "-c", "/", "-P", "-F", "#{pane_id}")
+	started := time.Now()
 	e.MustTmux(t, "send-keys", "-t", other, "sleep 600", "Enter")
 	tmuxtest.WaitFor(t, 5*time.Second, "sleep to run in the other pane", func() bool {
 		return e.Display(t, other, "#{pane_current_command}") == "sleep"
@@ -490,6 +490,9 @@ func TestAdoptRespawnsFreshPaneRunningRC(t *testing.T) {
 			!foreground.IsShell("/proc", pidBefore, rcShell)
 	})
 
+	// Treat the pane as fresh without depending on wall-clock speed under load;
+	// the 2 s age cutoff itself is tested in TestIsFreshPane.
+	sidebar.SetIsFresh(e.side, func(pid int) bool { return pid == pidBefore })
 	must(t, e.side.Keep(e.ctx()))
 	e.wantPanel(t, w)
 	if got := e.Display(t, fresh, "#{pane_pid}"); got == pidBeforeStr {
@@ -507,8 +510,8 @@ func TestAdoptKeepsSuspendedJob(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	w := e.Display(t, "=proj-a:", "#{window_id}")
-	started := time.Now()
 	other := e.MustTmux(t, "new-window", "-d", "-t", "=proj-a:", "-c", "/", "-P", "-F", "#{pane_id}")
+	started := time.Now()
 	e.MustTmux(t, "send-keys", "-t", other, "sleep 600", "Enter")
 	tmuxtest.WaitFor(t, 5*time.Second, "sleep to run in the other pane", func() bool {
 		return e.Display(t, other, "#{pane_current_command}") == "sleep"
