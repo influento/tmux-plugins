@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -100,6 +99,13 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 	defer files.close()
 	exits := newExitWatch()
 	defer exits.close()
+	var agentExited <-chan int
+	if agentPid > 0 {
+		agentExit := newExitWatch()
+		defer agentExit.close()
+		agentExit.set([]int{agentPid})
+		agentExited = agentExit.exited
+	}
 
 	again := time.NewTimer(time.Hour)
 	again.Stop()
@@ -113,12 +119,11 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 	gitAgain := time.NewTimer(time.Hour)
 	gitAgain.Stop()
 	defer gitAgain.Stop()
-	w := &watchState{a: a, agentPid: agentPid, process: agentPid, processAt: time.Now(), files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff, heldLook: heldLook, gitAgain: gitAgain, prepared: make(chan *prepRun, 1)}
+	w := &watchState{a: a, process: agentPid, processAt: time.Now(), files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff, heldLook: heldLook, gitAgain: gitAgain, prepared: make(chan *prepRun, 1)}
 	defer func() {
 		w.endPrep()
 		e.closedMove(ctx, w.record)
 	}()
-	exits.set(w.pids(nil))
 	if err := e.look(ctx, w, true, false); err != nil {
 		switch {
 		case ctx.Err() != nil:
@@ -160,10 +165,9 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 				w.approvalChecks = 3
 			}
 			w.chatChecks = chatChecks
-		case pid := <-exits.exited:
-			if pid == agentPid {
-				return e.watchEnded(ctx, w)
-			}
+		case <-agentExited:
+			return e.watchEnded(ctx, w)
+		case <-exits.exited:
 			scan = true
 		case <-timer.C:
 			pending = false
@@ -190,7 +194,6 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 // watchState is what a watcher follows now.
 type watchState struct {
 	a              Agent
-	agentPid       int
 	process        int       // the agent's process, once known: its status file
 	processAt      time.Time // when the watcher first knew it
 	files          *fileWatch
@@ -198,7 +201,6 @@ type watchState struct {
 	transcript     string // the session's transcript the files follow
 	cwd            string // the folder the git folder was read for
 	gitDir         string
-	runs           []int         // the nested runs' pids
 	start          string        // the folder the agent process started in
 	again          *time.Timer   // a look asked for another
 	handoff        *time.Timer   // a move's next step is due
@@ -219,16 +221,6 @@ type watchState struct {
 	chatChecks     int           // remaining looks for an EmptyChatReader's new chat after a file changed
 	approvalWait   bool          // true while NeedsYou was set by ApprovalReader
 	approvalReason string        // the reason approvalWait's flag was set with
-}
-
-// pids are the processes to follow: the agent, when the watch ends with
-// it, and the runs.
-func (w *watchState) pids(runs []int) []int {
-	w.runs = runs
-	if w.agentPid > 0 {
-		return append(slices.Clone(runs), w.agentPid)
-	}
-	return runs
 }
 
 // watchEnded is a watcher's last work, at its agent's exit or its pane's
@@ -328,7 +320,7 @@ func (e *Env) look(ctx context.Context, w *watchState, scan, git bool) error {
 	if err != nil {
 		return err
 	}
-	w.exits.set(w.pids(runs))
+	w.exits.set(runs)
 	if ended {
 		w.again.Reset(time.Millisecond) // a move goes on from the turn's end
 	}

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -1032,5 +1033,147 @@ func TestLookReadsGitUnlocked(t *testing.T) {
 				t.Error("another read asked for")
 			}
 		})
+	}
+}
+
+// A standalone watcher still sees its agent exit when a burst of nested runs
+// fills the nested exit channel while the watcher is busy in look.
+func TestWatchAgentExitNotDropped(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+
+	leaf := filepath.Join(s.Dir, "leaf")
+	if err := os.MkdirAll(leaf, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sleep, filepath.Join(leaf, "fakeagent")); err != nil {
+		t.Fatal(err)
+	}
+	const runCount = 20
+	agentBin := filepath.Join(s.Dir, "fakeagent")
+	write(t, agentBin, fmt.Sprintf("#!/bin/sh\ni=0\nwhile [ \"$i\" -lt %d ]; do\n  %s/fakeagent 600 &\n  i=$((i + 1))\ndone\nsleep 600\n", runCount, leaf))
+	if err := os.Chmod(agentBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "exec bash -c 'exec -a fakeagent sh "+agentBin+"'")
+	s.MustTmux(t, "set-option", "-w", "-t", pane, "remain-on-exit", "on")
+	panePid, err := strconv.Atoi(s.Display(t, pane, "#{pane_pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"fakeagent"}
+	var agentPid int
+	var runPids []int
+	tmuxtest.WaitFor(t, 5*time.Second, "the agent and its nested runs", func() bool {
+		tree := processTree()
+		agentPid = firstAgentBelow(panePid, names, tree)
+		runs := nestedProcs(panePid, names, tree)
+		if agentPid <= 0 || len(runs) != runCount {
+			return false
+		}
+		runPids = make([]int, len(runs))
+		for i, r := range runs {
+			runPids[i] = r.pid
+		}
+		return true
+	})
+
+	dir := filepath.Join(s.Dir, "proj-a")
+	gitDir := filepath.Join(dir, ".git")
+	if err := os.MkdirAll(gitDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(gitDir, "HEAD"), "main")
+	transcript := filepath.Join(dir, sessionA+".jsonl")
+	write(t, transcript, `{"Used":1000,"Limit":10000}`)
+
+	server := s.Display(t, pane, "#{pid}")
+	getenv := func(k string) string {
+		return map[string]string{"TMUX": s.Socket + "," + server + ",0", "XDG_RUNTIME_DIR": s.RuntimeDir}[k]
+	}
+
+	var blockGit atomic.Bool
+	inLook := make(chan struct{})
+	releaseLook := make(chan struct{})
+	var blockOnce sync.Once
+	t.Cleanup(func() {
+		select {
+		case <-releaseLook:
+		default:
+			close(releaseLook)
+		}
+	})
+
+	a := fileAgent{}
+	e := &Env{
+		Tmux:     s.Client,
+		Core:     &attention.Core{Tmux: s.Client},
+		Registry: NewRegistry(a),
+		Pane:     pane,
+		Store:    &store.Store{Dir: s.StateHome},
+		LockPath: filepath.Join(s.RuntimeDir, "lock"),
+		Getenv:   getenv,
+		Git: func(_ context.Context, d string) (git.Head, error) {
+			if d != dir {
+				return git.Head{}, git.ErrNotARepo
+			}
+			if blockGit.Load() {
+				blockOnce.Do(func() {
+					close(inLook)
+					<-releaseLook
+				})
+			}
+			head, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+			return git.Head{Branch: strings.TrimSpace(string(head)), Dir: gitDir}, err
+		},
+	}
+	if err := e.Apply(ctx, a, Event{Kind: SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: dir}); err != nil {
+		t.Fatal(err)
+	}
+
+	watchCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan error, 1)
+	go func() { done <- e.Watch(watchCtx, a, agentPid) }()
+	tmuxtest.WaitFor(t, 5*time.Second, "the watcher to register nested runs", func() bool {
+		return e.wake(pane, wakePing) && s.Display(t, pane, "#{"+attention.OptNested+"}") != ""
+	})
+
+	// Hold the watcher inside look so exit reports queue up unread.
+	blockGit.Store(true)
+	write(t, filepath.Join(gitDir, "HEAD"), "topic")
+	select {
+	case <-inLook:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watcher did not enter look")
+	}
+
+	// Exit more nested runs than exitWatch's buffer, then exit the agent.
+	for _, pid := range runPids {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	for _, pid := range runPids {
+		WaitExit(ctx, pid)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if err := syscall.Kill(agentPid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	WaitExit(ctx, agentPid)
+	close(releaseLook)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("watch: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watcher missed its agent's exit")
 	}
 }
