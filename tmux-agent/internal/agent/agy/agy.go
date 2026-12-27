@@ -36,7 +36,6 @@ import (
 type Agy struct{}
 
 var (
-<<<<<<< HEAD
 	_ agent.Agent            = Agy{}
 	_ agent.HookReader       = Agy{}
 	_ agent.OneShotter       = Agy{}
