@@ -31,7 +31,7 @@ type Client struct {
 	Config string
 	// Env, when not nil, is the whole environment of each tmux process.
 	Env []string
-	// Timeout bounds each command. Zero means DefaultTimeout.
+	// Timeout bounds each command. Zero or negative means DefaultTimeout.
 	Timeout time.Duration
 }
 
@@ -106,13 +106,17 @@ func truncateUTF8(s string, maxBytes int) string {
 
 func (e *Error) Unwrap() error { return e.Err }
 
-// Run runs tmux with args and returns its stdout unchanged.
-func (c *Client) Run(ctx context.Context, args ...string) (string, error) {
+func (c *Client) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	timeout := c.Timeout
-	if timeout == 0 {
+	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	return context.WithTimeout(ctx, timeout)
+}
+
+// Run runs tmux with args and returns its stdout unchanged.
+func (c *Client) Run(ctx context.Context, args ...string) (string, error) {
+	ctx, cancel := c.withTimeout(ctx)
 	defer cancel()
 	return c.run(ctx, args)
 }
@@ -135,11 +139,7 @@ func (c *Client) WaitFor(ctx context.Context, channel string) error {
 // LoadBuffer puts data into the paste buffer name, through stdin: a
 // command line holds only about 16 KiB.
 func (c *Client) LoadBuffer(ctx context.Context, name string, data []byte) error {
-	timeout := c.Timeout
-	if timeout == 0 {
-		timeout = DefaultTimeout
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := c.withTimeout(ctx)
 	defer cancel()
 	_, err := c.runIn(ctx, bytes.NewReader(data), []string{"load-buffer", "-b", name, "-"})
 	return err

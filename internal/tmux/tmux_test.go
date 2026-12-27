@@ -208,6 +208,23 @@ func TestTimeout(t *testing.T) {
 	}
 }
 
+func TestNegativeTimeoutUsesDefault(t *testing.T) {
+	srv := tmuxtest.Start(t, tmuxtest.Options{})
+	c := *srv.Client
+	c.Timeout = -time.Second
+	ctx := context.Background()
+
+	if got, err := c.Output(ctx, "display-message", "-p", "ok"); err != nil || got != "ok" {
+		t.Fatalf("Output with negative timeout = %q, %v; want %q, nil", got, err, "ok")
+	}
+	if err := c.LoadBuffer(ctx, "b", []byte("hello")); err != nil {
+		t.Fatalf("LoadBuffer with negative timeout: %v", err)
+	}
+	if got, err := c.Output(ctx, "show-buffer", "-b", "b"); err != nil || got != "hello" {
+		t.Fatalf("show-buffer = %q, %v; want %q, nil", got, err, "hello")
+	}
+}
+
 func TestSandboxStubsRecordCalls(t *testing.T) {
 	srv := tmuxtest.Start(t, tmuxtest.Options{})
 	pane := srv.Display(t, "main", "#{pane_id}")
