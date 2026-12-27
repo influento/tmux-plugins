@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -307,5 +308,79 @@ func TestArmedStartTimeUsesEnvNow(t *testing.T) {
 				t.Errorf("next = %v, want %v", w.next, tc.wantNext)
 			}
 		})
+	}
+}
+
+// What an armed pane's time brings: a full context is compacted by an agent
+// that compacts, an idle session of an agent that keeps warm gets a ping,
+// and every other one moves, as all do with @agent_handoff move.
+func TestPlanArmed(t *testing.T) {
+	t.Parallel()
+	ended := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC)
+	compacted, err := json.Marshal(keep{Kind: keepCompact, Step: keepIsDone, Typed: ended.Add(time.Second).UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		a       Agent
+		mode    string
+		context string
+		keep    string
+		want    armedPlan
+		trigger string
+	}{
+		{"neither, idle", keeper{}, "", "40", "", armedPlan{}, store.TriggerIdle},
+		{"neither, full", keeper{}, "", "95", "", armedPlan{full: true}, store.TriggerFull},
+		{"warms, idle", warmer{}, "", "40", "", armedPlan{pings: true, keeps: true}, store.TriggerIdle},
+		{"warms, full", warmer{}, "", "95", "", armedPlan{full: true}, store.TriggerFull},
+		{"compacts, idle", compacter{}, "", "40", "", armedPlan{}, store.TriggerIdle},
+		{"compacts, full", compacter{}, "", "95", "", armedPlan{full: true, keeps: true}, store.TriggerFull},
+		{"compacts, full at the default share", compacter{}, "", strconv.Itoa(defaultFull), "", armedPlan{full: true, keeps: true}, store.TriggerFull},
+		{"compacts, compacted since the turn's end", compacter{}, "", "95", string(compacted), armedPlan{}, store.TriggerIdle},
+		{"warms, idle, move", warmer{}, HandoffMove, "40", "", armedPlan{}, store.TriggerIdle},
+		{"compacts, full, move", compacter{}, HandoffMove, "95", "", armedPlan{full: true}, store.TriggerFull},
+		{"no share read", warmer{}, "", "", "", armedPlan{pings: true, keeps: true}, store.TriggerIdle},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := make([]string, handoffFields)
+			f[0] = tc.mode
+			l := live{handoff: parseHandoffOpts(f), context: tc.context, keep: tc.keep, turnEnded: ended}
+			got := planArmed(tc.a, l)
+			if got != tc.want {
+				t.Errorf("plan = %+v, want %+v", got, tc.want)
+			}
+			if got.trigger() != tc.trigger {
+				t.Errorf("trigger = %q, want %q", got.trigger(), tc.trigger)
+			}
+		})
+	}
+}
+
+// What the user's keys or a mode keep off is tried again; any other reason
+// is not.
+func TestRetryIn(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC)
+	e := &Env{}
+	w := &watchState{a: keeper{}}
+	for _, tc := range []struct {
+		why   string
+		pings bool
+		want  time.Duration
+	}{
+		{whyKeys, false, pauseRetry},
+		{whyKeys, true, pauseRetry},
+		{whyMode, true, waitLookEvery},
+		{whyMode, false, 0},
+		{"the agent is working", true, 0},
+	} {
+		got, err := e.retryIn(context.Background(), w, tc.why, tc.pings, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("retryIn(%q, pings=%v) = %v, want %v", tc.why, tc.pings, got, tc.want)
+		}
 	}
 }

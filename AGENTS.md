@@ -1122,7 +1122,9 @@ Rules:
   `@agent_handoff move`. `tmux-agent compact [PANE]` is the same
   compaction at the user's word, which waits for its end.
 - Auto-handoff (`agent/handoff.go` the watcher's steps, `agent/move.go` the
-  record, the hook's side and what is held; `Handoffer` the adapter): an
+  record and the hook's side, `agent/moveheld.go` what is held,
+  `agent/movejobs.go` the jobs that go along, `agent/handoffcopy.go` the
+  copies of the files a handoff names; `Handoffer` the adapter): an
   idle session moves to a new one before its prompt cache goes cold, with
   `@agent_handoff move`, or on (unset) for an agent that neither compacts nor
   keeps warm (`off` per pane opts out). The pane's agent

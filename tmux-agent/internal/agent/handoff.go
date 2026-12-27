@@ -6,14 +6,11 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 
@@ -92,12 +89,6 @@ const (
 	// client that leaves the pane for another window or session, or
 	// detaches, sends no hook the watcher hears, nor does a mode's end.
 	waitLookEvery = 10 * time.Second
-)
-
-// What a handoff may copy from the session's own folder.
-const (
-	copyFileMax  = 1 << 20
-	copyTotalMax = 8 << 20
 )
 
 // The lines a handoff block starts and ends with.
@@ -244,6 +235,44 @@ func (w *watchState) dropRun(m move, has bool) {
 	w.prep = nil
 }
 
+// armedPlan is what an armed pane's time brings.
+type armedPlan struct {
+	full  bool // the context is at or above full: at once, a move or a compaction
+	pings bool // a ping keeps the idle session's cache warm
+	keeps bool // the session stays: a ping or a compaction, no move
+}
+
+// planArmed tells what the time of the armed pane l of agent a brings.
+func planArmed(a Agent, l live) armedPlan {
+	o := l.handoff
+	var p armedPlan
+	if share, err := strconv.Atoi(l.context); err == nil && share >= o.full {
+		p.full = true
+	}
+	if k, ok := readKeep(l.keep); ok && k.Kind == keepCompact && k.Step == keepIsDone && k.Typed >= l.turnEnded.UnixMilli() {
+		p.full = false // compacted since the turn ended: the share read before it can be still the old one
+	}
+	_, warms := a.(Warmer)
+	_, compacts := a.(Compactor)
+	p.pings = warms && !p.full && o.mode != HandoffMove
+	p.keeps = o.mode != HandoffMove && ((p.full && compacts) || (!p.full && warms))
+	return p
+}
+
+func (p armedPlan) trigger() string {
+	if p.full {
+		return store.TriggerFull
+	}
+	return store.TriggerIdle
+}
+
+// armedDue is when an armed pane's time comes.
+type armedDue struct {
+	fire   time.Time // when a move fires; zero when no cache's expiry tells it
+	expiry time.Time // when the cache goes cold; zero when nothing tells it
+	cold   bool      // the cache went cold
+}
+
 // armed fires the move at its time, or asks for a look then: lead before
 // the cache goes cold; at once for a context at or above full. One at once
 // waits until its time while a client shows the pane: the user reads the
@@ -257,97 +286,46 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		return errors.Join(e.disarm(ctx), e.coldWhy(ctx, l, coldOff))
 	}
 	now := e.now()
-	m := move{Version: moveVersion, Agent: w.a.Name(), Pane: e.Pane, Old: l.session, Trigger: store.TriggerIdle}
-	full := false
-	if share, err := strconv.Atoi(l.context); err == nil && share >= o.full {
-		full, m.Trigger = true, store.TriggerFull
-	}
-	if k, ok := readKeep(l.keep); ok && k.Kind == keepCompact && k.Step == keepIsDone && k.Typed >= l.turnEnded.UnixMilli() {
-		full, m.Trigger = false, store.TriggerIdle // compacted since the turn ended: the share read before it can be still the old one
-	}
-	_, warms := w.a.(Warmer)
-	_, compacts := w.a.(Compactor)
-	pings := warms && !full && o.mode != HandoffMove
-	keeps := o.mode != HandoffMove && ((full && compacts) || (!full && warms))
-	if h == nil && !keeps {
+	p := planArmed(w.a, l)
+	m := move{Version: moveVersion, Agent: w.a.Name(), Pane: e.Pane, Old: l.session, Trigger: p.trigger()}
+	if h == nil && !p.keeps {
 		return e.disarm(ctx)
 	}
 	skip := func(why, cold string) error {
 		m.Before = e.contextOf(w.a, l)
 		return e.skip(ctx, l, m, why, cold)
 	}
-	var fire, expiry time.Time
-	cold := false
-	if h != nil {
-		// Asked before what the call tells is read: it can be written meanwhile.
-		if !h.LastCallWritten(l.transcript, l.turnEnded) {
-			return nil // its write looks again
-		}
-		var short, ok bool
-		_, expiry, short, ok = h.CacheExpiry(l.transcript)
-		if !ok {
-			return nil
-		}
-		if short {
-			return skip("the cache lasts 5 minutes", coldShort)
-		}
-		fire = expiry.Add(-o.lead)
-		cold = !now.Before(expiry)
-		if !cold {
-			at := strconv.FormatInt(fire.Unix(), 10)
-			if _, warms := w.a.(Warmer); warms && o.mode != HandoffMove {
-				at = "" // the panel shows the time to a move, not to a ping
-			}
-			if at != o.at {
-				if err := e.paneOpts(ctx, map[string]string{attention.OptHandoffAt: at}); err != nil {
-					return err
-				}
-				e.changed(ctx)
-			}
-			if now.Before(fire) && !full {
-				w.in(fire.Sub(now))
-				return nil
-			}
-		}
-	} else if pings {
-		base := warmBase(l)
-		if base.IsZero() {
-			return e.disarm(ctx)
-		}
-		expiry = base.Add(warmHorizon)
-		cold = !now.Before(expiry)
-		if fire := base.Add(o.warmEvery); !cold && now.Before(fire) {
-			w.in(fire.Sub(now))
-			return nil
-		}
+	var due armedDue
+	var ends bool
+	var err error
+	switch {
+	case h != nil:
+		due, ends, err = e.cacheDue(ctx, w, h, l, p, now, skip)
+	case p.pings:
+		due, ends, err = e.pingDue(ctx, w, l, now)
+	}
+	if err != nil || ends {
+		return err
 	}
 	var warmFor time.Duration
-	if wr, ok := w.a.(Warmer); pings && ok {
+	if wr, ok := w.a.(Warmer); p.pings && ok {
 		// Before the other skips: their reasons would hide that it is off.
 		if warmFor = e.warmFor(ctx, w.a, wr, o); warmFor <= 0 {
 			return skip(whyWarmOff, coldOff)
 		}
 	}
-	if cold {
+	if due.cold {
 		return skip("the cache is cold already", coldLate)
 	}
-	if full && (fire.IsZero() || now.Before(fire)) {
-		if shown, err := e.shown(ctx, l.windowID); err != nil {
+	if p.full {
+		if waits, err := e.shownWait(ctx, w, l, due.fire, now); err != nil || waits {
 			return err
-		} else if shown {
-			e.debugf("handoff %s: waits: a client shows the pane", e.Pane)
-			wait := waitLookEvery
-			if !fire.IsZero() {
-				wait = min(wait, fire.Sub(now))
-			}
-			w.in(wait)
-			return nil
 		}
 	}
 	if !e.idle(ctx, w, l) {
 		return nil // its other turn-end hooks run; its status file looks again
 	}
-	if why, _ := e.hindrance(w, h, l, keeps); why != "" {
+	if why, _ := e.hindrance(w, h, l, p.keeps); why != "" {
 		return skip(why, coldBusy)
 	}
 	if used, ok := l.fiveHour(now); ok && used >= limitFull {
@@ -355,7 +333,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	}
 	m.Before = e.contextOf(w.a, l)
 	floor := o.min
-	if pings {
+	if p.pings {
 		floor = o.warmMin
 	}
 	if _, ok := w.a.(ContextGauge); ok && m.Before < max(floor, 1) {
@@ -365,33 +343,114 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	if err != nil || why == "" {
 		return err
 	}
-	// The user at the pane keeps it off for a moment only, and so does an
-	// agent that has not drawn its input box.
-	var wait time.Duration
-	switch {
-	case why == whyReady:
-		by, err := e.boxHolds(ctx, e.Pane, w.a)
-		if err != nil {
-			return err
-		}
-		switch {
-		case by == heldByDraft:
-		case now.Sub(w.processAt) < startTime:
-			wait = pauseRetry
-		default:
-			wait = waitLookEvery
-		}
-	case why == whyKeys:
-		wait = pauseRetry
-	case why == whyMode && pings:
-		wait = waitLookEvery
+	wait, err := e.retryIn(ctx, w, why, p.pings, now)
+	if err != nil {
+		return err
 	}
-	if wait > 0 && now.Add(wait).Before(expiry) {
+	if wait > 0 && now.Add(wait).Before(due.expiry) {
 		e.debugf("handoff %s: waits: %s", e.Pane, why)
 		w.in(wait)
 		return nil
 	}
 	return skip(why, word)
+}
+
+// cacheDue reads when the cache of the agent's last call goes cold, and
+// shows the time to the move. ends tells that the look is over: the call is
+// not written yet, the cache is a short one (a skip), or the time has not
+// come.
+func (e *Env) cacheDue(ctx context.Context, w *watchState, h CacheReader, l live, p armedPlan, now time.Time, skip func(why, cold string) error) (due armedDue, ends bool, err error) {
+	o := l.handoff
+	// Asked before what the call tells is read: it can be written meanwhile.
+	if !h.LastCallWritten(l.transcript, l.turnEnded) {
+		return due, true, nil // its write looks again
+	}
+	_, expiry, short, ok := h.CacheExpiry(l.transcript)
+	if !ok {
+		return due, true, nil
+	}
+	if short {
+		return due, true, skip("the cache lasts 5 minutes", coldShort)
+	}
+	due = armedDue{fire: expiry.Add(-o.lead), expiry: expiry, cold: !now.Before(expiry)}
+	if due.cold {
+		return due, false, nil
+	}
+	at := strconv.FormatInt(due.fire.Unix(), 10)
+	if _, warms := w.a.(Warmer); warms && o.mode != HandoffMove {
+		at = "" // the panel shows the time to a move, not to a ping
+	}
+	if at != o.at {
+		if err := e.paneOpts(ctx, map[string]string{attention.OptHandoffAt: at}); err != nil {
+			return due, true, err
+		}
+		e.changed(ctx)
+	}
+	if now.Before(due.fire) && !p.full {
+		w.in(due.fire.Sub(now))
+		return due, true, nil
+	}
+	return due, false, nil
+}
+
+// pingDue is cacheDue for an agent that tells no cache's expiry: its next
+// ping is warmEvery after its last real turn or ping. With neither, the
+// pane disarms.
+func (e *Env) pingDue(ctx context.Context, w *watchState, l live, now time.Time) (due armedDue, ends bool, err error) {
+	base := warmBase(l)
+	if base.IsZero() {
+		return due, true, e.disarm(ctx)
+	}
+	due.expiry = base.Add(warmHorizon)
+	due.cold = !now.Before(due.expiry)
+	if fire := base.Add(l.handoff.warmEvery); !due.cold && now.Before(fire) {
+		w.in(fire.Sub(now))
+		return due, true, nil
+	}
+	return due, false, nil
+}
+
+// shownWait asks for a look later while a client shows the pane of a full
+// context whose time, fire, has not come.
+func (e *Env) shownWait(ctx context.Context, w *watchState, l live, fire, now time.Time) (waits bool, err error) {
+	if !fire.IsZero() && !now.Before(fire) {
+		return false, nil
+	}
+	shown, err := e.shown(ctx, l.windowID)
+	if err != nil || !shown {
+		return false, err
+	}
+	e.debugf("handoff %s: waits: a client shows the pane", e.Pane)
+	wait := waitLookEvery
+	if !fire.IsZero() {
+		wait = min(wait, fire.Sub(now))
+	}
+	w.in(wait)
+	return true, nil
+}
+
+// retryIn is how long until a look tries again what why keeps off for a
+// moment only: the user at the pane, an agent that has not drawn its input
+// box; 0 for what does not pass.
+func (e *Env) retryIn(ctx context.Context, w *watchState, why string, pings bool, now time.Time) (time.Duration, error) {
+	switch {
+	case why == whyReady:
+		by, err := e.boxHolds(ctx, e.Pane, w.a)
+		switch {
+		case err != nil:
+			return 0, err
+		case by == heldByDraft:
+			return 0, nil
+		case now.Sub(w.processAt) < startTime:
+			return pauseRetry, nil
+		}
+		return waitLookEvery, nil
+	case why == whyKeys:
+		return pauseRetry, nil
+	case why == whyMode && pings:
+		return waitLookEvery, nil
+	}
+	return 0, nil
 }
 
 // skip ends the wait for the time of m, which does not begin, and logs why;
@@ -884,97 +943,6 @@ func jobsText(jobs []Job) string {
 		fmt.Fprintf(&b, "\n- %s, `%s`, %s: %s", j.ID, j.Schedule, kind, strings.ReplaceAll(j.Prompt, "\n", " "))
 	}
 	return b.String()
-}
-
-// copyDraft copies the draft src to dst, a regular file or a folder, and
-// returns the size copied. A folder is kept whole or not at all: one that
-// holds anything but folders and regular files, or does not fit, leaves no
-// copy, and its error names the path inside it.
-func copyDraft(src, dst string, room int64) (int64, error) {
-	st, err := os.Lstat(src)
-	if err != nil {
-		return 0, err
-	}
-	if !st.IsDir() {
-		return copyRegular(src, dst, room)
-	}
-	tmp, err := os.MkdirTemp(filepath.Dir(dst), ".copy-")
-	if err != nil {
-		return 0, err
-	}
-	size, err := copyTree(src, tmp, room)
-	if err == nil {
-		err = os.RemoveAll(dst) // an earlier try's copy
-	}
-	if err == nil {
-		err = os.Rename(tmp, dst)
-	}
-	if err != nil {
-		_ = os.RemoveAll(tmp) // the error to tell is err
-		return 0, err
-	}
-	return size, nil
-}
-
-// copyTree copies the folder src into the folder dst, a regular file at a
-// time, up to room in all.
-func copyTree(src, dst string, room int64) (int64, error) {
-	var size int64
-	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		rel, _ := filepath.Rel(src, path) // path is below src
-		if err == nil {
-			to := filepath.Join(dst, rel)
-			switch {
-			case rel == ".": // dst is made
-			case d.IsDir():
-				err = os.Mkdir(to, 0o700)
-			default:
-				var n int64
-				n, err = copyRegular(path, to, room-size)
-				size += n
-			}
-		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", rel, withoutPath(err))
-		}
-		return nil
-	})
-	return size, err
-}
-
-// withoutPath is err without the path a *fs.PathError adds, for a reason
-// told after the path.
-func withoutPath(err error) error {
-	if pe, ok := errors.AsType[*fs.PathError](err); ok {
-		return pe.Err
-	}
-	return err
-}
-
-// copyRegular copies the regular file src (no link) to dst, up to
-// copyFileMax and room, and returns its size.
-func copyRegular(src, dst string, room int64) (int64, error) {
-	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = in.Close() }() // read only
-	st, err := in.Stat()
-	switch {
-	case err != nil:
-		return 0, err
-	case !st.Mode().IsRegular():
-		return 0, errors.New("not a regular file")
-	case st.Size() > copyFileMax:
-		return 0, fmt.Errorf("%d bytes, over %d", st.Size(), copyFileMax)
-	case st.Size() > room:
-		return 0, errors.New("over the total")
-	}
-	data, err := io.ReadAll(io.LimitReader(in, copyFileMax+1))
-	if err != nil {
-		return 0, err
-	}
-	return int64(len(data)), writeFile(dst, data)
 }
 
 // writeFile writes data to path, mode 0600, through a temp file whose name
