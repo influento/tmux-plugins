@@ -413,3 +413,140 @@ func TestSweepFields(t *testing.T) {
 		t.Errorf("OnFlag = %+v", gotFlag)
 	}
 }
+
+// killOnTmux intercepts tmux calls to close a pane mid-settle.
+type killOnTmux struct {
+	Tmux
+	onOutput func(out string, args []string) string
+	onRun    func(args []string)
+}
+
+func (k *killOnTmux) Output(ctx context.Context, args ...string) (string, error) {
+	out, err := k.Tmux.Output(ctx, args...)
+	if err == nil && k.onOutput != nil {
+		out = k.onOutput(out, args)
+	}
+	return out, err
+}
+
+func (k *killOnTmux) Run(ctx context.Context, args ...string) (string, error) {
+	if k.onRun != nil {
+		k.onRun(args)
+	}
+	return k.Tmux.Run(ctx, args...)
+}
+
+// A pane that closes during settle (between write and scan, between scan and
+// render, or during a sweep's roll-up) must not abort the global
+// @attention_status update.
+func TestSettleUpdatesStatusWhenPaneCloses(t *testing.T) {
+	t.Parallel()
+	const wantStatus = "#[fg=#89b4fa]● 1  #[fg=#7f849c]│"
+	ctx := context.Background()
+
+	t.Run("gone before scan", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+		p1 := s.Display(t, "proj-a:0.0", "#{pane_id}")
+		p2 := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "proj-a")
+		base := &Core{Tmux: s.Client}
+		if _, _, err := base.Set(ctx, p1, Flag{State: Done}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := base.Set(ctx, p2, Flag{State: Working}); err != nil {
+			t.Fatal(err)
+		}
+		killed := false
+		c := &Core{
+			Tmux: &killOnTmux{
+				Tmux: s.Client,
+				onOutput: func(out string, args []string) string {
+					if killed || !slices.Contains(args, "list-panes") {
+						return out
+					}
+					killed = true
+					s.MustTmux(t, "kill-pane", "-t", p1)
+					var kept []string
+					for _, l := range strings.Split(out, "\n") {
+						if !strings.HasPrefix(l, scanPane+sep+p1+sep) {
+							kept = append(kept, l)
+						}
+					}
+					return strings.Join(kept, "\n")
+				},
+			},
+		}
+		if err := c.Clear(ctx, p1); err != nil {
+			t.Fatalf("Clear = %v, want nil", err)
+		}
+		if got := s.Display(t, p2, "#{@attention_status}"); got != wantStatus {
+			t.Errorf("@attention_status = %q, want %q", got, wantStatus)
+		}
+	})
+
+	t.Run("gone before render", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+		p1 := s.Display(t, "proj-a:0.0", "#{pane_id}")
+		p2 := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "proj-a")
+		base := &Core{Tmux: s.Client}
+		if _, _, err := base.Set(ctx, p1, Flag{State: Done}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := base.Set(ctx, p2, Flag{State: Working}); err != nil {
+			t.Fatal(err)
+		}
+		killed := false
+		c := &Core{
+			Tmux: &killOnTmux{
+				Tmux: s.Client,
+				onRun: func(args []string) {
+					if !killed && slices.Contains(args, "@attention_status") {
+						killed = true
+						s.MustTmux(t, "kill-pane", "-t", p1)
+					}
+				},
+			},
+		}
+		if err := c.Clear(ctx, p1); err != nil {
+			t.Fatalf("Clear = %v, want nil", err)
+		}
+		if got := s.Display(t, p2, "#{@attention_status}"); got != wantStatus {
+			t.Errorf("@attention_status = %q, want %q", got, wantStatus)
+		}
+	})
+
+	t.Run("gone before sweep rollUp", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+		p1 := s.Display(t, "proj-a:0.0", "#{pane_id}")
+		p2 := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "proj-a")
+		p3 := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "proj-a")
+		base := &Core{Tmux: s.Client}
+		if _, _, err := base.Set(ctx, p1, Flag{State: Done}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := base.Set(ctx, p2, Flag{State: Working}); err != nil {
+			t.Fatal(err)
+		}
+		// p3 has a dead owner so settle's sweep drops it and enters the dropped branch.
+		s.MustTmux(t, "set-option", "-p", "-t", p3, "@attention", "done", ";",
+			"set-option", "-p", "-t", p3, "@attention_owner", "fakeagent")
+		killed := false
+		c := &Core{
+			Tmux: s.Client,
+			OnFlag: func(fc FlagChange) {
+				if !killed && fc.Swept && fc.Pane == p3 {
+					killed = true
+					s.MustTmux(t, "kill-pane", "-t", p1)
+				}
+			},
+		}
+		if err := c.Clear(ctx, p1); err != nil {
+			t.Fatalf("Clear = %v, want nil", err)
+		}
+		if got := s.Display(t, p2, "#{@attention_status}"); got != wantStatus {
+			t.Errorf("@attention_status = %q, want %q", got, wantStatus)
+		}
+	})
+}

@@ -1053,7 +1053,7 @@ func (c *Core) settle(ctx context.Context, pane string, write []string, r paneRe
 	}
 	if dropped {
 		// The roll-up and the counts are of the flags the sweep left.
-		if err := c.rollUp(ctx, pane, r.col); err != nil {
+		if err := c.rollUp(ctx, pane, r.col); err != nil && !IsGone(err) {
 			return true, err
 		}
 		return true, c.status(ctx, r.col)
@@ -1064,18 +1064,22 @@ func (c *Core) settle(ctx context.Context, pane string, write []string, r paneRe
 			win = f[scanWindowID]
 		}
 	}
-	var panes []string
-	for _, f := range rows {
-		if f[scanWindowID] == win {
-			panes = append(panes, f[scanState]+sep+f[scanFailed])
+	var roll []string
+	if win != "" {
+		var panes []string
+		for _, f := range rows {
+			if f[scanWindowID] == win {
+				panes = append(panes, f[scanState]+sep+f[scanFailed])
+			}
 		}
+		roll = rollUpArgs(win, panes, r.col)
 	}
-	return true, c.render(ctx, rows, clients, r.col, rollUpArgs(pane, panes, r.col))
+	return true, c.render(ctx, rows, clients, r.col, roll)
 }
 
 // render writes the counts of the scan's rows into @attention_status,
-// after the commands first, and redraws every client's status bar.
-func (c *Core) render(ctx context.Context, rows [][]string, clients []string, col Colours, first []string) error {
+// with the commands after it, and redraws every client's status bar.
+func (c *Core) render(ctx context.Context, rows [][]string, clients []string, col Colours, after []string) error {
 	var n Counts
 	// A window in two sessions, grouped or linked, is listed once in each.
 	counted := map[string]bool{}
@@ -1097,8 +1101,10 @@ func (c *Core) render(ctx context.Context, rows [][]string, clients []string, co
 			n.Working++
 		}
 	}
-	args := append(slices.Clone(first), "set-option", "-g", "@attention_status", RenderStatus(n, col), ";")
-	if err := c.runAll(ctx, args); err != nil {
+	// Status goes before any window roll-up so a window that closed between
+	// the scan and this call cannot abort the global status update.
+	args := append([]string{"set-option", "-g", "@attention_status", RenderStatus(n, col), ";"}, after...)
+	if err := c.runAll(ctx, args); err != nil && !IsGone(err) {
 		return err
 	}
 	for _, name := range clients {
