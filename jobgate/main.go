@@ -1,5 +1,6 @@
 // Command jobgate runs a heavy job when the machine has room for it, and a
-// precise measurement while no other job runs. jobgate --help tells how.
+// precise measurement while the other agents' boxes are capped. jobgate
+// --help tells how.
 package main
 
 import (

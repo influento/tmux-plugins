@@ -1,8 +1,8 @@
 // Package gate decides when a job may run: a heavy job shares the machine
-// at low priority, an exclusive one runs while no other job does. Each job
-// is a JSON file in a folder that every jobgate on the machine reads,
-// beside a lock its process holds while it lives, so a job whose process
-// died counts for nothing.
+// at low priority, an exclusive one holds new jobs and caps the running ones
+// in other agents' boxes. Each job is a JSON file in a folder that every
+// jobgate on the machine reads, beside a lock its process holds while it
+// lives, so a job whose process died counts for nothing.
 package gate
 
 import (
@@ -24,7 +24,8 @@ type Kind string
 const (
 	// Heavy shares the machine at low priority.
 	Heavy Kind = "heavy"
-	// Exclusive runs while no other job starts or runs.
+	// Exclusive runs while no other job starts, and the heavy jobs in
+	// other agents' boxes run on under a cap.
 	Exclusive Kind = "exclusive"
 )
 
