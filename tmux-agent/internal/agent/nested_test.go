@@ -2,12 +2,8 @@ package agent
 
 import (
 	"context"
-<<<<<<< HEAD
-	"slices"
-||||||| parent of 0aa97c9 (tmux-agent: a held turn's prose question leaves the agent done)
-=======
 	"os"
->>>>>>> 0aa97c9 (tmux-agent: a held turn's prose question leaves the agent done)
+	"slices"
 	"testing"
 	"time"
 
