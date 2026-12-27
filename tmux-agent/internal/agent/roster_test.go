@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -100,5 +101,30 @@ func TestAroundRowMatchesFormat(t *testing.T) {
 	}
 	if _, ok := parseAroundRow(line[:strings.LastIndex(line, "\x1f")]); ok {
 		t.Error("a line with a field missing is read as whole")
+	}
+}
+
+// The caller's owner is marked wherever tmux lists it: before the caller's
+// own row or after it.
+func TestAroundMarksOwnerInAnyOrder(t *testing.T) {
+	row := func(pane, window, name, owner string) string {
+		return strings.NewReplacer(
+			"#{pane_id}", pane, "#{window_id}", window, "#{window_name}", name,
+			"#{"+optSession+"}", "s-"+name, "#{"+attention.OptOwner+"}", owner,
+			"#{"+attention.OptClosing+"}", "",
+		).Replace(aroundFormat)
+	}
+	boss, own, kid := row("%1", "@1", "boss", ""), row("%2", "@2", "own", "%1"), row("%3", "@3", "kid", "%2")
+	want := []peer{{name: "boss", mark: markOwner}, {name: "kid", mark: markOwned}}
+	e := &Env{Pane: "%2"}
+	for name, lines := range map[string][]string{
+		"owner first": {boss, own, kid},
+		"owner last":  {kid, own, boss},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := e.aroundOf(lines).peers; !slices.Equal(got, want) {
+				t.Errorf("peers = %+v, want %+v", got, want)
+			}
+		})
 	}
 }

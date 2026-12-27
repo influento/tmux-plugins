@@ -136,6 +136,7 @@ func (e *Env) tells(a Agent, ev Event) bool {
 func (e *Env) aroundOf(lines []string) around {
 	var rows []aroundRow
 	var ar around
+	var ownOwner string
 	for _, line := range lines {
 		r, ok := parseAroundRow(line)
 		if !ok {
@@ -147,6 +148,7 @@ func (e *Env) aroundOf(lines []string) around {
 				ok: true, ownWin: r.window, ownName: r.windowName, roster: r.roster, oneShot: r.oneShot,
 				sent: r.promptSent, from: r.promptFrom, nudged: r.nudged,
 			}
+			ownOwner = r.owner
 		}
 	}
 	if !ar.ok {
@@ -155,12 +157,6 @@ func (e *Env) aroundOf(lines []string) around {
 	now := e.now().Unix()
 	ar.now = now
 	marks := map[string]string{} // by window
-	var ownOwner string
-	for _, r := range rows {
-		if r.pane == e.Pane {
-			ownOwner = r.owner
-		}
-	}
 	counted := map[string]bool{} // a pane in a window of two sessions is listed twice
 	for _, r := range rows {
 		if !r.live() || r.window == ar.ownWin || counted[r.pane] {
