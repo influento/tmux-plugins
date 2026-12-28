@@ -12,6 +12,18 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
+// The dashboard's blocks, each by the number its frame shows: an Act's
+// Block is one of them.
+const (
+	BlockRunway   = "1"
+	BlockSpend    = "2"
+	BlockModels   = "3"
+	BlockCache    = "4"
+	BlockContext  = "5"
+	BlockWorkflow = "6–7"
+	BlockSessions = "8"
+)
+
 // Act is what a block's numbers call for.
 type Act struct {
 	Block string `json:"block"`
@@ -26,13 +38,13 @@ func (d *Dashboard) acts(in DashInput) []Act {
 		block string
 		texts []string
 	}{
-		{"1", d.runwayActs(in)},
-		{"2", d.repoActs()},
-		{"3", d.modelActs()},
-		{"4", d.missActs()},
-		{"5", d.contextActs(in)},
-		{"6–7", d.workflowActs(in)},
-		{"8", d.sessionActs(in)},
+		{BlockRunway, d.runwayActs(in)},
+		{BlockSpend, d.repoActs()},
+		{BlockModels, d.modelActs()},
+		{BlockCache, d.missActs()},
+		{BlockContext, d.contextActs(in)},
+		{BlockWorkflow, d.workflowActs(in)},
+		{BlockSessions, d.sessionActs(in)},
 	} {
 		for _, text := range b.texts {
 			acts = append(acts, Act{Block: b.block, Text: text})

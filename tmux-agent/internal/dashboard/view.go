@@ -102,7 +102,7 @@ func (v View) lines(d tally.Dashboard) []line {
 		out = append(out, beside(gap, cards...)...)
 	}
 	// Block 8's frame, question, header and note take 5 lines.
-	rest := v.Height - len(out) - 5 - v.actLines(d, "8", W)
+	rest := v.Height - len(out) - 5 - v.actLines(d, tally.BlockSessions, W)
 	out = append(out, v.card(v.sessions(d, W, max(3, rest)), W, 0, d)...)
 	return out
 }
@@ -319,7 +319,7 @@ func (v View) acts(d tally.Dashboard, num string, w int) []line {
 // window, and where its pace takes it.
 func (v View) runway(d tally.Dashboard, w int) block {
 	p := v.Palette
-	b := block{num: "1", title: "Runway", question: "Will each plan last until its reset?"}
+	b := block{num: tally.BlockRunway, title: "Runway", question: "Will each plan last until its reset?"}
 	const yLabels, right = 6, 18
 	cw, ch := w-4-yLabels-right, runwayRows
 	if cw < 10 {
@@ -424,7 +424,7 @@ func agentsOf(d tally.Dashboard) []string {
 // spend is block 2: the spend by day (hour) and by repository, by agent.
 func (v View) spend(d tally.Dashboard, w int) block {
 	p := v.Palette
-	b := block{num: "2", title: "Spend by day and repository", question: "Where does the money go, and is it growing?"}
+	b := block{num: tally.BlockSpend, title: "Spend by day and repository", question: "Where does the money go, and is it growing?"}
 	agents := agentsOf(d)
 	var legend line
 	for _, a := range agents {
@@ -513,7 +513,7 @@ func (v View) column(sl tally.Slot, agents []string, most float64, r, colw int) 
 // hit rate.
 func (v View) models(d tally.Dashboard) block {
 	p := v.Palette
-	b := block{num: "3", title: "Models and effort", question: "Is an expensive model doing cheap work?"}
+	b := block{num: tally.BlockModels, title: "Models and effort", question: "Is an expensive model doing cheap work?"}
 	b.body = append(b.body, line{draw.Text(fmt.Sprintf("  %-22s%8s  %-12s%8s%11s", "model · effort", "cost", "share", "main hit", "subagents"), p.Overlay1)})
 	var rest float64
 	n := 0
@@ -545,7 +545,7 @@ func (v View) models(d tally.Dashboard) block {
 // cache is block 4: each repository's hit rate and what its misses cost.
 func (v View) cache(d tally.Dashboard) block {
 	p := v.Palette
-	b := block{num: "4", title: "Cache, by repository", question: "Which work keeps paying to fill its cache again?"}
+	b := block{num: tally.BlockCache, title: "Cache, by repository", question: "Which work keeps paying to fill its cache again?"}
 	b.body = append(b.body, line{draw.Text(fmt.Sprintf("%-18s%7s%9s   of its spend", "repository", "hit", "misses"), p.Overlay1)})
 	for _, r := range d.Repos[:min(6, len(d.Repos))] {
 		share := 0.0
@@ -575,7 +575,7 @@ func (v View) cache(d tally.Dashboard) block {
 // context is block 5: the spend of sessions by their p90 context.
 func (v View) context(d tally.Dashboard, w int) block {
 	p := v.Palette
-	b := block{num: "5", title: "Context size", question: "How much do huge contexts cost?"}
+	b := block{num: tally.BlockContext, title: "Context size", question: "How much do huge contexts cost?"}
 	inner := w - 4
 	bw := inner - 10 - 15
 	top := 0.0
@@ -600,7 +600,7 @@ func (v View) context(d tally.Dashboard, w int) block {
 // workflow is blocks 6–7: what subagents, cold returns and moves came to.
 func (v View) workflow(d tally.Dashboard, w int) block {
 	p := v.Palette
-	b := block{num: "6–7", title: "Workflow and keep-warm", question: "Do subagents, warm pings and moves pay off?"}
+	b := block{num: tally.BlockWorkflow, title: "Workflow and keep-warm", question: "Do subagents, warm pings and moves pay off?"}
 	f := d.Workflow
 	share := func(x float64) string {
 		if x == 0 {
@@ -748,7 +748,7 @@ func joinShort(spans []tally.GapSpan) []tally.GapSpan {
 // sessions is block 8: the sessions that cost most, as many as n.
 func (v View) sessions(d tally.Dashboard, w, n int) block {
 	p := v.Palette
-	b := block{num: "8", title: "Sessions that cost most", question: "Is one session burning far more than the rest?"}
+	b := block{num: tally.BlockSessions, title: "Sessions that cost most", question: "Is one session burning far more than the rest?"}
 	key := min(60, max(20, w-4-3-8-8-3-22-12))
 	b.body = append(b.body, line{draw.Text(fmt.Sprintf("   %-*s%8s%8s   %-22s%12s", key, "session", "cost", "share", "most of it", "p90 context"), p.Overlay1)})
 	for _, r := range d.Sessions[:min(n, len(d.Sessions))] {

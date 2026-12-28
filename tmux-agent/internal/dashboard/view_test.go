@@ -327,6 +327,26 @@ func TestHugeContextSelection(t *testing.T) {
 	})
 }
 
+// Each of the tally's blocks has a card that shows the block's acts.
+func TestRenderActsOfEachBlock(t *testing.T) {
+	t.Parallel()
+	blocks := []string{
+		tally.BlockRunway, tally.BlockSpend, tally.BlockModels, tally.BlockCache,
+		tally.BlockContext, tally.BlockWorkflow, tally.BlockSessions,
+	}
+	d := tally.Dashboard{Period: "7d", Context: make([]tally.ContextSlice, 4)}
+	for _, b := range blocks {
+		d.Acts = append(d.Acts, tally.Act{Block: b, Text: "act of block " + b})
+	}
+	lines, _ := Render(d, View{Width: 120, Height: 40, Palette: testPalette, Loc: time.UTC})
+	screen := strings.Join(lines, "\n")
+	for _, a := range d.Acts {
+		if n := strings.Count(screen, a.Text); n != 1 {
+			t.Errorf("%q shows %d times; want once", a.Text, n)
+		}
+	}
+}
+
 // Click hit spans use terminal cell width so wide runes in header chips do not
 // shrink a chip's hit box or shift subsequent chips' hit columns.
 func TestRenderHitsWide(t *testing.T) {
