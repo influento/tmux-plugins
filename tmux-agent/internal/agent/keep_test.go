@@ -352,15 +352,18 @@ func (f *errWarmForTmux) Run(context.Context, ...string) (string, error) {
 	f.runs++
 	return "", nil
 }
+
 func (f *errWarmForTmux) Output(_ context.Context, args ...string) (string, error) {
 	if slices.Contains(args, f.want) {
 		return "", f.err
 	}
 	return "", nil
 }
+
 func (f *errWarmForTmux) Option(context.Context, string, string, string) (string, bool, error) {
 	return "", false, nil
 }
+
 func (f *errWarmForTmux) LoadBuffer(context.Context, string, []byte) error {
 	f.runs++
 	return nil
