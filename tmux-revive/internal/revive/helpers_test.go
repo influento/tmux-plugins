@@ -590,6 +590,11 @@ func TestSystemdStopping(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "empty stdout exits zero",
+			script:  "exit 0\n",
+			wantErr: true,
+		},
+		{
 			name:    "unreachable bus",
 			script:  "echo 'Failed to connect to bus' >&2; exit 1\n",
 			wantErr: true,

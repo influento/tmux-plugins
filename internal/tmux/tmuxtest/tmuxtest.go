@@ -82,6 +82,15 @@ if [ ! -t 0 ]; then cat > "$f/stdin"; fi
 // StubScript is the default body of a stub: it records its call and exits 0.
 const StubScript = "#!/bin/sh\n" + RecordCall + "exit 0\n"
 
+// systemctlStubScript records its call, prints "running" for
+// is-system-running (system or --user), and exits 0.
+const systemctlStubScript = "#!/bin/sh\n" + RecordCall +
+	"case \"$1\" in\n" +
+	"  is-system-running) echo running ;;\n" +
+	"  --user) [ \"$2\" = \"is-system-running\" ] && echo running ;;\n" +
+	"esac\n" +
+	"exit 0\n"
+
 // NewSandbox creates the directories and the default stubs: notify-send,
 // claude, swaymsg, systemctl, systemd-inhibit, busctl and loginctl. The runtime directory is short because a unix socket path must fit
 // in 108 bytes, and t.TempDir paths do not.
@@ -147,9 +156,10 @@ func NewSandbox(t testing.TB) *Sandbox {
 	if err := os.MkdirAll(s.env["TMPDIR"], 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"notify-send", "claude", "swaymsg", "systemctl", "systemd-inhibit", "busctl", "loginctl"} {
+	for _, name := range []string{"notify-send", "claude", "swaymsg", "systemd-inhibit", "busctl", "loginctl"} {
 		s.Stub(t, name, StubScript)
 	}
+	s.Stub(t, "systemctl", systemctlStubScript)
 	return s
 }
 

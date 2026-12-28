@@ -180,10 +180,10 @@ func systemdState(ctx context.Context, args ...string) (string, error) {
 	case "initializing", "starting", "running", "degraded", "maintenance", "stopping", "offline":
 		return state, nil
 	case "":
-		if err == nil {
-			return "", nil
+		if err != nil {
+			return "", fmt.Errorf("systemctl %s: %w", strings.Join(args, " "), commandError(err))
 		}
-		return "", fmt.Errorf("systemctl %s: %w", strings.Join(args, " "), commandError(err))
+		return "", fmt.Errorf("systemctl %s: empty output", strings.Join(args, " "))
 	default:
 		if err != nil {
 			return "", fmt.Errorf("systemctl %s: %q: %w", strings.Join(args, " "), state, commandError(err))

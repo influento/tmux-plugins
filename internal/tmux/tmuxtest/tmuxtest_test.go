@@ -204,3 +204,28 @@ func TestSandboxOutOfTimeGoes(t *testing.T) {
 		}
 	}
 }
+
+func TestSystemctlStub(t *testing.T) {
+	t.Parallel()
+	sb := NewSandbox(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"is-system-running"}, "running\n"},
+		{[]string{"--user", "is-system-running"}, "running\n"},
+		{[]string{"--user", "daemon-reload"}, ""},
+		{[]string{"--user", "start", "foo.timer"}, ""},
+	} {
+		out, err := sb.Cmd(t, "systemctl", tc.args...).Output()
+		if err != nil {
+			t.Fatalf("systemctl %v: %v", tc.args, err)
+		}
+		if string(out) != tc.want {
+			t.Errorf("systemctl %v = %q, want %q", tc.args, out, tc.want)
+		}
+	}
+	if got := len(sb.Calls("systemctl")); got != 4 {
+		t.Errorf("recorded systemctl calls = %d, want 4", got)
+	}
+}

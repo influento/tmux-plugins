@@ -1330,7 +1330,8 @@ Rules:
   server, or finds no sessions besides those, writes nothing: `kill-server` runs `session-closed` hooks as the server goes
   down. There is no `after-kill-session` hook in tmux 3.8. A save that
   loses panes, or a pane's command or program, while systemd reports `stopping`
-  (system or `--user`) writes nothing either: programs die before tmux.
+  (system or `--user`) or its state cannot be determined writes nothing either:
+  programs die before tmux.
 - Saves wait for `@revive_ready`. Attach and restore set it, even past
   their deadline, once the saved state is back; tmux-init sets it only on
   a server that already has sessions (prefix r, the first run after an
