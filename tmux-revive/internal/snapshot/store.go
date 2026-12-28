@@ -99,7 +99,8 @@ func (s *Store) At(t time.Time) (snap *Snapshot, e Entry, ok bool, err error) {
 
 // newest returns the newest readable snapshot whose entry passes keep. A
 // file that cannot be read, such as one cut short by a crash, is passed
-// over.
+// over, with a line in the log: the caller then works from an older state,
+// or from none.
 func (s *Store) newest(keep func(Entry) bool) (*Snapshot, Entry, bool, error) {
 	es, err := s.Entries()
 	if err != nil {
@@ -109,9 +110,12 @@ func (s *Store) newest(keep func(Entry) bool) (*Snapshot, Entry, bool, error) {
 		if !keep(es[i]) {
 			continue
 		}
-		if snap, err := s.Load(es[i].Path); err == nil {
+		snap, err := s.Load(es[i].Path)
+		if err == nil {
 			return snap, es[i], true, nil
 		}
+		// Load's error names the file.
+		s.Logf(time.Now(), "snapshot skipped: %v", err)
 	}
 	return nil, Entry{}, false, nil
 }

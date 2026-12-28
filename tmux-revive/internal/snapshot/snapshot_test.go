@@ -250,6 +250,48 @@ func TestLatestSkipsUnreadable(t *testing.T) {
 	}
 }
 
+// A snapshot that is passed over leaves a line in the log that names it and
+// says why: an older state came back, or none, and the log is where to look.
+func TestSkippedSnapshotIsLogged(t *testing.T) {
+	t.Parallel()
+	st := &Store{Dir: t.TempDir()}
+	if _, err := st.Write(snapOf(sess("proj-a")), "", 0); err != nil {
+		t.Fatal(err)
+	}
+	const cut, otherFormat = "20990101T000000.000000000Z.json", "20990102T000000.000000000Z.json"
+	dir := filepath.Join(st.Dir, "snapshots")
+	for name, body := range map[string]string{
+		cut:         `{"version": 1, "sess`,
+		otherFormat: `{"version": 99, "sessions": []}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, ok, err := st.Latest(); err != nil || !ok {
+		t.Fatalf("Latest: %v, %v; want the readable one", ok, err)
+	}
+	b, err := os.ReadFile(filepath.Join(st.Dir, "log"))
+	if err != nil {
+		t.Fatalf("no log of the skipped snapshots: %v", err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("log has %d lines, want one for each skipped snapshot:\n%s", len(lines), b)
+	}
+	// Newest first, as they are tried.
+	for i, want := range [][]string{
+		{otherFormat, "skipped", "format 99"},
+		{cut, "skipped", "unexpected end of JSON input"},
+	} {
+		for _, w := range want {
+			if !strings.Contains(lines[i], w) {
+				t.Errorf("log line %d = %q, want %q in it", i+1, lines[i], w)
+			}
+		}
+	}
+}
+
 // Scrollback can hold secrets: the folders are 0700, the files 0600.
 func TestStoreModes(t *testing.T) {
 	st := &Store{Dir: filepath.Join(t.TempDir(), "tmux-revive")}
