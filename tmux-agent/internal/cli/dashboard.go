@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
@@ -388,24 +389,46 @@ func mouse(k string) (button, x, y int, ok bool) {
 }
 
 // splitKeys splits what reads gave into keys, and the start of an escape
-// sequence the next read ends: a held key, a turn of the wheel or keys
-// typed meanwhile come in one read, and a read can end in a sequence. An
-// escape sequence (ESC [ up to a letter or ~) is one key; a lone ESC is
-// one too, unless it ends a read that filled the buffer (full).
+// sequence or of a character the next read ends: a held key, a turn of the
+// wheel or keys typed meanwhile come in one read, and a read can end in a
+// sequence. An escape sequence (ESC [ up to its final byte) is one key, and
+// so is a character of several bytes; a lone ESC is one too, unless it ends
+// a read that filled the buffer (full).
 func splitKeys(in string, full bool) (keys []string, rest string) {
 	for in != "" {
-		n := 1
-		if strings.HasPrefix(in, "\x1b[") {
-			end := strings.IndexAny(in[2:], "ABCDHF~Mm")
-			if end < 0 {
+		var n int
+		switch {
+		case strings.HasPrefix(in, csi):
+			if n = csiLen(in); n == 0 {
 				return keys, in
 			}
-			n = end + 3
-		} else if in == "\x1b" && full {
+		case in == "\x1b" && full, !utf8.FullRuneInString(in):
 			return keys, in
+		default:
+			_, n = utf8.DecodeRuneInString(in)
 		}
 		keys = append(keys, in[:n])
 		in = in[n:]
 	}
 	return keys, ""
+}
+
+const csi = "\x1b["
+
+// csiLen is the length of the CSI sequence in starts with, 0 when its end
+// is still to come. After ESC [ come parameter and intermediate bytes
+// (space to ?), then one final byte (@ to ~), whichever key it is: a
+// sequence that waits for a final byte the code knows holds every later
+// key back. Any other byte (a control character, the next ESC) is no part
+// of a sequence, which ends before it.
+func csiLen(in string) int {
+	for i := len(csi); i < len(in); i++ {
+		switch c := in[i]; {
+		case c >= '@' && c <= '~':
+			return i + 1
+		case c < ' ' || c > '~':
+			return i
+		}
+	}
+	return 0
 }
