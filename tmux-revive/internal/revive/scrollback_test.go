@@ -330,3 +330,39 @@ func TestCaptureSkipsPaintingPaneWithoutPruning(t *testing.T) {
 		t.Errorf("p1 scrollback after painting = %q, %v; want %q", b, err, "line-1\n")
 	}
 }
+
+func TestFinishKeepsAlreadyClearedPainting(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a", Command: "sleep 60"})
+	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
+	s.MustTmux(t, "set-option", "-p", "-t", pane, OptPainting, "0")
+
+	w := snapshot.Window{
+		ID:         "w1",
+		Index:      0,
+		AutoRename: true,
+		Active:     true,
+		Panes:      []snapshot.Pane{{ID: "p1", Index: 0, Active: true}},
+	}
+	snap := &snapshot.Snapshot{
+		Sessions: []snapshot.Session{{Name: "proj-a", Windows: []snapshot.Window{w}}},
+	}
+	wins := []*restoreWindow{{
+		session:  "proj-a",
+		first:    true,
+		w:        w,
+		panes:    []string{pane},
+		painting: []bool{true},
+	}}
+	r := &Reviver{Tmux: s.Client, Store: &snapshot.Store{Dir: t.TempDir()}, LockDir: t.TempDir()}
+
+	if _, err := r.finish(context.Background(), snap, wins, Report{Sessions: []string{"proj-a"}}, nil); err != nil {
+		t.Fatalf("finish() err = %v, want nil", err)
+	}
+	if v, ok, err := s.Client.Option(context.Background(), "-p", pane, OptPainting); err != nil || !ok || v != "0" {
+		t.Errorf("%s = %q (ok=%v, err=%v), want 0", OptPainting, v, ok, err)
+	}
+	if v, ok, err := s.Client.Option(context.Background(), "-p", pane, OptPaneID); err != nil || !ok || v != "p1" {
+		t.Errorf("%s = %q (ok=%v, err=%v), want p1", OptPaneID, v, ok, err)
+	}
+}

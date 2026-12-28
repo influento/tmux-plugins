@@ -521,9 +521,9 @@ func (r *Reviver) finish(ctx context.Context, snap *snapshot.Snapshot, wins []*r
 			}
 			p := rw.w.Panes[i]
 			if rw.painting[i] {
-				// Set before @revive_pane (which wakes paint) and with -o so
+				// Set before @revive_pane (which wakes paint) and with -qo so
 				// a paint that already timed out and set 0 is not overwritten.
-				args = append(args, "set-option", "-po", "-t", id, OptPainting, "1", ";")
+				args = append(args, "set-option", "-pqo", "-t", id, OptPainting, "1", ";")
 			}
 			if p.ID != "" {
 				args = append(args, "set-option", "-p", "-t", id, OptPaneID, p.ID, ";")

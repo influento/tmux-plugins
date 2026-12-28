@@ -36,10 +36,12 @@ func (a *app) paint(file string) error {
 	if v, ok, err := a.tmux.Option(ctx, "-g", "", "default-command"); err == nil && ok {
 		command = v
 	}
-	if pane != "" {
-		_, _ = a.tmux.Run(ctx, "set-option", "-p", "-t", pane, revive.OptPainting, "0")
-	}
 	cancel()
+	if pane != "" {
+		clearCtx, clearCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_, _ = a.tmux.Run(clearCtx, "set-option", "-p", "-t", pane, revive.OptPainting, "0")
+		clearCancel()
+	}
 	if shell == "" {
 		shell = a.getenv("SHELL")
 	}
