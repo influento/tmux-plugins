@@ -216,6 +216,8 @@ type restoreWindow struct {
 	// panes are the tmux pane ids, one per saved pane in its order; "" for
 	// a pane that could not be made. The window exists when panes[0] does.
 	panes []string
+	// painting[i] is true when pane i was started with tmux-revive paint.
+	painting []bool
 }
 
 // creation is a command that makes one pane, the first of a new session
@@ -255,7 +257,13 @@ func (l liveState) missing(snap *snapshot.Snapshot) []*restoreWindow {
 					l.panes[id] = true
 				}
 			}
-			wins = append(wins, &restoreWindow{session: sess.Name, first: first, w: w, panes: make([]string, len(w.Panes))})
+			wins = append(wins, &restoreWindow{
+				session:  sess.Name,
+				first:    first,
+				w:        w,
+				panes:    make([]string, len(w.Panes)),
+				painting: make([]bool, len(w.Panes)),
+			})
 			first = false
 		}
 	}
@@ -297,7 +305,9 @@ func (r *Reviver) createSessions(ctx context.Context, wins []*restoreWindow, liv
 			"-x", strconv.Itoa(max(rw.w.Width, 10)), "-y", strconv.Itoa(max(rw.w.Height, 5))}
 		cmd = append(cmd, r.paneArgs(rw.w, p, true)...)
 		cmd = append(cmd, "-P", "-F", "#{pane_id} #{window_index}")
-		cs = append(cs, creation{cmd: appendCommand(cmd, r.paneCommand(p)), rw: rw})
+		pcmd := r.paneCommand(p)
+		rw.painting[0] = pcmd != ""
+		cs = append(cs, creation{cmd: appendCommand(cmd, pcmd), rw: rw})
 	}
 	err := r.createPanes(ctx, "create sessions", cs)
 	var made []string
@@ -335,7 +345,9 @@ func (r *Reviver) createWindows(ctx context.Context, wins []*restoreWindow, live
 		cmd := []string{"new-window", "-d", "-t", target}
 		cmd = append(cmd, r.paneArgs(rw.w, p, true)...)
 		cmd = append(cmd, "-P", "-F", "#{pane_id}")
-		c := creation{cmd: appendCommand(cmd, r.paneCommand(p)), rw: rw}
+		pcmd := r.paneCommand(p)
+		rw.painting[0] = pcmd != ""
+		c := creation{cmd: appendCommand(cmd, pcmd), rw: rw}
 		if free {
 			indexed = append(indexed, c)
 		} else {
@@ -362,7 +374,9 @@ func (r *Reviver) splitPanes(ctx context.Context, wins []*restoreWindow) error {
 			cmd := []string{"split-window", "-d", "-t", first}
 			cmd = append(cmd, r.paneArgs(rw.w, p, false)...)
 			cmd = append(cmd, "-P", "-F", "#{pane_id}")
-			cmd = appendCommand(cmd, r.paneCommand(p))
+			pcmd := r.paneCommand(p)
+			rw.painting[k] = pcmd != ""
+			cmd = appendCommand(cmd, pcmd)
 			cmd = append(cmd, ";", "select-layout", "-t", first, "tiled")
 			cs = append(cs, creation{cmd: cmd, rw: rw, pane: k})
 		}
@@ -506,6 +520,11 @@ func (r *Reviver) finish(ctx context.Context, snap *snapshot.Snapshot, wins []*r
 				continue
 			}
 			p := rw.w.Panes[i]
+			if rw.painting[i] {
+				// Set before @revive_pane (which wakes paint) and with -o so
+				// a paint that already timed out and set 0 is not overwritten.
+				args = append(args, "set-option", "-po", "-t", id, OptPainting, "1", ";")
+			}
 			if p.ID != "" {
 				args = append(args, "set-option", "-p", "-t", id, OptPaneID, p.ID, ";")
 			}

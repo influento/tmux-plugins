@@ -1196,6 +1196,129 @@ func TestPaintWaitsForItsPane(t *testing.T) {
 	})
 }
 
+// A Capture that runs right after Restore unlocks, before paint has read
+// the scrollback file and printed it, must neither overwrite nor prune the
+// pane's scrollback file. Once paint finishes, Capture records the pane
+// normally.
+func TestRestorePaintProtectedFromCapture(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	dir := e.mkdir(t, "proj-a")
+	gateDir := t.TempDir()
+	started := filepath.Join(gateDir, "started")
+	goFile := filepath.Join(gateDir, "go")
+	realSelf := filepath.Join(e.Bin, "tmux-revive")
+	wrapper := filepath.Join(gateDir, "gated-revive")
+	script := fmt.Sprintf("#!/bin/sh\n: > %s\nwhile [ ! -e %s ]; do sleep 0.02; done\nexec %s \"$@\"\n",
+		shell.Quote(started), shell.Quote(goFile), shell.Quote(realSelf))
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	const paneID = "0123456789ab"
+	const savedText = "saved-scrollback\n"
+	if _, err := e.store.WriteScrollback(paneID, []byte(savedText)); err != nil {
+		t.Fatal(err)
+	}
+	snap := &snapshot.Snapshot{
+		Version: snapshot.Version,
+		Sessions: []snapshot.Session{{
+			Name: "proj-a",
+			Windows: []snapshot.Window{{
+				ID:     "win-1",
+				Index:  0,
+				Name:   "sh",
+				Width:  80,
+				Height: 24,
+				Active: true,
+				Panes: []snapshot.Pane{{
+					ID:     paneID,
+					Index:  0,
+					Cwd:    dir,
+					Active: true,
+				}},
+			}},
+		}},
+	}
+	r := &revive.Reviver{
+		Tmux:    e.tmux,
+		Store:   e.store,
+		LockDir: filepath.Join(e.RuntimeDir, "tmux-revive"),
+		Self:    wrapper,
+	}
+	if _, err := r.Restore(context.Background(), snap, snapshot.Entry{}); err != nil {
+		t.Fatalf("Restore() err = %v", err)
+	}
+	tmuxtest.WaitFor(t, 5*time.Second, "paint wrapper started", func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	})
+
+	// Capture while paint is still blocked before reading the scrollback file.
+	if err := r.Capture(context.Background()); err != nil {
+		t.Fatalf("Capture() while paint blocked = %v", err)
+	}
+	sbPath, err := e.store.ScrollbackPath(paneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(sbPath); err != nil || string(b) != savedText {
+		t.Fatalf("scrollback while paint blocked = %q, %v; want %q", b, err, savedText)
+	}
+
+	// Release paint and wait for it to print the scrollback and clear @revive_painting.
+	if err := os.WriteFile(goFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pane := strings.TrimSpace(e.mustTmux(t, "list-panes", "-t", "=proj-a:0", "-F", "#{pane_id}"))
+	tmuxtest.WaitFor(t, 5*time.Second, "paint finished and cleared @revive_painting", func() bool {
+		v, ok, err := e.tmux.Option(context.Background(), "-p", pane, revive.OptPainting)
+		if err != nil || !ok || v != "0" {
+			return false
+		}
+		out, err := e.tmux.Output(context.Background(), "capture-pane", "-p", "-t", pane)
+		return err == nil && strings.Contains(out, "saved-scrollback")
+	})
+
+	// Now Capture should record the painted scrollback normally.
+	if err := r.Capture(context.Background()); err != nil {
+		t.Fatalf("Capture() after paint finished = %v", err)
+	}
+	if b, err := os.ReadFile(sbPath); err != nil || !strings.Contains(string(b), "saved-scrollback") {
+		t.Errorf("scrollback after paint finished = %q, %v; want %q", b, err, "saved-scrollback")
+	}
+}
+
+// When list-panes returns empty output (exit 0), Capture returns early
+// without pruning existing scrollback files.
+func TestCaptureEmptyListPanesDoesNotPrune(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	called := filepath.Join(t.TempDir(), "list-panes.called")
+	fakeTmux := filepath.Join(e.Bin, "tmux")
+	script := fmt.Sprintf("#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = \"list-panes\" ]; then\n    : > %s\n    exit 0\n  fi\ndone\necho 2000\n",
+		shell.Quote(called))
+	if err := os.WriteFile(fakeTmux, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.WriteScrollback("saved-p1", []byte("kept\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	e.revive(t, "capture")
+
+	if _, err := os.Stat(called); err != nil {
+		t.Fatalf("fake tmux list-panes was not called: %v", err)
+	}
+	p, err := e.store.ScrollbackPath("saved-p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(p); err != nil || string(b) != "kept\n" {
+		t.Errorf("saved-p1 scrollback = %q, %v; want %q", b, err, "kept\n")
+	}
+}
+
 // sizeShell logs, when it runs as a pane's shell (no arguments) in a
 // placed pane, the terminal size it starts with and the size tmux gives
 // its pane, in a file named after the pane's saved id.

@@ -16,7 +16,8 @@ import (
 // as tmux would have started it: default-command through default-shell,
 // or default-shell as a login shell.
 func (a *app) paint(file string) error {
-	if pane := a.getenv("TMUX_PANE"); pane != "" {
+	pane := a.getenv("TMUX_PANE")
+	if pane != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), placeWait)
 		a.waitPlaced(ctx, pane)
 		if f, ok := a.stdout.(interface{ Fd() uintptr }); ok {
@@ -34,6 +35,9 @@ func (a *app) paint(file string) error {
 	}
 	if v, ok, err := a.tmux.Option(ctx, "-g", "", "default-command"); err == nil && ok {
 		command = v
+	}
+	if pane != "" {
+		_, _ = a.tmux.Run(ctx, "set-option", "-p", "-t", pane, revive.OptPainting, "0")
 	}
 	cancel()
 	if shell == "" {

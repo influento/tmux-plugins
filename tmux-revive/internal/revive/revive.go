@@ -45,6 +45,11 @@ const (
 	// OptPaneID is a pane's id, kept across restarts; it names the pane's
 	// scrollback file.
 	OptPaneID = "@revive_pane"
+	// OptPainting is set to 1 on a restored pane while tmux-revive paint
+	// has not finished printing its saved scrollback, so Capture keeps its
+	// file in live without overwriting it. paint sets it to 0 when done,
+	// and restore sets it with -po so a late finish cannot overwrite 0.
+	OptPainting = "@revive_painting"
 	// OptCommand is what restore types into a pane's shell. tmux-agent
 	// sets it for an agent's resume; anything else may set it too.
 	OptCommand = "@revive_cmd"

@@ -1301,7 +1301,7 @@ Packages in `tmux-revive/internal/`:
   the bash script (characterization) and tmux-revive.
 
 Options: `@revive_ready` and `@revive_clients` (server), `@revive_forgotten` (session),
-`@revive_id` (window), `@revive_pane`, `@revive_cmd` and `@revive_skip`
+`@revive_id` (window), `@revive_pane`, `@revive_cmd`, `@revive_painting` and `@revive_skip`
 (pane: not saved, and its cell left out of the window's layout; tmux-agent
 sets it on the panel), and in
 tmux.conf `@revive_programs`, `@revive_scrollback_lines` (2000),
@@ -1348,8 +1348,13 @@ Rules:
   `/dev/pts/N`. Attach exits 3 when tmux takes connections but does not
   answer, so tmux-attach gives the plain shell instead of a retry.
 - Saves coalesce: a save that finds another one queued exits; the queued
-  one waits `--settle`, then takes the save lock. Restore holds the save
-  lock, so no save sees a half-restored server.
+  one waits `--settle`, then takes the save lock. Restore and scrollback
+  capture hold the save lock too, so neither sees a half-restored server.
+  Because `tmux-revive paint` runs inside each restored pane after restore
+  releases the lock, restore marks those panes `@revive_painting` (`1`,
+  with `-po` so a paint that already finished is not overwritten), `paint`
+  sets it to `0` once it prints the scrollback, and capture keeps marked
+  panes in `live` without overwriting their files.
 - A save with the same state writes nothing. A save with the same
   sessions, windows and panes (other folders, layouts, names) replaces the
   newest snapshot, so resizes and `cd` do not push older states out.

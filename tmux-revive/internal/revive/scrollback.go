@@ -8,26 +8,37 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux"
 )
 
 // Capture saves the scrollback of every pane that has an id (a save gives
 // it one), one file per pane, replaced each time and kept out of the
-// snapshots. A pane showing a full-screen program (the alternate screen)
-// saves what the program covers, not the program's screen: that is not
-// scrollback, and restore starts the program again anyway. Files of panes
-// that are neither live nor in a kept snapshot go.
+// snapshots. It takes the save lock so it never runs against a
+// half-restored server or races with a save assigning pane ids. A restored
+// pane whose paint has not finished carries OptPainting ("1"): Capture
+// keeps its id in live so its scrollback file is not pruned, and skips
+// overwriting it until paint sets the option to "0". A pane showing a
+// full-screen program (the alternate screen) saves what the program
+// covers, not the program's screen: that is not scrollback, and restore
+// starts the program again anyway. Files of panes that are neither live
+// nor in a kept snapshot go.
 func (r *Reviver) Capture(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	unlock, err := lockfile.Lock(ctx, r.lockPath("save"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	lines, _ := r.intOption(ctx, OptScrollbackLines, DefaultScrollbackLines)
 	if lines == 0 {
 		return nil
 	}
 	out, err := r.Tmux.Output(ctx, "list-panes", "-a", "-F", strings.Join([]string{
 		"#{pane_id}", "#{" + OptPaneID + "}", "#{alternate_on}", "#{cursor_y}", "#{history_size}", "#{" + OptReady + "}",
-		"#{alternate_saved_y}",
+		"#{alternate_saved_y}", "#{" + OptPainting + "}",
 	}, sep))
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -38,21 +49,31 @@ func (r *Reviver) Capture(ctx context.Context) error {
 		}
 		return err
 	}
+	rows := outLines(out)
+	if len(rows) == 0 {
+		return nil
+	}
 	live := map[string]bool{}
 	var errs []error
 	var changed bool
-	for _, line := range outLines(out) {
+	for _, line := range rows {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		f := strings.Split(line, sep)
-		if len(f) != 7 || f[1] == "" {
+		if len(f) != 8 {
 			continue
 		}
 		if f[5] != "1" {
 			return nil // not restored yet: its panes have no ids worth keeping
 		}
+		if f[1] == "" {
+			continue
+		}
 		live[f[1]] = true
+		if f[7] == "1" {
+			continue // paint has not finished printing the saved scrollback
+		}
 		var text string
 		var err error
 		if f[2] == "1" {
