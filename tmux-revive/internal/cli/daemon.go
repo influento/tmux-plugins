@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"hash/fnv"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
@@ -22,24 +24,31 @@ func (a *app) scrollbackLoop() error {
 		return err
 	}
 	defer unlock()
+	// tmux sends its run-shell jobs SIGTERM as it exits: the loop ends, and
+	// a tick under way gives up its save and capture.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
+	defer stop()
 	replaced := replacedCheck()
 	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		interval := a.r.ScrollbackInterval(ctx)
+		octx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		interval := a.r.ScrollbackInterval(octx)
 		cancel()
 		if interval == 0 {
 			return nil
 		}
 		for range interval {
-			if !alive() {
+			// A signal comes first: a loop that it ends runs no new program.
+			if ctx.Err() != nil || !alive() {
 				return nil
 			}
 			if replaced() {
 				return errReplaced
 			}
-			time.Sleep(time.Second)
+			if !sleepCtx(ctx, time.Second) {
+				return nil
+			}
 		}
-		a.tick()
+		a.tick(ctx)
 	}
 }
 
@@ -70,8 +79,8 @@ func (a *app) perServer(name string) (unlock func(), alive func() bool, ok bool,
 // tick is one round of the scrollback timer: a save, which also sees
 // programs started since the last tmux event and gives new panes their
 // ids, then a capture, which keeps only panes with an id.
-func (a *app) tick() {
-	a.saveAndCapture(context.Background(), saveTime, "timed")
+func (a *app) tick(ctx context.Context) {
+	a.saveAndCapture(ctx, saveTime, "timed")
 }
 
 // saveTime is the most a save and capture gets. One that still runs then
