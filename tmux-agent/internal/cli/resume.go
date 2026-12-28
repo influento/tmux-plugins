@@ -8,11 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/foreground"
@@ -147,24 +144,16 @@ func (a *app) resumeLoop(p *resume.Popup, from resumeFrom, stdin io.Reader) erro
 	}
 	defer t.close()
 	view := resume.View{Palette: theme.Read(context.Background(), a.tmux), Marks: marks(a.reg)}
-	keys := make(chan string)
-	go t.keys(keys)
-	resized := make(chan os.Signal, 1)
-	signal.Notify(resized, syscall.SIGWINCH)
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
-	defer signal.Stop(resized)
-	defer signal.Stop(stop)
 	for {
 		view.Width, view.Height = t.size()
 		view.Now = time.Now()
 		t.draw(p.Render(view))
 		select {
-		case <-stop:
+		case <-t.stop:
 			return nil
-		case <-resized:
+		case <-t.resized:
 			continue
-		case k, ok := <-keys:
+		case k, ok := <-t.keys:
 			if !ok {
 				return nil
 			}
