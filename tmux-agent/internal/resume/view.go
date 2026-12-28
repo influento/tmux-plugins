@@ -335,7 +335,7 @@ func age(x agent.PastSession, now time.Time) int64 { return max(0, int64(now.Sub
 func dayName(at, now time.Time) string {
 	at = at.In(now.Location())
 	days := 0
-	for d := now; d.YearDay() != at.YearDay() && days < 7; d = d.AddDate(0, 0, -1) {
+	for d := now; (d.Year() != at.Year() || d.YearDay() != at.YearDay()) && days < 7; d = d.AddDate(0, 0, -1) {
 		days++
 	}
 	weekday := strings.ToLower(at.Weekday().String())

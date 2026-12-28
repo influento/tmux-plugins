@@ -67,6 +67,30 @@ func TestDayName(t *testing.T) {
 	}
 }
 
+// A day of another year is no day of this week, whatever its place in
+// its year; the days before a new year still count back across it.
+func TestDayNameAcrossYears(t *testing.T) {
+	t.Parallel()
+	newYear := time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC) // a Friday
+	for _, tt := range []struct {
+		name    string
+		at, now time.Time
+		want    string
+	}{
+		{"today's date a year ago", now.AddDate(-1, 0, 0), now, "last thursday"},
+		{"yesterday's date a year ago", now.AddDate(-1, 0, -1), now, "last wednesday"},
+		{"the last day of the old year", newYear.AddDate(0, 0, -1), newYear, "yesterday"},
+		{"three days before the new year", newYear.AddDate(0, 0, -3), newYear, "tuesday"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := dayName(tt.at, tt.now); got != tt.want {
+				t.Errorf("dayName(%s, %s) = %q; want %q", tt.at.Format(time.DateOnly), tt.now.Format(time.DateOnly), got, tt.want)
+			}
+		})
+	}
+}
+
 // Outside every repository with sessions the popup opens on all of them.
 func TestNewWithNoSessionsInRepo(t *testing.T) {
 	t.Parallel()
