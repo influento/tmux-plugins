@@ -880,7 +880,7 @@ func TestRestoreIndexCollisionKeepsLaterWindow(t *testing.T) {
 			},
 		}},
 	}
-	en, err := e.store.Write(snap, "")
+	en, err := e.store.Write(snap, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
