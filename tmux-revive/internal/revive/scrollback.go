@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/influento/tmux-plugins/internal/tmux"
 )
 
 // Capture saves the scrollback of every pane that has an id (a save gives
@@ -16,6 +18,9 @@ import (
 // scrollback, and restore starts the program again anyway. Files of panes
 // that are neither live nor in a kept snapshot go.
 func (r *Reviver) Capture(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	lines, _ := r.intOption(ctx, OptScrollbackLines, DefaultScrollbackLines)
 	if lines == 0 {
 		return nil
@@ -24,14 +29,24 @@ func (r *Reviver) Capture(ctx context.Context) error {
 		"#{pane_id}", "#{" + OptPaneID + "}", "#{alternate_on}", "#{cursor_y}", "#{history_size}", "#{" + OptReady + "}",
 		"#{alternate_saved_y}",
 	}, sep))
-	if err := noServer(err); errors.Is(err, errNoServer) {
-		return nil
-	} else if err != nil {
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		if errors.Is(noServer(err), errNoServer) {
+			return nil
+		}
 		return err
 	}
 	live := map[string]bool{}
 	var errs []error
 	for _, line := range outLines(out) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		f := strings.Split(line, sep)
 		if len(f) != 7 || f[1] == "" {
 			continue
@@ -53,7 +68,17 @@ func (r *Reviver) Capture(ctx context.Context) error {
 				"-S", "-"+strconv.Itoa(lines), "-E", strconv.Itoa(y-1))
 		}
 		if err != nil {
-			continue // the pane closed, or left the alternate screen, since list-panes
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if isCaptureGone(err) {
+				continue // the pane closed, or left the alternate screen, since list-panes
+			}
+			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) && errors.Is(noServer(err), errNoServer) {
+				return err
+			}
+			errs = append(errs, err)
+			continue
 		}
 		if _, err := r.Store.WriteScrollback(f[1], cleanScrollback(text)); err != nil {
 			errs = append(errs, err)
@@ -61,6 +86,21 @@ func (r *Reviver) Capture(ctx context.Context) error {
 	}
 	errs = append(errs, r.Store.PruneScrollback(live))
 	return errors.Join(errs...)
+}
+
+// isCaptureGone reports whether err from capture-pane means only that the
+// pane closed, or left the alternate screen, since list-panes.
+func isCaptureGone(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	te, ok := errors.AsType[*tmux.Error](err)
+	if !ok {
+		return false
+	}
+	return strings.Contains(te.Stderr, "can't find") ||
+		strings.Contains(te.Stderr, "no such") ||
+		strings.Contains(te.Stderr, "no alternate screen")
 }
 
 // captureCovered captures what a full-screen program covers in pane, which
