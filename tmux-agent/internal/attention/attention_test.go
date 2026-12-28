@@ -44,11 +44,17 @@ func TestRenderStatus(t *testing.T) {
 		want string
 	}{
 		{"nothing flagged", Counts{}, ""},
-		{"needs you, working, then done", Counts{NeedsYou: 2, Done: 1, Working: 3},
-			"#[fg=red]? 2  #[fg=blue]● 3  #[fg=green]✓ 1  #[fg=default]│"},
+		{
+			"needs you, working, then done",
+			Counts{NeedsYou: 2, Done: 1, Working: 3},
+			"#[fg=red]? 2  #[fg=blue]● 3  #[fg=green]✓ 1  #[fg=default]│",
+		},
 		{"done only", Counts{Done: 4}, "#[fg=green]✓ 4  #[fg=default]│"},
-		{"failed before done", Counts{Done: 1, Failed: 2, Working: 1},
-			"#[fg=blue]● 1  #[fg=maroon]✗ 2  #[fg=green]✓ 1  #[fg=default]│"},
+		{
+			"failed before done",
+			Counts{Done: 1, Failed: 2, Working: 1},
+			"#[fg=blue]● 1  #[fg=maroon]✗ 2  #[fg=green]✓ 1  #[fg=default]│",
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := RenderStatus(c.n, col); got != c.want {

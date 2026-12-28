@@ -115,10 +115,10 @@ type CacheLifeUnknown interface {
 	CacheLifeUnknown()
 }
 
-// gapReturn tells whether c is a return after store.GapMin or more to the
+// gapReturn tells whether c is a return after store.MinGap or more to the
 // context of last on its model.
 func gapReturn(last *store.LastCall, c Call) (store.GapReturn, bool) {
-	if last == nil || c.At.Sub(last.At) < store.GapMin || c.Model != last.Model ||
+	if last == nil || c.At.Sub(last.At) < store.MinGap || c.Model != last.Model ||
 		float64(c.Tokens.Context()) < compactedShare*float64(last.Context) {
 		return store.GapReturn{}, false
 	}

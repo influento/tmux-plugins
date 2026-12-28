@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,9 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/ui"
 )
+
+// ansi matches a colour escape.
+var ansi = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 // Up and down step past the labels next to a row in one move, and do not
 // move at the list's ends; each names the row it lands on by its key.
@@ -71,7 +75,7 @@ func TestPickLinesControlCharacters(t *testing.T) {
 		t.Errorf("line one %q, want %q", lines[0], row.Text)
 	}
 	for i, want := range []string{"▣ awk -F  x", "a b c ]d e"} {
-		if got := strings.TrimSpace(ui.StripANSI(lines[i+1])); got != want {
+		if got := strings.TrimSpace(ansi.ReplaceAllString(lines[i+1], "")); got != want {
 			t.Errorf("detail %d: %q, want %q", i, got, want)
 		}
 	}

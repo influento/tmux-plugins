@@ -28,7 +28,7 @@ func Main(m *testing.M) {
 
 // Install puts the test binary into the sandbox as tmux-agent (see
 // tmuxtest.Sandbox.InstallSelf). Call it before the server starts.
-func Install(t testing.TB, sb *tmuxtest.Sandbox) {
-	t.Helper()
-	sb.InstallSelf(t, "tmux-agent", envVar)
+func Install(tb testing.TB, sb *tmuxtest.Sandbox) {
+	tb.Helper()
+	sb.InstallSelf(tb, "tmux-agent", envVar)
 }

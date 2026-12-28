@@ -85,9 +85,11 @@ func Load(st *store.Store, agents []string, at Attribution) (Data, error) {
 			if ppath == "" {
 				ppath = own // the parent's tally is gone
 			}
-			return Entry{Agent: ag,
+			return Entry{
+				Agent:   ag,
 				Session: session, Path: own, Where: r.short(own), Title: r.tallies[session].Title,
-				Parent: top, PPath: ppath, PWhere: r.short(ppath), PTitle: r.tallies[top].Title}
+				Parent: top, PPath: ppath, PWhere: r.short(ppath), PTitle: r.tallies[top].Title,
+			}
 		}
 		for _, u := range tallies {
 			known := u.Version >= store.UsageCalls
@@ -135,7 +137,7 @@ func shortID(id string) string {
 	return id
 }
 
-// The groupings.
+// Bys are the groupings.
 var Bys = []string{"day", "session", "path", "model", "type", "agent"}
 
 // Row is the tokens of one group. By session or path, unless flat, a row
@@ -235,7 +237,7 @@ func modelLabel(agent, model, effort string) string {
 
 // modelCell is a table's model column: the use with the most tokens, and
 // +N for the N others.
-func (t Totals) modelCell() string {
+func (t *Totals) modelCell() string {
 	if len(t.Models) == 0 {
 		return ""
 	}
@@ -247,17 +249,17 @@ func (t Totals) modelCell() string {
 }
 
 // Fresh is the input the cache did not hold: input and cache writes.
-func (t Totals) Fresh() int64 { return t.Input + t.CacheWrite }
+func (t *Totals) Fresh() int64 { return t.Input + t.CacheWrite }
 
 // Total is all the tokens together.
-func (t Totals) Total() int64 { return t.Fresh() + t.CacheRead + t.Output }
+func (t *Totals) Total() int64 { return t.Fresh() + t.CacheRead + t.Output }
 
 // Sorts are the orders of rows other than days: the most of a kind first.
-var Sorts = map[string]func(Totals) int64{
-	"total":  Totals.Total,
-	"fresh":  Totals.Fresh,
-	"cache":  func(t Totals) int64 { return t.CacheRead },
-	"output": func(t Totals) int64 { return t.Output },
+var Sorts = map[string]func(*Totals) int64{
+	"total":  (*Totals).Total,
+	"fresh":  (*Totals).Fresh,
+	"cache":  func(t *Totals) int64 { return t.CacheRead },
+	"output": func(t *Totals) int64 { return t.Output },
 }
 
 // Options say how Group adds up.
@@ -346,7 +348,7 @@ func Group(entries []Entry, o Options) (Report, error) {
 		if b.WithRuns != nil {
 			tb = *b.WithRuns
 		}
-		return cmp.Or(cmp.Compare(kind(tb), kind(ta)), cmp.Compare(a.Key, b.Key))
+		return cmp.Or(cmp.Compare(kind(&tb), kind(&ta)), cmp.Compare(a.Key, b.Key))
 	}
 	models := o.By != "model"
 	out := make([]Row, 0, len(rows))

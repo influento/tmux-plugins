@@ -44,7 +44,7 @@ type Usage struct {
 	Last     *LastCall          `json:"last_call,omitempty"`
 	// LastPing is the last warm ping read since Last; nil for none.
 	LastPing *LastCall `json:"last_ping,omitempty"`
-	// Gaps are the returns after GapMin or more, of an agent whose cache
+	// Gaps are the returns after MinGap or more, of an agent whose cache
 	// lives for no time it tells (agent.CacheLifeUnknown).
 	Gaps []GapReturn `json:"gap_returns,omitempty"`
 	// Version is the reader's version that read the tally; a pass reads an
@@ -60,10 +60,10 @@ type LastCall struct {
 	Model   string    `json:"model,omitempty"`
 }
 
-// GapMin is the shortest gap before a call that a GapReturn keeps.
-const GapMin = 5 * time.Minute
+// MinGap is the shortest gap before a call that a GapReturn keeps.
+const MinGap = 5 * time.Minute
 
-// GapReturn is a call after a gap of GapMin or more, on the model of the
+// GapReturn is a call after a gap of MinGap or more, on the model of the
 // call before and on its context, not compacted: what it read from the
 // cache tells whether the cache lived through the gap.
 type GapReturn struct {

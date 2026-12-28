@@ -26,9 +26,6 @@ import (
 
 var ansi = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
-// StripANSI removes colour escapes.
-func StripANSI(s string) string { return ansi.ReplaceAllString(s, "") }
-
 // colourOrControl matches a colour escape whole, or one control character
 // that is no line break.
 var colourOrControl = regexp.MustCompile(ansi.String() + `|[^\n\P{Cc}]`)
@@ -196,7 +193,8 @@ func pickArgs(opts PickOptions) []string {
 	if opts.Want != "" {
 		w = newWheel(nav.goRow, open, place)
 	}
-	args := []string{"--ansi", "--height=100%", "--layout=reverse", "--no-sort",
+	args := []string{
+		"--ansi", "--height=100%", "--layout=reverse", "--no-sort",
 		// Rows show the name and the detail. fzf only displays: pick-rows
 		// filters on each change of the query.
 		"--read0", "--delimiter=\t", "--with-nth=3", "--disabled", "--no-hscroll",
@@ -317,10 +315,12 @@ func focusBind(moved, goRow, open string) string {
 // socket listen: the search is hidden until / shows it; / or Esc hides it
 // again and clears the query, and Esc with it hidden leaves.
 func searchArgs(listen string) []string {
-	return []string{"--no-input",
+	return []string{
+		"--no-input",
 		"--bind=/:clear-query+transform:" + toggleSearch("show-input"),
 		"--bind=esc:clear-query+transform:" + toggleSearch("abort"),
-		"--listen=" + listen}
+		"--listen=" + listen,
+	}
 }
 
 // A hard spin of the wheel sends hundreds of ticks. With a shell for each,
@@ -451,7 +451,7 @@ func send(ctx context.Context, socket, actions string) error {
 	if err != nil {
 		return fmt.Errorf("ui: send to the panel: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("ui: send to the panel: %s: %s", resp.Status, bytes.TrimSpace(body))

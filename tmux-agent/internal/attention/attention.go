@@ -352,9 +352,11 @@ const unreadNeedsYou = "n"
 // KeepUnreadArgs is the tmux command that keeps pane's done or needs-you
 // flag in OptUnread; it keeps none for a pane with another flag or none.
 func KeepUnreadArgs(pane string) []string {
-	return []string{"set-option", "-pF", "-t", pane, OptUnread,
+	return []string{
+		"set-option", "-pF", "-t", pane, OptUnread,
 		"#{?#{==:#{@attention}," + string(Done) + "},#{" + OptAtMs + "} #{?@attention_failed,1,0} #{@attention_reason}," +
-			"#{?#{==:#{@attention}," + string(NeedsYou) + "},#{" + OptAtMs + "} " + unreadNeedsYou + " #{@attention_reason},}}"}
+			"#{?#{==:#{@attention}," + string(NeedsYou) + "},#{" + OptAtMs + "} " + unreadNeedsYou + " #{@attention_reason},}}",
+	}
 }
 
 // RestoreUnread gives an idle pane the flag kept in OptUnread, with its time
@@ -527,7 +529,8 @@ func signalArgs(pane, wait string, s State, goesOn bool) []string {
 // and every window its roll-up's in @attention_win_mark, so tmux.conf draws
 // the flags without knowing them.
 func Mark(s State, failed bool, col Colours) string {
-	glyph, colour := s.Glyph(), ""
+	glyph := s.Glyph()
+	var colour string
 	switch {
 	case s == Done && failed:
 		glyph, colour = FailedGlyph, col.Failed

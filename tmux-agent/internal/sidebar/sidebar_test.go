@@ -83,7 +83,7 @@ func (e *env) wantPanel(t *testing.T, w string) {
 	if g != (geo{0, 0, 40, height}) {
 		t.Errorf("panel at %+v, want the left edge, 40 wide, %d high", g, height)
 	}
-	for _, id := range strings.Fields(e.MustTmux(t, "list-panes", "-t", w, "-F", "#{pane_id}")) {
+	for id := range strings.FieldsSeq(e.MustTmux(t, "list-panes", "-t", w, "-F", "#{pane_id}")) {
 		if id == p {
 			continue
 		}
@@ -99,7 +99,7 @@ func (e *env) wantFull(t *testing.T, w string) {
 	t.Helper()
 	width, _ := strconv.Atoi(e.Display(t, w, "#{window_width}"))
 	right := 0
-	for _, id := range strings.Fields(e.MustTmux(t, "list-panes", "-t", w, "-F", "#{pane_id}")) {
+	for id := range strings.FieldsSeq(e.MustTmux(t, "list-panes", "-t", w, "-F", "#{pane_id}")) {
 		if e.Display(t, id, "#{"+sidebar.OptClient+"}") != "" {
 			t.Fatalf("window %s still has the panel %s", w, id)
 		}
@@ -146,7 +146,7 @@ func TestToggle(t *testing.T) {
 		t.Errorf("%s = %q, want 1", sidebar.OptOpen, got)
 	}
 	var widths []int
-	for _, id := range strings.Fields(e.MustTmux(t, "list-panes", "-t", w, "-F", "#{pane_id}")) {
+	for id := range strings.FieldsSeq(e.MustTmux(t, "list-panes", "-t", w, "-F", "#{pane_id}")) {
 		if id != p {
 			widths = append(widths, e.geo(t, id).width)
 		}
@@ -312,7 +312,7 @@ func TestKeep(t *testing.T) {
 	must(t, e.side.Keep(e.ctx()))
 	e.wantPanel(t, w)
 	var tops []int
-	for _, id := range strings.Fields(e.MustTmux(t, "list-panes", "-t", w, "-F", "#{pane_id}")) {
+	for id := range strings.FieldsSeq(e.MustTmux(t, "list-panes", "-t", w, "-F", "#{pane_id}")) {
 		if id != p {
 			tops = append(tops, e.geo(t, id).top)
 		}
@@ -866,7 +866,7 @@ func TestLastPanelStopsHooks(t *testing.T) {
 		e, _, b := setup(t)
 		detach(t, e, e.client)
 		detach(t, e, b)
-		for _, id := range strings.Fields(e.MustTmux(t, "list-panes", "-a", "-f", "#{!=:#{session_name},proj-c}",
+		for id := range strings.FieldsSeq(e.MustTmux(t, "list-panes", "-a", "-f", "#{!=:#{session_name},proj-c}",
 			"-F", "#{?#{"+sidebar.OptClient+"},,#{pane_id}}")) {
 			e.MustTmux(t, "kill-pane", "-t", id)
 		}

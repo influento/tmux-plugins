@@ -181,7 +181,12 @@ func (s *Store) RemoveStaleTemps() error {
 			errs = append(errs, err)
 		}
 	}
-	keep(filepath.WalkDir(s.Dir, func(p string, d fs.DirEntry, err error) error {
+	root, err := os.OpenRoot(s.Dir)
+	if err != nil {
+		keep(err)
+		return errors.Join(errs...)
+	}
+	keep(fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			keep(err)
 			return nil // the other folders are still walked
@@ -195,10 +200,11 @@ func (s *Store) RemoveStaleTemps() error {
 			return nil
 		}
 		if time.Since(fi.ModTime()) >= staleTemp {
-			keep(os.Remove(p))
+			keep(root.Remove(p))
 		}
 		return nil
 	}))
+	keep(root.Close())
 	return errors.Join(errs...)
 }
 
@@ -214,21 +220,21 @@ func writeFile(p string, data []byte) error {
 		return err
 	}
 	if _, err := f.Write(append(data, '\n')); err != nil {
-		f.Close()
-		os.Remove(f.Name())
+		_ = f.Close()
+		_ = os.Remove(f.Name())
 		return err
 	}
 	if err := f.Sync(); err != nil {
-		f.Close()
-		os.Remove(f.Name())
+		_ = f.Close()
+		_ = os.Remove(f.Name())
 		return err
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(f.Name())
+		_ = os.Remove(f.Name())
 		return err
 	}
 	if err := os.Rename(f.Name(), p); err != nil {
-		os.Remove(f.Name())
+		_ = os.Remove(f.Name())
 		return err
 	}
 	return nil

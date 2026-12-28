@@ -77,7 +77,7 @@ type Sidebar struct {
 	isFresh func(pid int) bool // nil uses isFreshPane("/proc", pid)
 }
 
-func (s *Sidebar) trace(format string, args ...any) {
+func (s *Sidebar) tracef(format string, args ...any) {
 	if s.Trace != nil {
 		s.Trace(format, args...)
 	}
@@ -187,8 +187,10 @@ func (s *Sidebar) panels(ctx context.Context) ([]panel, error) {
 
 func (s *Sidebar) clients(ctx context.Context) (map[string]client, error) {
 	out, err := s.Tmux.Output(ctx, "list-clients", "-F",
-		strings.Join([]string{"#{client_name}", "#{window_id}", "#{session_name}", "#{client_width}", "#{client_height}",
-			"#{pane_id}", "#{window_index}"}, sep))
+		strings.Join([]string{
+			"#{client_name}", "#{window_id}", "#{session_name}", "#{client_width}", "#{client_height}",
+			"#{pane_id}", "#{window_index}",
+		}, sep))
 	if err != nil {
 		return nil, err
 	}
@@ -214,8 +216,10 @@ func (s *Sidebar) window(ctx context.Context, target string) (window, error) {
 	f := split(out, 11)
 	w, _ := strconv.Atoi(f[3])
 	h, _ := strconv.Atoi(f[4])
-	return window{id: f[0], session: f[1], layout: f[2], width: w, height: h, zoomed: f[5] == "1",
-		main: f[6], size: f[7], mark: f[8], active: f[9], last: f[10]}, nil
+	return window{
+		id: f[0], session: f[1], layout: f[2], width: w, height: h, zoomed: f[5] == "1",
+		main: f[6], size: f[7], mark: f[8], active: f[9], last: f[10],
+	}, nil
 }
 
 func (s *Sidebar) firstPane(ctx context.Context, w string) (string, error) {
@@ -302,7 +306,7 @@ func (s *Sidebar) open(ctx context.Context, clientName, origin string, firstPane
 	}
 	if other, err := s.panelIn(ctx, w.id, ""); err != nil || other != "" {
 		if other != "" {
-			s.trace("open: client %s on %s, which has the panel %s", clientName, w.id, other)
+			s.tracef("open: client %s on %s, which has the panel %s", clientName, w.id, other)
 		}
 		return err
 	}
@@ -573,7 +577,7 @@ func (s *Sidebar) goFrom(ctx context.Context, clientName, target string, once bo
 			return true, err
 		}
 	}
-	s.trace("%s: client %q to %s, no panel", why, clientName, target)
+	s.tracef("%s: client %q to %s, no panel", why, clientName, target)
 	args := []string{"switch-client"}
 	if clientName != "" {
 		args = append(args, "-c", clientName)
@@ -616,7 +620,7 @@ func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take
 			return false, err
 		}
 		if other != "" {
-			s.trace("%s: panel %s closes, %s has the panel %s; client %s → %s", why, p.pane, to.id, other, c.name, to.id)
+			s.tracef("%s: panel %s closes, %s has the panel %s; client %s → %s", why, p.pane, to.id, other, c.name, to.id)
 			if err := s.close(ctx, p, ""); err != nil {
 				return false, err
 			}
@@ -627,9 +631,9 @@ func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take
 		}
 	}
 	if take {
-		s.trace("%s: client %s %s → %s, panel %s %s → %s", why, c.name, c.window, to.id, p.pane, p.window, to.id)
+		s.tracef("%s: client %s %s → %s, panel %s %s → %s", why, c.name, c.window, to.id, p.pane, p.window, to.id)
 	} else if to.id != p.window {
-		s.trace("%s: panel %s %s → %s, client %s stays on %s", why, p.pane, p.window, to.id, c.name, c.window)
+		s.tracef("%s: panel %s %s → %s, client %s stays on %s", why, p.pane, p.window, to.id, c.name, c.window)
 	}
 	if to.id == p.window {
 		if !take {
@@ -776,7 +780,7 @@ func (s *Sidebar) Follow(ctx context.Context) (place []string, err error) {
 	for _, p := range ps {
 		c, ok := cs[p.client]
 		// Each switch runs this, whoever made it: the trace's timeline.
-		s.trace("follow: client %q on %s, panel %s in %s", p.client, c.window, p.pane, p.window)
+		s.tracef("follow: client %q on %s, panel %s in %s", p.client, c.window, p.pane, p.window)
 		switch {
 		case !ok:
 			errs = append(errs, s.close(ctx, p, ""))

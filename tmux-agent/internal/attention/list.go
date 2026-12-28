@@ -144,7 +144,7 @@ type RoleRun struct {
 // parseRuns reads OptNestedRoles, with each run's age at now.
 func parseRuns(v string, now int64) []RoleRun {
 	var out []RoleRun
-	for _, f := range strings.Fields(v) {
+	for f := range strings.FieldsSeq(v) {
 		role, at, _ := strings.Cut(f, "@")
 		r := RoleRun{Role: role}
 		if start, err := strconv.ParseInt(at, 10, 64); err == nil && start > 0 {

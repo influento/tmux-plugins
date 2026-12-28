@@ -62,7 +62,7 @@ type GapSpan struct {
 
 // gapBounds are the spans of CacheLife, and their names.
 var (
-	gapBounds = []time.Duration{store.GapMin, 10 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour}
+	gapBounds = []time.Duration{store.MinGap, 10 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour}
 	gapNames  = []string{"5–10m", "10–30m", "30–60m", "1–2h", ">2h"}
 )
 

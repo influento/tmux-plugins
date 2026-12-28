@@ -234,8 +234,10 @@ func TestRenderLabels(t *testing.T) {
 // the agent's pane and shows that pane's labels.
 func TestOneAgentPaneIsOneRow(t *testing.T) {
 	rows := []Row{
-		{Target: "proj-a:1.1", Session: "proj-a", Window: "work", State: "working", Rank: 2, Age: "9s", Command: "agent-a", IsAgent: true,
-			Labels: []Label{{Source: "git", Text: "⎇ main"}}},
+		{
+			Target: "proj-a:1.1", Session: "proj-a", Window: "work", State: "working", Rank: 2, Age: "9s", Command: "agent-a", IsAgent: true,
+			Labels: []Label{{Source: "git", Text: "⎇ main"}},
+		},
 		{Target: "proj-a:1.2", Session: "proj-a", Window: "work", Rank: 4, Detail: "zsh", Age: "-", Command: "zsh"},
 	}
 	var got []string
@@ -277,8 +279,10 @@ func TestRenderSubagentCount(t *testing.T) {
 		t.Errorf("state view:\n%s", strings.Join(state, "\n"))
 	}
 	// Agents the agent started count apart, each kind by its mark.
-	nested := Row{Target: "proj-a:4.0", Session: "proj-a", Window: "python", State: "working", Rank: 2, Age: "4m",
-		Command: "agent-a", IsAgent: true, Subagents: 1, Nested: []string{"agent-a", "agent-a", "other"}}
+	nested := Row{
+		Target: "proj-a:4.0", Session: "proj-a", Window: "python", State: "working", Rank: 2, Age: "4m",
+		Command: "agent-a", IsAgent: true, Subagents: 1, Nested: []string{"agent-a", "agent-a", "other"},
+	}
 	p.View = TreeView
 	var withRuns []string
 	for _, r := range RenderPickRows([]Row{nested}, []string{"proj-a"}, p) {
@@ -302,8 +306,13 @@ func TestGaugeOf(t *testing.T) {
 		context      int
 		text, colour string
 	}{
-		{0, "", ""}, {1, "1%", col.Dim}, {79, "79%", col.Dim}, {80, "80%", col.Failed},
-		{94, "94%", col.Failed}, {95, "95%", col.NeedsYou}, {130, "130%", col.NeedsYou},
+		{0, "", ""},
+		{1, "1%", col.Dim},
+		{79, "79%", col.Dim},
+		{80, "80%", col.Failed},
+		{94, "94%", col.Failed},
+		{95, "95%", col.NeedsYou},
+		{130, "130%", col.NeedsYou},
 	} {
 		if text, colour := gaugeOf(Row{Context: tt.context}, col); text != tt.text || colour != tt.colour {
 			t.Errorf("gaugeOf(%d) = %q %q, want %q %q", tt.context, text, colour, tt.text, tt.colour)
@@ -319,16 +328,24 @@ func itemPanes() []Row {
 		return Label{Source: "git", Text: "⎇ " + branch, Tokens: map[string]string{"repo": repo, "branch": branch}}
 	}
 	return []Row{
-		{Target: "proj-a:4.0", Pane: "%4", WindowID: "@4", Session: "proj-a", Window: "item-1-demo", State: "needs-you", Rank: 0, Age: "1m", Command: "agent-a", IsAgent: true,
-			Role: "role-d", Task: "tool-a/item-1", TaskTitle: "item one", Labels: []Label{git("repo-x", "item-1")}},
-		{Target: "proj-a:3.0", Pane: "%3", WindowID: "@3", Session: "proj-a", Window: "item-1", State: "working", Rank: 2, Age: "5m", Command: "agent-a", IsAgent: true,
+		{
+			Target: "proj-a:4.0", Pane: "%4", WindowID: "@4", Session: "proj-a", Window: "item-1-demo", State: "needs-you", Rank: 0, Age: "1m", Command: "agent-a", IsAgent: true,
+			Role: "role-d", Task: "tool-a/item-1", TaskTitle: "item one", Labels: []Label{git("repo-x", "item-1")},
+		},
+		{
+			Target: "proj-a:3.0", Pane: "%3", WindowID: "@3", Session: "proj-a", Window: "item-1", State: "working", Rank: 2, Age: "5m", Command: "agent-a", IsAgent: true,
 			Role: "role-w", Context: 40, Task: "tool-a/item-1", TaskTitle: "item one", Runs: []RoleRun{{Role: "role-r", Start: 1, Age: "2m"}},
-			Labels: []Label{{Source: "tool-a", Text: "step 2"}, git("repo-x", "item-1")}},
-		{Target: "proj-a:2.0", Pane: "%2", WindowID: "@2", Session: "proj-a", Window: "docs", State: "working", Rank: 2, Age: "3m", Command: "agent-a", IsAgent: true,
-			Labels: []Label{git("repo-y", "main")}},
+			Labels: []Label{{Source: "tool-a", Text: "step 2"}, git("repo-x", "item-1")},
+		},
+		{
+			Target: "proj-a:2.0", Pane: "%2", WindowID: "@2", Session: "proj-a", Window: "docs", State: "working", Rank: 2, Age: "3m", Command: "agent-a", IsAgent: true,
+			Labels: []Label{git("repo-y", "main")},
+		},
 		{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "notes", State: "done", Rank: 1, Age: "9m", Command: "agent-a", IsAgent: true},
-		{Target: "proj-a:0.0", Pane: "%0", WindowID: "@0", Session: "proj-a", Window: "fix", Rank: 3, Age: "-", Command: "agent-a", IsAgent: true, IdleAge: "2h",
-			Role: "role-w", Labels: []Label{git("repo-x", "fix")}},
+		{
+			Target: "proj-a:0.0", Pane: "%0", WindowID: "@0", Session: "proj-a", Window: "fix", Rank: 3, Age: "-", Command: "agent-a", IsAgent: true, IdleAge: "2h",
+			Role: "role-w", Labels: []Label{git("repo-x", "fix")},
+		},
 	}
 }
 
@@ -429,12 +446,16 @@ func openRows(rows []Row, key string) []string {
 // labels fit looks as it does closed; a closed row cuts them.
 func TestOpenRow(t *testing.T) {
 	rows := []Row{
-		{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "a-popup-closed-by-its-hotkey-leaves-the-client",
+		{
+			Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "a-popup-closed-by-its-hotkey-leaves-the-client",
 			State: "working", Rank: 2, Age: "3m", Command: "agent-a", IsAgent: true,
-			Labels: []Label{{Source: "git", Text: "⎇ f-a-popup-closed-by-its-hotkey-leaves-the-client wt"}}},
-		{Target: "proj-a:2.0", Pane: "%2", WindowID: "@2", Session: "proj-a", Window: "short-one",
+			Labels: []Label{{Source: "git", Text: "⎇ f-a-popup-closed-by-its-hotkey-leaves-the-client wt"}},
+		},
+		{
+			Target: "proj-a:2.0", Pane: "%2", WindowID: "@2", Session: "proj-a", Window: "short-one",
 			State: "working", Rank: 2, Age: "3m", Command: "agent-a", IsAgent: true,
-			Labels: []Label{{Source: "git", Text: "⎇ main"}}},
+			Labels: []Label{{Source: "git", Text: "⎇ main"}},
+		},
 	}
 	long := []string{
 		"▸ proj-a",
@@ -460,8 +481,10 @@ func TestOpenRow(t *testing.T) {
 // A window without an agent opens too: its name whole, its command on
 // the line below at the row's right edge.
 func TestOpenRowWithoutAgent(t *testing.T) {
-	rows := []Row{{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "a-very-long-window-name-for-a-shell-here",
-		Rank: 4, Age: "-", Command: "zsh"}}
+	rows := []Row{{
+		Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "a-very-long-window-name-for-a-shell-here",
+		Rank: 4, Age: "-", Command: "zsh",
+	}}
 	p := Panel{View: TreeView, Width: 39, Marks: testMarks}
 	got := RenderPickRows(rows, []string{"proj-a"}, p)[1]
 	if want := "      a-very-long-window-name-for-… zsh"; escape.ReplaceAllString(got.Display(), "") != want {
@@ -544,10 +567,14 @@ func TestOpenRowUnderlinesAcrossBreak(t *testing.T) {
 		row  Row
 		word string
 	}{
-		{Row{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "a-popup-closed-by-its-hotkey-leaves-the-client",
-			State: "working", Rank: 2, Age: "3m", Command: "agent-a", IsAgent: true}, "hotkey-leaves"},
-		{Row{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "a-very-long-window-name-for-a-shell-here",
-			Rank: 4, Age: "-", Command: "zsh"}, "window-name-for-a-shell"},
+		{Row{
+			Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "a-popup-closed-by-its-hotkey-leaves-the-client",
+			State: "working", Rank: 2, Age: "3m", Command: "agent-a", IsAgent: true,
+		}, "hotkey-leaves"},
+		{Row{
+			Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "a-very-long-window-name-for-a-shell-here",
+			Rank: 4, Age: "-", Command: "zsh",
+		}, "window-name-for-a-shell"},
 	} {
 		p := Panel{View: TreeView, Width: 39, Marks: testMarks, Words: []string{c.word}}
 		got := RenderPickRows([]Row{c.row}, []string{"proj-a"}, p)[1]
@@ -616,8 +643,10 @@ func TestRenderModel(t *testing.T) {
 // lines of their own, too.
 func TestRenderMove(t *testing.T) {
 	agent := func(target, pane, window, owner string) Row {
-		return Row{Target: target, Pane: pane, Session: "proj-a", Window: window, State: "working", Rank: 2, Age: "9s", Context: 91,
-			Command: "agent-a", IsAgent: true, Move: "writing", OwnerPane: owner, Labels: []Label{{Source: "git", Text: "⎇ main"}}}
+		return Row{
+			Target: target, Pane: pane, Session: "proj-a", Window: window, State: "working", Rank: 2, Age: "9s", Context: 91,
+			Command: "agent-a", IsAgent: true, Move: "writing", OwnerPane: owner, Labels: []Label{{Source: "git", Text: "⎇ main"}},
+		}
 	}
 	rows := []Row{
 		agent("proj-a:1.1", "%1", "alpha", ""),
@@ -653,8 +682,10 @@ func TestRenderMove(t *testing.T) {
 func TestLabelColours(t *testing.T) {
 	const move, branch, dim, off = "\x1b[38;2;1;1;1m", "\x1b[38;2;2;2;2m", "\x1b[38;2;3;3;3m", "\x1b[0m"
 	col := Colours{Move: "#010101", Branch: "#020202", Dim: "#030303", Session: "#040404"}
-	row := Row{Target: "proj-a:1.1", Session: "proj-a", Window: "alpha", Rank: 3, Age: "-", Command: "agent-a", IsAgent: true,
-		HandoffIn: "8m", Model: "model-a high", Labels: []Label{{Source: "tool-a", Text: "↻ moved"}, {Source: "git", Text: "⎇ fix-the-long-name wt", Tokens: map[string]string{"branch": "fix-the-long-name"}}}}
+	row := Row{
+		Target: "proj-a:1.1", Session: "proj-a", Window: "alpha", Rank: 3, Age: "-", Command: "agent-a", IsAgent: true,
+		HandoffIn: "8m", Model: "model-a high", Labels: []Label{{Source: "tool-a", Text: "↻ moved"}, {Source: "git", Text: "⎇ fix-the-long-name wt", Tokens: map[string]string{"branch": "fix-the-long-name"}}},
+	}
 	rows := RenderPickRows([]Row{row}, []string{"proj-a"}, Panel{View: TreeView, Width: 39, Marks: testMarks, Col: col})
 	if want := "\x1b[1m\x1b[38;2;4;4;4m▸ proj-a"; !strings.HasPrefix(rows[0].Text, want) {
 		t.Errorf("session line = %q, want %q first", rows[0].Text, want)
@@ -682,11 +713,13 @@ func TestLabelColours(t *testing.T) {
 func TestJobsLabelFirst(t *testing.T) {
 	const jobs, branch, off = "\x1b[38;2;1;1;1m", "\x1b[38;2;2;2;2m", "\x1b[0m"
 	col := Colours{Jobs: "#010101", Branch: "#020202", Dim: "#030303"}
-	row := Row{Target: "proj-a:1.1", Session: "proj-a", Window: "alpha", Rank: 1, Age: "1m", Command: "agent-a", IsAgent: true, State: "done",
+	row := Row{
+		Target: "proj-a:1.1", Session: "proj-a", Window: "alpha", Rank: 1, Age: "1m", Command: "agent-a", IsAgent: true, State: "done",
 		Labels: []Label{
 			{Source: "git", Text: "⎇ a-very-long-branch-name-for-a-test wt", Tokens: map[string]string{"branch": "a-very-long-branch-name-for-a-test"}},
 			{Source: "jobs", Text: "⧗ 1 job", Tokens: map[string]string{JobsToken: "1"}},
-		}}
+		},
+	}
 	rows := RenderPickRows([]Row{row}, []string{"proj-a"}, Panel{View: TreeView, Width: 39, Marks: testMarks, Col: col})
 	_, line, _ := strings.Cut(rows[1].Display(), "\n")
 	if want := " " + jobs + "⧗1" + off; !strings.HasSuffix(line, want) {
@@ -699,9 +732,11 @@ func TestJobsLabelFirst(t *testing.T) {
 
 // modelRow is an agent's row with a model and the main branch.
 func modelRow(window, model, name string, effort int) Row {
-	return Row{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: window, State: "working", Rank: 2,
+	return Row{
+		Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: window, State: "working", Rank: 2,
 		Age: "3m", Context: 60, Command: "agent-a", IsAgent: true, Model: model, ModelName: name, Effort: effort,
-		Labels: []Label{{Source: "git", Text: "⎇ main", Tokens: map[string]string{"branch": "main"}}}}
+		Labels: []Label{{Source: "git", Text: "⎇ main", Tokens: map[string]string{"branch": "main"}}},
+	}
 }
 
 // The model column is as wide as its longest name. A name too long for
@@ -732,7 +767,7 @@ func TestModelColumn(t *testing.T) {
 		" ● ✳  with-role   role-w      60%  3m\n      ⎇ main",
 		" ● ✳  long-model              60%  3m\n      ⎇ main",
 	})
-	for _, l := range strings.Split(strings.Join(got, "\n"), "\n") {
+	for l := range strings.SplitSeq(strings.Join(got, "\n"), "\n") {
 		if n := utf8.RuneCountInString(l); n > p.Width {
 			t.Errorf("line of %d characters: %q", n, l)
 		}
@@ -904,9 +939,11 @@ func TestPanelOptionALineTwo(t *testing.T) {
 	})
 	t.Run("outside git shows shortened folder", func(t *testing.T) {
 		t.Parallel()
-		r := Row{Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "notes",
+		r := Row{
+			Target: "proj-a:1.0", Pane: "%1", WindowID: "@1", Session: "proj-a", Window: "notes",
 			Rank: 3, Age: "-", IdleAge: "10m", Command: "agent-a", IsAgent: true, Cwd: "/work/docs/notes",
-			WarmSince: 1, WarmAge: 600}
+			WarmSince: 1, WarmAge: 600,
+		}
 		lines := strings.Split(escape.ReplaceAllString(RenderPickRows([]Row{r}, []string{"proj-a"}, p)[1].Display(), ""), "\n")
 		if len(lines) != 2 {
 			t.Fatalf("lines = %d, want 2", len(lines))

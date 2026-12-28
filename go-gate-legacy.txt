@@ -1,15 +1,5 @@
 # Files that failed go-gate when it came in. The gate does not check them until their line is deleted;
 # a line can only be deleted. A package comes after the listed packages it imports: take the first line next.
-tmux-agent/internal/sidebar/sidebar.go
-tmux-agent/internal/sidebar/sidebar_test.go
-tmux-agent/internal/attention/attention.go
-tmux-agent/internal/attention/attention_test.go
-tmux-agent/internal/attention/list.go
-tmux-agent/internal/attention/panel.go
-tmux-agent/internal/attention/pick_test.go
-tmux-agent/internal/git/git_test.go
-tmux-agent/internal/store/store.go
-tmux-agent/internal/store/usage.go
 tmux-agent/internal/agent/agent.go
 tmux-agent/internal/agent/launch.go
 tmux-agent/internal/agent/lineage.go
@@ -34,8 +24,6 @@ tmux-agent/internal/agent/claude/subagents_test.go
 tmux-agent/internal/agent/claude/title.go
 tmux-agent/internal/agent/claude/usage.go
 tmux-agent/internal/agent/claude/usage_test.go
-tmux-agent/internal/tally/tally.go
-tmux-agent/internal/ui/ui.go
 tmux-agent/internal/cli/cli.go
 tmux-agent/internal/cli/cli_test.go
 tmux-agent/internal/cli/sidebar_resize_test.go
@@ -49,7 +37,6 @@ tmux-agent/internal/conformance/go_test.go
 tmux-agent/internal/conformance/hooks_test.go
 tmux-agent/internal/conformance/notify_test.go
 tmux-agent/internal/contract/launcher_test.go
-tmux-agent/internal/selftest/selftest.go
 tmux-revive/internal/snapshot/store.go
 tmux-revive/internal/revive/helpers_test.go
 tmux-revive/internal/revive/restore.go
