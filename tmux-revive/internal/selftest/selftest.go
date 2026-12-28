@@ -14,13 +14,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-revive/internal/cli"
-	"github.com/influento/tmux-plugins/tmux-revive/internal/revive"
 )
 
 // envVar marks a run of the test binary as tmux-revive.
 const envVar = "TMUX_REVIVE_SELFTEST"
+
+// The locks of a save (revive.Reviver.Save), files in its lock folder: it
+// holds the first while it waits to run, the second while it runs.
+const (
+	queueLock = "queue.lock"
+	saveLock  = "save.lock"
+)
 
 // Main runs tmux-revive when the test binary was started as it, and the
 // tests otherwise.
@@ -44,8 +51,21 @@ func Install(t testing.TB, sb *tmuxtest.Sandbox) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := revive.WaitIdle(ctx, lockDir); err != nil {
+		if err := WaitIdle(ctx, lockDir); err != nil {
 			t.Errorf("saves still running at the end of the test: %v", err)
 		}
 	})
+}
+
+// WaitIdle waits until no save runs or waits to run, under the locks in
+// lockDir. A save that starts later finds what it finds then.
+func WaitIdle(ctx context.Context, lockDir string) error {
+	for _, name := range []string{queueLock, saveLock} {
+		unlock, err := lockfile.Lock(ctx, filepath.Join(lockDir, name))
+		if err != nil {
+			return err
+		}
+		unlock()
+	}
+	return nil
 }

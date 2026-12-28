@@ -3,7 +3,6 @@ package revive
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
@@ -80,19 +79,6 @@ func (r *Reviver) Save(ctx context.Context, settle time.Duration) (SaveResult, e
 	}
 	defer unlock()
 	return r.saveLocked(ctx)
-}
-
-// WaitIdle waits until no save runs or waits to run, under the locks in
-// lockDir. A save that starts later finds what it finds then.
-func WaitIdle(ctx context.Context, lockDir string) error {
-	for _, name := range []string{"queue", "save"} {
-		unlock, err := lockfile.Lock(ctx, filepath.Join(lockDir, name+".lock"))
-		if err != nil {
-			return err
-		}
-		unlock()
-	}
-	return nil
 }
 
 // saveLocked saves; the caller holds the save lock.

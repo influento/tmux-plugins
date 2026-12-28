@@ -100,7 +100,7 @@ func (e *env) saveNow(t *testing.T) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for {
-		if err := revive.WaitIdle(ctx, filepath.Join(e.RuntimeDir, "tmux-revive")); err != nil {
+		if err := selftest.WaitIdle(ctx, filepath.Join(e.RuntimeDir, "tmux-revive")); err != nil {
 			t.Fatal(err)
 		}
 		if got := strings.TrimSpace(e.revive(t, "save", "-v", "--settle", "0")); got != "coalesced" {
@@ -851,15 +851,6 @@ func TestRestoreAddsOnlyWhatIsMissing(t *testing.T) {
 	got := e.mustTmux(t, "list-windows", "-t", "=proj-a", "-F", "#{window_name}")
 	if !strings.Contains(got, "keep-me") || strings.Count(got, "\n") != 1 {
 		t.Errorf("windows after restore --from:\n%s\nwant the first and keep-me", got)
-	}
-}
-
-func TestWaitIdleReturns(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	if err := revive.WaitIdle(ctx, t.TempDir()); err != nil {
-		t.Fatal(err)
 	}
 }
 
