@@ -92,7 +92,7 @@ func promptChar(ctx context.Context, paneID, prompt string) (byte, bool, error) 
 
 	// Not through tmuxCmd: without -b, command-prompt holds its client until
 	// the prompt is dismissed, and the answer is read by polling below.
-	cmd := exec.CommandContext(ctx, "tmux", "command-prompt", "-1", "-p", prompt, "set-option -p "+optLabel+" '%1'")
+	cmd := exec.CommandContext(ctx, "tmux", "command-prompt", "-1", "-p", prompt, "set-option -p -t "+paneID+" "+optLabel+" '%1'")
 	if err := cmd.Start(); err != nil {
 		return 0, false, fmt.Errorf("command-prompt: %w", err)
 	}
