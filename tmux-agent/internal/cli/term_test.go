@@ -93,11 +93,17 @@ func TestMouseParsesSGRPresses(t *testing.T) {
 
 // openTerm sets raw mode, starts the key reader, and wires SIGWINCH onto
 // t.resized; close stops the signal notifications and restores the terminal.
+// Runs serial: sends SIGWINCH to the test process and registers process-wide
+// SIGINT/SIGTERM/SIGHUP handlers via signal.Notify.
 func TestOpenTermKeysAndResize(t *testing.T) {
 	if _, err := openTerm(strings.NewReader(""), &bytes.Buffer{}); err == nil {
 		t.Fatal("openTerm accepted non-file stdout")
 	}
 	master, tty := openTestPTY(t, 92, 28)
+	var before syscall.Termios
+	if err := ioctl(tty.Fd(), syscall.TCGETS, unsafe.Pointer(&before)); err != nil {
+		t.Fatalf("TCGETS before: %v", err)
+	}
 	tr, err := openTerm(tty, tty)
 	if err != nil {
 		t.Fatalf("openTerm: %v", err)
@@ -108,6 +114,14 @@ func TestOpenTermKeysAndResize(t *testing.T) {
 			tr.close()
 		}
 	}()
+
+	var during syscall.Termios
+	if err := ioctl(tty.Fd(), syscall.TCGETS, unsafe.Pointer(&during)); err != nil {
+		t.Fatalf("TCGETS during: %v", err)
+	}
+	if during.Lflag&(syscall.ICANON|syscall.ECHO|syscall.ISIG) != 0 {
+		t.Errorf("termios Lflag = %#x; want raw mode (ICANON|ECHO|ISIG cleared)", during.Lflag)
+	}
 
 	if cols, rows := tr.size(); cols != 92 || rows != 28 {
 		t.Errorf("size() = (%d, %d); want (92, 28)", cols, rows)
@@ -140,6 +154,14 @@ func TestOpenTermKeysAndResize(t *testing.T) {
 
 	tr.close()
 	closed = true
+
+	var after syscall.Termios
+	if err := ioctl(tty.Fd(), syscall.TCGETS, unsafe.Pointer(&after)); err != nil {
+		t.Fatalf("TCGETS after: %v", err)
+	}
+	if after != before {
+		t.Errorf("termios after close = %+v; want %+v", after, before)
+	}
 }
 
 func openTestPTY(t *testing.T, cols, rows uint16) (master, tty *os.File) {
