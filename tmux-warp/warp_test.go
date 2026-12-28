@@ -98,15 +98,15 @@ func TestPickLabel(t *testing.T) {
 				keys = labelOf(t, positions, *tt.want)
 			}
 
-			got, err := pickLabel(r, ps, tt.content, tt.query, positions, typedKeys(keys, tt.keyErr))
+			got, ok, err := pickLabel(t.Context(), r, ps, tt.content, tt.query, positions, typedKeys(keys, tt.keyErr))
 
 			if !errors.Is(err, tt.keyErr) {
 				t.Errorf("error = %v, want %v", err, tt.keyErr)
 			}
 			switch {
-			case tt.want == nil && got != nil:
+			case tt.want == nil && ok:
 				t.Errorf("picked %+v, want no match", got.Pos)
-			case tt.want != nil && (got == nil || got.Pos != *tt.want):
+			case tt.want != nil && (!ok || got.Pos != *tt.want):
 				t.Errorf("picked %+v, want %+v", got, *tt.want)
 			}
 			out := written()
@@ -132,10 +132,10 @@ func TestPickLabelRestoresScreenOnPanic(t *testing.T) {
 				t.Error("pickLabel did not pass the panic on")
 			}
 		}()
-		got, err := pickLabel(r, ps, content, "foo", positions, func(string) (byte, bool, error) {
+		got, ok, err := pickLabel(t.Context(), r, ps, content, "foo", positions, func(string) (byte, bool, error) {
 			panic("key reader broke")
 		})
-		t.Errorf("pickLabel returned %v, %v, want a panic", got, err)
+		t.Errorf("pickLabel returned %v, %v, %v, want a panic", got, ok, err)
 	}()
 
 	if out := written(); !strings.HasSuffix(out, exitAltScreen) {
@@ -161,12 +161,12 @@ func TestPickLabelRanksFromCopyCursor(t *testing.T) {
 		InCopyMode:    true,
 	}
 
-	got, err := pickLabel(r, ps, content, "foo", positions, typedKeys(string(labelKeys[0]), nil))
+	got, ok, err := pickLabel(t.Context(), r, ps, content, "foo", positions, typedKeys(string(labelKeys[0]), nil))
 	if err != nil {
 		t.Fatalf("pickLabel: %v", err)
 	}
 	want := Position{Row: 0, Col: 4}
-	if got == nil || got.Pos != want {
+	if !ok || got.Pos != want {
 		t.Errorf("first label picked %+v, want %+v (nearest to copy cursor)", got, want)
 	}
 }

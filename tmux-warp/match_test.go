@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -13,11 +14,19 @@ func TestFindMatches(t *testing.T) {
 		want    []Position
 	}{
 		{"single ascii", []string{"hello world"}, "world", []Position{{Row: 0, Col: 6}}},
-		{"case insensitive", []string{"Hello HELLO hello"}, "hello",
-			[]Position{{Row: 0, Col: 0}, {Row: 0, Col: 6}, {Row: 0, Col: 12}}},
+		{
+			"case insensitive",
+			[]string{"Hello HELLO hello"},
+			"hello",
+			[]Position{{Row: 0, Col: 0}, {Row: 0, Col: 6}, {Row: 0, Col: 12}},
+		},
 		{"overlapping", []string{"aaa"}, "aa", []Position{{Row: 0, Col: 0}, {Row: 0, Col: 1}}},
-		{"multi row", []string{"foo", "bar foo"}, "foo",
-			[]Position{{Row: 0, Col: 0}, {Row: 1, Col: 4}}},
+		{
+			"multi row",
+			[]string{"foo", "bar foo"},
+			"foo",
+			[]Position{{Row: 0, Col: 0}, {Row: 1, Col: 4}},
+		},
 		{"no match", []string{"abc"}, "xyz", nil},
 		{"empty query", []string{"abc"}, "", nil},
 		// Regression: İ (U+0130) lower-cases to a shorter byte sequence, so the
@@ -63,9 +72,9 @@ func TestGenerateLabels(t *testing.T) {
 				t.Errorf("n=%d: duplicate label %q", c.n, lab)
 			}
 			seen[lab] = true
-			for i := 0; i < len(lab); i++ {
-				if !containsByte(keys, lab[i]) {
-					t.Errorf("n=%d: label %q uses non-key byte %q", c.n, lab, lab[i])
+			for _, b := range []byte(lab) {
+				if !slices.Contains(keys, b) {
+					t.Errorf("n=%d: label %q uses non-key byte %q", c.n, lab, b)
 				}
 			}
 		}
@@ -197,8 +206,12 @@ func TestLabelable(t *testing.T) {
 		{"doubled letter keeps its first", []string{"hello hello hello hello hello"}, "l", cols(0, 2, 8, 14, 20, 26)},
 		{"run keeps every second", []string{"aaaaaaaaaa"}, "a", cols(0, 0, 2, 4, 6, 8)},
 		{"wide runes keep every match", []string{"日日日日日日日日日日"}, "日", cols(0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)},
-		{"each row on its own", []string{"aaa aaa", "aaa a"}, "a",
-			append(cols(0, 0, 2, 4, 6), cols(1, 0, 2, 4)...)},
+		{
+			"each row on its own",
+			[]string{"aaa aaa", "aaa a"},
+			"a",
+			append(cols(0, 0, 2, 4, 6), cols(1, 0, 2, 4)...),
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -208,13 +221,4 @@ func TestLabelable(t *testing.T) {
 			}
 		})
 	}
-}
-
-func containsByte(b []byte, c byte) bool {
-	for _, x := range b {
-		if x == c {
-			return true
-		}
-	}
-	return false
 }

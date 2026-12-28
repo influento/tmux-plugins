@@ -36,9 +36,9 @@ func (ps *PaneState) rankCursor() (x, y int) {
 	return ps.CursorX, ps.CursorY
 }
 
-func capturePaneState() (*PaneState, error) {
+func capturePaneState(ctx context.Context) (*PaneState, error) {
 	format := "#{pane_id}|#{pane_tty}|#{cursor_x}|#{cursor_y}|#{scroll_position}|#{pane_width}|#{pane_height}|#{alternate_on}|#{pane_in_mode}|#{copy_cursor_x}|#{copy_cursor_y}"
-	out, err := tmuxCmd("display-message", "-p", format)
+	out, err := tmuxCmd(ctx, "display-message", "-p", format)
 	if err != nil {
 		return nil, fmt.Errorf("display-message: %w", err)
 	}
@@ -102,23 +102,23 @@ func parsePaneState(out string) (*PaneState, error) {
 
 // tmuxCmd runs one tmux command on the server this pane belongs to ($TMUX),
 // with internal/tmux's timeout, and returns its stdout.
-func tmuxCmd(args ...string) (string, error) {
+func tmuxCmd(ctx context.Context, args ...string) (string, error) {
 	var c tmux.Client
-	return c.Run(context.Background(), args...)
+	return c.Run(ctx, args...)
 }
 
 // firstLineNudge is how many cursor-right steps jumpArgs moves away from the
 // top-left before it goes back there, its workaround for an empty first line.
 const firstLineNudge = 200
 
-func jumpToPosition(ps *PaneState, content []string, targetX, targetY int) error {
-	debugLog("jumpToPosition: entering copy mode and navigating to %d,%d", targetX, targetY)
+func jumpToPosition(ctx context.Context, ps *PaneState, content []string, targetX, targetY int) error {
+	debugLogf("jumpToPosition: entering copy mode and navigating to %d,%d", targetX, targetY)
 
 	down, right := jumpSteps(content, targetX, targetY)
-	debugLog("jumpToPosition: down=%d right=%d", down, right)
+	debugLogf("jumpToPosition: down=%d right=%d", down, right)
 
 	var c tmux.Client
-	_, err := c.RunAll(context.Background(), jumpArgs(ps.PaneID, ps.ScrollPosition, down, right)...)
+	_, err := c.RunAll(ctx, jumpArgs(ps.PaneID, ps.ScrollPosition, down, right)...)
 	return err
 }
 

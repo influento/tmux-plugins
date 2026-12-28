@@ -62,9 +62,3 @@ tmux-revive/internal/cli/cli_test.go
 tmux-revive/internal/cli/shutdown.go
 tmux-revive/internal/conformance/attach_test.go
 tmux-revive/internal/selftest/selftest.go
-tmux-warp/input.go
-tmux-warp/jump_tmux_test.go
-tmux-warp/match_test.go
-tmux-warp/render.go
-tmux-warp/render_test.go
-tmux-warp/warp.go

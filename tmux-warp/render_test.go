@@ -94,23 +94,47 @@ func TestRenderOverlayKeepsEveryColumn(t *testing.T) {
 		wantText   string
 		wantStyles string // one letter per cell: l(abel), h(it), d(im)
 	}{
-		{"word query", "say hello world", []Match{{Pos: Position{Col: 4}, Label: "j"}}, 5,
-			"say jello world", "ddddlhhhhdddddd"},
-		{"two matches, two-char labels", "foo bar foo", []Match{
-			{Pos: Position{Col: 0}, Label: "jj"}, {Pos: Position{Col: 8}, Label: "jf"}}, 3,
-			"jjo bar jfo", "llhdddddllh"},
-		{"overlapping matches", "aaa", []Match{
-			{Pos: Position{Col: 0}, Label: "j"}, {Pos: Position{Col: 1}, Label: "f"}}, 2,
-			"jfa", "llh"},
-		{"dense multi-char labels skip overlap", "aaa", []Match{
-			{Pos: Position{Col: 0}, Label: "jj"},
-			{Pos: Position{Col: 1}, Label: "jf"},
-			{Pos: Position{Col: 2}, Label: "jh"}}, 1,
-			"jjjh", "llll"},
-		{"dense multi-char label skips left overlap", "aaa", []Match{
-			{Pos: Position{Col: 1}, Label: "jj"},
-			{Pos: Position{Col: 0}, Label: "jf"}}, 1,
-			"ajj", "hll"},
+		{
+			"word query", "say hello world",
+			[]Match{{Pos: Position{Col: 4}, Label: "j"}},
+			5,
+			"say jello world", "ddddlhhhhdddddd",
+		},
+		{
+			"two matches, two-char labels", "foo bar foo",
+			[]Match{
+				{Pos: Position{Col: 0}, Label: "jj"}, {Pos: Position{Col: 8}, Label: "jf"},
+			},
+			3,
+			"jjo bar jfo", "llhdddddllh",
+		},
+		{
+			"overlapping matches", "aaa",
+			[]Match{
+				{Pos: Position{Col: 0}, Label: "j"}, {Pos: Position{Col: 1}, Label: "f"},
+			},
+			2,
+			"jfa", "llh",
+		},
+		{
+			"dense multi-char labels skip overlap", "aaa",
+			[]Match{
+				{Pos: Position{Col: 0}, Label: "jj"},
+				{Pos: Position{Col: 1}, Label: "jf"},
+				{Pos: Position{Col: 2}, Label: "jh"},
+			},
+			1,
+			"jjjh", "llll",
+		},
+		{
+			"dense multi-char label skips left overlap", "aaa",
+			[]Match{
+				{Pos: Position{Col: 1}, Label: "jj"},
+				{Pos: Position{Col: 0}, Label: "jf"},
+			},
+			1,
+			"ajj", "hll",
+		},
 	}
 	letter := map[string]byte{"label": 'l', "hit": 'h', "dim": 'd'}
 	for _, tc := range tests {
@@ -138,15 +162,28 @@ func TestRenderOverlayKeepsScreenColumns(t *testing.T) {
 		matches  []Match
 		wantText string
 	}{
-		{"labels on wide runes", "日本日本", []Match{
-			{Pos: Position{Col: 0}, Label: "j"}, {Pos: Position{Col: 2}, Label: "f"}},
-			"j 本f 本"},
-		{"label tail on half a wide rune", "a日b", []Match{{Pos: Position{Col: 0}, Label: "jf"}},
-			"jf b"},
-		{"label tail after a combining mark", "e\u0301xy", []Match{{Pos: Position{Col: 0}, Label: "jf"}},
-			"jfy"},
-		{"label after a wide rune and a combining mark", "日e\u0301 ab", []Match{{Pos: Position{Col: 4}, Label: "jf"}},
-			"日e\u0301 jf"},
+		{
+			"labels on wide runes", "日本日本",
+			[]Match{
+				{Pos: Position{Col: 0}, Label: "j"}, {Pos: Position{Col: 2}, Label: "f"},
+			},
+			"j 本f 本",
+		},
+		{
+			"label tail on half a wide rune", "a日b",
+			[]Match{{Pos: Position{Col: 0}, Label: "jf"}},
+			"jf b",
+		},
+		{
+			"label tail after a combining mark", "e\u0301xy",
+			[]Match{{Pos: Position{Col: 0}, Label: "jf"}},
+			"jfy",
+		},
+		{
+			"label after a wide rune and a combining mark", "日e\u0301 ab",
+			[]Match{{Pos: Position{Col: 4}, Label: "jf"}},
+			"日e\u0301 jf",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -48,7 +48,7 @@ func (r *Renderer) Close() error {
 // at worst, so it is logged, not returned.
 func (r *Renderer) write(s string) {
 	if _, err := r.ttyFile.WriteString(s); err != nil {
-		debugLog("write tty: %v", err)
+		debugLogf("write tty: %v", err)
 	}
 }
 
@@ -113,7 +113,7 @@ func renderOverlayBuffer(content []string, matches []Match, queryLen, width, hei
 		}
 		color := labelColors[shown%len(labelColors)]
 		shown++
-		for j := 0; j < len(m.Label); j++ {
+		for j := range len(m.Label) {
 			labelOverlay[screenCell{row: m.Pos.Row, col: start + j}] = labelCell{ch: m.Label[j], color: color}
 		}
 		labelRowEnd[m.Pos.Row] = max(labelRowEnd[m.Pos.Row], start+len(m.Label))

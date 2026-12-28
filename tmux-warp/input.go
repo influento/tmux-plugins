@@ -49,7 +49,7 @@ func readOptionValue(ctx context.Context, paneID, name string, done <-chan struc
 		}
 		if set {
 			v = strings.TrimRight(v, "\n\r")
-			debugLog("readOptionValue: %s=%q", name, v)
+			debugLogf("readOptionValue: %s=%q", name, v)
 			return v, true, nil
 		}
 		return "", false, nil
@@ -67,11 +67,11 @@ func readOptionValue(ctx context.Context, paneID, name string, done <-chan struc
 		case <-done:
 			v, ok, err := readOnce()
 			if err == nil && !ok {
-				debugLog("readOptionValue: prompt closed without setting %s", name)
+				debugLogf("readOptionValue: prompt closed without setting %s", name)
 			}
 			return v, ok, err
 		case <-ctx.Done():
-			debugLog("readOptionValue: timeout on %s", name)
+			debugLogf("readOptionValue: timeout on %s", name)
 			return "", false, nil
 		case <-ticker.C:
 			if v, ok, err := readOnce(); err != nil || ok {
@@ -85,16 +85,17 @@ func readOptionValue(ctx context.Context, paneID, name string, done <-chan struc
 // Used for label selection after the overlay is rendered. The keypress is stored
 // in a pane-scoped tmux option (not run through a shell) and read back.
 func promptChar(ctx context.Context, paneID, prompt string) (byte, bool, error) {
-	if _, err := tmuxCmd("set-option", "-pu", "-t", paneID, optLabel); err != nil { // clear any stale value
+	if _, err := tmuxCmd(ctx, "set-option", "-pu", "-t", paneID, optLabel); err != nil { // clear any stale value
 		return 0, false, err
 	}
 	defer func() {
-		if _, err := tmuxCmd("set-option", "-pu", "-t", paneID, optLabel); err != nil {
-			debugLog("clear %s: %v", optLabel, err)
+		// The label goes also when ctx ended the prompt.
+		if _, err := tmuxCmd(context.WithoutCancel(ctx), "set-option", "-pu", "-t", paneID, optLabel); err != nil {
+			debugLogf("clear %s: %v", optLabel, err)
 		}
 	}()
 
-	debugLog("promptChar: spawning command-prompt prompt=%q", prompt)
+	debugLogf("promptChar: spawning command-prompt prompt=%q", prompt)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -136,7 +137,7 @@ func initDebugLog() {
 	}
 	// O_NOFOLLOW, mode 0600, and a per-user path keep another local user from
 	// reading our queries or symlinking the log onto one of our files.
-	f, err := os.OpenFile(debugLogPath(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0600)
+	f, err := os.OpenFile(debugLogPath(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return
 	}
@@ -154,7 +155,7 @@ func debugLogPath() string {
 	return filepath.Join(os.TempDir(), fmt.Sprintf("tmux-warp-%d.log", os.Getuid()))
 }
 
-func debugLog(format string, args ...any) {
+func debugLogf(format string, args ...any) {
 	if debugLogger != nil {
 		debugLogger.Printf(format, args...)
 	}

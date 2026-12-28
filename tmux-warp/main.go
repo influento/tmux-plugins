@@ -1,6 +1,9 @@
+// Command tmux-warp searches the pane for a char or word and moves the
+// copy-mode cursor to the match whose label the user types.
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 )
@@ -19,7 +22,7 @@ func main() {
 	// The search query is read from the @warp_query tmux option, set by the
 	// shell wrapper's command-prompt. Any positional argument from an older
 	// wrapper is ignored.
-	if err := run(); err != nil {
+	if err := run(context.Background()); err != nil {
 		fmt.Fprintf(os.Stderr, "tmux-warp: %v\n", err)
 		os.Exit(1)
 	}

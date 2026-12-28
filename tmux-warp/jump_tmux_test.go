@@ -59,15 +59,15 @@ func TestJumpLandsOnTarget(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			srv := startJumpPane(t, mode)
 			for _, tc := range jumpTargets {
-				ps, err := capturePaneState()
+				ps, err := capturePaneState(t.Context())
 				if err != nil {
 					t.Fatal(err)
 				}
-				content, err := captureContent(ps)
+				content, err := captureContent(t.Context(), ps)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := jumpToPosition(ps, content, tc.x, tc.y); err != nil {
+				if err := jumpToPosition(t.Context(), ps, content, tc.x, tc.y); err != nil {
 					t.Fatal(err)
 				}
 				got := srv.Display(t, ps.PaneID, "#{pane_in_mode} #{copy_cursor_x},#{copy_cursor_y}")
@@ -87,7 +87,7 @@ func TestSingleMatchJumps(t *testing.T) {
 	srv := startJumpPane(t, "vi")
 	paneID := srv.Display(t, "main", "#{pane_id}")
 	srv.MustTmux(t, "set-option", "-p", "-t", paneID, optQuery, "two")
-	if err := run(); err != nil {
+	if err := run(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got := srv.Display(t, "main", "#{copy_cursor_x},#{copy_cursor_y}"); got != "6,3" {
@@ -132,7 +132,7 @@ func buildWarp(t *testing.T) string {
 	tmuxtest.Require(t, "go")
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "tmux-warp")
-	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, ".").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
@@ -303,19 +303,21 @@ func firstLabel(t *testing.T, srv *tmuxtest.Server, target string) string {
 // do, and waits.
 const altScript = `printf '\033[?1049h\033[H'; printf 'one foo\r\ntwo foo\r\nthree'; stty raw -echo -opost; exec sleep 3600`
 
-// Warp over a full-screen program puts that program's screen back as it was
-// when no label is picked.
-func TestAltScreenComesBack(t *testing.T) {
+// altLabelPrompt runs script, which draws on the alternate screen and shows
+// ready, and warps to "foo" over it up to the label prompt. before is the
+// pane's screen without the overlay.
+func altLabelPrompt(t *testing.T, script, ready string) (srv *tmuxtest.Server, c *tmuxtest.AttachedClient, before string) {
+	t.Helper()
 	sh := buildWarp(t)
-	srv := tmuxtest.Start(t, tmuxtest.Options{Command: altScript, Width: 80, Height: 20})
-	srv.WaitForContent(t, "main", "three")
+	srv = tmuxtest.Start(t, tmuxtest.Options{Command: script, Width: 80, Height: 20})
+	srv.WaitForContent(t, "main", ready)
 	tmuxtest.WaitFor(t, 5*time.Second, "raw mode", func() bool {
 		return srv.Display(t, "main", "#{pane_current_command}") == "sleep"
 	})
 	srv.MustTmux(t, "bind-key", "s", "run-shell", sh)
-	c := srv.Attach(t, "main", 80, 20)
+	c = srv.Attach(t, "main", 80, 20)
 	// After the attach: the status line takes a row from the pane.
-	before := srv.MustTmux(t, "capture-pane", "-p", "-t", "main")
+	before = srv.MustTmux(t, "capture-pane", "-p", "-t", "main")
 
 	c.Type(t, "\x02s")
 	tmuxtest.WaitFor(t, 5*time.Second, "the query prompt", func() bool {
@@ -325,17 +327,31 @@ func TestAltScreenComesBack(t *testing.T) {
 	tmuxtest.WaitFor(t, 5*time.Second, "the label prompt", func() bool {
 		return strings.Contains(c.Output(), "label:")
 	})
-	c.Type(t, "x") // no label: two matches are labelled j and f
+	return srv, c, before
+}
 
-	var got string
-	deadline := time.Now().Add(5 * time.Second)
+// waitForScreen waits until the pane shows want again; got is the last screen
+// it read.
+func waitForScreen(t *testing.T, srv *tmuxtest.Server, want string, timeout time.Duration) (got string, ok bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if got = srv.MustTmux(t, "capture-pane", "-p", "-t", "main"); got == before {
-			return
+		if got = srv.MustTmux(t, "capture-pane", "-p", "-t", "main"); got == want {
+			return got, true
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Errorf("screen after warp:\n%q\nwant:\n%q", got, before)
+	return got, false
+}
+
+// Warp over a full-screen program puts that program's screen back as it was
+// when no label is picked.
+func TestAltScreenComesBack(t *testing.T) {
+	srv, c, before := altLabelPrompt(t, altScript, "three")
+	c.Type(t, "x") // no label: two matches are labelled j and f
+	if got, ok := waitForScreen(t, srv, before, 5*time.Second); !ok {
+		t.Errorf("screen after warp:\n%q\nwant:\n%q", got, before)
+	}
 }
 
 // altBottomRowScript draws on the alternate screen including text on the
@@ -347,35 +363,11 @@ const altBottomRowScript = `printf '\033[?1049h\033[Hone foo\r\ntwo foo\r\nthree
 // after clearing; otherwise savedScreen starts after the bottom row's text
 // instead of at (1,1) and shifts the first line right.
 func TestAltScreenBottomRowComesBack(t *testing.T) {
-	sh := buildWarp(t)
-	srv := tmuxtest.Start(t, tmuxtest.Options{Command: altBottomRowScript, Width: 80, Height: 20})
-	srv.WaitForContent(t, "main", "bottom status")
-	tmuxtest.WaitFor(t, 5*time.Second, "raw mode", func() bool {
-		return srv.Display(t, "main", "#{pane_current_command}") == "sleep"
-	})
-	srv.MustTmux(t, "bind-key", "s", "run-shell", sh)
-	c := srv.Attach(t, "main", 80, 20)
-	before := srv.MustTmux(t, "capture-pane", "-p", "-t", "main")
-
-	c.Type(t, "\x02s")
-	tmuxtest.WaitFor(t, 5*time.Second, "the query prompt", func() bool {
-		return strings.Contains(c.Output(), "warp:")
-	})
-	c.Type(t, "foo\r")
-	tmuxtest.WaitFor(t, 5*time.Second, "the label prompt", func() bool {
-		return strings.Contains(c.Output(), "label:")
-	})
+	srv, c, before := altLabelPrompt(t, altBottomRowScript, "bottom status")
 	c.Type(t, "x") // no label: two matches are labelled j and f
-
-	var got string
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if got = srv.MustTmux(t, "capture-pane", "-p", "-t", "main"); got == before {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
+	if got, ok := waitForScreen(t, srv, before, 5*time.Second); !ok {
+		t.Errorf("screen after warp:\n%q\nwant:\n%q", got, before)
 	}
-	t.Errorf("screen after warp:\n%q\nwant:\n%q", got, before)
 }
 
 // Pressing Esc at the label prompt exits command-prompt without setting
@@ -385,37 +377,13 @@ func TestCancelLabelPromptRestoresImmediately(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("linux only")
 	}
-	sh := buildWarp(t)
-	srv := tmuxtest.Start(t, tmuxtest.Options{Command: altScript, Width: 80, Height: 20})
-	srv.WaitForContent(t, "main", "three")
-	tmuxtest.WaitFor(t, 5*time.Second, "raw mode", func() bool {
-		return srv.Display(t, "main", "#{pane_current_command}") == "sleep"
-	})
-	srv.MustTmux(t, "bind-key", "s", "run-shell", sh)
-	c := srv.Attach(t, "main", 80, 20)
-	before := srv.MustTmux(t, "capture-pane", "-p", "-t", "main")
-
-	c.Type(t, "\x02s")
-	tmuxtest.WaitFor(t, 5*time.Second, "the query prompt", func() bool {
-		return strings.Contains(c.Output(), "warp:")
-	})
-	c.Type(t, "foo\r")
-	tmuxtest.WaitFor(t, 5*time.Second, "the label prompt", func() bool {
-		return strings.Contains(c.Output(), "label:")
-	})
+	srv, c, before := altLabelPrompt(t, altScript, "three")
 
 	start := time.Now()
 	c.Type(t, "\x1b") // Esc cancels command-prompt
-
-	var got string
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if got = srv.MustTmux(t, "capture-pane", "-p", "-t", "main"); got == before {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
+	if got, ok := waitForScreen(t, srv, before, 3*time.Second); !ok {
+		t.Errorf("screen after Esc cancel (waited %v):\n%q\nwant:\n%q", time.Since(start), got, before)
 	}
-	t.Errorf("screen after Esc cancel (waited %v):\n%q\nwant:\n%q", time.Since(start), got, before)
 }
 
 // command-prompt substitutes %1 anywhere in its template. Running the wrapper
@@ -473,7 +441,7 @@ func TestPaneScopedQueryIsolation(t *testing.T) {
 	srv.MustTmux(t, "set-option", "-p", "-t", paneB, optQuery, "two")
 
 	srv.InPane(t, paneA)
-	if err := run(); err != nil {
+	if err := run(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got := srv.Display(t, paneA, "#{copy_cursor_x},#{copy_cursor_y}"); got != "9,2" {
@@ -485,7 +453,7 @@ func TestPaneScopedQueryIsolation(t *testing.T) {
 
 	srv.MustTmux(t, "select-pane", "-t", paneB)
 	srv.InPane(t, paneB)
-	if err := run(); err != nil {
+	if err := run(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got := srv.Display(t, paneB, "#{copy_cursor_x},#{copy_cursor_y}"); got != "6,3" {
@@ -545,7 +513,7 @@ func TestCopyModeRanksFromCopyCursor(t *testing.T) {
 	srv.MustTmux(t, "send-keys", "-X", "-t", paneID, "top-line")
 	srv.MustTmux(t, "send-keys", "-X", "-t", paneID, "start-of-line")
 
-	ps, err := capturePaneState()
+	ps, err := capturePaneState(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -559,20 +527,20 @@ func TestCopyModeRanksFromCopyCursor(t *testing.T) {
 		t.Fatalf("program CursorY = %d, want > 5 so it differs from copy cursor", ps.CursorY)
 	}
 
-	content, err := captureContent(ps)
+	content, err := captureContent(t.Context(), ps)
 	if err != nil {
 		t.Fatal(err)
 	}
 	positions := FindMatches(content, "foo")
 	r, _ := fileRenderer(t)
-	got, err := pickLabel(r, ps, content, "foo", positions, typedKeys(string(labelKeys[0]), nil))
+	got, ok, err := pickLabel(t.Context(), r, ps, content, "foo", positions, typedKeys(string(labelKeys[0]), nil))
 	if err != nil {
 		t.Fatalf("pickLabel: %v", err)
 	}
 	// Nearest "foo" to (0,0) is row 3 col 2 ("  foo two", dist=sqrt(13));
 	// nearest to the program cursor (0,6) would be row 5 col 2 ("宽 foo").
 	want := Position{Row: 3, Col: 2}
-	if got == nil || got.Pos != want {
+	if !ok || got.Pos != want {
 		t.Errorf("first label picked %+v, want %+v", got, want)
 	}
 }
