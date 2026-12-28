@@ -3,10 +3,15 @@ package tally
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -409,5 +414,135 @@ func TestWriteJSONModels(t *testing.T) {
 	m := got.Rows[0].Models[0]
 	if m.Model != "model-a" || m.Effort != "high" || m.CacheRead != 2000 || m.CacheHit == nil || *m.CacheHit != 0.9901 {
 		t.Errorf("first day's model = %+v", m)
+	}
+}
+
+// mapMost is the most items one parallel.Map takes at once.
+const mapMost = 8
+
+// TestLoadBoundsReads checks that Load reads no more records at once than
+// one parallel.Map does. Each record is a FIFO, whose read waits until the
+// test writes it: the test sees every read under way, and lets one go on
+// only when all of its Map's workers wait.
+func TestLoadBoundsReads(t *testing.T) {
+	t.Parallel()
+	const (
+		sessions = mapMost + 2 // more than one Map's workers
+		look     = 100 * time.Microsecond
+		giveUp   = 10 * time.Second // a Load that hangs fails the test
+	)
+	agents := []string{"agent-a", "agent-b"}
+	limit := min(runtime.GOMAXPROCS(0), mapMost)
+	st := &store.Store{Dir: t.TempDir()}
+
+	type record struct {
+		path string
+		data []byte
+		fd   int // the write end, while its read is held
+	}
+	// A group is what one parallel.Map reads: an agent's tallies, or its
+	// subagents.
+	type group struct{ unread, held []*record }
+	var groups []*group
+	for _, ag := range agents {
+		for i := range sessions {
+			session := fmt.Sprintf("sess-%02d", i)
+			if err := st.SaveUsage(store.Usage{Agent: ag, Session: session, Version: store.UsageCalls}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.UpdateSubagent(ag, session, "sub1", func(s *store.Subagent) { s.Tokens = &store.Tokens{Input: 1} }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Only this agent's records are regular files still.
+		byName := map[string]*group{}
+		err := filepath.WalkDir(st.Dir, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() || filepath.Ext(p) != ".json" {
+				return err
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			if err := os.Remove(p); err != nil {
+				return err
+			}
+			g := byName[d.Name()]
+			if g == nil {
+				g = &group{}
+				byName[d.Name()] = g
+				groups = append(groups, g)
+			}
+			g.unread = append(g.unread, &record{path: p, data: data})
+			return syscall.Mkfifo(p, 0o600)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var got Data
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		got, err = Load(st, agents, Attribution{})
+		done <- err
+	}()
+	peak := 0
+	for start := time.Now(); ; {
+		moved, atOnce := false, 0
+		for _, g := range groups {
+			g.unread = slices.DeleteFunc(g.unread, func(r *record) bool {
+				// Without a reader, a FIFO refuses a writer that does not wait.
+				fd, err := syscall.Open(r.path, syscall.O_WRONLY|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+				if errors.Is(err, syscall.ENXIO) || errors.Is(err, syscall.EINTR) {
+					return false
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.fd = fd
+				g.held = append(g.held, r)
+				return true
+			})
+			atOnce += len(g.held)
+		}
+		peak = max(peak, atOnce)
+		for _, g := range groups {
+			n := len(g.held)
+			if n == 0 || n < min(limit, n+len(g.unread)) {
+				continue // none read yet, or a worker of the Map is still on its way
+			}
+			r := g.held[0]
+			g.held = g.held[1:]
+			if _, err := syscall.Write(r.fd, r.data); err != nil {
+				t.Fatal(err)
+			}
+			if err := syscall.Close(r.fd); err != nil {
+				t.Fatal(err)
+			}
+			moved = true
+		}
+		if moved {
+			continue
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			if peak != limit {
+				t.Errorf("Load read %d records at once, want %d", peak, limit)
+			}
+			if want := len(agents) * sessions; len(got.Calls) != want || len(got.Entries) != want {
+				t.Errorf("Load = %d sessions and %d entries, want %d of each", len(got.Calls), len(got.Entries), want)
+			}
+			return
+		default:
+		}
+		if time.Since(start) > giveUp {
+			t.Fatalf("Load did not end in %v: %d records read at once", giveUp, peak)
+		}
+		time.Sleep(look)
 	}
 }

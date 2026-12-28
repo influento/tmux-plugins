@@ -14,11 +14,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -75,21 +73,15 @@ func Entries(st *store.Store, agents []string, at Attribution) ([]Entry, error) 
 func Load(st *store.Store, agents []string, at Attribution) (Data, error) {
 	var out []Entry
 	var calls []Calls
-	type records struct {
-		tallies           []store.Usage
-		subs              []store.Subagent
-		usageErr, subsErr error
-	}
-	reads := parallel.Map(agents, func(ag string) (r records) {
-		var wg sync.WaitGroup
-		wg.Go(func() { r.tallies, r.usageErr = st.AllUsage(ag) })
-		wg.Go(func() { r.subs, r.subsErr = st.AllSubagents(ag) })
-		wg.Wait()
-		return r
-	})
-	for i, ag := range agents {
-		tallies, subs := reads[i].tallies, reads[i].subs
-		if err := errors.Join(reads[i].usageErr, reads[i].subsErr); err != nil {
+	for _, ag := range agents {
+		// One read after the other: each one reads as many records at once
+		// as parallel.Map allows, and two at once would read twice that.
+		tallies, err := st.AllUsage(ag)
+		if err != nil {
+			return Data{}, err
+		}
+		subs, err := st.AllSubagents(ag)
+		if err != nil {
 			return Data{}, err
 		}
 		r := newResolver(ag, tallies, at)
