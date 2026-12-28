@@ -748,3 +748,70 @@ func TestCommitSkipsOnUnknownShutdownState(t *testing.T) {
 		t.Fatalf("commit adding pane = %v, want Written", res)
 	}
 }
+
+// A failed resize-pane -Z in finish must not abort zooming subsequent
+// windows or unzoom earlier ones.
+func TestFinishZoomContinuesPastFailure(t *testing.T) {
+	t.Parallel()
+	srv := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	ctx := context.Background()
+
+	makeTwoPaneWindow := func(index int) (string, string) {
+		t.Helper()
+		p0 := strings.TrimSpace(srv.MustTmux(t, "new-window", "-d", "-t", "=proj-a:"+strconv.Itoa(index), "-P", "-F", "#{pane_id}"))
+		p1 := strings.TrimSpace(srv.MustTmux(t, "split-window", "-d", "-t", p0, "-P", "-F", "#{pane_id}"))
+		return p0, p1
+	}
+
+	p1a, p1b := makeTwoPaneWindow(1)
+	p2a := strings.TrimSpace(srv.MustTmux(t, "new-window", "-d", "-t", "=proj-a:2", "-P", "-F", "#{pane_id}"))
+	p3a, p3b := makeTwoPaneWindow(3)
+
+	wins := []*restoreWindow{
+		{
+			session: "proj-a",
+			w: snapshot.Window{
+				Index: 1, ID: "w1", Zoomed: true,
+				Panes: []snapshot.Pane{{Index: 0, ID: "p1a", Active: true}, {Index: 1, ID: "p1b"}},
+			},
+			panes:    []string{p1a, p1b},
+			painting: make([]bool, 2),
+		},
+		{
+			session: "proj-a",
+			w: snapshot.Window{
+				Index: 2, ID: "w2", Zoomed: true,
+				Panes: []snapshot.Pane{{Index: 0, ID: "p2a"}, {Index: 1, ID: "p2b", Active: true}},
+			},
+			panes:    []string{p2a, "%9999"},
+			painting: make([]bool, 2),
+		},
+		{
+			session: "proj-a",
+			w: snapshot.Window{
+				Index: 3, ID: "w3", Zoomed: true,
+				Panes: []snapshot.Pane{{Index: 0, ID: "p3a", Active: true}, {Index: 1, ID: "p3b"}},
+			},
+			panes:    []string{p3a, p3b},
+			painting: make([]bool, 2),
+		},
+	}
+
+	r := &Reviver{Tmux: srv.Client}
+	_, err := r.finish(ctx, &snapshot.Snapshot{}, wins, Report{Sessions: []string{"proj-a"}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "zoom:") || !strings.Contains(err.Error(), "%9999") {
+		t.Fatalf("finish err = %v, want zoom error mentioning %%9999", err)
+	}
+	if got := srv.MustTmux(t, "display-message", "-p", "-t", p1a, "#{window_zoomed_flag}"); got != "1" {
+		t.Errorf("window 1 zoomed = %q, want 1 (must stay zoomed)", got)
+	}
+	if got := srv.MustTmux(t, "display-message", "-p", "-t", p3a, "#{window_zoomed_flag}"); got != "1" {
+		t.Errorf("window 3 zoomed = %q, want 1 (must still be zoomed after window 2 fails)", got)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := r.zoomPanes(canceled, []string{p1a, p3a}); !errors.Is(err, context.Canceled) {
+		t.Errorf("zoomPanes(canceled) = %v, want context.Canceled", err)
+	}
+}

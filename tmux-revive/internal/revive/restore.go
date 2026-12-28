@@ -547,7 +547,7 @@ func (r *Reviver) finish(ctx context.Context, snap *snapshot.Snapshot, wins []*r
 		}
 		args = append(args, "select-pane", "-t", active, ";")
 		if rw.w.Zoomed && made > 1 {
-			zoom = append(zoom, "resize-pane", "-Z", "-t", active, ";")
+			zoom = append(zoom, active)
 		}
 		if rw.w.Active && newSession[rw.session] {
 			args = append(args, "select-window", "-t", first, ";")
@@ -555,15 +555,29 @@ func (r *Reviver) finish(ctx context.Context, snap *snapshot.Snapshot, wins []*r
 	}
 	errs := []error{createErr}
 	errs = append(errs, r.runEach(ctx, args))
-	if len(zoom) > 0 {
-		if _, err := r.Tmux.RunAll(ctx, zoom...); err != nil {
-			errs = append(errs, fmt.Errorf("zoom: %w", err))
-		}
-	}
+	errs = append(errs, r.zoomPanes(ctx, zoom))
 	shellPath, _ := r.option(ctx, "default-shell", "")
 	rep.Typed, rep.NotTyped = r.typeAll(ctx, tasks, shellPath)
 	rep.Target = r.target(ctx, snap)
 	return rep, errors.Join(errs...)
+}
+
+// zoomPanes zooms each pane on its own, so one failure costs only that
+// window. resize-pane -Z toggles zoom and cannot be retried via runEach.
+func (r *Reviver) zoomPanes(ctx context.Context, panes []string) error {
+	var errs []error
+	for _, pane := range panes {
+		if _, err := r.Tmux.Run(ctx, "resize-pane", "-Z", "-t", pane); err != nil {
+			errs = append(errs, err)
+			if !refused(err) {
+				break
+			}
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("zoom: %w", err)
+	}
+	return nil
 }
 
 // target is the session a client used last in snap, when the server has
