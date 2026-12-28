@@ -77,3 +77,24 @@ func TestBuildOmitsLinkOnlySession(t *testing.T) {
 		t.Errorf("LastUsed = %q, want proj-a", got)
 	}
 }
+
+func TestBuildSkipsLinkedWindowInLaterSession(t *testing.T) {
+	t.Parallel()
+	panes := []livePane{
+		{session: "proj-a", lastAttached: 10, window: "@1", winIndex: 0, windowID: "w1", pane: "%1", paneID: "p1"},
+		// proj-b has its own window first, then a window already saved under proj-a.
+		{session: "proj-b", lastAttached: 20, window: "@2", winIndex: 0, windowID: "w2", pane: "%2", paneID: "p2"},
+		{session: "proj-b", lastAttached: 20, window: "@1", winIndex: 1, windowID: "w1", pane: "%1", paneID: "p1"},
+	}
+	snap := build(panes, nil)
+	if len(snap.Sessions) != 2 || snap.Sessions[0].Name != "proj-a" || snap.Sessions[1].Name != "proj-b" {
+		t.Fatalf("sessions = %+v, want [proj-a proj-b]", snap.Sessions)
+	}
+	s0, s1 := snap.Sessions[0], snap.Sessions[1]
+	if len(s0.Windows) != 1 || s0.Windows[0].ID != "w1" || len(s0.Windows[0].Panes) != 1 || s0.Windows[0].Panes[0].ID != "p1" {
+		t.Errorf("proj-a windows = %+v, want single window w1 with 1 pane (p1)", s0.Windows)
+	}
+	if len(s1.Windows) != 1 || s1.Windows[0].ID != "w2" || len(s1.Windows[0].Panes) != 1 || s1.Windows[0].Panes[0].ID != "p2" {
+		t.Errorf("proj-b windows = %+v, want single window w2 with 1 pane (p2)", s1.Windows)
+	}
+}
