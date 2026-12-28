@@ -312,6 +312,11 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		// Before the other skips: their reasons would hide that it is off.
 		warmFor, err = e.warmFor(ctx, w.a, wr, o)
 		if err != nil {
+			wait := waitLookEvery
+			if !due.expiry.IsZero() && now.Before(due.expiry) {
+				wait = min(wait, due.expiry.Sub(now))
+			}
+			w.in(wait)
 			return err
 		}
 		if warmFor <= 0 {

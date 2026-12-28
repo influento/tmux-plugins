@@ -389,8 +389,12 @@ func TestWarmForOptionError(t *testing.T) {
 		agent: a.Name(), session: "s-1", context: "40", turnEnded: now.Add(-time.Hour),
 		transcript: "t.jsonl", handoff: o,
 	}
-	if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); !errors.Is(err, wantErr) {
+	w := &watchState{a: a, process: os.Getpid()}
+	if err := e.armed(context.Background(), w, a, l); !errors.Is(err, wantErr) {
 		t.Fatalf("armed = %v, want %v", err, wantErr)
+	}
+	if w.next <= 0 {
+		t.Errorf("watchState.next = %v, want > 0", w.next)
 	}
 	if ft.runs != 0 {
 		t.Errorf("tmux Run/LoadBuffer called %d times, want 0", ft.runs)
