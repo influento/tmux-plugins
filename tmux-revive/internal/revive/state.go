@@ -105,9 +105,10 @@ func withoutSkipped(panes []livePane) []livePane {
 			if p.window != w {
 				continue
 			}
-			l, err := layout.Parse(p.layout)
-			if main, ok := l.Without(ids...); err == nil && ok {
-				layouts[w] = main.Scale(p.width, p.height).String()
+			if l, err := layout.Parse(p.layout); err == nil {
+				if main, ok := l.Without(ids...); ok {
+					layouts[w] = main.Scale(p.width, p.height).String()
+				}
 			}
 			break
 		}
