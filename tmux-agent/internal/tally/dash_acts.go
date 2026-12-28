@@ -112,7 +112,7 @@ func (d *Dashboard) acts(in DashInput) []Act {
 				advice = append(advice, in.PlanName(a, "")+": "+in.Advice[a])
 			}
 		}
-		text := fmt.Sprintf("%d%% of spend is in sessions whose p90 context is over %s", Pct(huge.Share), kilo(hugeContext))
+		text := fmt.Sprintf("%d%% of spend is in sessions whose p90 context is over %s", Pct(huge.Share), kilo(HugeContext))
 		if len(advice) > 0 {
 			text += "; " + strings.Join(advice, "; ")
 		}
