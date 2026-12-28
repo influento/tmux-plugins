@@ -78,47 +78,45 @@ func tmuxCmd(args ...string) (string, error) {
 func jumpToPosition(ps *PaneState, content []string, targetX, targetY int) error {
 	debugLog("jumpToPosition: entering copy mode and navigating to %d,%d", targetX, targetY)
 
-	if _, err := tmuxCmd("copy-mode", "-t", ps.PaneID); err != nil {
-		return err
+	down, right := jumpSteps(content, targetX, targetY)
+	debugLog("jumpToPosition: down=%d right=%d", down, right)
+
+	var c tmux.Client
+	_, err := c.RunAll(context.Background(), jumpArgs(ps.PaneID, ps.ScrollPosition, down, right)...)
+	return err
+}
+
+// jumpArgs builds the ";"-separated tmux command list that enters copy mode
+// and moves the cursor to the target cell in a single server round-trip.
+func jumpArgs(paneID string, scrollPos, down, right int) []string {
+	args := []string{
+		"copy-mode", "-t", paneID, ";",
+		// Navigate: top-left first, then move to target.
+		"send-keys", "-X", "-t", paneID, "start-of-line", ";",
+		"send-keys", "-X", "-t", paneID, "top-line", ";",
+		// Workaround for tmux quirk when first line is empty (from tmux-jump).
+		"send-keys", "-X", "-t", paneID, "-N", "200", "cursor-right", ";",
+		"send-keys", "-X", "-t", paneID, "start-of-line", ";",
+		"send-keys", "-X", "-t", paneID, "top-line",
 	}
 
-	// Navigate: top-left first, then move to target.
-	cmds := [][]string{
-		{"send-keys", "-X", "-t", ps.PaneID, "start-of-line"},
-		{"send-keys", "-X", "-t", ps.PaneID, "top-line"},
-	}
-
-	// Workaround for tmux quirk when first line is empty (from tmux-jump).
-	cmds = append(cmds, []string{"send-keys", "-X", "-t", ps.PaneID, "-N", "200", "cursor-right"})
-	cmds = append(cmds, []string{"send-keys", "-X", "-t", ps.PaneID, "start-of-line"})
-	cmds = append(cmds, []string{"send-keys", "-X", "-t", ps.PaneID, "top-line"})
-
-	if ps.ScrollPosition > 0 {
-		cmds = append(cmds, []string{"send-keys", "-X", "-t", ps.PaneID, "-N", fmt.Sprintf("%d", ps.ScrollPosition), "cursor-up"})
+	if scrollPos > 0 {
+		args = append(args, ";", "send-keys", "-X", "-t", paneID, "-N", strconv.Itoa(scrollPos), "cursor-up")
 	}
 
 	// Down to the target row, then right to the target cell. Moving row by
 	// row keeps line ends out of the count: how many cursor-right steps a line
 	// break costs depends on mode-keys (vi stops on the last cell, emacs one
 	// past it), so a single flat offset lands in the wrong column.
-	down, right := jumpSteps(content, targetX, targetY)
-	debugLog("jumpToPosition: down=%d right=%d", down, right)
-
 	if down > 0 {
-		cmds = append(cmds, []string{"send-keys", "-X", "-t", ps.PaneID, "-N", fmt.Sprintf("%d", down), "cursor-down"})
+		args = append(args, ";", "send-keys", "-X", "-t", paneID, "-N", strconv.Itoa(down), "cursor-down")
 	}
-	cmds = append(cmds, []string{"send-keys", "-X", "-t", ps.PaneID, "start-of-line"})
+	args = append(args, ";", "send-keys", "-X", "-t", paneID, "start-of-line")
 	if right > 0 {
-		cmds = append(cmds, []string{"send-keys", "-X", "-t", ps.PaneID, "-N", fmt.Sprintf("%d", right), "cursor-right"})
+		args = append(args, ";", "send-keys", "-X", "-t", paneID, "-N", strconv.Itoa(right), "cursor-right")
 	}
 
-	for _, args := range cmds {
-		if _, err := tmuxCmd(args...); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return args
 }
 
 // jumpSteps returns the cursor-down and cursor-right steps that reach
