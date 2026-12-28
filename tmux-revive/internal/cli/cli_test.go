@@ -80,9 +80,8 @@ func TestShellInitZsh(t *testing.T) {
 }
 
 func TestHookEvents(t *testing.T) {
-	ev := TmuxHookEvents()
-	if !slices.Contains(ev, "after-set-option") || !slices.Contains(ev, "session-closed") || len(ev) != len(saveHooks)+1 {
-		t.Errorf("events = %v", ev)
+	if !slices.Contains(saveHooks, "session-closed") || len(saveHooks) == 0 {
+		t.Errorf("saveHooks = %v", saveHooks)
 	}
 	if !strings.Contains(optionHook, "#{hook_argument_0}") || !strings.Contains(optionHook, "@revive_cmd") {
 		t.Errorf("optionHook = %q", optionHook)

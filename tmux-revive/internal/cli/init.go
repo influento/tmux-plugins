@@ -29,11 +29,6 @@ var saveCommand = fmt.Sprintf(`run-shell -b "tmux-revive %s save%s"`, hookjob.Ar
 var optionHook = fmt.Sprintf(`if-shell -F "#{||:#{==:#{hook_argument_0},%s},#{==:#{hook_argument_0},automatic-rename}}" %q`,
 	revive.OptCommand, fmt.Sprintf(`run-shell -b 'tmux-revive %s save%s'`, hookjob.Arg, hookjob.Guard))
 
-// TmuxHookEvents lists the events tmux-init sets, for tests.
-func TmuxHookEvents() []string {
-	return append(saveHooks[:len(saveHooks):len(saveHooks)], "after-set-option")
-}
-
 // tmuxInit sets tmux-revive's hooks at its own index, so prefix r leaves no
 // duplicates and tmux-agent's index stays untouched. On a server that
 // already has sessions (prefix r, or the first run after an upgrade) it
@@ -79,7 +74,7 @@ func (a *app) shellInit(shell string) error {
 		}
 	}
 	var quoted []string
-	for _, p := range strings.Fields(progs) {
+	for p := range strings.FieldsSeq(progs) {
 		quoted = append(quoted, zshQuote(p))
 	}
 	fmt.Fprintf(a.stdout, zshInit, strings.Join(quoted, " "))

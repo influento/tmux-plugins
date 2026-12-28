@@ -374,3 +374,39 @@ func (a *app) list(args []string) error {
 	}
 	return nil
 }
+
+// errReplaced ends a helper (scrollback-loop, shutdown-guard) whose
+// program was replaced on disk, by an upgrade or a rebuild: once the
+// helper let its lock go, Main runs the new program in its place, with the
+// same arguments. tmux-init starts new helpers, but they find the old
+// ones' locks taken and end.
+var errReplaced = errors.New("replaced on disk")
+
+// replacedCheck reports whether the program this process was started as
+// is no longer the file it runs.
+func replacedCheck() func() bool {
+	path, err := exec.LookPath(os.Args[0])
+	if err != nil {
+		return func() bool { return false }
+	}
+	return func() bool {
+		running, err := os.Stat("/proc/self/exe")
+		if err != nil {
+			return false
+		}
+		now, err := os.Stat(path)
+		return err == nil && !os.SameFile(running, now)
+	}
+}
+
+// runReplacement runs the program this process was started as in its
+// place. A new file still being written (go build writes in place) does
+// not run: then the process runs its own program again, which takes its
+// lock back and looks again. It returns only when both fail.
+func runReplacement() error {
+	path, err := exec.LookPath(os.Args[0])
+	if err == nil {
+		err = syscall.Exec(path, os.Args, os.Environ())
+	}
+	return errors.Join(err, syscall.Exec("/proc/self/exe", os.Args, os.Environ()))
+}
