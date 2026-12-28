@@ -486,3 +486,45 @@ func TestReadyReturnsErrorOnReadFailure(t *testing.T) {
 		}
 	})
 }
+
+// If the server exits after restoreLocked succeeds and before markReady,
+// Restore must return errNoServer rather than nil.
+func TestRestoreReturnsErrorWhenServerDiesBeforeMarkReady(t *testing.T) {
+	t.Parallel()
+	srv := tmuxtest.Start(t, tmuxtest.Options{})
+	ctx := context.Background()
+	if _, err := srv.Client.Run(ctx, "set-option", "-w", OptWindowID, "w1"); err != nil {
+		t.Fatal(err)
+	}
+	// Kill the server as soon as keepClients writes OptClients, so
+	// restoreLocked succeeds with nil error and markReady sees errNoServer.
+	if _, err := srv.Client.Run(ctx, "set-hook", "-g", "after-set-option",
+		`if-shell -F "#{!=:#{`+OptClients+`},}" "kill-server"`); err != nil {
+		t.Fatal(err)
+	}
+	st := &snapshot.Store{Dir: t.TempDir()}
+	snap := &snapshot.Snapshot{
+		Version: snapshot.Version,
+		Time:    time.Now(),
+		Sessions: []snapshot.Session{{
+			Name: "main",
+			Windows: []snapshot.Window{{
+				ID:    "w1",
+				Panes: []snapshot.Pane{{ID: "p1", Cwd: t.TempDir()}},
+			}},
+		}},
+	}
+	r := &Reviver{
+		Tmux:     srv.Client,
+		Store:    st,
+		LockDir:  t.TempDir(),
+		Stopping: func(context.Context) bool { return false },
+	}
+	_, err := r.Restore(ctx, snap, snapshot.Entry{})
+	if !errors.Is(err, errNoServer) {
+		t.Fatalf("Restore err = %v, want errNoServer", err)
+	}
+	if _, logErr := os.Stat(filepath.Join(st.Dir, "log")); !os.IsNotExist(logErr) {
+		t.Errorf("log stat err = %v, want not-exist (no restore logged)", logErr)
+	}
+}
