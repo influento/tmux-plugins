@@ -546,3 +546,54 @@ func TestLoadBoundsReads(t *testing.T) {
 		time.Sleep(look)
 	}
 }
+
+func TestNilLocationDefaults(t *testing.T) {
+	t.Parallel()
+	entries, err := Entries(testStore(t), []string{"fakeagent"}, Attribution{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotGroup, err := Group(entries, Options{By: "day", Sort: "total"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantGroup, err := Group(entries, Options{By: "day", Sort: "total", Loc: time.Local})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(keys(gotGroup.Rows), keys(wantGroup.Rows)) {
+		t.Errorf("Group(Loc: nil) = %q, want %q", keys(gotGroup.Rows), keys(wantGroup.Rows))
+	}
+
+	now := time.Date(2026, 1, 10, 15, 30, 0, 0, time.UTC)
+	for _, s := range []string{"1d", "2026-01-02"} {
+		got, err := Since(s, now, nil)
+		if err != nil {
+			t.Fatalf("Since(%q, nil): %v", s, err)
+		}
+		want, err := Since(s, now, time.Local)
+		if err != nil {
+			t.Fatalf("Since(%q, Local): %v", s, err)
+		}
+		if !got.Equal(want) || got.Location() != time.Local {
+			t.Errorf("Since(%q, nil) = %v (%v), want %v (%v)", s, got, got.Location(), want, want.Location())
+		}
+	}
+
+	at := time.Date(2026, 1, 6, 9, 0, 0, 0, time.UTC)
+	data := Data{
+		Entries: []Entry{{Agent: "fakeagent", Session: sessA, Parent: sessA, Path: "/work/proj-a", PPath: "/work/proj-a", Model: "m", At: at, Tokens: store.Tokens{Output: 1e6}}},
+		Calls: []Calls{{
+			Session: Entry{Agent: "fakeagent", Session: sessA, Parent: sessA, Path: "/work/proj-a", PPath: "/work/proj-a"},
+			Returns: []store.IdleReturn{{At: at, Tokens: 1e6, Model: "m", Hour: true}},
+		}},
+	}
+	prices := func(string, string) (Price, bool) {
+		return Price{Rates: Rates{Input: 10, Write5m: 10, Write1h: 10, Read: 1, Output: 10}}, true
+	}
+	gotIdle := IdleReturns(data, Options{By: "day"}, prices)
+	wantIdle := IdleReturns(data, Options{By: "day", Loc: time.Local}, prices)
+	if len(gotIdle.Rows) != len(wantIdle.Rows) || len(gotIdle.Rows) == 0 || gotIdle.Rows[0].Key != wantIdle.Rows[0].Key {
+		t.Errorf("IdleReturns(Loc: nil) = %+v, want %+v", gotIdle.Rows, wantIdle.Rows)
+	}
+}

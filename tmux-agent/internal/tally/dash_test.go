@@ -337,3 +337,47 @@ func TestDashboardUnusedAndSkips(t *testing.T) {
 		t.Errorf("skips' reasons %v; want %v", d.Workflow.Moves.Why, want)
 	}
 }
+
+func TestDashboardNilDefaults(t *testing.T) {
+	t.Parallel()
+	resets := dashNow.Add(3 * 24 * time.Hour)
+	fiveResets := dashNow.Add(time.Hour)
+	r1 := reading("claude", "", resets, 3.5, 51)
+	r1.FiveHour = &store.Limit{Used: 85, Resets: &fiveResets}
+	r2 := reading("agy", "gemini", resets, 3.5, 20)
+	entry := spent("claude", "s1", "proj-a", time.Hour, out(10))
+	calls := Calls{
+		Session:  Entry{Agent: "claude", Session: "s1", Parent: "s1"},
+		Known:    true,
+		Contexts: map[time.Time][]int64{dashNow.Add(-time.Hour).Truncate(time.Hour): {HugeContext + 1}},
+		Returns:  []store.IdleReturn{{At: dashNow.Add(-time.Hour), Tokens: 2e6, Model: "claude-model", Hour: true}},
+	}
+	in := DashInput{
+		Data:     Data{Entries: []Entry{entry}, Calls: []Calls{calls}},
+		Readings: []store.Reading{r1, r2},
+		Prices:   dashPrices,
+		Now:      dashNow,
+		Period:   7 * 24 * time.Hour,
+		Live:     []Live{{Window: "proj-a", Agent: "claude", Model: "claude-model"}},
+		Advice:   map[string]string{"claude": "compact earlier"},
+	}
+	d := BuildDashboard(in)
+	if len(d.Days) == 0 || d.Days[0].Start.Location() != time.Local {
+		t.Errorf("days[0].Start = %v; want time.Local", d.Days[0].Start)
+	}
+	if len(d.Plans) != 2 || d.Plans[0].Name != "claude" || d.Plans[1].Name != "agy/gemini" {
+		t.Errorf("plan names = %+v; want claude and agy/gemini", d.Plans)
+	}
+	if !slices.Equal(d.Plans[0].Live, []string{"proj-a"}) {
+		t.Errorf("claude live = %q; want [proj-a]", d.Plans[0].Live)
+	}
+	if len(actsOf(d, "1")) != 2 {
+		t.Errorf("block 1 acts = %q; want 2 acts", actsOf(d, "1"))
+	}
+
+	in.Period = 24 * time.Hour
+	hourly := BuildDashboard(in)
+	if len(hourly.Days) == 0 || hourly.Days[0].Start.Location() != time.Local {
+		t.Errorf("hourly days[0].Start = %v; want time.Local", hourly.Days[0].Start)
+	}
+}

@@ -71,6 +71,20 @@ type Dashboard struct {
 
 // BuildDashboard adds up what the dashboard shows.
 func BuildDashboard(in DashInput) Dashboard {
+	if in.Loc == nil {
+		in.Loc = time.Local
+	}
+	if in.Group == nil {
+		in.Group = func(string, string) string { return "" }
+	}
+	if in.PlanName == nil {
+		in.PlanName = func(agent, group string) string {
+			if group != "" {
+				return agent + "/" + group
+			}
+			return agent
+		}
+	}
 	since := in.Now.Add(-in.Period).Truncate(time.Hour)
 	d := Dashboard{At: in.Now, Since: since, Period: periodName(in.Period), Agent: in.Agent}
 	keep := func(agent string) bool { return in.Agent == "" || agent == in.Agent }

@@ -431,7 +431,7 @@ func groupOf(e Entry, by string, loc *time.Location, flat bool) (string, Row) {
 	}
 	switch by {
 	case "day":
-		t := e.At.In(loc)
+		t := e.At.In(cmp.Or(loc, time.Local))
 		return t.Format(time.DateOnly), Row{Key: t.Format("Mon Jan 02"), order: t.Format(time.DateOnly)}
 	case "session":
 		key := shortID(session) + " " + filepath.Base(where)
@@ -486,6 +486,7 @@ func (r *Row) name(by string) Row {
 // Nh (the last N hours), a date (YYYY-MM-DD, its start in loc), a time
 // (RFC 3339, to the nanosecond: a tool's own) or all.
 func Since(s string, now time.Time, loc *time.Location) (time.Time, error) {
+	loc = cmp.Or(loc, time.Local)
 	if s == "all" {
 		return time.Time{}, nil
 	}
