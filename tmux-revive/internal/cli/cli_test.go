@@ -21,6 +21,7 @@ import (
 	"github.com/influento/tmux-plugins/internal/tmux"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-revive/internal/revive"
+	"github.com/influento/tmux-plugins/tmux-revive/internal/snapshot"
 )
 
 func TestParseWhen(t *testing.T) {
@@ -44,6 +45,50 @@ func TestParseWhen(t *testing.T) {
 	}
 	if _, err := parseWhen("yesterday", now); err == nil {
 		t.Error("parseWhen(yesterday) did not fail")
+	}
+}
+
+func TestPickByFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a := newApp("dev", io.Discard, io.Discard, func(k string) string {
+		if k == "XDG_STATE_HOME" {
+			return dir
+		}
+		return ""
+	})
+	ts := time.Date(2026, 11, 3, 14, 0, 0, 0, time.UTC)
+	stored, err := a.store.Write(&snapshot.Snapshot{
+		Version:  snapshot.Version,
+		Time:     ts,
+		Sessions: []snapshot.Session{{Name: "proj-a"}},
+	}, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snap, entry, err := a.pick(filepath.Base(stored.Path))
+	if err != nil {
+		t.Fatalf("pick(bare name): %v", err)
+	}
+	if entry.Path != stored.Path || !entry.Time.Equal(ts) || len(snap.Sessions) != 1 || snap.Sessions[0].Name != "proj-a" {
+		t.Errorf("pick(bare name) = (%+v, %+v); want path %q, session proj-a", snap, entry, stored.Path)
+	}
+
+	extPath := filepath.Join(t.TempDir(), "custom.json")
+	raw, err := os.ReadFile(stored.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(extPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snap, entry, err = a.pick(extPath)
+	if err != nil {
+		t.Fatalf("pick(explicit path): %v", err)
+	}
+	if entry.Path != extPath || !entry.Time.Equal(ts) || len(snap.Sessions) != 1 || snap.Sessions[0].Name != "proj-a" {
+		t.Errorf("pick(explicit path) = (%+v, %+v); want path %q, session proj-a", snap, entry, extPath)
 	}
 }
 

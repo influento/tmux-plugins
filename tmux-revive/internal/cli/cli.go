@@ -264,10 +264,7 @@ func (a *app) restore(args []string) error {
 // before a time, or a file.
 func (a *app) pick(from string) (*snapshot.Snapshot, snapshot.Entry, error) {
 	if strings.HasSuffix(from, ".json") {
-		path := from
-		if !strings.ContainsRune(path, '/') {
-			path = filepath.Join(a.store.Dir, "snapshots", path)
-		}
+		path := a.store.SnapshotPath(from)
 		snap, err := a.store.Load(path)
 		return snap, snapshot.Entry{Path: path, Time: timeOf(snap)}, err
 	}

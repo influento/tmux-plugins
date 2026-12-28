@@ -514,3 +514,21 @@ func TestStoreKeepAllSkipsPruning(t *testing.T) {
 		t.Errorf("entries = %d, want %d (KeepAll must not prune)", len(es), want)
 	}
 }
+
+func TestStoreSnapshotPath(t *testing.T) {
+	t.Parallel()
+	st := &Store{Dir: t.TempDir()}
+	for _, c := range []struct {
+		in   string
+		want string
+	}{
+		{"20261103T140000.000000000Z.json", filepath.Join(st.snapDir(), "20261103T140000.000000000Z.json")},
+		{"./snap.json", "./snap.json"},
+		{"sub/snap.json", "sub/snap.json"},
+		{"/tmp/snap.json", "/tmp/snap.json"},
+	} {
+		if got := st.SnapshotPath(c.in); got != c.want {
+			t.Errorf("SnapshotPath(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}

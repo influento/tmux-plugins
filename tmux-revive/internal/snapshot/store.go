@@ -70,6 +70,16 @@ func (s *Store) Entries() ([]Entry, error) {
 	return es, nil
 }
 
+// SnapshotPath resolves name to a snapshot file path: a bare file name
+// is looked up in the store's snapshots folder; a path containing a
+// separator is returned unchanged.
+func (s *Store) SnapshotPath(name string) string {
+	if !strings.ContainsRune(name, filepath.Separator) {
+		return filepath.Join(s.snapDir(), name)
+	}
+	return name
+}
+
 // Load reads one snapshot file.
 func (s *Store) Load(path string) (*Snapshot, error) {
 	b, err := os.ReadFile(path)
