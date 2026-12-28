@@ -414,3 +414,33 @@ func TestDashboardNilDefaults(t *testing.T) {
 		t.Errorf("hourly days[0].Start = %v; want time.Local", hourly.Days[0].Start)
 	}
 }
+
+// A dashboard with nothing to show gives --json's readers each list as [],
+// never null.
+func TestDashboardEmptyLists(t *testing.T) {
+	t.Parallel()
+	d := dashOf(nil)
+	var b strings.Builder
+	if err := d.WriteJSON(&b); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Spend, Plans, Repos, Models, Sessions, Acts json.RawMessage
+		CacheLife                                   json.RawMessage `json:"cache_life"`
+		Workflow                                    struct {
+			Idle struct{ Agents json.RawMessage }
+		}
+	}
+	if err := json.Unmarshal([]byte(b.String()), &got); err != nil {
+		t.Fatalf("%v: %s", err, b.String())
+	}
+	for name, list := range map[string]json.RawMessage{
+		"spend": got.Spend, "plans": got.Plans, "repos": got.Repos, "models": got.Models,
+		"cache_life": got.CacheLife, "sessions": got.Sessions, "acts": got.Acts,
+		"workflow.idle.agents": got.Workflow.Idle.Agents,
+	} {
+		if string(list) != "[]" {
+			t.Errorf("%s = %s; want []", name, list)
+		}
+	}
+}

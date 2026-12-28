@@ -113,7 +113,8 @@ func (d *Dashboard) idle(in DashInput, since time.Time) {
 			spent += a.USD
 		}
 	}
-	d.Workflow.Idle.Agents = slices.Sorted(maps.Keys(agents))
+	d.Workflow.Idle.Agents = slices.AppendSeq([]string{}, maps.Keys(agents))
+	slices.Sort(d.Workflow.Idle.Agents)
 	d.Workflow.Idle.Share = part(d.Workflow.Idle.USD, spent)
 	d.Workflow.Idle.P90 = quantile(each, 0.9)
 }

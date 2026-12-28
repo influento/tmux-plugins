@@ -176,7 +176,7 @@ func (s *spendSums) addRepo(e Entry, c cost, priced bool) {
 // repoRows are the repositories with entries in the period, the one that
 // spent most first.
 func (s *spendSums) repoRows() []RepoSpend {
-	var rows []RepoSpend
+	rows := []RepoSpend{}
 	for _, r := range s.repos {
 		if r.USD == 0 && r.hit.Total() == 0 {
 			continue // only the period before
@@ -223,7 +223,7 @@ func (s *spendSums) addModel(e Entry, c cost, priced bool) {
 
 // modelRows are the models, the one that spent most first.
 func (s *spendSums) modelRows() []ModelSpend {
-	var rows []ModelSpend
+	rows := []ModelSpend{}
 	for _, m := range s.models {
 		m.Share = part(m.USD, s.usd)
 		m.MainHit = hitRate(m.main.Input, m.main.CacheWrite, m.main.CacheRead)
