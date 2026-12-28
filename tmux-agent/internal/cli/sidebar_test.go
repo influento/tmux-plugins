@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -53,7 +54,7 @@ func TestSidebarEndToEnd(t *testing.T) {
 	tmuxAgent("tmux-init")
 	panelIn := func() string {
 		out := s.MustTmux(t, "list-panes", "-a", "-F", "#{window_id} #{"+sidebar.OptClient+"}")
-		for _, l := range strings.Split(out, "\n") {
+		for l := range strings.SplitSeq(out, "\n") {
 			if w, c, _ := strings.Cut(l, " "); c != "" {
 				return w
 			}
@@ -165,7 +166,7 @@ func TestPanelShowsFlagChanges(t *testing.T) {
 		}
 	}
 	row := func() string {
-		for _, l := range strings.Split(s.MustTmux(t, "capture-pane", "-p", "-t", panel), "\n") {
+		for l := range strings.SplitSeq(s.MustTmux(t, "capture-pane", "-p", "-t", panel), "\n") {
 			if strings.Contains(l, "w-one") {
 				return l
 			}
@@ -228,8 +229,9 @@ func TestPanelReloadRunsItsOwnBuild(t *testing.T) {
 	s.WaitForContent(t, panel, "label-own")
 }
 
-// postPanel sends actions to the panel's fzf on its socket.
-func postPanel(t *testing.T, socket, actions string) {
+// askPanel sends a request to the panel's fzf on its socket, and returns
+// the answer's body.
+func askPanel(t *testing.T, socket, method, path, body string) []byte {
 	t.Helper()
 	hc := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -237,14 +239,29 @@ func postPanel(t *testing.T, socket, actions string) {
 			return d.DialContext(ctx, "unix", socket)
 		},
 	}}
-	resp, err := hc.Post("http://fzf/", "text/plain", strings.NewReader(actions))
+	defer hc.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(t.Context(), method, "http://fzf"+path, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("post %q: %s", actions, resp.Status)
+	resp, err := hc.Do(req)
+	if err != nil {
+		t.Fatal(err)
 	}
+	answer, err := io.ReadAll(resp.Body)
+	if err := errors.Join(err, resp.Body.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("%s %s %q: %s", method, path, body, resp.Status)
+	}
+	return answer
+}
+
+// postPanel sends actions to the panel's fzf on its socket.
+func postPanel(t *testing.T, socket, actions string) {
+	t.Helper()
+	askPanel(t, socket, http.MethodPost, "/", actions)
 }
 
 // A reload of the panel does nothing to its client: a flag on the pane
@@ -292,19 +309,8 @@ func TestPanelReloadLeavesClient(t *testing.T) {
 // fzf tells on its socket.
 func panelCursor(t *testing.T, socket string) string {
 	t.Helper()
-	hc := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", socket)
-		},
-	}}
-	resp, err := hc.Get("http://fzf/?limit=0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
 	var st struct{ Current *struct{ Text string } }
-	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+	if err := json.Unmarshal(askPanel(t, socket, http.MethodGet, "/?limit=0", ""), &st); err != nil {
 		t.Fatal(err)
 	}
 	if st.Current == nil {
@@ -441,19 +447,8 @@ func TestPanelMoveWhileReloading(t *testing.T) {
 // cursor.
 func panelRow(t *testing.T, socket string) (label, target string) {
 	t.Helper()
-	hc := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", socket)
-		},
-	}}
-	resp, err := hc.Get("http://fzf/?limit=0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
 	var st struct{ Current *struct{ Text string } }
-	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+	if err := json.Unmarshal(askPanel(t, socket, http.MethodGet, "/?limit=0", ""), &st); err != nil {
 		t.Fatal(err)
 	}
 	if st.Current == nil {
@@ -472,25 +467,14 @@ func panelRow(t *testing.T, socket string) (label, target string) {
 // as a plain row under the others first; its flag's reload moves it up.
 func waitPanelRows(t *testing.T, socket, cursor string, targets ...string) {
 	t.Helper()
-	hc := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", socket)
-		},
-	}}
 	type row struct{ Text string }
 	// The cursor and the rows in one answer: the rows' reload moves both.
 	tmuxtest.WaitFor(t, 5*time.Second, fmt.Sprintf("the panel's rows %q, the cursor on %s", targets, cursor), func() bool {
-		resp, err := hc.Get("http://fzf/")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
 		var st struct {
 			Current *row
 			Matches []row
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		if err := json.Unmarshal(askPanel(t, socket, http.MethodGet, "/", ""), &st); err != nil {
 			t.Fatal(err)
 		}
 		var got []string
@@ -1130,7 +1114,7 @@ func TestPanelReloadDuringMoveOpensCursorRow(t *testing.T) {
 	open := func(want string) func() bool {
 		return func() bool {
 			n := 0
-			for _, l := range strings.Split(screen(), "\n") {
+			for l := range strings.SplitSeq(screen(), "\n") {
 				if strings.Contains(l, "in-the-panel") || strings.Contains(l, "-pane-0-here") || strings.Contains(l, "-pane-1-here") {
 					if n++; !strings.HasPrefix(l, "▌") || !strings.Contains(l, want) {
 						return false
@@ -1163,31 +1147,12 @@ func TestPanelReloadDuringMoveOpensCursorRow(t *testing.T) {
 	defer resume()
 	// fzf takes a post when it has done the one before, the focus event's
 	// reload included.
-	panelPost(t, socket, "up")
-	panelPost(t, socket, "show-input+put(a-split)")
+	postPanel(t, socket, "up")
+	postPanel(t, socket, "show-input+put(a-split)")
 	resume()
 	tmuxtest.WaitFor(t, 5*time.Second, "the search's rows, the window's row open", func() bool {
 		return strings.Contains(screen(), "a-split\n") && open("in-the-panel")()
 	})
-}
-
-// panelPost sends actions to the panel's fzf on its socket.
-func panelPost(t *testing.T, socket, actions string) {
-	t.Helper()
-	hc := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", socket)
-		},
-	}}
-	resp, err := hc.Post("http://fzf/", "text/plain", strings.NewReader(actions))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("post %q: %s", actions, resp.Status)
-	}
 }
 
 // A click and the wheel open the row they put the cursor on, as the

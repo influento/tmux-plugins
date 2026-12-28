@@ -1,7 +1,9 @@
 package contract
 
 import (
+	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -733,6 +735,7 @@ func newEnv(t *testing.T) *env {
 // dump logs what a failed test left: each pane's screen and the processes
 // in it, the stub's records, and tmux-agent's log.
 func (e *env) dump(t *testing.T) {
+	t.Helper()
 	panes, _ := e.Tmux("list-panes", "-a", "-F", "#{pane_id} #{window_name} #{pane_pid}")
 	for line := range strings.Lines(panes) {
 		f := strings.Fields(line)
@@ -741,7 +744,7 @@ func (e *env) dump(t *testing.T) {
 		}
 		screen, _ := e.Tmux("capture-pane", "-p", "-t", f[0])
 		t.Logf("pane %s (%s):\n%s", f[0], f[1], strings.TrimRight(screen, "\n")) // not the empty rows below its text
-		out, _ := exec.Command("ps", "-o", "pid,ppid,pgid,tpgid,stat,etime,args", "--ppid", f[2], "-g", f[2]).CombinedOutput()
+		out, _ := exec.CommandContext(context.WithoutCancel(t.Context()), "ps", "-o", "pid,ppid,pgid,tpgid,stat,etime,args", "--ppid", f[2], "-g", f[2]).CombinedOutput()
 		t.Logf("processes:\n%s", out)
 	}
 	if ents, err := os.ReadDir(e.dir); err == nil {
@@ -765,6 +768,7 @@ func each(t *testing.T, name string, fn func(t *testing.T, e *env, agent string)
 	t.Helper()
 	for _, a := range agents {
 		t.Run(strings.TrimSpace(name+" "+a), func(t *testing.T) {
+			t.Helper()
 			t.Parallel()
 			fn(t, newEnv(t), a)
 		})
@@ -964,7 +968,7 @@ func procState(t *testing.T, pid int) (state byte, ppid int) {
 	if err != nil {
 		t.Fatalf("process %d: %v", pid, err)
 	}
-	f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
+	f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
 	ppid, err = strconv.Atoi(f[1])
 	if err != nil {
 		t.Fatal(err)
@@ -992,6 +996,7 @@ func waitState(t *testing.T, pid int, want byte) byte {
 func TestRunProcessTree(t *testing.T) {
 	t.Parallel()
 	each(t, "", func(t *testing.T, e *env, agent string) {
+		t.Helper()
 		e.launch(t, "rc", "STUB_MODE=wait tmux-agent run "+agent+" --model x 'two words'")
 		got := e.args(t, "agent")
 		want := []string{"--model", "x", "two words"}
@@ -1037,6 +1042,7 @@ func TestRunProcessTree(t *testing.T) {
 func TestRunExitCode(t *testing.T) {
 	t.Parallel()
 	each(t, "", func(t *testing.T, e *env, agent string) {
+		t.Helper()
 		e.launch(t, "rc", "STUB_CODE=3 tmux-agent run "+agent)
 		if rc := e.number(t, "rc"); rc != 3 {
 			t.Errorf("exit code = %d, want 3", rc)
@@ -1050,6 +1056,7 @@ func TestRunExitCode(t *testing.T) {
 func TestRunSignalDeath(t *testing.T) {
 	t.Parallel()
 	each(t, "", func(t *testing.T, e *env, agent string) {
+		t.Helper()
 		e.launch(t, "rc", "STUB_MODE=die tmux-agent run "+agent+" && echo ran > \"$STUB_DIR/next\"")
 		if rc := e.number(t, "rc"); rc != 128+int(syscall.SIGTERM) {
 			t.Errorf("exit code = %d, want %d", rc, 128+int(syscall.SIGTERM))
@@ -1093,6 +1100,7 @@ func TestRunCtrlCTrapped(t *testing.T) {
 		{`Ctrl-\`, `C-\`, "QUIT"},
 	} {
 		each(t, c.name, func(t *testing.T, e *env, agent string) {
+			t.Helper()
 			e.launch(t, "rc", "STUB_TRAP=1 STUB_MODE=wait tmux-agent run "+agent)
 			e.file(t, "agent.pid")
 			e.keys(t, c.key)
@@ -1112,6 +1120,7 @@ func TestRunCtrlCTrapped(t *testing.T) {
 func TestRunCtrlCKills(t *testing.T) {
 	t.Parallel()
 	each(t, "", func(t *testing.T, e *env, agent string) {
+		t.Helper()
 		e.launch(t, "rc", "STUB_MODE=wait tmux-agent run "+agent)
 		e.file(t, "agent.pid")
 		e.keys(t, "C-c")
@@ -1141,7 +1150,7 @@ func TestRunCtrlZHoldsNoLock(t *testing.T) {
 	t.Cleanup(func() { open.Store(true) })
 	e.Relay(t, func(tmuxtest.Sent) bool {
 		for !open.Load() {
-			if _, err := os.Stat(lock); err != nil || exec.Command("flock", "-n", lock, "true").Run() == nil {
+			if _, err := os.Stat(lock); err != nil || exec.CommandContext(context.WithoutCancel(t.Context()), "flock", "-n", lock, "true").Run() == nil {
 				break
 			}
 			time.Sleep(50 * time.Millisecond)

@@ -2,7 +2,9 @@ package conformance
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,12 +49,14 @@ type Event struct {
 }
 
 // JSON is the event as the agent writes it.
-func (e Event) JSON() string {
+func (e Event) JSON(t *testing.T) string {
+	t.Helper()
 	m := map[string]any{"hook_event_name": e.Name}
-	for k, v := range e.Payload {
-		m[k] = v
+	maps.Copy(m, e.Payload)
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
 	}
-	b, _ := json.Marshal(m)
 	return string(b)
 }
 
@@ -72,12 +76,18 @@ type Record struct {
 // Driver runs one implementation. Every method acts on the given server and
 // fails the test when the implementation cannot run.
 type Driver interface {
+	flagDriver
+	agentDriver
 	Name() string
 	// Setup installs the implementation into the sandbox before the server
 	// starts.
 	Setup(t *testing.T, sb *tmuxtest.Sandbox)
+	// KnownBug returns why the implementation is known to fail a case, or "".
+	KnownBug(name string) string
+}
 
-	// Flags (tmux-attention today).
+// flagDriver is the flags (tmux-attention today).
+type flagDriver interface {
 	Set(t *testing.T, s *tmuxtest.Server, pane string, f Flag) (prev string)
 	Clear(t *testing.T, s *tmuxtest.Server, pane string)
 	Seen(t *testing.T, s *tmuxtest.Server, pane string)
@@ -88,8 +98,10 @@ type Driver interface {
 	KillSession(t *testing.T, s *tmuxtest.Server, name string)
 	Jump(t *testing.T, s *tmuxtest.Server, from string) // prefix o, pressed in pane from
 	Borders(t *testing.T, s *tmuxtest.Server, window string)
+}
 
-	// The agent integration (claude-tmux today).
+// agentDriver is the agent integration (claude-tmux today).
+type agentDriver interface {
 	Hook(t *testing.T, s *tmuxtest.Server, pane string, ev Event) (stdout string)
 	HookOutsideTmux(t *testing.T, s *tmuxtest.Server, ev Event) (stdout string, err error)
 	AgentSweep(t *testing.T, s *tmuxtest.Server)
@@ -99,9 +111,6 @@ type Driver interface {
 	// resuming is true.
 	SeedRecord(t *testing.T, s *tmuxtest.Server, pane string, r Record, resuming bool)
 	TitleOption() string
-
-	// KnownBug returns why the implementation is known to fail a case, or "".
-	KnownBug(name string) string
 }
 
 // drivers returns the implementations to check: tmux-agent always, and the
@@ -140,9 +149,11 @@ set -g @color_overlay1 "#444444"
 // each runs fn once per driver, each on a fresh server whose first session
 // is "proj-a" with one shell pane.
 func each(t *testing.T, fn func(t *testing.T, e *env)) {
+	t.Helper()
 	name := t.Name()
 	for _, d := range drivers(t) {
 		t.Run(d.Name(), func(t *testing.T) {
+			t.Helper()
 			t.Parallel()
 			if why := d.KnownBug(name); why != "" {
 				t.Skipf("known %s bug: %s", d.Name(), why)
@@ -188,7 +199,10 @@ func (e *env) pane(t *testing.T, target string) string {
 }
 
 // firstPane is the shell pane the server started with.
-func (e *env) firstPane(t *testing.T) string { return e.pane(t, "proj-a:0.0") }
+func (e *env) firstPane(t *testing.T) string {
+	t.Helper()
+	return e.pane(t, "proj-a:0.0")
+}
 
 // newWindow opens a window in session running command (a shell when
 // empty) and returns its pane id.
@@ -229,14 +243,6 @@ func (e *env) split(t *testing.T, pane, command string) string {
 func (e *env) claudeWindow(t *testing.T, session string) string {
 	t.Helper()
 	p := e.newWindow(t, session, "", e.claudeCommand())
-	e.waitCommand(t, p, "claude")
-	return p
-}
-
-// claudeSplit splits pane's window with the fake claude.
-func (e *env) claudeSplit(t *testing.T, pane string) string {
-	t.Helper()
-	p := e.split(t, pane, e.claudeCommand())
 	e.waitCommand(t, p, "claude")
 	return p
 }
@@ -343,8 +349,8 @@ func (e *env) writeTranscript(t *testing.T, lines ...map[string]any) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	if _, err := f.WriteString(b.String()); err != nil {
+	_, err = f.WriteString(b.String())
+	if err := errors.Join(err, f.Close()); err != nil {
 		t.Fatal(err)
 	}
 	return f.Name()

@@ -26,7 +26,7 @@ func TestPanelRowsFollowItsWidth(t *testing.T) {
 	s.MustTmux(t, "resize-pane", "-Z", "-t", panel)
 	s.MustTmux(t, "rename-window", "-t", "=proj-a:0", "w-wide") // a reload at the full width
 	tmuxtest.WaitFor(t, 5*time.Second, "rows read at the full width", func() bool {
-		for _, l := range strings.Split(s.MustTmux(t, "capture-pane", "-p", "-t", panel), "\n") {
+		for l := range strings.SplitSeq(s.MustTmux(t, "capture-pane", "-p", "-t", panel), "\n") {
 			if strings.Contains(l, "w-wide") && strings.HasSuffix(strings.TrimRight(l, " "), "2h") && len(l) > 60 {
 				return true
 			}

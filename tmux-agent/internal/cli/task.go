@@ -94,14 +94,16 @@ func (a *app) boundPanes(ctx context.Context, key string) ([]boundPane, error) {
 	// A linked or grouped window's panes are listed once per session.
 	var bound []boundPane
 	seen := map[string]bool{}
-	for _, l := range strings.Split(out, "\n") {
+	for l := range strings.SplitSeq(out, "\n") {
 		f := strings.SplitN(l, "\x1f", 9)
 		if len(f) < 9 || f[1] == "" || (key != "" && f[1] != key) || seen[f[0]] {
 			continue
 		}
 		seen[f[0]] = true
-		bound = append(bound, boundPane{pane: f[0], task: f[1], win: window{id: f[2], session: f[3], name: f[4]},
-			agent: f[5], role: f[6], state: f[7], nestedRoles: f[8]})
+		bound = append(bound, boundPane{
+			pane: f[0], task: f[1], win: window{id: f[2], session: f[3], name: f[4]},
+			agent: f[5], role: f[6], state: f[7], nestedRoles: f[8],
+		})
 	}
 	return bound, nil
 }
@@ -180,7 +182,7 @@ func (a *app) taskEnd(ctx context.Context, args []string) error {
 	if err := a.env.UnbindTask(ctx, t.Key(), panes); err != nil {
 		return err
 	}
-	print := func(closed []window) error {
+	show := func(closed []window) error {
 		if *asJSON {
 			out := endedJSON{Version: contractVersion, Task: taskOf(t), Closed: []windowJSON{}}
 			for _, w := range closed {
@@ -191,9 +193,9 @@ func (a *app) taskEnd(ctx context.Context, args []string) error {
 		return a.printClosed(closed, false)
 	}
 	if !*closeWins {
-		return print(nil)
+		return show(nil)
 	}
-	return a.closeThese(ctx, wins, print)
+	return a.closeThese(ctx, wins, show)
 }
 
 // listJSON is what `task list --json` prints.
@@ -248,12 +250,14 @@ func (a *app) taskList(ctx context.Context, args []string) error {
 				continue
 			}
 			var runs []string
-			for _, r := range strings.Fields(b.nestedRoles) {
+			for r := range strings.FieldsSeq(b.nestedRoles) {
 				role, _, _ := strings.Cut(r, "@")
 				runs = append(runs, role)
 			}
-			tl.Panes = append(tl.Panes, taskPaneJSON{Pane: b.pane, Window: b.win.id, Session: b.win.session,
-				Name: b.win.name, Agent: b.agent, Role: b.role, State: b.state, Runs: runs})
+			tl.Panes = append(tl.Panes, taskPaneJSON{
+				Pane: b.pane, Window: b.win.id, Session: b.win.session,
+				Name: b.win.name, Agent: b.agent, Role: b.role, State: b.state, Runs: runs,
+			})
 		}
 		out.Tasks = append(out.Tasks, tl)
 	}

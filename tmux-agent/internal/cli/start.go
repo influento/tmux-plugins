@@ -162,7 +162,7 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 	}
 	opened.Name = o.name
 	closeOpened := func() {
-		cleanCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = a.closeWindow(cleanCtx, window{id: opened.Window, session: opened.Session, name: opened.Name})
 	}
@@ -199,7 +199,7 @@ func (a *app) startAgent(ctx context.Context, o startOpts, timeout time.Duration
 
 	waitErr := a.tmux.WaitFor(ctx, channel)
 	// The wait used the time; what follows gets its own.
-	readCtx, cancelRead := context.WithTimeout(context.Background(), 5*time.Second)
+	readCtx, cancelRead := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancelRead()
 	if waitErr != nil {
 		// No one waits now: a late start of the session signals nothing.
@@ -233,8 +233,10 @@ func (a *app) openWindow(ctx context.Context, target, dir string, ag agent.Agent
 	if err != nil {
 		return startedJSON{}, err
 	}
-	cmd := append([]string{"new-window", "-P", "-F", "#{pane_id}\x1f#{window_id}\x1f#{session_name}", "-t", target,
-		"-c", strings.ReplaceAll(dir, "#", "##")}, opts...) // -c is a format
+	cmd := append([]string{
+		"new-window", "-P", "-F", "#{pane_id}\x1f#{window_id}\x1f#{session_name}", "-t", target,
+		"-c", strings.ReplaceAll(dir, "#", "##"),
+	}, opts...) // -c is a format
 	// The launcher is the pane's first process, so tmux names the pane
 	// after the agent; then it leaves a login shell, as an agent typed into
 	// a shell would.
@@ -357,7 +359,7 @@ func (a *app) windows(ctx context.Context) ([]window, error) {
 	// A linked or grouped window is listed once per session.
 	var ws []window
 	seen := map[string]bool{}
-	for _, l := range strings.Split(out, "\n") {
+	for l := range strings.SplitSeq(out, "\n") {
 		if f := strings.SplitN(l, "\x1f", 3); len(f) == 3 && !seen[f[0]] {
 			seen[f[0]] = true
 			ws = append(ws, window{id: f[0], session: f[1], name: f[2]})
@@ -418,12 +420,12 @@ func (a *app) closeWindows(ctx context.Context, args []string) error {
 }
 
 // closeThese closes the windows, as the panel's kill does, the caller's
-// own last: closing it ends the caller. Before that one, it gives print
+// own last: closing it ends the caller. Before that one, it gives show
 // what it closes, the caller's window included. Run by its pane's agent
 // (a tool call), the caller's window closes at the end of the agent's
 // turn (attention.OptClosing): closing it now would kill the agent
 // mid-turn, and what it does after.
-func (a *app) closeThese(ctx context.Context, ws []window, print func([]window) error) error {
+func (a *app) closeThese(ctx context.Context, ws []window, show func([]window) error) error {
 	pane, own, panePid := a.getenv("TMUX_PANE"), "", 0
 	if pane != "" {
 		// A pane that is gone expands to nothing: nothing of it to keep. A
@@ -480,7 +482,7 @@ func (a *app) closeThese(ctx context.Context, ws []window, print func([]window) 
 	}
 	// The caller's window: what it closes is said first, since it ends
 	// the caller.
-	if err := print(append(closed, last...)); err != nil {
+	if err := show(append(closed, last...)); err != nil {
 		return err
 	}
 	if atTurnEnd {
@@ -558,7 +560,7 @@ func (a *app) windowSessions(ctx context.Context, id string) ([]string, error) {
 	}
 	var only, multi []string
 	seen := map[string]bool{}
-	for _, l := range strings.Split(out, "\n") {
+	for l := range strings.SplitSeq(out, "\n") {
 		f := strings.SplitN(l, "\x1f", 3)
 		if len(f) < 3 || f[0] != id || seen[f[1]] {
 			continue

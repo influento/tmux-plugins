@@ -353,7 +353,7 @@ func Main(version string, self []string, stdin io.Reader, stdout, stderr io.Writ
 func runHookJob(version, prog string, command []string, stdin io.Reader, resolveEnv func() func(string) string) (code int) {
 	defer func() {
 		if r := recover(); r != nil {
-			writeLog(logPathFor(os.Getenv), "tmux hook %s: panic: %v", strings.Join(command, " "), r)
+			writeLogf(logPathFor(os.Getenv), "tmux hook %s: panic: %v", strings.Join(command, " "), r)
 			code = 0
 		}
 	}()
@@ -361,7 +361,7 @@ func runHookJob(version, prog string, command []string, stdin io.Reader, resolve
 	lp := logPathFor(getenv)
 	return hookjob.Run(command, lp, func(out io.Writer) int {
 		return runMain(version, append([]string{prog}, command...), stdin, out, out, getenv)
-	}, func(line string) { writeLog(lp, "%s", line) })
+	}, func(line string) { writeLogf(lp, "%s", line) })
 }
 
 func runMain(version string, self []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
@@ -534,8 +534,10 @@ func (a *app) flagChanged(fc attention.FlagChange) {
 
 // labelChanged writes the line of a change of a pane's label.
 func (a *app) labelChanged(lc attention.LabelChange) {
-	ev := events.Event{Kind: events.LabelChanged, Pane: lc.Pane, Source: lc.To.Source,
-		From: lc.From.Shown(), To: lc.To.Shown(), Tokens: lc.To.Tokens}
+	ev := events.Event{
+		Kind: events.LabelChanged, Pane: lc.Pane, Source: lc.To.Source,
+		From: lc.From.Shown(), To: lc.To.Shown(), Tokens: lc.To.Tokens,
+	}
 	agent.EventInfo(lc.Info, &ev)
 	a.emit(ev)
 }
@@ -549,8 +551,8 @@ func logPathFor(getenv func(string) string) string {
 	return filepath.Join(store.StateDir(getenv), "log")
 }
 
-// writeLog appends one timestamped line to path.
-func writeLog(path, format string, args ...any) {
+// writeLogf appends one timestamped line to path.
+func writeLogf(path, format string, args ...any) {
 	line := fmt.Sprintf("%s %d %s", time.Now().Format("2006-01-02T15:04:05.000Z07:00"), os.Getpid(), fmt.Sprintf(format, args...))
 	applog.Append(path, logLimit, line)
 }
@@ -558,7 +560,7 @@ func writeLog(path, format string, args ...any) {
 // logf writes a line to the log: errors no caller can show, since the
 // terminal or the hook's output belongs to the agent.
 func (a *app) logf(format string, args ...any) {
-	writeLog(a.logPath, format, args...)
+	writeLogf(a.logPath, format, args...)
 }
 
 // printErr prints an error on the caller's terminal, as a line of
@@ -597,9 +599,9 @@ func (a *app) tracef(format string, args ...any) {
 // or pipes, so it outlives a hook and holds nothing open that the agent
 // waits on. A goroutine waits for it: a hook exits first and leaves it to
 // init, but the launcher lives on, and a child it never waited for would
-// stay a zombie until its agent ends.
-func (a *app) spawn(args ...string) {
-	cmd := exec.Command(a.self, args...)
+// stay a zombie until its agent ends. The end of ctx does not stop it.
+func (a *app) spawn(ctx context.Context, args ...string) {
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), a.self, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		a.logf("%s: %v", strings.Join(args, " "), err)
@@ -611,30 +613,32 @@ func (a *app) spawn(args ...string) {
 // spawnNotify starts the notifier for a flag and returns: it waits a moment
 // and re-reads the flag, so a prompt that resolves at once stays quiet.
 func (a *app) spawnNotify(pane string, s attention.State) {
-	a.spawn("notify", pane, string(s))
+	a.spawn(context.Background(), "notify", pane, string(s))
 }
 
 // spawnClosing starts `closing` for a pane whose turn ended: the caller
 // can run in the window it closes. A hook's closing waits for the hook.
 func (a *app) spawnClosing(pane string) {
 	if a.hook {
-		a.spawn("closing", pane, strconv.Itoa(os.Getpid()))
+		a.spawn(context.Background(), "closing", pane, strconv.Itoa(os.Getpid()))
 		return
 	}
-	a.spawn("closing", pane)
+	a.spawn(context.Background(), "closing", pane)
 }
 
 // spawnFill starts `subagents fill` for subagents that ended: it waits for
 // their files, which the hook must not.
 func (a *app) spawnFill(ag agent.Agent, sf agent.SessionFiles, ids []string) {
-	a.spawn(append([]string{"subagents", "fill", ag.Name(), sf.Session, sf.Transcript}, ids...)...)
+	a.spawn(context.Background(), append([]string{"subagents", "fill", ag.Name(), sf.Session, sf.Transcript}, ids...)...)
 }
 
 // spawnLimits starts `limits`: the ask of an agent's limits is slow. It
 // waits for the hook to exit: until then it runs below the agent, and the
 // agent it asks (agy usage) would count as a run of the turn's, holding
 // the turn working.
-func (a *app) spawnLimits(ag agent.Agent) { a.spawn("limits", ag.Name(), strconv.Itoa(os.Getpid())) }
+func (a *app) spawnLimits(ag agent.Agent) {
+	a.spawn(context.Background(), "limits", ag.Name(), strconv.Itoa(os.Getpid()))
+}
 
 // limits logs how much of an agent's limits is used (Env.KeepLimits),
 // once process pid, if any, exited.
@@ -667,15 +671,15 @@ func (a *app) limits(args []string) error {
 const limitsHookWait = 30 * time.Second
 
 // spawnScan starts `subagents scan`.
-func (a *app) spawnScan() { a.spawn("subagents", "scan") }
+func (a *app) spawnScan(ctx context.Context) { a.spawn(ctx, "subagents", "scan") }
 
 // spawnTokenScan starts `tokens scan`.
-func (a *app) spawnTokenScan() { a.spawn("tokens", "scan") }
+func (a *app) spawnTokenScan(ctx context.Context) { a.spawn(ctx, "tokens", "scan") }
 
 // spawnWatch starts `watch` for an agent that runs without a watcher: it
 // lives as long as the agent.
 func (a *app) spawnWatch(ag agent.Agent, pane string, pid int) {
-	a.spawn("watch", ag.Name(), pane, strconv.Itoa(pid))
+	a.spawn(context.Background(), "watch", ag.Name(), pane, strconv.Itoa(pid))
 }
 
 // watch follows the agent in a pane until the agent exits (Env.Watch).
@@ -792,19 +796,19 @@ func runFromAgent(cmd string, args []string, stdin io.Reader, stdout, stderr io.
 	if stdout == os.Stdout {
 		if fd, _, errno := syscall.Syscall(syscall.SYS_FCNTL, 1, syscall.F_DUPFD_CLOEXEC, 0); errno == 0 {
 			f := os.NewFile(fd, "stdout")
-			defer f.Close()
+			defer func() { _ = f.Close() }() // the reply is written: nothing to do about an error
 			reply = f
 		}
 		if devnull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); err == nil {
 			_ = syscall.Dup3(int(devnull.Fd()), 1, 0) // nothing can reach the agent through fd 1
-			devnull.Close()
+			_ = devnull.Close()                       // fd 1 is its copy
 		}
 	}
 	lp := logPathFor(os.Getenv)
 	defer func() {
 		if r := recover(); r != nil {
 			fmt.Fprintf(stderr, "tmux-agent %s: panic: %v\n", cmd, r)
-			writeLog(lp, "%s panic: %v", cmd, r)
+			writeLogf(lp, "%s panic: %v", cmd, r)
 			code = 0
 		}
 	}()
@@ -948,7 +952,7 @@ func (a *app) command(ctx context.Context, cmd string, args []string) error {
 			return errUsage
 		}
 		if box, ok := strings.CutPrefix(args[0], "box:"); ok {
-			return a.boxKillCommand([]string{box})
+			return a.killBox(ctx, box, false)
 		}
 		if id, ok := strings.CutPrefix(args[0], attention.ScheduleKey); ok {
 			return a.scheduleRemove(ctx, []string{id})
@@ -977,7 +981,7 @@ func (a *app) command(ctx context.Context, cmd string, args []string) error {
 		if len(args) != 2 {
 			return errUsage
 		}
-		return a.notify(args[0], attention.State(args[1]))
+		return a.notify(ctx, args[0], attention.State(args[1]))
 	case "shell-init":
 		return a.shellInit(args)
 	case "tmux-init":
@@ -1051,14 +1055,14 @@ func (a *app) report(ctx context.Context, args []string) error {
 	text := fs.String("text", "", "")
 	paneArg := fs.String("pane", "", "")
 	ttl := fs.Duration("ttl", 0, "")
-	clear := fs.Bool("clear", false, "")
+	unset := fs.Bool("clear", false, "")
 	toks := tokens{}
 	fs.Var(toks, "token", "")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 || *source == "" || *ttl < 0 {
 		return errUsage
 	}
 	says := *text != "" || len(toks) > 0
-	if says == *clear {
+	if says == *unset {
 		return errUsage // a label, or --clear: one of the two
 	}
 	p, err := a.pane(*paneArg)
@@ -1178,22 +1182,23 @@ func (a *app) jump(ctx context.Context, args []string) error {
 }
 
 // notify is the notifier spawnNotify starts.
-func (a *app) notify(pane string, s attention.State) error {
+func (a *app) notify(ctx context.Context, pane string, s attention.State) error {
+	ctx = context.WithoutCancel(ctx) // each step has a time of its own
 	time.Sleep(time.Second)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	look, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	title, body, ok, err := a.core.Notification(ctx, pane, s)
+	title, body, ok, err := a.core.Notification(look, pane, s)
 	if err != nil || !ok {
 		return err
 	}
 	// A notification with an action waits until it closes.
-	wait, cancelWait := context.WithTimeout(context.Background(), time.Hour)
+	wait, cancelWait := context.WithTimeout(ctx, time.Hour)
 	defer cancelWait()
 	clicked, err := ui.Notify(wait, title, body)
 	if err != nil || !clicked {
 		return err
 	}
-	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return a.jump(ctx, []string{"--pane", pane})
+	jump, cancelJump := context.WithTimeout(ctx, 10*time.Second)
+	defer cancelJump()
+	return a.jump(jump, []string{"--pane", pane})
 }

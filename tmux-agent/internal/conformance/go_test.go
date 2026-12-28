@@ -46,16 +46,24 @@ func (d *goDriver) Set(t *testing.T, s *tmuxtest.Server, pane string, f Flag) st
 }
 
 func (d *goDriver) Clear(t *testing.T, s *tmuxtest.Server, pane string) {
+	t.Helper()
 	agentIn(t, s, pane, "flag", "clear", "--pane", pane)
 }
 
 func (d *goDriver) Seen(t *testing.T, s *tmuxtest.Server, pane string) {
+	t.Helper()
 	agentIn(t, s, pane, "seen", pane)
 }
 
-func (d *goDriver) Status(t *testing.T, s *tmuxtest.Server) { agentIn(t, s, "", "status") }
+func (d *goDriver) Status(t *testing.T, s *tmuxtest.Server) {
+	t.Helper()
+	agentIn(t, s, "", "status")
+}
 
-func (d *goDriver) Sweep(t *testing.T, s *tmuxtest.Server) { agentIn(t, s, "", "sweep") }
+func (d *goDriver) Sweep(t *testing.T, s *tmuxtest.Server) {
+	t.Helper()
+	agentIn(t, s, "", "sweep")
+}
 
 // List reads the JSON list, which F3 and F5 build on.
 func (d *goDriver) List(t *testing.T, s *tmuxtest.Server) []ListRow {
@@ -70,7 +78,7 @@ func (d *goDriver) List(t *testing.T, s *tmuxtest.Server) []ListRow {
 func (d *goDriver) SessionRows(t *testing.T, s *tmuxtest.Server) []SessionRow {
 	t.Helper()
 	var rows []SessionRow
-	for _, line := range strings.Split(strings.TrimSuffix(agentIn(t, s, "", "rows"), "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSuffix(agentIn(t, s, "", "rows"), "\n"), "\n") {
 		if line == "" {
 			continue
 		}
@@ -81,27 +89,35 @@ func (d *goDriver) SessionRows(t *testing.T, s *tmuxtest.Server) []SessionRow {
 }
 
 func (d *goDriver) KillSession(t *testing.T, s *tmuxtest.Server, name string) {
+	t.Helper()
 	agentIn(t, s, "", "kill-session", name)
 }
 
-func (d *goDriver) Jump(t *testing.T, s *tmuxtest.Server, from string) { agentIn(t, s, from, "jump") }
+func (d *goDriver) Jump(t *testing.T, s *tmuxtest.Server, from string) {
+	t.Helper()
+	agentIn(t, s, from, "jump")
+}
 
 func (d *goDriver) Borders(t *testing.T, s *tmuxtest.Server, window string) {
+	t.Helper()
 	agentIn(t, s, "", "borders", window)
 }
 
 func (d *goDriver) Hook(t *testing.T, s *tmuxtest.Server, pane string, ev Event) string {
 	t.Helper()
-	return mustRun(t, s, pane, ev.JSON(), "tmux-agent", "hook", "claude")
+	return mustRun(t, s, pane, ev.JSON(t), "tmux-agent", "hook", "claude")
 }
 
 func (d *goDriver) HookOutsideTmux(t *testing.T, s *tmuxtest.Server, ev Event) (string, error) {
 	t.Helper()
-	return run(t, s, "", ev.JSON(), "tmux-agent", "hook", "claude")
+	return run(t, s, "", ev.JSON(t), "tmux-agent", "hook", "claude")
 }
 
 // AgentSweep is the sweep tmux runs when a pane closes.
-func (d *goDriver) AgentSweep(t *testing.T, s *tmuxtest.Server) { agentIn(t, s, "", "sweep") }
+func (d *goDriver) AgentSweep(t *testing.T, s *tmuxtest.Server) {
+	t.Helper()
+	agentIn(t, s, "", "sweep")
+}
 
 func paneOpt(t *testing.T, s *tmuxtest.Server, scope, pane, name string) string {
 	t.Helper()

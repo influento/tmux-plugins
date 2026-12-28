@@ -15,9 +15,11 @@ import (
 // eachWith is each with a step that prepares the sandbox before the server
 // starts.
 func eachWith(t *testing.T, prepare func(sb *tmuxtest.Sandbox), fn func(t *testing.T, e *env)) {
+	t.Helper()
 	name := t.Name()
 	for _, d := range drivers(t) {
 		t.Run(d.Name(), func(t *testing.T) {
+			t.Helper()
 			t.Parallel()
 			if why := d.KnownBug(name); why != "" {
 				t.Skipf("known %s bug: %s", d.Name(), why)
@@ -29,6 +31,7 @@ func eachWith(t *testing.T, prepare func(sb *tmuxtest.Sandbox), fn func(t *testi
 
 func TestNotifyNeedsYouAndDone(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.newWindow(t, "proj-a", "w-build", "")
 		e.d.Set(t, e.Server, p, Flag{State: "needs-you", Reason: "Bash(make)"})
 		e.waitNotifications(t, 1)
@@ -43,6 +46,7 @@ func TestNotifyNeedsYouAndDone(t *testing.T) {
 
 func TestNotifyDefaultBodies(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.newWindow(t, "proj-a", "w-q", "")
 		e.d.Set(t, e.Server, p, Flag{State: "needs-you"})
 		ns := e.waitNotifications(t, 1)
@@ -54,6 +58,7 @@ func TestNotifyDefaultBodies(t *testing.T) {
 
 func TestNotifyNotForWorkingOrQuiet(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.newWindow(t, "proj-a", "w-a", "")
 		q := e.newWindow(t, "proj-a", "w-b", "")
 		e.d.Set(t, e.Server, p, Flag{State: "working"})
@@ -65,6 +70,7 @@ func TestNotifyNotForWorkingOrQuiet(t *testing.T) {
 // A state that changes again within the settle second stays quiet.
 func TestNotifySettles(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.newWindow(t, "proj-a", "w-a", "")
 		e.d.Set(t, e.Server, p, Flag{State: "needs-you", Reason: "Bash(ls)"})
 		e.d.Set(t, e.Server, p, Flag{State: "working"})
@@ -75,6 +81,7 @@ func TestNotifySettles(t *testing.T) {
 // The pane on screen in a focused client gets no notification.
 func TestNotifyNotForVisiblePane(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.firstPane(t)
 		e.Attach(t, "proj-a", 100, 30)
 		e.d.Set(t, e.Server, p, Flag{State: "done"})
@@ -85,6 +92,7 @@ func TestNotifyNotForVisiblePane(t *testing.T) {
 // The same pane notifies once the terminal has lost focus.
 func TestNotifyVisiblePaneOfUnfocusedClient(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.firstPane(t)
 		c := e.Attach(t, "proj-a", 100, 30)
 		c.Blur(t)
@@ -111,6 +119,7 @@ func TestNotifyClickJumps(t *testing.T) {
 		sb.Setenv("SWAYSOCK", sb.RuntimeDir+"/sway.sock")
 	}
 	eachWith(t, prepare, func(t *testing.T, e *env) {
+		t.Helper()
 		e.Attach(t, "proj-a", 100, 30)
 		e.newSession(t, "proj-b", "")
 		p := e.newWindow(t, "proj-b", "w-x", "")

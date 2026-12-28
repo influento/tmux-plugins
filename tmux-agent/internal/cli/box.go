@@ -134,17 +134,21 @@ func (a *app) boxKillCommand(args []string) error {
 	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
 		return errUsage
 	}
-	box := fs.Arg(0)
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
+	defer cancel()
+	return a.killBox(ctx, fs.Arg(0), *asJSON)
+}
+
+// killBox stops what runs in a box, and prints that it did.
+func (a *app) killBox(ctx context.Context, box string, asJSON bool) error {
 	if !agentbox.Valid(box) {
 		return fmt.Errorf("invalid box name %q", box)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	defer cancel()
 	if err := a.env.KillBox(ctx, box); err != nil {
 		return err
 	}
 	_ = a.reloadPanels(ctx)
-	if *asJSON {
+	if asJSON {
 		return json.NewEncoder(a.stdout).Encode(boxKilledJSON{Version: contractVersion, Box: box, Killed: true})
 	}
 	fmt.Fprintf(a.stdout, "killed %s\n", box)
@@ -359,7 +363,7 @@ func (a *app) spawnNotifyLeftover(window, box string, procs []agent.BoxProcess) 
 	if cmds == "" {
 		cmds = box
 	}
-	a.spawn("box", "_notify", window, strconv.Itoa(len(procs)), cmds)
+	a.spawn(context.Background(), "box", "_notify", window, strconv.Itoa(len(procs)), cmds)
 }
 
 func (a *app) boxNotifyCommand(args []string) error {

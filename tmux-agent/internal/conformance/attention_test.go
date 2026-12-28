@@ -15,6 +15,7 @@ import (
 // set prints the previous state only when the state changes.
 func TestSetPrintsPreviousStateOnChange(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.firstPane(t)
 		if got := e.d.Set(t, e.Server, p, Flag{State: "working", Quiet: true}); got != "idle" {
 			t.Errorf("first set printed %q, want idle", got)
@@ -32,6 +33,7 @@ func TestSetPrintsPreviousStateOnChange(t *testing.T) {
 
 func TestSetRecordsTimeAndOwner(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.firstPane(t)
 		before := time.Now().Unix()
 		e.d.Set(t, e.Server, p, Flag{State: "done", Owner: "sh", Quiet: true})
@@ -48,6 +50,7 @@ func TestSetRecordsTimeAndOwner(t *testing.T) {
 // A window's flag is its highest-ranked pane's: needs-you, done, working.
 func TestWindowRollUp(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p1 := e.firstPane(t)
 		p2 := e.split(t, p1, "")
 		p3 := e.split(t, p1, "")
@@ -76,6 +79,7 @@ func TestWindowRollUp(t *testing.T) {
 // needs you, working, done, then a separator.
 func TestStatusCounts(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		status := func() string { return e.opt(t, "-g", "", "@attention_status") }
 		p := e.firstPane(t)
 		ps := []string{p, e.split(t, p, ""), e.newWindow(t, "proj-a", "", ""), e.newWindow(t, "proj-a", "", "")}
@@ -98,6 +102,7 @@ func TestStatusCounts(t *testing.T) {
 
 func TestClearIsIdempotent(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.firstPane(t)
 		e.d.Clear(t, e.Server, p)
 		e.d.Set(t, e.Server, p, Flag{State: "done", Reason: "x", Quiet: true})
@@ -114,6 +119,7 @@ func TestClearIsIdempotent(t *testing.T) {
 // Focus marks a done pane seen; other states stay.
 func TestSeenClearsOnlyDone(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		for _, state := range []string{"done", "working", "needs-you"} {
 			p := e.newWindow(t, "proj-a", "", "")
 			e.d.Set(t, e.Server, p, Flag{State: state, Quiet: true})
@@ -134,6 +140,7 @@ func TestSeenClearsOnlyDone(t *testing.T) {
 // never swept.
 func TestSweepDropsFlagsOfDeadOwners(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		shell := e.firstPane(t)
 		live := e.claudeWindow(t, "proj-a")
 		unowned := e.newWindow(t, "proj-a", "", "")
@@ -156,18 +163,28 @@ func TestSweepDropsFlagsOfDeadOwners(t *testing.T) {
 
 // Any count, list or focus sweeps first, so a dead flag never shows.
 func TestSweepRunsBeforeStatusListAndSeen(t *testing.T) {
-	triggers := map[string]func(e *env, t *testing.T, other string){
-		"status": func(e *env, t *testing.T, _ string) { e.d.Status(t, e.Server) },
-		"list":   func(e *env, t *testing.T, _ string) { e.d.List(t, e.Server) },
-		"seen":   func(e *env, t *testing.T, other string) { e.d.Seen(t, e.Server, other) },
+	triggers := map[string]func(t *testing.T, e *env, other string){
+		"status": func(t *testing.T, e *env, _ string) {
+			t.Helper()
+			e.d.Status(t, e.Server)
+		},
+		"list": func(t *testing.T, e *env, _ string) {
+			t.Helper()
+			e.d.List(t, e.Server)
+		},
+		"seen": func(t *testing.T, e *env, other string) {
+			t.Helper()
+			e.d.Seen(t, e.Server, other)
+		},
 	}
 	for name, trigger := range triggers {
 		t.Run(name, func(t *testing.T) {
 			each(t, func(t *testing.T, e *env) {
+				t.Helper()
 				dead := e.firstPane(t)
 				other := e.newWindow(t, "proj-a", "", "")
 				e.d.Set(t, e.Server, dead, Flag{State: "needs-you", Owner: "claude", Quiet: true})
-				trigger(e, t, other)
+				trigger(t, e, other)
 				e.wantFlag(t, dead, "", "")
 				if got := e.opt(t, "-g", "", "@attention_status"); got != "" {
 					t.Errorf("@attention_status = %q, want empty", got)
@@ -181,6 +198,7 @@ func TestSweepRunsBeforeStatusListAndSeen(t *testing.T) {
 // dropped flags; then everything else. Hidden overlay sessions are left out.
 func TestListOrderAndDetails(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		shell := e.firstPane(t)
 		needsOld := e.newWindow(t, "proj-a", "w-needs-old", "")
 		needsNew := e.newWindow(t, "proj-a", "w-needs-new", "")
@@ -235,6 +253,7 @@ func TestListOrderAndDetails(t *testing.T) {
 // flagged sessions first, overlay sessions left out, names cut to 16.
 func TestSessionRows(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		e.MustTmux(t, "rename-window", "-t", "proj-a:0", "alpha")
 		e.newWindow(t, "proj-a", "abcdefghijklmnopqrstuvwxyz", "")
 		e.newSession(t, "proj-b", "")
@@ -266,6 +285,7 @@ func TestSessionRows(t *testing.T) {
 // The picker refuses to kill the last session: the terminal would close.
 func TestKillSessionRefusesTheLast(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		e.newSession(t, "proj-b", "")
 		e.newSession(t, "ov-nvim-proj-a", "") // hidden sessions do not count
 		e.Attach(t, "proj-a", 100, 30)
@@ -284,6 +304,7 @@ func TestKillSessionRefusesTheLast(t *testing.T) {
 // second press walks on. Landing on a done pane marks it seen.
 func TestJumpWalksFlaggedPanes(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		start := e.firstPane(t)
 		n1 := e.newWindow(t, "proj-a", "w-n1", "")
 		e.newSession(t, "proj-b", "")
@@ -335,6 +356,7 @@ func (e *env) clientName(t *testing.T) string {
 // Pane borders show only while a window is split.
 func TestBordersFollowSplits(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.firstPane(t)
 		win := e.Display(t, p, "#{window_id}")
 		border := func() string { return e.opt(t, "-w", win, "pane-border-status") }

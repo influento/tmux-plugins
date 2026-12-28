@@ -614,7 +614,7 @@ func (a *app) failSchedule(ctx context.Context, sc store.Schedule, why string) e
 // tellFailed tells the user that sc did not run.
 func (a *app) tellFailed(ctx context.Context, sc store.Schedule, why string) {
 	a.scheduleEvent(ctx, events.ScheduleFail, sc, why)
-	a.spawn("schedule", "_notify", fmt.Sprintf("schedule for %s did not run", scheduleWindow(sc)), why+"\n"+sc.Text)
+	a.spawn(ctx, "schedule", "_notify", fmt.Sprintf("schedule for %s did not run", scheduleWindow(sc)), why+"\n"+sc.Text)
 }
 
 // tellClosed tells the user that an agent ended that has schedules: they
@@ -637,7 +637,7 @@ func (a *app) tellClosed(scs []store.Schedule) {
 		fmt.Fprintf(&body, "%s (%s): %s\n", time.Unix(sc.Due, 0).Format(scheduleDay), when, line)
 	}
 	body.WriteString("Its conversation reopens then. ctrl-x on its row in the panel removes it.")
-	a.spawn("schedule", "_notify", scs[0].Window+" closed with "+what, body.String())
+	a.spawn(context.Background(), "schedule", "_notify", scs[0].Window+" closed with "+what, body.String())
 }
 
 // What no later try can open: a session, or a new agent's folder.

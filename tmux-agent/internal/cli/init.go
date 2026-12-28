@@ -116,8 +116,8 @@ func (a *app) tmuxInit(ctx context.Context) error {
 	if err := a.bindWheel(ctx); err != nil {
 		return err
 	}
-	a.spawnScan() // subagents whose end no hook told, such as all from before
-	a.spawnTokenScan()
+	a.spawnScan(ctx) // subagents whose end no hook told, such as all from before
+	a.spawnTokenScan(ctx)
 	if scs, err := a.env.Store.Schedules(); err != nil || len(scs) > 0 {
 		// The clock went at the last logout, or ran for another server.
 		if err := a.syncClock(ctx); err != nil {

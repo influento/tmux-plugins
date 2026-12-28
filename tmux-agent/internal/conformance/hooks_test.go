@@ -24,6 +24,7 @@ func toolEvent(name, tool string, input map[string]any) Event {
 
 func TestHookStartRecordsTheSession(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.claudeWindow(t, "proj-a")
 		e.d.Set(t, e.Server, p, Flag{State: "done", Quiet: true})
 		tr := e.writeTranscript(t)
@@ -39,6 +40,7 @@ func TestHookStartRecordsTheSession(t *testing.T) {
 // Compaction restarts the session mid-turn; nothing changes for the pane.
 func TestHookCompactionIsIgnored(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.claudeWindow(t, "proj-a")
 		e.d.Hook(t, e.Server, p, startEvent("startup", e.writeTranscript(t), e.Home))
 		e.d.Hook(t, e.Server, p, Event{Name: "UserPromptSubmit", Payload: map[string]any{"prompt": "go"}})
@@ -61,6 +63,7 @@ func TestHookWorkingEvents(t *testing.T) {
 	for _, ev := range events {
 		t.Run(ev.Name, func(t *testing.T) {
 			each(t, func(t *testing.T, e *env) {
+				t.Helper()
 				p := e.claudeWindow(t, "proj-a")
 				e.d.Hook(t, e.Server, p, ev)
 				e.wantFlag(t, p, "working", "")
@@ -84,6 +87,7 @@ func TestHookQuestion(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			each(t, func(t *testing.T, e *env) {
+				t.Helper()
 				p := e.claudeWindow(t, "proj-a")
 				e.d.Hook(t, e.Server, p, toolEvent("PreToolUse", "AskUserQuestion", c.input))
 				e.wantFlag(t, p, "needs-you", c.want)
@@ -113,6 +117,7 @@ func TestHookPermissionLabels(t *testing.T) {
 		{"WebFetch", map[string]any{"url": "https://example.com"}, "WebFetch"},
 	}
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		for _, c := range cases {
 			p := e.claudeWindow(t, "proj-a")
 			e.d.Hook(t, e.Server, p, toolEvent("PermissionRequest", c.tool, c.input))
@@ -138,6 +143,7 @@ func TestHookNotificationFilter(t *testing.T) {
 		{"auth_success", "ok", "working", ""},
 	}
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		for _, c := range cases {
 			p := e.claudeWindow(t, "proj-a")
 			e.d.Hook(t, e.Server, p, Event{Name: "UserPromptSubmit"})
@@ -151,6 +157,7 @@ func TestHookNotificationFilter(t *testing.T) {
 
 func TestHookStopFlagsDone(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.claudeWindow(t, "proj-a")
 		e.d.Hook(t, e.Server, p, Event{Name: "UserPromptSubmit"})
 		e.d.Hook(t, e.Server, p, Event{Name: "Stop", Payload: map[string]any{"transcript_path": e.writeTranscript(t)}})
@@ -172,12 +179,16 @@ func stop(transcript string, tasks ...map[string]any) Event {
 }
 
 func subagentTask(status string) map[string]any {
-	return map[string]any{"id": "a1b2c3d4e5f6a7b8c", "type": "subagent", "status": status,
-		"description": "probe", "agent_type": "general-purpose"}
+	return map[string]any{
+		"id": "a1b2c3d4e5f6a7b8c", "type": "subagent", "status": status,
+		"description": "probe", "agent_type": "general-purpose",
+	}
 }
 
-var shellTask = map[string]any{"id": "b4oc37ih8", "type": "shell", "status": "running",
-	"description": "make serve", "command": "make serve"}
+var shellTask = map[string]any{
+	"id": "b4oc37ih8", "type": "shell", "status": "running",
+	"description": "make serve", "command": "make serve",
+}
 
 // fromSubagent marks an event as sent by a subagent of the session: Claude
 // Code sends a subagent's tool hooks with its agent_id and agent_type.
@@ -205,6 +216,7 @@ func TestHookStopWithSubagentsIsDone(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			each(t, func(t *testing.T, e *env) {
+				t.Helper()
 				p := e.claudeWindow(t, "proj-a")
 				tr := e.writeTranscript(t, userPrompt("fix the waybar clock"))
 				e.d.Hook(t, e.Server, p, Event{Name: "UserPromptSubmit"})
@@ -229,6 +241,7 @@ func TestHookSubagentDecisions(t *testing.T) {
 	touch := map[string]any{"command": "touch probe-file"}
 	t.Run("subagent tool beside a question", func(t *testing.T) {
 		each(t, func(t *testing.T, e *env) {
+			t.Helper()
 			p := e.claudeWindow(t, "proj-a")
 			e.d.Hook(t, e.Server, p, question)
 			e.d.Hook(t, e.Server, p, fromSubagent(toolEvent("PreToolUse", "Bash", map[string]any{"command": "ls"})))
@@ -238,6 +251,7 @@ func TestHookSubagentDecisions(t *testing.T) {
 	})
 	t.Run("main tool beside a subagent's permission", func(t *testing.T) {
 		each(t, func(t *testing.T, e *env) {
+			t.Helper()
 			p := e.claudeWindow(t, "proj-a")
 			e.d.Hook(t, e.Server, p, fromSubagent(toolEvent("PermissionRequest", "Bash", touch)))
 			e.d.Hook(t, e.Server, p, toolEvent("PreToolUse", "Read", map[string]any{"file_path": "/src/proj-a/main.go"}))
@@ -249,6 +263,7 @@ func TestHookSubagentDecisions(t *testing.T) {
 	})
 	t.Run("turn end while a subagent waits", func(t *testing.T) {
 		each(t, func(t *testing.T, e *env) {
+			t.Helper()
 			p := e.claudeWindow(t, "proj-a")
 			e.d.Hook(t, e.Server, p, Event{Name: "UserPromptSubmit"})
 			e.d.Hook(t, e.Server, p, fromSubagent(toolEvent("PermissionRequest", "Bash", touch)))
@@ -259,6 +274,7 @@ func TestHookSubagentDecisions(t *testing.T) {
 	t.Run("turn end after the waiting subagent stopped", func(t *testing.T) {
 		// The subagent was stopped while it waited; another one still runs.
 		each(t, func(t *testing.T, e *env) {
+			t.Helper()
 			p := e.claudeWindow(t, "proj-a")
 			e.d.Hook(t, e.Server, p, Event{Name: "UserPromptSubmit"})
 			e.d.Hook(t, e.Server, p, fromSubagent(toolEvent("PermissionRequest", "Bash", touch)))
@@ -271,6 +287,7 @@ func TestHookSubagentDecisions(t *testing.T) {
 	t.Run("subagent's own next tool", func(t *testing.T) {
 		// Declined with a note: the subagent goes on with another tool.
 		each(t, func(t *testing.T, e *env) {
+			t.Helper()
 			p := e.claudeWindow(t, "proj-a")
 			e.d.Hook(t, e.Server, p, fromSubagent(toolEvent("PermissionRequest", "Bash", touch)))
 			e.d.Hook(t, e.Server, p, fromSubagent(toolEvent("PreToolUse", "Read", map[string]any{"file_path": "/src/proj-a/main.go"})))
@@ -282,6 +299,7 @@ func TestHookSubagentDecisions(t *testing.T) {
 // No prompt yet, no name.
 func TestHookStopWithoutPromptKeepsTheName(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.claudeWindow(t, "proj-a")
 		before, _ := e.windowName(t, p)
 		e.d.Hook(t, e.Server, p, Event{Name: "Stop", Payload: map[string]any{"transcript_path": e.writeTranscript(t)}})
@@ -307,6 +325,7 @@ func TestHookEnd(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.reason, func(t *testing.T) {
 			each(t, func(t *testing.T, e *env) {
+				t.Helper()
 				p := e.claudeWindow(t, "proj-a")
 				tr := e.writeTranscript(t, userPrompt("write the docs"))
 				e.d.Hook(t, e.Server, p, startEvent("startup", tr, e.Home))
@@ -335,6 +354,7 @@ func TestHookEnd(t *testing.T) {
 // A name the user set after the title is left alone on SessionEnd.
 func TestHookEndKeepsUserRename(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.claudeWindow(t, "proj-a")
 		tr := e.writeTranscript(t, userPrompt("write the docs"))
 		e.d.Hook(t, e.Server, p, startEvent("startup", tr, e.Home))
@@ -352,6 +372,7 @@ func TestHookEndKeepsUserRename(t *testing.T) {
 // commands there.
 func TestHookPrintsNothing(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.claudeWindow(t, "proj-a")
 		tr := e.writeTranscript(t, userPrompt("write the docs"))
 		e.d.Hook(t, e.Server, p, startEvent("startup", tr, e.Home))
@@ -376,6 +397,7 @@ func TestHookPrintsNothing(t *testing.T) {
 // Outside tmux a hook does nothing and succeeds.
 func TestHookOutsideTmux(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		for _, ev := range []Event{
 			startEvent("startup", e.writeTranscript(t), e.Home),
 			{Name: "UserPromptSubmit"},
@@ -407,6 +429,7 @@ func TestHookResumeReflags(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.state+" "+c.reason, func(t *testing.T) {
 			each(t, func(t *testing.T, e *env) {
+				t.Helper()
 				p := e.claudeWindow(t, "proj-a")
 				tr := e.writeTranscript(t, userPrompt("write the docs"))
 				e.d.SeedRecord(t, e.Server, p, Record{
@@ -423,6 +446,7 @@ func TestHookResumeReflags(t *testing.T) {
 // A different conversation in a pane marked for resume starts clean.
 func TestHookResumeOfAnotherSessionStartsClean(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.claudeWindow(t, "proj-a")
 		tr := e.writeTranscript(t)
 		e.d.SeedRecord(t, e.Server, p, Record{
@@ -439,6 +463,7 @@ func TestHookResumeOfAnotherSessionStartsClean(t *testing.T) {
 // SessionEnd.
 func TestAgentSweepReleasesTitlesOfDeadAgents(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		agent := e.claudeWindow(t, "proj-a")
 		shell := e.split(t, agent, "")
 		e.MustTmux(t, "rename-window", "-t", agent, "write the docs", ";",
@@ -458,6 +483,7 @@ func TestAgentSweepReleasesTitlesOfDeadAgents(t *testing.T) {
 // recorded title back, which is what a restore onto a live server leaves.
 func TestAgentSweepPutsRecordedTitlesBack(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.claudeWindow(t, "proj-a")
 		e.d.SeedRecord(t, e.Server, p, Record{SessionID: sessionA, Title: "write the docs"}, false)
 		e.d.AgentSweep(t, e.Server)
@@ -475,6 +501,7 @@ func TestAgentSweepPutsRecordedTitlesBack(t *testing.T) {
 // SessionEnd hooks share a 1.5 s budget; the end must land well inside it.
 func TestHookEndIsFast(t *testing.T) {
 	each(t, func(t *testing.T, e *env) {
+		t.Helper()
 		p := e.claudeWindow(t, "proj-a")
 		tr := e.writeTranscript(t, userPrompt("write the docs"))
 		e.d.Hook(t, e.Server, p, startEvent("startup", tr, e.Home))

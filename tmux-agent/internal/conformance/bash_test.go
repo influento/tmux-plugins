@@ -55,21 +55,29 @@ func (d *bashDriver) Set(t *testing.T, s *tmuxtest.Server, pane string, f Flag) 
 }
 
 func (d *bashDriver) Clear(t *testing.T, s *tmuxtest.Server, pane string) {
+	t.Helper()
 	attention(t, s, pane, "clear", "--pane", pane)
 }
 
 func (d *bashDriver) Seen(t *testing.T, s *tmuxtest.Server, pane string) {
+	t.Helper()
 	attention(t, s, pane, "seen", pane)
 }
 
-func (d *bashDriver) Status(t *testing.T, s *tmuxtest.Server) { attention(t, s, "", "status") }
+func (d *bashDriver) Status(t *testing.T, s *tmuxtest.Server) {
+	t.Helper()
+	attention(t, s, "", "status")
+}
 
-func (d *bashDriver) Sweep(t *testing.T, s *tmuxtest.Server) { attention(t, s, "", "sweep") }
+func (d *bashDriver) Sweep(t *testing.T, s *tmuxtest.Server) {
+	t.Helper()
+	attention(t, s, "", "sweep")
+}
 
 func (d *bashDriver) List(t *testing.T, s *tmuxtest.Server) []ListRow {
 	t.Helper()
 	var rows []ListRow
-	for _, line := range strings.Split(strings.TrimSuffix(attention(t, s, "", "list"), "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSuffix(attention(t, s, "", "list"), "\n"), "\n") {
 		if line == "" {
 			continue
 		}
@@ -91,7 +99,7 @@ var ansiCode = regexp.MustCompile("\x1b\\[[0-9;]*m")
 func (d *bashDriver) SessionRows(t *testing.T, s *tmuxtest.Server) []SessionRow {
 	t.Helper()
 	var rows []SessionRow
-	for _, line := range strings.Split(strings.TrimSuffix(attention(t, s, "", "rows"), "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSuffix(attention(t, s, "", "rows"), "\n"), "\n") {
 		if line == "" {
 			continue
 		}
@@ -102,14 +110,17 @@ func (d *bashDriver) SessionRows(t *testing.T, s *tmuxtest.Server) []SessionRow 
 }
 
 func (d *bashDriver) KillSession(t *testing.T, s *tmuxtest.Server, name string) {
+	t.Helper()
 	attention(t, s, "", "kill-session", name)
 }
 
 func (d *bashDriver) Jump(t *testing.T, s *tmuxtest.Server, from string) {
+	t.Helper()
 	attention(t, s, from, "jump")
 }
 
 func (d *bashDriver) Borders(t *testing.T, s *tmuxtest.Server, window string) {
+	t.Helper()
 	attention(t, s, "", "borders", window)
 }
 
@@ -146,7 +157,7 @@ func (d *bashDriver) Hook(t *testing.T, s *tmuxtest.Server, pane string, ev Even
 	t.Helper()
 	var out strings.Builder
 	for _, sig := range signals(ev) {
-		out.WriteString(mustRun(t, s, pane, ev.JSON(), "claude-tmux", "signal", sig))
+		out.WriteString(mustRun(t, s, pane, ev.JSON(t), "claude-tmux", "signal", sig))
 	}
 	return out.String()
 }
@@ -155,7 +166,7 @@ func (d *bashDriver) HookOutsideTmux(t *testing.T, s *tmuxtest.Server, ev Event)
 	t.Helper()
 	var out strings.Builder
 	for _, sig := range signals(ev) {
-		o, err := run(t, s, "", ev.JSON(), "claude-tmux", "signal", sig)
+		o, err := run(t, s, "", ev.JSON(t), "claude-tmux", "signal", sig)
 		out.WriteString(o)
 		if err != nil {
 			return out.String(), err
@@ -185,7 +196,7 @@ func (d *bashDriver) Record(t *testing.T, s *tmuxtest.Server, pane string) Recor
 		t.Fatal(err)
 	}
 	f := map[string]string{}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if k, v, ok := strings.Cut(line, "="); ok {
 			f[k] = v
 		}

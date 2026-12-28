@@ -77,7 +77,7 @@ func TestTmuxInit(t *testing.T) {
 	for _, ev := range events {
 		out := s.MustTmux(t, "show-hooks", "-g", ev)
 		var ours []string
-		for _, l := range strings.Split(out, "\n") {
+		for l := range strings.SplitSeq(out, "\n") {
 			if strings.Contains(l, "tmux-agent") {
 				ours = append(ours, l)
 			}
@@ -325,8 +325,8 @@ func TestSpawnedReaped(t *testing.T) {
 		{"notify", func() { a.spawnNotify("%0", attention.Done) }},
 		{"closing", func() { a.spawnClosing("%0") }},
 		{"subagents fill", func() { a.spawnFill(claude, agent.SessionFiles{Session: "s", Transcript: "t"}, []string{"a1"}) }},
-		{"subagents scan", a.spawnScan},
-		{"tokens scan", a.spawnTokenScan},
+		{"subagents scan", func() { a.spawnScan(t.Context()) }},
+		{"tokens scan", func() { a.spawnTokenScan(t.Context()) }},
 		{"watch", func() { a.spawnWatch(claude, "%0", 1) }},
 	}
 	for _, sp := range spawns {
