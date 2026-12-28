@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -56,6 +58,70 @@ func TestUsageAndVersion(t *testing.T) {
 		if code := Main("dev", args, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "usage:") {
 			t.Errorf("%q: code %d, stderr %q; want 2 and the usage", args, code, errOut.String())
 		}
+	}
+}
+
+// sandboxApp is an app whose folders are the test's own and whose tmux
+// server does not exist.
+func sandboxApp(t *testing.T, stdout io.Writer) *app {
+	t.Helper()
+	dir := t.TempDir()
+	env := map[string]string{
+		"XDG_STATE_HOME":  filepath.Join(dir, "state"),
+		"XDG_RUNTIME_DIR": filepath.Join(dir, "run"),
+	}
+	a := newApp("dev", stdout, io.Discard, func(name string) string { return env[name] })
+	a.tmux.Socket = filepath.Join(dir, "no-server")
+	return a
+}
+
+// A subcommand with the wrong number of arguments, or an unknown one, runs
+// nothing: it is a usage error.
+func TestCommandArgumentCount(t *testing.T) {
+	t.Parallel()
+	a := sandboxApp(t, io.Discard)
+	a.exec = func(argv []string) error {
+		t.Errorf("exec %q", argv)
+		return nil
+	}
+	for _, args := range [][]string{
+		{"nope"},
+		{"attach", "extra"}, {"restore", "extra"}, {"save", "extra"},
+		{"list", "extra"}, {"stop", "extra"}, {"capture", "extra"}, {"tmux-init", "extra"},
+		{"scrollback-loop", "extra"}, {"shutdown-guard", "extra"}, {"shutdown-wait", "extra"},
+		{"forget-session"}, {"forget-session", ""}, {"forget-session", "proj-a", "extra"},
+		{"shell-init"}, {"shell-init", "zsh", "extra"},
+		{"paint"}, {"paint", "file", "extra"},
+	} {
+		if err := a.command(args[0], args[1:]); !errors.Is(err, errUsage) {
+			t.Errorf("%q: %v; want the usage error", args, err)
+		}
+	}
+}
+
+// A subcommand with its number of arguments runs.
+func TestCommandRuns(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	a := sandboxApp(t, &out)
+	if err := a.command("list", nil); err != nil || out.String() != "no snapshots\n" {
+		t.Errorf("list: %v, stdout %q; want no snapshots", err, out.String())
+	}
+	if err := a.command("shell-init", []string{"bash"}); err == nil || errors.Is(err, errUsage) {
+		t.Errorf("shell-init bash: %v; want its own error", err)
+	}
+}
+
+// The usage names every subcommand, and nothing that is none.
+func TestUsageListsTheCommands(t *testing.T) {
+	t.Parallel()
+	var listed []string
+	for _, m := range regexp.MustCompile(`(?m)^  tmux-revive ([a-z][a-z-]*)`).FindAllStringSubmatch(usage, -1) {
+		listed = append(listed, m[1])
+	}
+	slices.Sort(listed)
+	if got := slices.Sorted(maps.Keys(commands)); !slices.Equal(got, listed) {
+		t.Errorf("commands %q; the usage lists %q", got, listed)
 	}
 }
 

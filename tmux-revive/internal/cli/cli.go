@@ -131,63 +131,45 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func (a *app) command(cmd string, args []string) error {
-	switch cmd {
-	case "attach":
-		return a.attach(args)
-	case "restore":
-		return a.restore(args)
-	case "save":
-		return a.save(args)
-	case "list":
-		return a.list(args)
-	case "stop":
-		if len(args) != 0 {
-			return errUsage
-		}
+// command is a subcommand.
+type command struct {
+	// args is how many arguments it takes: anyArgs for one that parses its
+	// own.
+	args int
+	run  func(a *app, args []string) error
+}
+
+const anyArgs = -1
+
+var commands = map[string]command{
+	"attach":  {args: anyArgs, run: (*app).attach},
+	"restore": {args: anyArgs, run: (*app).restore},
+	"save":    {args: anyArgs, run: (*app).save},
+	"list":    {run: func(a *app, _ []string) error { return a.list() }},
+	"stop": {run: func(a *app, _ []string) error {
 		return a.withTimeout(2*time.Minute, func(ctx context.Context) error { return a.r.Stop(ctx, a.getenv("TMUX_PANE")) })
-	case "forget-session":
-		if len(args) != 1 || args[0] == "" {
+	}},
+	"forget-session": {args: 1, run: func(a *app, args []string) error {
+		if args[0] == "" {
 			return errUsage
 		}
 		return a.withTimeout(70*time.Second, func(ctx context.Context) error { return a.r.Forget(ctx, args[0]) })
-	case "capture":
-		if len(args) != 0 {
-			return errUsage
-		}
-		return a.withTimeout(2*time.Minute, a.r.Capture)
-	case "shell-init":
-		if len(args) != 1 {
-			return errUsage
-		}
-		return a.shellInit(args[0])
-	case "tmux-init":
-		if len(args) != 0 {
-			return errUsage
-		}
-		return a.withTimeout(70*time.Second, a.tmuxInit)
-	case "paint":
-		if len(args) != 1 {
-			return errUsage
-		}
-		return a.paint(args[0])
-	case "scrollback-loop":
-		if len(args) != 0 {
-			return errUsage
-		}
-		return a.scrollbackLoop()
-	case "shutdown-guard":
-		if len(args) != 0 {
-			return errUsage
-		}
-		return a.shutdownGuard()
-	case "shutdown-wait":
-		if len(args) != 0 {
-			return errUsage
-		}
-		return a.shutdownWait()
+	}},
+	"capture":         {run: func(a *app, _ []string) error { return a.withTimeout(2*time.Minute, a.r.Capture) }},
+	"shell-init":      {args: 1, run: func(a *app, args []string) error { return a.shellInit(args[0]) }},
+	"tmux-init":       {run: func(a *app, _ []string) error { return a.withTimeout(70*time.Second, a.tmuxInit) }},
+	"paint":           {args: 1, run: func(a *app, args []string) error { return a.paint(args[0]) }},
+	"scrollback-loop": {run: func(a *app, _ []string) error { return a.scrollbackLoop() }},
+	"shutdown-guard":  {run: func(a *app, _ []string) error { return a.shutdownGuard() }},
+	"shutdown-wait":   {run: func(a *app, _ []string) error { return a.shutdownWait() }},
+}
+
+func (a *app) command(name string, args []string) error {
+	c, ok := commands[name]
+	if !ok || (c.args != anyArgs && len(args) != c.args) {
+		return errUsage
 	}
-	return errUsage
+	return c.run(a, args)
 }
 
 func (a *app) withTimeout(d time.Duration, fn func(ctx context.Context) error) error {
@@ -353,10 +335,7 @@ func (a *app) save(args []string) error {
 	})
 }
 
-func (a *app) list(args []string) error {
-	if len(args) != 0 {
-		return errUsage
-	}
+func (a *app) list() error {
 	es, err := a.store.Entries()
 	if err != nil {
 		return err
