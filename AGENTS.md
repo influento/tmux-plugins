@@ -1318,8 +1318,10 @@ Rules:
   the mark `stopped` (its time) in the runtime folder, then kills the
   server. A `--reattach` that finds a young mark restores nothing and exits
   0, so tmux-attach closes the window; it leaves the mark for the other
-  windows. A plain attach and every restore remove it. From a pane with
-  tmux-agent's `@agent` it refuses (exit 1): an agent never stops tmux.
+  windows. A plain attach and every restore remove it. It refuses (exit 1)
+  from a pane with tmux-agent's `@agent` (an agent never stops tmux), and
+  when the state could not be saved (for example, a server not yet ready,
+  or a save skipped while stopping).
 - tmux-init sets its hooks only at `[20]` (see tmux-agent). The save hooks
   run `tmux-revive save` in the background; `after-set-option` saves only
   for `@revive_cmd` and `automatic-rename` (`#{hook_argument_0}`).

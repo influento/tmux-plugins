@@ -92,6 +92,17 @@ func TestStopRefusesWhenStopping(t *testing.T) {
 	}
 }
 
+func TestStopWithOnlySkippedSessions(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	e.start(t, "ov-scratch", e.Home)
+	e.revive(t, "stop")
+	tmuxtest.WaitFor(t, 5*time.Second, "the server to go", func() bool { return !e.serverRunning() })
+	if !exists(t, e.stoppedMark()) {
+		t.Error("stop did not write its mark")
+	}
+}
+
 func TestStopThenReattachDoesNotRestore(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, "")

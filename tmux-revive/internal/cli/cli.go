@@ -36,7 +36,9 @@ const usage = `usage:
   tmux-revive stop                   save, capture the scrollback and stop
                                      tmux; the windows that were open close
                                      and stay closed, a new terminal
-                                     restores. Refused in an agent's pane
+                                     restores. Refused in an agent's pane,
+                                     or when the state could not be saved
+                                     (server not ready or stopping)
   tmux-revive forget-session NAME    leave NAME out of every later snapshot;
                                      prefix X runs it before kill-session
   tmux-revive capture                save every pane's scrollback now
