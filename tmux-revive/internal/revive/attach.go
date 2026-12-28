@@ -76,7 +76,7 @@ func (r *Reviver) Attach(ctx context.Context, tty string) (string, error) {
 			// Typing may have used up ctx. What is left must still run, or
 			// the terminal lands on a new main beside the restored sessions.
 			afterCtx, afterCancel := context.WithTimeout(context.WithoutCancel(ctx), afterRestore)
-			if merr := r.markReady(afterCtx); merr != nil && !errors.Is(merr, errNoServer) {
+			if merr := r.MarkReady(afterCtx); merr != nil && !errors.Is(merr, errNoServer) {
 				err = errors.Join(err, merr)
 			}
 			var serr error
@@ -119,7 +119,7 @@ func (r *Reviver) Attach(ctx context.Context, tty string) (string, error) {
 		if _, err := r.Tmux.Run(ctx, "new-session", "-d", "-s", fallbackSession); err != nil {
 			return "", errors.Join(append(errs, err)...)
 		}
-		if err := r.markReady(ctx); err != nil {
+		if err := r.MarkReady(ctx); err != nil {
 			errs = append(errs, err)
 		}
 	}

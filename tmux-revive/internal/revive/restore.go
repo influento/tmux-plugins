@@ -72,7 +72,7 @@ func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from sna
 		if cerr := r.keepClients(ctx, snap); cerr != nil && !errors.Is(cerr, errNoServer) {
 			err = errors.Join(err, cerr)
 		}
-		rerr := r.markReady(ctx)
+		rerr := r.MarkReady(ctx)
 		if errors.Is(rerr, errNoServer) {
 			// The server is gone (e.g. a dying server exited during restore);
 			// nothing was restored onto a live server. An empty snapshot has

@@ -55,7 +55,7 @@ func (a *app) tmuxInit(ctx context.Context) error {
 	if _, ok, err := a.tmux.Option(ctx, "-g", "", revive.OptReady); err != nil || ok {
 		return err
 	}
-	if _, err := a.tmux.Run(ctx, "set-option", "-g", revive.OptReady, "1"); err != nil {
+	if err := a.r.MarkReady(ctx); err != nil {
 		return err
 	}
 	_, err = a.r.Save(ctx, 0)

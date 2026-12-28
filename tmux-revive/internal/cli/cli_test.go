@@ -458,3 +458,34 @@ func TestPaintUsesAppAbstractions(t *testing.T) {
 		}
 	})
 }
+
+func TestTmuxInitMarksReadyAndClearsStopMark(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{})
+	dir := t.TempDir()
+	env := map[string]string{
+		"XDG_STATE_HOME":  filepath.Join(dir, "state"),
+		"XDG_RUNTIME_DIR": filepath.Join(dir, "run"),
+	}
+	a := newApp("dev", io.Discard, io.Discard, func(name string) string { return env[name] })
+	a.tmux = &tmux.Client{Socket: s.Socket, Env: s.Environ(), Timeout: 5 * time.Second}
+	a.r.Tmux = a.tmux
+
+	if err := os.MkdirAll(a.r.LockDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stopMark := filepath.Join(a.r.LockDir, "stopped")
+	if err := os.WriteFile(stopMark, []byte("12345\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := a.tmuxInit(context.Background()); err != nil {
+		t.Fatalf("tmuxInit: %v", err)
+	}
+	if v, ok, err := a.tmux.Option(context.Background(), "-g", "", revive.OptReady); err != nil || !ok || v != "1" {
+		t.Errorf("%s = (%q, %v, %v), want (\"1\", true, nil)", revive.OptReady, v, ok, err)
+	}
+	if _, err := os.Stat(stopMark); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stop mark after tmuxInit: stat err = %v, want ErrNotExist", err)
+	}
+}
