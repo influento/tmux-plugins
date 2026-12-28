@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/hookjob"
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
@@ -56,7 +58,28 @@ func TestUsageAndVersion(t *testing.T) {
 	}
 }
 
-// The zsh hooks are valid zsh, and hold the default program names.
+// A hook's job prints nothing and exits 0; what its command printed, and
+// its exit code, are a line of the log in the state folder.
+func TestHookJobLogsToStateDir(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Cleanup(func() { _ = debug.SetCrashOutput(nil, debug.CrashOptions{}) })
+
+	var out, errOut bytes.Buffer
+	if code := Main("dev", []string{hookjob.Arg, "nope"}, &out, &errOut); code != 0 || out.Len() != 0 || errOut.Len() != 0 {
+		t.Errorf("code %d, stdout %q, stderr %q; want 0 and no output", code, out.String(), errOut.String())
+	}
+	log, err := os.ReadFile(filepath.Join(state, "tmux-revive", "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"tmux hook nope: usage:", "exit 2"} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("log %q; want it to contain %q", log, want)
+		}
+	}
+}
+
 func TestShellInitZsh(t *testing.T) {
 	a := newApp("dev", nil, nil, func(string) string { return "" })
 	var out bytes.Buffer

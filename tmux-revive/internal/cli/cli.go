@@ -97,10 +97,10 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if args[0] == hookjob.Arg {
-		a := newApp(version, io.Discard, io.Discard, os.Getenv)
-		return hookjob.Run(args[1:], filepath.Join(a.store.Dir, "log"), func(out io.Writer) int {
+		store := &snapshot.Store{Dir: revive.StateDir(os.Getenv)}
+		return hookjob.Run(args[1:], filepath.Join(store.Dir, "log"), func(out io.Writer) int {
 			return Main(version, args[1:], out, out)
-		}, func(line string) { a.store.Logf(time.Now(), "%s", line) })
+		}, func(line string) { store.Logf(time.Now(), "%s", line) })
 	}
 	a := newApp(version, stdout, stderr, os.Getenv)
 	cmd, rest := args[0], args[1:]
