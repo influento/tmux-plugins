@@ -45,9 +45,9 @@ func TestTokens(t *testing.T) {
 	if code := a.tokenReport([]string{"--by", "path", "--since", "7d"}, tokensNow); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	want := "path          model          fresh in  cache read     hit    output  subagents   runs\n" +
-		"/work/proj-a  model-a high       1.0k       41.0k   97.6%       500          –      –\n" +
-		"total         model-a high       1.0k       41.0k   97.6%       500          –      –\n"
+	want := "path          model         fresh in  cache read    hit  output  subagents  runs\n" +
+		"/work/proj-a  model-a high      1.0k       41.0k  97.6%     500          –     –\n" +
+		"total         model-a high      1.0k       41.0k  97.6%     500          –     –\n"
 	if stdout.String() != want {
 		t.Errorf("table:\n%s\nwant:\n%s", stdout, want)
 	}
