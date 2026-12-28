@@ -2,6 +2,7 @@ package revive_test
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -67,6 +68,40 @@ func TestStopThenReattachDoesNotRestore(t *testing.T) {
 	}
 	if got := e.restores(t); got != 0 {
 		t.Errorf("restores = %d, want 0", got)
+	}
+}
+
+// A stop puts a new mark in the old one's place and never rewrites the
+// old one: an attach --reattach that reads the mark meanwhile gets one of
+// the two whole, never an empty file, which it would take for no stop.
+func TestStopReplacesTheMarkWhole(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	e.start(t, "proj-a", e.Home)
+	e.saveNow(t)
+	const old = "1\n"
+	if err := os.WriteFile(e.stoppedMark(), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(e.stoppedMark())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := reader.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	e.revive(t, "stop")
+	if b, err := os.ReadFile(e.stoppedMark()); err != nil || string(b) == old {
+		t.Fatalf("the mark after the stop = %q (%v), want the stop's time", b, err)
+	}
+	b, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != old {
+		t.Errorf("a reader that opened the mark before the stop reads %q, want %q", b, old)
 	}
 }
 

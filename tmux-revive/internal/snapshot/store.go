@@ -140,7 +140,7 @@ func (s *Store) Write(snap *Snapshot, replace string) (Entry, error) {
 		t = t.Add(time.Nanosecond)
 		path = filepath.Join(dir, t.Format(nameLayout)+".json")
 	}
-	if err := writeAtomic(dir, path, append(b, '\n')); err != nil {
+	if err := WriteAtomic(dir, path, append(b, '\n')); err != nil {
 		return Entry{}, err
 	}
 	var errs []error
@@ -197,7 +197,7 @@ func (s *Store) WriteScrollback(id string, data []byte) (changed bool, err error
 	if err := os.MkdirAll(s.scrollDir(), 0o700); err != nil {
 		return false, err
 	}
-	return true, writeAtomic(s.scrollDir(), path, data)
+	return true, WriteAtomic(s.scrollDir(), path, data)
 }
 
 // PruneScrollback removes the scrollback files of panes that are neither
@@ -288,9 +288,9 @@ func removeStaleTemps(dir string) error {
 	return errors.Join(errs...)
 }
 
-// writeAtomic writes data to a temporary file in dir and renames it to
+// WriteAtomic writes data to a temporary file in dir and renames it to
 // path, so that a reader or a crash never sees half a file.
-func writeAtomic(dir, path string, data []byte) error {
+func WriteAtomic(dir, path string, data []byte) error {
 	f, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
 		return err

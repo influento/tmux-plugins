@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
+	"github.com/influento/tmux-plugins/tmux-revive/internal/snapshot"
 )
 
 // optAgent is set by tmux-agent on a pane where an agent runs.
@@ -80,12 +81,14 @@ func (r *Reviver) stoppedPath() string {
 	return filepath.Join(r.LockDir, "stopped")
 }
 
-// markStopped writes the stop's time, in unix seconds.
+// markStopped writes the stop's time, in unix seconds. It replaces the
+// mark whole: Attach reads it under no lock, and takes a mark it cannot
+// read for no stop.
 func (r *Reviver) markStopped() error {
 	if err := os.MkdirAll(r.LockDir, 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(r.stoppedPath(), []byte(strconv.FormatInt(r.now().Unix(), 10)+"\n"), 0o600)
+	return snapshot.WriteAtomic(r.LockDir, r.stoppedPath(), []byte(strconv.FormatInt(r.now().Unix(), 10)+"\n"))
 }
 
 func (r *Reviver) unmarkStopped() error {
