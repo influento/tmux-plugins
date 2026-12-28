@@ -1605,6 +1605,31 @@ a release has it, run `make test` against it.
   addresses, or any data that should not appear in a public repository. Flag
   any findings to the user before proceeding
 
+## Codebase audits
+
+Periodic full-repo audits follow a sharded dual-model workflow:
+
+- **9 non-overlapping scopes** (~2–7k LOC each, read-only during discovery):
+  1. Shared `internal/` + `tmux-warp`
+  2. `jobgate`
+  3. `tmux-revive`
+  4. `tmux-agent` core lifecycle, hooks & watcher
+  5. `tmux-agent` orchestration & background work
+  6. `tmux-agent` adapters (`claude` & `agy`)
+  7. `tmux-agent` attention, panel & UI
+  8. `tmux-agent` storage, telemetry & git
+  9. `tmux-agent` CLI & wiring
+- **Discovery:** run both models independently per scope across four
+  categories — weak spots (shallow bug/race radar, no deep debugging),
+  improvements, simplification, and cleanup — then deduplicate into one
+  prioritized list (consensus findings first).
+- **Remediation:** execute bottom-up (`internal/` → core/storage/attention
+  → adapters → orchestration/watcher → UI/CLI → standalone binaries). One
+  issue per worktree and commit, capped at ≤5/5 workers/reviewers without
+  file overlap, opposite model as read-only reviewer, explicit
+  `STATUS: NO_CHANGE` escape hatch for false positives or intentional
+  behavior, a regression test per fix, and `main` kept green between merges.
+
 ## References
 
 - tmux man page: `capture-pane`, `send-keys -X`, `copy-mode`,
