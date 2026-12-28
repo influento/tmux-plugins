@@ -317,10 +317,37 @@ func TestWriteTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := strings.Join([]string{
-		"session                          model             fresh in  cache read     hit    output  subagents   runs",
-		"aaaaaaaa proj-a · fix the build  model-a high +2         27        2.0k   98.7%       107          1      –",
+		"session                          model            fresh in  cache read    hit  output  subagents  runs",
+		"aaaaaaaa proj-a · fix the build  model-a high +2        27        2.0k  98.7%     107          1     –",
 		"… 1 more",
-		"total                            model-a high +3        127        2.0k   94.1%       108          1      –",
+		"total                            model-a high +3       127        2.0k  94.1%     108          1     –",
+		"",
+	}, "\n")
+	if b.String() != want {
+		t.Errorf("table:\n%s\nwant:\n%s", b.String(), want)
+	}
+}
+
+// A parent's children and its total with them are rows of the same
+// columns; a line of hidden children is as wide as it is.
+func TestWriteTableChildren(t *testing.T) {
+	r := Report{By: "session", Rows: []Row{{
+		Key:      "parent",
+		Totals:   Totals{Output: 1_234_567_890_123},
+		Children: []Row{{Key: "run a", Totals: Totals{Output: 5}}, {Key: "run b"}},
+		WithRuns: &Totals{Output: 7},
+	}}}
+	var b bytes.Buffer
+	if err := r.WriteTable(&b, 1); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		"session        model  fresh in  cache read  hit    output  subagents  runs",
+		"parent                       0           0    –  1234.57B          –     –",
+		"  ↳ run a                    0           0    –         5          –     –",
+		"  ↳ … 1 more",
+		"  = with runs                0           0    –         7          –     –",
+		"total                        0           0    –         0          –     –",
 		"",
 	}, "\n")
 	if b.String() != want {
@@ -362,9 +389,9 @@ func TestWriteTableByModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := strings.Join([]string{
-		"model          fresh in  cache read     hit    output  subagents   runs",
-		"model-a high         20        2.0k   99.0%       100          –      –",
-		"total                20        2.0k   99.0%       100          –      –",
+		"model         fresh in  cache read    hit  output  subagents  runs",
+		"model-a high        20        2.0k  99.0%     100          –     –",
+		"total               20        2.0k  99.0%     100          –     –",
 		"",
 	}, "\n")
 	if b.String() != want {

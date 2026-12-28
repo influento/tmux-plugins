@@ -513,9 +513,15 @@ func orUnknown[T any](v *T, show func(T) string) string {
 }
 
 // writeColumns prints rows in columns, the first to the left and the
-// others to the right. A nil row is left out; a row of one cell is as wide
-// as it is.
+// others to the right.
 func writeColumns(w io.Writer, rows [][]string) error {
+	return writeAligned(w, 1, rows)
+}
+
+// writeAligned prints rows in columns, the first left ones to the left and
+// the others to the right. A nil row is left out; a row of one cell is as
+// wide as it is.
+func writeAligned(w io.Writer, left int, rows [][]string) error {
 	var widths []int
 	for _, row := range rows {
 		for i, c := range row {
@@ -540,9 +546,12 @@ func writeColumns(w io.Writer, rows [][]string) error {
 				break
 			}
 			space := strings.Repeat(" ", widths[i]-utf8.RuneCountInString(c))
-			if i == 0 {
+			switch {
+			case i == 0:
 				line.WriteString(c + space)
-			} else {
+			case i < left:
+				line.WriteString("  " + c + space)
+			default:
 				line.WriteString("  " + space + c)
 			}
 		}

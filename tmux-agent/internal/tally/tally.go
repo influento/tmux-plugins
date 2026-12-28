@@ -567,35 +567,26 @@ func (r Report) WriteTable(w io.Writer, top int) error {
 	lines = append(lines, line{key: "total", t: &r.Total})
 
 	models := r.By != "model"
-	width, modelWidth := utf8.RuneCountInString(r.By), len("model")
-	for _, l := range lines {
-		if l.t != nil {
-			width = max(width, utf8.RuneCountInString(l.key))
-			modelWidth = max(modelWidth, utf8.RuneCountInString(l.t.modelCell()))
-		}
-	}
-	var b strings.Builder
-	pad := func(s string, n int) string {
-		return s + strings.Repeat(" ", max(0, n-utf8.RuneCountInString(s)))
-	}
-	cols := func(key, model string, cells ...string) {
-		b.WriteString(pad(key, width))
+	row := func(key, model string, cells ...string) []string {
 		if models {
-			b.WriteString("  " + pad(model, modelWidth))
+			return append([]string{key, model}, cells...)
 		}
-		fmt.Fprintf(&b, "  %9s  %10s  %6s  %8s  %9s  %5s\n", cells[0], cells[1], cells[2], cells[3], cells[4], cells[5])
+		return append([]string{key}, cells...)
 	}
-	cols(r.By, "model", "fresh in", "cache read", "hit", "output", "subagents", "runs")
+	rows := [][]string{row(r.By, "model", "fresh in", "cache read", "hit", "output", "subagents", "runs")}
 	for _, l := range lines {
 		if l.t == nil {
-			fmt.Fprintf(&b, "%s… %d more\n", l.key, l.more)
+			rows = append(rows, []string{l.key + moreRow(l.more)[0]})
 			continue
 		}
 		t := l.t
-		cols(l.key, t.modelCell(), Count(t.Fresh()), Count(t.CacheRead), percent(t.CacheHit), Count(t.Output), number(t.Subagents), number(t.Runs))
+		rows = append(rows, row(l.key, t.modelCell(), Count(t.Fresh()), Count(t.CacheRead), percent(t.CacheHit), Count(t.Output), number(t.Subagents), number(t.Runs)))
 	}
-	_, err := io.WriteString(w, b.String())
-	return err
+	left := 1
+	if models {
+		left = 2
+	}
+	return writeAligned(w, left, rows)
 }
 
 // percent shows a share to one decimal, – for none.
