@@ -463,3 +463,52 @@ func TestDashboardEmptyLists(t *testing.T) {
 		}
 	}
 }
+
+// Block 5's act counts the slices from HugeContext up, wherever they are
+// in the list, and a list without one gives no act.
+func TestContextActsPickHugeByBound(t *testing.T) {
+	t.Parallel()
+	in := DashInput{
+		Advice:   map[string]string{"claude": "compact earlier"},
+		PlanName: func(agent, _ string) string { return agent },
+	}
+	tests := []struct {
+		name    string
+		context []ContextSlice
+		want    []string
+	}{
+		{name: "no slices"},
+		{name: "no huge slice", context: []ContextSlice{{Above: 0, Below: 100_000, Share: 1, ByAgent: map[string]float64{"claude": 100}}}},
+		{
+			name: "a bound below the huge one at the old index",
+			context: []ContextSlice{
+				{Above: 0, Below: 50_000, Share: 0.05},
+				{Above: 50_000, Below: 100_000, Share: 0.05},
+				{Above: 100_000, Below: 200_000, Share: 0.10},
+				{Above: 200_000, Below: HugeContext, Share: 0.20, ByAgent: map[string]float64{"agy": 20}},
+				{Above: HugeContext, Share: 0.60, ByAgent: map[string]float64{"claude": 60}},
+				{Above: -1, Name: unknownSessions},
+			},
+			want: []string{"60% of spend is in sessions whose p90 context is over 300k; claude: compact earlier"},
+		},
+		{
+			name: "a bound above the huge one",
+			context: []ContextSlice{
+				{Above: 0, Below: HugeContext, Share: 0.40},
+				{Above: HugeContext, Below: 500_000, Share: 0.25, ByAgent: map[string]float64{"claude": 25}},
+				{Above: 500_000, Share: 0.35, ByAgent: map[string]float64{"claude": 35}},
+				{Above: -1, Name: unknownSessions},
+			},
+			want: []string{"60% of spend is in sessions whose p90 context is over 300k; claude: compact earlier"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			d := Dashboard{Context: tt.context}
+			if got := d.contextActs(in); !slices.Equal(got, tt.want) {
+				t.Errorf("contextActs = %q; want %q", got, tt.want)
+			}
+		})
+	}
+}

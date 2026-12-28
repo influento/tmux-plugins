@@ -171,7 +171,7 @@ const hugeShare = 0.50
 // contextActs are block 5's: much of the spend in sessions with a huge
 // context, with each of their agents' advice.
 func (d *Dashboard) contextActs(in DashInput) []string {
-	huge := d.Context[len(contextBounds)-1]
+	huge := HugeSpend(d.Context)
 	if huge.Share < hugeShare {
 		return nil
 	}

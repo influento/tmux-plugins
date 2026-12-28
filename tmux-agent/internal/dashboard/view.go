@@ -202,13 +202,7 @@ func (v View) tiles(d tally.Dashboard, W int) []line {
 		}
 		tiles = append(tiles, t)
 	}
-	var huge tally.ContextSlice
-	for _, c := range d.Context {
-		if c.Above >= tally.HugeContext {
-			huge.USD += c.USD
-			huge.Share += c.Share
-		}
-	}
+	huge := tally.HugeSpend(d.Context)
 	tiles = append(tiles, tile{
 		head: line{draw.Text(fmt.Sprintf("SPEND AT CONTEXT >%dK", tally.HugeContext/1000), p.Overlay1)}, value: line{draw.Bold(fmt.Sprintf("%d%%", tally.Pct(huge.Share)), p.Text)},
 		note: line{draw.Bold(tally.Money(huge.USD), cond(huge.Share >= 0.5, p.Yellow, p.Text)), draw.Text(" of "+tally.Money(d.USD)+" priced", p.Subtext0)},

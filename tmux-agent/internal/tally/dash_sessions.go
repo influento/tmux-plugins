@@ -85,6 +85,23 @@ func contextSlices(in DashInput, since time.Time, sessions map[string]*flatSessi
 	return out
 }
 
+// HugeSpend is the spend of the sessions whose p90 context is over
+// HugeContext: the slices from that bound up, as one.
+func HugeSpend(context []ContextSlice) ContextSlice {
+	huge := ContextSlice{Above: HugeContext, Name: ">" + kilo(HugeContext), ByAgent: map[string]float64{}}
+	for _, c := range context {
+		if c.Above < HugeContext {
+			continue
+		}
+		huge.USD += c.USD
+		huge.Share += c.Share
+		for agent, usd := range c.ByAgent {
+			huge.ByAgent[agent] += usd
+		}
+	}
+	return huge
+}
+
 func kilo(n int64) string { return fmt.Sprintf("%dk", n/1000) }
 
 // topSessions are the sessions that cost most, with their subagents and
