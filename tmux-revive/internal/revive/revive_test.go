@@ -387,6 +387,49 @@ func TestShutdownGuardKeepsCommands(t *testing.T) {
 	e.waitSnapshot(t, "the command dropped", func(s *snapshot.Snapshot) bool { return command(s) == "" })
 }
 
+// A save while systemd is stopping that would drop a pane's program writes
+// nothing either: nvim or ssh can die before tmux does, and its pane would
+// come back as a plain shell.
+func TestShutdownGuardKeepsPrograms(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "set -g @revive_programs 'watchprog'\n")
+	sleepPath, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("no sleep")
+	}
+	e.Link(t, "watchprog", sleepPath)
+	state := filepath.Join(e.Home, "systemd-state")
+	e.Stub(t, "systemctl", "#!/bin/sh\ncat \"$HOME/systemd-state\" 2>/dev/null\n")
+	e.start(t, "proj-a", e.Home)
+	want := []string{"watchprog", "1000"}
+	program := func(s *snapshot.Snapshot) []string { return s.Sessions[0].Windows[0].Panes[0].Program }
+	e.mustTmux(t, "send-keys", "-t", "=proj-a:0.0", "watchprog 1000", "Enter")
+	e.waitForeground(t, "=proj-a:0.0", "watchprog")
+	e.saveNow(t)
+	e.waitSnapshot(t, "the program saved", func(s *snapshot.Snapshot) bool { return slices.Equal(program(s), want) })
+
+	if err := os.WriteFile(state, []byte("stopping\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.mustTmux(t, "send-keys", "-t", "=proj-a:0.0", "C-c")
+	tmuxtest.WaitFor(t, 10*time.Second, "the program gone", func() bool {
+		out, err := e.tmux.Output(context.Background(), "display-message", "-p", "-t", "=proj-a:0.0", "#{pane_current_command}")
+		return err == nil && out != "watchprog"
+	})
+	if got := e.saveNow(t); got != "stopping" {
+		t.Errorf("save while stopping = %q, want stopping", got)
+	}
+	if snap, _ := e.latest(t); !slices.Equal(program(snap), want) {
+		t.Errorf("saved program = %q, want %q from before the shutdown", program(snap), want)
+	}
+
+	if err := os.WriteFile(state, []byte("running\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.saveNow(t)
+	e.waitSnapshot(t, "the program dropped", func(s *snapshot.Snapshot) bool { return len(program(s)) == 0 })
+}
+
 // A server attach or restore has not marked never saves, so it cannot
 // replace the snapshot a restore still needs.
 func TestUnreadyServerSavesNothing(t *testing.T) {

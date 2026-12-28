@@ -131,14 +131,16 @@ func Lost(prev, next *Snapshot) []string {
 	return lost
 }
 
-// LostCommands returns the ids of the panes in both prev and next whose
-// command, to type on restore, next no longer has.
+// LostCommands returns the ids of the panes in both prev and next for
+// which next no longer has what prev had restore start: the command to
+// type is gone, or the program is, with no command in its place.
 func LostCommands(prev, next *Snapshot) []string {
-	have := map[string]bool{}
+	type starts struct{ command, program bool }
+	have := map[string]starts{}
 	for _, sess := range next.Sessions {
 		for _, w := range sess.Windows {
 			for _, p := range w.Panes {
-				have[p.ID] = p.Command != ""
+				have[p.ID] = starts{command: p.Command != "", program: len(p.Program) > 0}
 			}
 		}
 	}
@@ -146,7 +148,11 @@ func LostCommands(prev, next *Snapshot) []string {
 	for _, sess := range prev.Sessions {
 		for _, w := range sess.Windows {
 			for _, p := range w.Panes {
-				if cmd, ok := have[p.ID]; ok && !cmd && p.Command != "" {
+				now, ok := have[p.ID]
+				if !ok || now.command {
+					continue
+				}
+				if p.Command != "" || (len(p.Program) > 0 && !now.program) {
 					lost = append(lost, p.ID)
 				}
 			}
