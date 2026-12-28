@@ -56,72 +56,8 @@ var errReadyCheck = errors.New("check ready")
 // restore is Restore; forAttach it restores nothing on a server found
 // ready under the save lock, where another restore came first, and reports
 // ran false; and it leaves the typing to TypeLater, when that takes it.
-func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from snapshot.Entry, forAttach bool) (rep Report, ran bool, err error) {
-	handed := false
-	rep, ran, err = func() (Report, bool, error) {
-		save, err := lockfile.LockFile(ctx, r.lockPath("save"))
-		if err != nil {
-			if from.Path != "" {
-				if perr := r.Store.Protect(from.Path); perr != nil {
-					r.logf("protect snapshot %s: %v", filepath.Base(from.Path), perr)
-				}
-			}
-			return Report{From: from}, true, err
-		}
-		// A process that TypeLater started holds the lock on.
-		defer save.Close()
-		if forAttach {
-			ok, err := r.ready(ctx)
-			if err != nil {
-				return Report{From: from}, false, fmt.Errorf("%w: %w", errReadyCheck, err)
-			}
-			if ok {
-				return Report{From: from}, false, nil
-			}
-		}
-		rep, todo, err := r.restoreLocked(ctx, snap)
-		rep.From = from
-		later := forAttach && r.TypeLater != nil && len(todo.Tasks) > 0
-		if !later {
-			rep.Typed, rep.NotTyped = r.typeAll(ctx, todo)
-		}
-		// What the server now holds is its state, even after a failure.
-		if cerr := r.keepClients(ctx, snap); cerr != nil && !errors.Is(cerr, errNoServer) {
-			err = errors.Join(err, cerr)
-		}
-		rerr := r.MarkReady(ctx)
-		if errors.Is(rerr, errNoServer) {
-			// The server is gone (e.g. a dying server exited during restore);
-			// nothing was restored onto a live server. An empty snapshot has
-			// nothing to start a server for.
-			if snap.Panes() > 0 {
-				err = errors.Join(err, rerr)
-			}
-			return rep, false, err
-		}
-		if rerr != nil {
-			err = errors.Join(err, rerr)
-		}
-		if from.Path != "" {
-			if err != nil {
-				if perr := r.Store.Protect(from.Path); perr != nil {
-					r.logf("protect snapshot %s: %v", filepath.Base(from.Path), perr)
-				}
-			} else if perr := r.Store.Unprotect(from.Path); perr != nil {
-				r.logf("unprotect snapshot %s: %v", filepath.Base(from.Path), perr)
-			}
-		}
-		if later {
-			// The server is ready, so the terminals behind this one attach
-			// too; the lock goes along, so no save comes before the typing.
-			herr := r.handOff(save, rep, todo, err)
-			if handed = herr == nil; !handed {
-				r.logf("restore: typing here, as no other process took it: %v", herr)
-				rep.Typed, rep.NotTyped = r.typeAll(ctx, todo)
-			}
-		}
-		return rep, true, err
-	}()
+func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from snapshot.Entry, forAttach bool) (Report, bool, error) {
+	rep, ran, handed, err := r.restoreUnderLock(ctx, snap, from, forAttach)
 	if !ran || handed {
 		return rep, ran, err
 	}
@@ -130,6 +66,75 @@ func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from sna
 		err = errors.Join(err, r.saveRestored(ctx))
 	}
 	return rep, true, err
+}
+
+// restoreUnderLock runs the save-locked part of restore so the lock is
+// released before saveRestored acquires it again.
+func (r *Reviver) restoreUnderLock(ctx context.Context, snap *snapshot.Snapshot, from snapshot.Entry, forAttach bool) (Report, bool, bool, error) {
+	save, err := lockfile.LockFile(ctx, r.lockPath("save"))
+	if err != nil {
+		if from.Path != "" {
+			if perr := r.Store.Protect(from.Path); perr != nil {
+				r.logf("protect snapshot %s: %v", filepath.Base(from.Path), perr)
+			}
+		}
+		return Report{From: from}, true, false, err
+	}
+	// A process that TypeLater started holds the lock on.
+	defer save.Close()
+	if forAttach {
+		ok, err := r.ready(ctx)
+		if err != nil {
+			return Report{From: from}, false, false, fmt.Errorf("%w: %w", errReadyCheck, err)
+		}
+		if ok {
+			return Report{From: from}, false, false, nil
+		}
+	}
+	rep, todo, err := r.restoreLocked(ctx, snap)
+	rep.From = from
+	later := forAttach && r.TypeLater != nil && len(todo.Tasks) > 0
+	if !later {
+		rep.Typed, rep.NotTyped = r.typeAll(ctx, todo)
+	}
+	// What the server now holds is its state, even after a failure.
+	if cerr := r.keepClients(ctx, snap); cerr != nil && !errors.Is(cerr, errNoServer) {
+		err = errors.Join(err, cerr)
+	}
+	rerr := r.MarkReady(ctx)
+	if errors.Is(rerr, errNoServer) {
+		// The server is gone (e.g. a dying server exited during restore);
+		// nothing was restored onto a live server. An empty snapshot has
+		// nothing to start a server for.
+		if snap.Panes() > 0 {
+			err = errors.Join(err, rerr)
+		}
+		return rep, false, false, err
+	}
+	if rerr != nil {
+		err = errors.Join(err, rerr)
+	}
+	if from.Path != "" {
+		if err != nil {
+			if perr := r.Store.Protect(from.Path); perr != nil {
+				r.logf("protect snapshot %s: %v", filepath.Base(from.Path), perr)
+			}
+		} else if perr := r.Store.Unprotect(from.Path); perr != nil {
+			r.logf("unprotect snapshot %s: %v", filepath.Base(from.Path), perr)
+		}
+	}
+	handed := false
+	if later {
+		// The server is ready, so the terminals behind this one attach
+		// too; the lock goes along, so no save comes before the typing.
+		if herr := r.handOff(save, rep, todo, err); herr == nil {
+			handed = true
+		} else {
+			r.logf("restore: typing here, as no other process took it: %v", herr)
+			rep.Typed, rep.NotTyped = r.typeAll(ctx, todo)
+		}
+	}
+	return rep, true, handed, err
 }
 
 // saveRestored is the save after a restore. Typing may have used up ctx;
