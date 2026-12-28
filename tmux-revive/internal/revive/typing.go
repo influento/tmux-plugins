@@ -12,30 +12,29 @@ import (
 const typeParallel = 8
 
 // typeAll types each task's command into its pane, several panes at once.
-// It returns how many were typed, and the labels of those that were not.
+// It returns how many were typed, and the labels of those that were not, in
+// the order of tasks.
 func (r *Reviver) typeAll(ctx context.Context, tasks []typeTask, shell string) (typed int, failed []string) {
 	var (
-		mu  sync.Mutex
-		wg  sync.WaitGroup
-		sem = make(chan struct{}, typeParallel)
+		wg   sync.WaitGroup
+		sem  = make(chan struct{}, typeParallel)
+		errs = make([]error, len(tasks))
 	)
-	for _, t := range tasks {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	for i, t := range tasks {
+		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			err := typein.Shell(ctx, r.Tmux, t.pane, t.text, shell)
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				failed = append(failed, t.label)
-				r.logf("not typed into %s (%s): %v", t.label, t.pane, err)
-				return
-			}
-			typed++
-		}()
+			errs[i] = typein.Shell(ctx, r.Tmux, t.pane, t.text, shell)
+		})
 	}
 	wg.Wait()
+	for i, t := range tasks {
+		if errs[i] != nil {
+			failed = append(failed, t.label)
+			r.logf("not typed into %s (%s): %v", t.label, t.pane, errs[i])
+			continue
+		}
+		typed++
+	}
 	return typed, failed
 }

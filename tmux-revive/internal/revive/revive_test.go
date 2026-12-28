@@ -974,6 +974,39 @@ func TestRestorePastItsDeadlineMarksReady(t *testing.T) {
 	}
 }
 
+// The panes a restore could not type into are named in the snapshot's
+// order, whichever gave up first: the first pane's shell never shows a
+// prompt, so it fails at the deadline, long after the second pane's
+// command is refused for its newline.
+func TestRestoreNamesNotTypedPanesInOrder(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	sleeper := filepath.Join(e.Bin, "noprompt")
+	if err := os.WriteFile(sleeper, []byte("#!/bin/sh\nexec sleep 1000\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	conf := filepath.Join(e.ConfigHome, "tmux", "tmux.conf")
+	if err := os.WriteFile(conf, []byte(baseConfig+"set -g default-shell "+sleeper+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.writeSnapshot(t, []snapshot.Session{{Name: "proj-a", Windows: []snapshot.Window{{
+		ID: "w1", AutoRename: true, Width: 100, Height: 30, Active: true,
+		Panes: []snapshot.Pane{
+			{Index: 0, ID: "p1a", Cwd: e.Home, Active: true, Command: "claude --resume " + sessionUUID},
+			{Index: 1, ID: "p1b", Cwd: e.Home, Command: "claude one\nclaude two"},
+		},
+	}}}})
+	snap, en := e.latest(t)
+	r := &revive.Reviver{Tmux: e.tmux, Store: e.store, LockDir: filepath.Join(e.RuntimeDir, "tmux-revive"),
+		Stopping: func(context.Context) bool { return false }}
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	rep, _ := r.Restore(ctx, snap, en)
+	if want := []string{"proj-a:0.0", "proj-a:0.1"}; !slices.Equal(rep.NotTyped, want) {
+		t.Errorf("not typed = %v, want %v", rep.NotTyped, want)
+	}
+}
+
 // A restored pane whose id a live pane already has (the pane moved to
 // another window since) gets no id of its own: two panes with one id
 // would write one scrollback file.
