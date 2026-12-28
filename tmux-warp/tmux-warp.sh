@@ -10,7 +10,7 @@ set -euo pipefail
 #    reads the option and takes over.
 
 tmux set-option -pu @warp_query 2>/dev/null || true
-tmux command-prompt -p 'warp:' "set-option -p @warp_query '%1'"
+tmux command-prompt -p 'warp:' 'set-option -p @warp_query "%%%"'
 
 # command-prompt holds its client until the prompt is dismissed. One left with
 # Esc sets no query: the binary would wait out its timeout for it, and a

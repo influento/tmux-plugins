@@ -103,7 +103,9 @@ func promptChar(ctx context.Context, paneID, prompt string) (byte, bool, error) 
 	// Omit -t inside the template: command-prompt substitutes %1 anywhere in the
 	// template, which would corrupt pane IDs such as %1 or %10. Without -t,
 	// set-option -p targets the active pane of the prompt's client.
-	cmd := exec.CommandContext(ctx, "tmux", "command-prompt", "-1", "-p", prompt, "set-option -p "+optLabel+" '%1'")
+	// %%% escapes quotation marks and tmux double-quote specials so ' or " does
+	// not break the template.
+	cmd := exec.CommandContext(ctx, "tmux", "command-prompt", "-1", "-p", prompt, `set-option -p `+optLabel+` "%%%"`)
 	if err := cmd.Start(); err != nil {
 		return 0, false, fmt.Errorf("command-prompt: %w", err)
 	}

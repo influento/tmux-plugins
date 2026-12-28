@@ -576,3 +576,87 @@ func TestCopyModeRanksFromCopyCursor(t *testing.T) {
 		t.Errorf("first label picked %+v, want %+v", got, want)
 	}
 }
+
+// Typing ', " or \ at the label prompt must not break the command-prompt
+// template: promptChar returns the typed byte immediately.
+// Serial: startJumpPane calls InPane, which modifies process-wide TMUX env.
+func TestPromptCharQuotes(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	srv := startJumpPane(t, "vi")
+	paneID := srv.Display(t, "main", "#{pane_id}")
+	c := srv.Attach(t, "main", 80, 20)
+
+	for i, want := range []byte{'\'', '"', '\\'} {
+		prompt := fmt.Sprintf("q%d:", i)
+		type result struct {
+			ch  byte
+			ok  bool
+			err error
+		}
+		resCh := make(chan result, 1)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		go func() {
+			ch, ok, err := promptChar(ctx, paneID, prompt)
+			resCh <- result{ch, ok, err}
+		}()
+
+		tmuxtest.WaitFor(t, 5*time.Second, "label prompt "+prompt, func() bool {
+			return strings.Contains(c.Output(), prompt)
+		})
+		c.Type(t, string(want))
+
+		res := <-resCh
+		cancel()
+		if res.err != nil || !res.ok || res.ch != want {
+			t.Errorf("promptChar(%q) = %q, %v, %v; want %q, true, nil", want, res.ch, res.ok, res.err, want)
+		}
+	}
+}
+
+// Queries containing quotes and tmux specials (', ", \, $, ;) are stored
+// literally by tmux-warp.sh's %%% template and jump to the matching text.
+func TestQueryPromptQuotes(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	sh := buildWarp(t)
+	script := `printf '%s\n' "say it's ok" 'a"b\c$d;e' 'ready'; exec cat`
+	srv := tmuxtest.Start(t, tmuxtest.Options{Command: script, Width: 80, Height: 20})
+	srv.WaitForContent(t, "main", "ready")
+	srv.MustTmux(t, "bind-key", "s", "run-shell", sh)
+	c := srv.Attach(t, "main", 80, 20)
+
+	cases := []struct {
+		query string
+		want  string
+	}{
+		{"it's", "1 4,0"},
+		{`a"b\c$d;e`, "1 0,1"},
+	}
+	for _, tc := range cases {
+		before := strings.Count(c.Output(), "warp:")
+		c.Type(t, "\x02s")
+		tmuxtest.WaitFor(t, 5*time.Second, "the query prompt", func() bool {
+			return strings.Count(c.Output(), "warp:") > before
+		})
+		c.Type(t, tc.query+"\r")
+
+		var got string
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			got, _ = srv.Tmux("display-message", "-p", "-t", "main",
+				"#{pane_in_mode} #{copy_cursor_x},#{copy_cursor_y}")
+			if got == tc.want {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if got != tc.want {
+			t.Errorf("query %q: copy mode and cursor = %q, want %q", tc.query, got, tc.want)
+		}
+		srv.MustTmux(t, "send-keys", "-X", "-t", "main", "cancel")
+	}
+}

@@ -153,21 +153,20 @@ deadlocked in the foreground; that is gone since input moved to tmux options.)
 - Search input goes through `tmux command-prompt` (no `-1`) which captures a
   full string (char or word) via tmux's event loop — NOT by reading from the
   pane TTY
-- Result is stored via `set-option -p @warp_query '%1'` (pane-scoped, so
+- Result is stored via `set-option -p @warp_query "%%%"` (pane-scoped, so
   concurrent runs on different panes of the same server do not collide) — NOT
-  `run-shell`/`printf`. command-prompt substitutes `%1` textually and
+  `run-shell`/`printf`. command-prompt substitutes into the template and
   re-parses the result, so sending it through a shell (`run-shell`) lets query
   metacharacters (`$ ; " ` + backtick) execute. A tmux option has no shell
-  layer, so the query is stored literally. (Residual: a literal `'` in the
-  query can still break the option's tmux quoting — accepted; do not paste
-  untrusted text into the prompt.)
+  layer, and `%%%` inside double quotes escapes quotation marks and tmux
+  double-quote specials, so `'`, `"`, `\`, `$`, and `;` are stored literally.
 - Go binary polls `show-options -pv -t <pane> @warp_query` with 10ms ticks,
   10s timeout; the option is unset until submit (show-options exits non-zero),
   then holds the value. The binary clears the option after reading; the
   wrapper also clears it before the prompt to avoid a stale read
 - For label selection after overlay is shown, Go spawns `command-prompt -1`
   with `exec.CommandContext` bounded by the input timeout, storing the key
-  via `set-option -p @warp_label '%1'`. When the `command-prompt`
+  via `set-option -p @warp_label "%%%"`. When the `command-prompt`
   process exits (e.g. Esc cancel), it signals the poller so one final option
   read runs and a cancelled prompt returns immediately; on return or timeout,
   the context is cancelled and the child is reaped
