@@ -40,16 +40,31 @@ func (a *app) shutdownGuard() error {
 	// tmux sends its run-shell jobs SIGTERM as it exits: the guard stops
 	// what it started, or the lock stays held for no server.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
+	return runGuard(ctx, stop, alive, replacedCheck(), time.Second, a.holdShutdownLock, a.watchLogout)
+}
+
+func runGuard(ctx context.Context, stop context.CancelFunc, alive, replaced func() bool, interval time.Duration, workers ...func(context.Context)) error {
 	var wg sync.WaitGroup
-	wg.Go(func() { a.holdShutdownLock(ctx) })
-	wg.Go(func() { a.watchLogout(ctx) })
-	replaced := replacedCheck()
-	for alive() && !replaced() && sleepCtx(ctx, time.Second) {
+	for _, w := range workers {
+		wg.Go(func() { w(ctx) })
 	}
-	ended := ctx.Err() != nil || !alive() // a signal or the server's end: no new guard
+	var needReplace bool
+	for {
+		// A signal or the server's end comes first: no new guard.
+		if ctx.Err() != nil || !alive() {
+			break
+		}
+		if replaced() {
+			needReplace = true
+			break
+		}
+		if !sleepCtx(ctx, interval) {
+			break
+		}
+	}
 	stop()
 	wg.Wait()
-	if !ended && replaced() {
+	if needReplace {
 		return errReplaced
 	}
 	return nil
