@@ -602,13 +602,9 @@ func (v View) workflow(d tally.Dashboard, w int) block {
 	}
 	models := ""
 	if len(f.Subagents.Types) > 0 {
-		names := slices.SortedFunc(func(yield func(string) bool) {
-			for k := range f.Subagents.Types {
-				if !yield(k) {
-					return
-				}
-			}
-		}, func(a, c string) int { return cmp.Compare(f.Subagents.Types[c], f.Subagents.Types[a]) })
+		names := slices.SortedFunc(maps.Keys(f.Subagents.Types), func(a, c string) int {
+			return cmp.Compare(f.Subagents.Types[c], f.Subagents.Types[a])
+		})
 		models = fmt.Sprintf(" · %d on %s", f.Subagents.Types[names[0]], names[0])
 	}
 	rows := [][4]string{

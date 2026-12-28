@@ -210,6 +210,19 @@ func TestWorkflowNoCacheLife(t *testing.T) {
 	}
 }
 
+func TestWorkflowSubagentTopType(t *testing.T) {
+	t.Parallel()
+	v := View{Palette: testPalette}
+	var d tally.Dashboard
+	d.Workflow.Subagents.Runs = 12
+	d.Workflow.Subagents.Types = map[string]int{"haiku": 2, "sonnet": 7, "opus": 3}
+	b := v.workflow(d, 120)
+	got := text(row(t, b.body, "subagents"))
+	if !strings.Contains(got, "12 runs · 7 on sonnet") {
+		t.Errorf("subagents row = %q, want %q", got, "12 runs · 7 on sonnet")
+	}
+}
+
 // Repository, model and session names containing wide runes are truncated and
 // padded by terminal cell width so wide-text rows align with ASCII rows.
 func TestCacheWideRepoCut(t *testing.T) {
