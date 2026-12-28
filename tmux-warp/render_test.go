@@ -1,7 +1,11 @@
 package main
 
 import (
+	"errors"
+	"io"
+	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"unicode/utf8"
 )
@@ -291,4 +295,42 @@ func TestRenderOverlayBufferRightEdge(t *testing.T) {
 			t.Errorf("rows = [%q, %q], want [\"abcjf\", \"12345\"]", row0, row1)
 		}
 	})
+}
+
+// A frame that reaches the terminal in parts can show half drawn. A
+// seqpacket socket keeps each write apart, as a terminal does not.
+func TestRenderOverlayWritesOneFrame(t *testing.T) {
+	t.Parallel()
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_SEQPACKET|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatalf("socketpair: %v", err)
+	}
+	peer := os.NewFile(uintptr(fds[1]), "peer")
+	t.Cleanup(func() { _ = peer.Close() })
+	r := &Renderer{ttyFile: os.NewFile(uintptr(fds[0]), "tty")}
+
+	content := []string{"abcde", "fghij"}
+	matches := []Match{{Pos: Position{Row: 1, Col: 2}, Label: "j"}}
+	r.RenderOverlay(content, matches, 1, 80, 2)
+	if err := r.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	var writes []string
+	buf := make([]byte, 64<<10)
+	for {
+		n, err := peer.Read(buf)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		writes = append(writes, string(buf[:n]))
+	}
+
+	want := "\x1b[H" + renderOverlayBuffer(content, matches, 1, 80, 2) + colorRst
+	if len(writes) != 1 || writes[0] != want {
+		t.Errorf("writes = %q, want one write %q", writes, want)
+	}
 }

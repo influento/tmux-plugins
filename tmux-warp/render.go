@@ -61,10 +61,10 @@ func (r *Renderer) ExitAltScreen() {
 
 // RenderOverlay renders pane content with matches highlighted and labels overlaid.
 // This follows tmux-jump's approach: write directly to TTY with \n\r line endings.
+// The frame goes out in one write: the terminal can draw between two.
 func (r *Renderer) RenderOverlay(content []string, matches []Match, queryLen, width, height int) {
-	r.write("\x1b[H") // cursor home
-	r.write(renderOverlayBuffer(content, matches, queryLen, width, height))
-	r.write(colorRst)
+	const cursorHome = "\x1b[H"
+	r.write(cursorHome + renderOverlayBuffer(content, matches, queryLen, width, height) + colorRst)
 }
 
 // renderOverlayBuffer builds the ANSI overlay string: content dimmed, matches
