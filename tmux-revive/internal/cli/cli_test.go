@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -242,4 +243,107 @@ func TestSaveAndCaptureGivesUpAStuckLock(t *testing.T) {
 	if want := "logout save: "; !strings.Contains(string(log), want) || !strings.Contains(string(log), context.DeadlineExceeded.Error()) {
 		t.Errorf("log = %q; want %q with the deadline", log, want)
 	}
+}
+
+func TestPaintUsesAppAbstractions(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "scrollback.txt")
+	if err := os.WriteFile(file, []byte("saved-line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	type execCall struct {
+		name string
+		argv []string
+	}
+
+	t.Run("login shell from SHELL", func(t *testing.T) {
+		t.Parallel()
+		var out, errOut bytes.Buffer
+		a := newApp("dev", &out, &errOut, func(k string) string {
+			if k == "SHELL" {
+				return "/bin/zsh"
+			}
+			return ""
+		})
+		a.tmux.Socket = filepath.Join(dir, "no-server")
+		var calls []execCall
+		a.exec = func(name string, argv []string) error {
+			calls = append(calls, execCall{name: name, argv: slices.Clone(argv)})
+			return nil
+		}
+		if err := a.paint(file); err != nil {
+			t.Fatalf("paint: %v", err)
+		}
+		if out.String() != "saved-line\n\x1b[0m" {
+			t.Errorf("stdout = %q; want %q", out.String(), "saved-line\n\x1b[0m")
+		}
+		if len(calls) != 1 || calls[0].name != "/bin/zsh" || !slices.Equal(calls[0].argv, []string{"-zsh"}) {
+			t.Errorf("exec calls = %+v; want [{/bin/zsh [-zsh]}]", calls)
+		}
+	})
+
+	t.Run("fallback to /bin/sh on exec error", func(t *testing.T) {
+		t.Parallel()
+		var out, errOut bytes.Buffer
+		a := newApp("dev", &out, &errOut, func(k string) string {
+			if k == "SHELL" {
+				return "/nonexistent/shell"
+			}
+			return ""
+		})
+		a.tmux.Socket = filepath.Join(dir, "no-server")
+		errFirst := errors.New("primary failed")
+		errFallback := errors.New("fallback failed")
+		var calls []execCall
+		a.exec = func(name string, argv []string) error {
+			calls = append(calls, execCall{name: name, argv: slices.Clone(argv)})
+			if len(calls) == 1 {
+				return errFirst
+			}
+			return errFallback
+		}
+		err := a.paint(file)
+		if !errors.Is(err, errFirst) || !errors.Is(err, errFallback) {
+			t.Errorf("paint err = %v; want both %v and %v", err, errFirst, errFallback)
+		}
+		if len(calls) != 2 ||
+			calls[0].name != "/nonexistent/shell" || !slices.Equal(calls[0].argv, []string{"-shell"}) ||
+			calls[1].name != "/bin/sh" || !slices.Equal(calls[1].argv, []string{"-sh"}) {
+			t.Errorf("exec calls = %+v; want primary then /bin/sh -sh", calls)
+		}
+	})
+
+	t.Run("tmux default-shell and default-command with non-file stdout", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{})
+		pane := s.MustTmux(t, "display-message", "-p", "#{pane_id}")
+		s.MustTmux(t, "set-option", "-p", "-t", pane, revive.OptPaneID, "0123456789ab")
+		s.MustTmux(t, "set-option", "-g", "default-shell", "/usr/bin/zsh")
+		s.MustTmux(t, "set-option", "-g", "default-command", "echo hi")
+
+		var out, errOut bytes.Buffer
+		a := newApp("dev", &out, &errOut, func(k string) string {
+			if k == "TMUX_PANE" {
+				return pane
+			}
+			return ""
+		})
+		a.tmux = &tmux.Client{Socket: s.Socket, Env: s.Environ(), Timeout: 5 * time.Second}
+		var calls []execCall
+		a.exec = func(name string, argv []string) error {
+			calls = append(calls, execCall{name: name, argv: slices.Clone(argv)})
+			return nil
+		}
+		if err := a.paint(file); err != nil {
+			t.Fatalf("paint: %v", err)
+		}
+		if out.String() != "saved-line\n\x1b[0m" {
+			t.Errorf("stdout = %q; want %q", out.String(), "saved-line\n\x1b[0m")
+		}
+		if len(calls) != 1 || calls[0].name != "/usr/bin/zsh" || !slices.Equal(calls[0].argv, []string{"zsh", "-c", "echo hi"}) {
+			t.Errorf("exec calls = %+v; want [{/usr/bin/zsh [zsh -c echo hi]}]", calls)
+		}
+	})
 }

@@ -76,8 +76,8 @@ type app struct {
 	tmux    *tmux.Client
 	store   *snapshot.Store
 	r       *revive.Reviver
-	// exec replaces the process with argv; syscall.Exec outside tests.
-	exec func(argv []string) error
+	// exec replaces the process with name and argv; syscall.Exec outside tests.
+	exec func(name string, argv []string) error
 }
 
 func newApp(version string, stdout, stderr io.Writer, getenv func(string) string) *app {
@@ -230,7 +230,7 @@ func (a *app) attach(args []string) error {
 	if target != "" {
 		argv = a.tmuxArgv("attach-session", "-t", "="+target)
 	}
-	return a.exec(argv)
+	return a.exec(argv[0], argv)
 }
 
 // stdinTTY is the terminal on stdin, as tmux names a client's tty; "" when
@@ -252,8 +252,8 @@ func (a *app) tmuxArgv(args ...string) []string {
 	return append(argv, args...)
 }
 
-func execve(argv []string) error {
-	path, err := exec.LookPath(argv[0])
+func execve(name string, argv []string) error {
+	path, err := exec.LookPath(name)
 	if err != nil {
 		return err
 	}

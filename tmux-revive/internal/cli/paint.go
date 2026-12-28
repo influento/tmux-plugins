@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -20,7 +19,9 @@ func (a *app) paint(file string) error {
 	if pane := a.getenv("TMUX_PANE"); pane != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), placeWait)
 		a.waitPlaced(ctx, pane)
-		a.waitSized(ctx, pane, int(os.Stdout.Fd()))
+		if f, ok := a.stdout.(interface{ Fd() uintptr }); ok {
+			a.waitSized(ctx, pane, int(f.Fd()))
+		}
 		cancel()
 	}
 	if err := revive.Paint(a.stdout, file); err != nil {
@@ -45,10 +46,14 @@ func (a *app) paint(file string) error {
 	if command != "" {
 		argv = []string{filepath.Base(shell), "-c", command}
 	}
-	err := syscall.Exec(shell, argv, os.Environ())
-	// The shell could not start; any shell is better than a pane that
-	// closes at once.
-	return errors.Join(err, syscall.Exec("/bin/sh", []string{"-sh"}, os.Environ()))
+	if err := a.exec(shell, argv); err != nil {
+		// The shell could not start; any shell is better than a pane that
+		// closes at once.
+		if err2 := a.exec("/bin/sh", []string{"-sh"}); err2 != nil {
+			return errors.Join(err, err2)
+		}
+	}
+	return nil
 }
 
 // placeWait bounds how long paint waits for restore to place its pane and
