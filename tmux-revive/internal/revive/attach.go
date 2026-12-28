@@ -70,6 +70,9 @@ func (r *Reviver) Attach(ctx context.Context, tty string) (string, error) {
 	if !ready {
 		for attempt := range restoreAttempts {
 			rep, hasSnap, err := r.restoreLatest(ctx)
+			if errors.Is(err, errReadyCheck) {
+				return "", errors.Join(append(errs, err)...)
+			}
 			// Typing may have used up ctx. What is left must still run, or
 			// the terminal lands on a new main beside the restored sessions.
 			afterCtx, afterCancel := context.WithTimeout(context.WithoutCancel(ctx), afterRestore)
@@ -179,6 +182,9 @@ func (r *Reviver) isReady(ctx context.Context, sessions []liveSession) (bool, er
 // ready reads @revive_ready; false with nil error when no server runs.
 func (r *Reviver) ready(ctx context.Context) (bool, error) {
 	v, err := r.option(ctx, OptReady, "")
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false, err
+	}
 	if errors.Is(err, errNoServer) {
 		return false, nil
 	}

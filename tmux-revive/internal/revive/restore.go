@@ -44,6 +44,9 @@ func (r *Reviver) Restore(ctx context.Context, snap *snapshot.Snapshot, from sna
 	return rep, err
 }
 
+// errReadyCheck wraps an error from reading @revive_ready under the save lock.
+var errReadyCheck = errors.New("check ready")
+
 // restore is Restore; with unlessReady it restores nothing on a server
 // found ready under the save lock, where another restore came first, and
 // reports ran false.
@@ -57,7 +60,7 @@ func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from sna
 		if unlessReady {
 			ok, err := r.ready(ctx)
 			if err != nil {
-				return Report{From: from}, false, err
+				return Report{From: from}, false, fmt.Errorf("%w: %w", errReadyCheck, err)
 			}
 			if ok {
 				return Report{From: from}, false, nil

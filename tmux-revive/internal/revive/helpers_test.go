@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -336,22 +337,138 @@ func TestCreatePreservesTrailingCommandError(t *testing.T) {
 // reporting the server as not restored; a missing server is not an error.
 func TestReadyReturnsErrorOnReadFailure(t *testing.T) {
 	t.Parallel()
-	r := &Reviver{
-		Tmux: &tmux.Client{Socket: filepath.Join(t.TempDir(), "missing.sock")},
-	}
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
+	t.Run("canceled and missing server", func(t *testing.T) {
+		t.Parallel()
+		r := &Reviver{
+			Tmux: &tmux.Client{Socket: filepath.Join(t.TempDir(), "missing.sock")},
+		}
+		canceled, cancel := context.WithCancel(context.Background())
+		cancel()
 
-	if ok, err := r.ready(canceled); ok || !errors.Is(err, context.Canceled) {
-		t.Errorf("ready(canceled) = (%v, %v), want (false, context.Canceled)", ok, err)
-	}
-	if ok, err := r.isReady(canceled, []liveSession{{name: "proj-a"}}); ok || !errors.Is(err, context.Canceled) {
-		t.Errorf("isReady(canceled, non-empty) = (%v, %v), want (false, context.Canceled)", ok, err)
-	}
-	if ok, err := r.isReady(canceled, nil); ok || err != nil {
-		t.Errorf("isReady(canceled, nil) = (%v, %v), want (false, nil)", ok, err)
-	}
-	if ok, err := r.ready(context.Background()); ok || err != nil {
-		t.Errorf("ready(no server) = (%v, %v), want (false, nil)", ok, err)
-	}
+		if ok, err := r.ready(canceled); ok || !errors.Is(err, context.Canceled) {
+			t.Errorf("ready(canceled) = (%v, %v), want (false, context.Canceled)", ok, err)
+		}
+		if ok, err := r.isReady(canceled, []liveSession{{name: "proj-a"}}); ok || !errors.Is(err, context.Canceled) {
+			t.Errorf("isReady(canceled, non-empty) = (%v, %v), want (false, context.Canceled)", ok, err)
+		}
+		if ok, err := r.isReady(canceled, nil); ok || err != nil {
+			t.Errorf("isReady(canceled, nil) = (%v, %v), want (false, nil)", ok, err)
+		}
+		if ok, err := r.ready(context.Background()); ok || err != nil {
+			t.Errorf("ready(no server) = (%v, %v), want (false, nil)", ok, err)
+		}
+	})
+
+	t.Run("timeout on live ready server", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-x"})
+		s.MustTmux(t, "set-option", "-g", OptReady, "1")
+
+		st := &snapshot.Store{Dir: filepath.Join(s.StateHome, "tmux-revive")}
+		snap := &snapshot.Snapshot{
+			Version: snapshot.Version,
+			Time:    time.Date(2026, 11, 3, 14, 0, 0, 0, time.UTC),
+			Sessions: []snapshot.Session{{
+				Name: "proj-a",
+				Windows: []snapshot.Window{{
+					ID:    "w1",
+					Panes: []snapshot.Pane{{ID: "p1", Cwd: s.Home}},
+				}},
+			}},
+		}
+		if _, err := st.Write(snap, "", snapshot.DefaultKeep); err != nil {
+			t.Fatal(err)
+		}
+
+		holdCtx, releaseHold := context.WithCancel(t.Context())
+		defer releaseHold()
+		var hold atomic.Bool
+		hold.Store(true)
+		s.Relay(t, func(c tmuxtest.Sent) bool {
+			if hold.Load() && slices.Equal(c.Args, []string{"show-options", "-v", "-g", OptReady}) {
+				<-holdCtx.Done()
+				return false
+			}
+			return true
+		})
+
+		r := &Reviver{
+			Tmux:     &tmux.Client{Socket: s.Socket, Env: s.Environ(), Timeout: 100 * time.Millisecond},
+			Store:    st,
+			LockDir:  filepath.Join(s.RuntimeDir, "tmux-revive"),
+			Stopping: func(context.Context) bool { return false },
+		}
+
+		if ok, err := r.ready(context.Background()); ok || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("ready(timeout) = (%v, %v), want (false, context.DeadlineExceeded)", ok, err)
+		}
+		if target, err := r.Attach(context.Background(), ""); target != "" || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Attach(timeout) = (%q, %v), want (\"\", context.DeadlineExceeded)", target, err)
+		}
+
+		hold.Store(false)
+		releaseHold()
+		if got := strings.Fields(s.MustTmux(t, "list-sessions", "-F", "#{session_name}")); !slices.Equal(got, []string{"proj-x"}) {
+			t.Errorf("sessions = %v, want [proj-x] (Attach must not restore on ready timeout)", got)
+		}
+	})
+
+	t.Run("timeout under save lock does not mark ready", func(t *testing.T) {
+		t.Parallel()
+		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-x"})
+
+		st := &snapshot.Store{Dir: filepath.Join(s.StateHome, "tmux-revive")}
+		snap := &snapshot.Snapshot{
+			Version: snapshot.Version,
+			Time:    time.Date(2026, 11, 3, 14, 0, 0, 0, time.UTC),
+			Sessions: []snapshot.Session{{
+				Name: "proj-a",
+				Windows: []snapshot.Window{{
+					ID:    "w1",
+					Panes: []snapshot.Pane{{ID: "p1", Cwd: s.Home}},
+				}},
+			}},
+		}
+		if _, err := st.Write(snap, "", snapshot.DefaultKeep); err != nil {
+			t.Fatal(err)
+		}
+
+		holdCtx, releaseHold := context.WithCancel(t.Context())
+		defer releaseHold()
+		var hold atomic.Bool
+		hold.Store(true)
+		var readyReads atomic.Int32
+		s.Relay(t, func(c tmuxtest.Sent) bool {
+			if hold.Load() && slices.Equal(c.Args, []string{"show-options", "-v", "-g", OptReady}) {
+				// Let Attach's initial isReady check pass (returns unset),
+				// then hold the ready check under the save lock in restore.
+				if readyReads.Add(1) >= 2 {
+					<-holdCtx.Done()
+					return false
+				}
+			}
+			return true
+		})
+
+		r := &Reviver{
+			Tmux:     &tmux.Client{Socket: s.Socket, Env: s.Environ(), Timeout: 100 * time.Millisecond},
+			Store:    st,
+			LockDir:  filepath.Join(s.RuntimeDir, "tmux-revive"),
+			Stopping: func(context.Context) bool { return false },
+		}
+
+		if target, err := r.Attach(context.Background(), ""); target != "" || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Attach(timeout under save lock) = (%q, %v), want (\"\", context.DeadlineExceeded)", target, err)
+		}
+
+		hold.Store(false)
+		releaseHold()
+		if got := strings.Fields(s.MustTmux(t, "list-sessions", "-F", "#{session_name}")); !slices.Equal(got, []string{"proj-x"}) {
+			t.Errorf("sessions = %v, want [proj-x] (Attach must not restore)", got)
+		}
+		c := &tmux.Client{Socket: s.Socket, Env: s.Environ()}
+		if v, ok, err := c.Option(context.Background(), "-g", "", OptReady); err != nil || ok || v != "" {
+			t.Errorf("@revive_ready = (%q, %v, %v), want (\"\", false, nil) (Attach must not mark ready)", v, ok, err)
+		}
+	})
 }
