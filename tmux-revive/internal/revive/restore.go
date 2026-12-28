@@ -236,10 +236,7 @@ func (r *Reviver) restoreLocked(ctx context.Context, snap *snapshot.Snapshot) (R
 				}
 			}
 			wins = append(wins, &restoreWindow{session: sess.Name, first: first, w: w, panes: make([]string, len(w.Panes))})
-			if first {
-				rep.Sessions = append(rep.Sessions, sess.Name)
-				first = false
-			}
+			first = false
 		}
 	}
 	if len(wins) == 0 {
@@ -277,6 +274,7 @@ func (r *Reviver) restoreLocked(ctx context.Context, snap *snapshot.Snapshot) (R
 		rw := made[i]
 		id, idx, _ := strings.Cut(line, " ")
 		rw.panes[0] = id
+		rep.Sessions = append(rep.Sessions, rw.session)
 		if live.sessions[rw.session] == nil {
 			live.sessions[rw.session] = map[int]bool{}
 		}

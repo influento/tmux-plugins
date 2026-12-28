@@ -861,6 +861,26 @@ func TestRestoreGoesOnPastARefusedWindow(t *testing.T) {
 	}
 }
 
+// A session tmux refuses is not reported as created: the summary names
+// only the sessions the server has.
+func TestRestoreReportsOnlyTheSessionsMade(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	refused := oneShell("proj-a", "1", e.Home, "")
+	refused.Windows[0].Width = 100000 // tmux: "width too large"
+	e.writeSnapshot(t, []snapshot.Session{refused, oneShell("proj-b", "2", e.Home, "")})
+	out, err := e.Cmd(t, "tmux-revive", "restore").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "create sessions") {
+		t.Errorf("restore: err=%v, want the refused session reported:\n%s", err, out)
+	}
+	if got := e.mustTmux(t, "list-sessions", "-F", "#{session_name}"); got != "proj-b" {
+		t.Fatalf("sessions = %q, want proj-b alone", got)
+	}
+	if !strings.Contains(string(out), "new sessions: proj-b\n") {
+		t.Errorf("restore said:\n%s\nwant \"new sessions: proj-b\"", out)
+	}
+}
+
 // A restore whose typing runs past its deadline still marks the server
 // ready: a server left unmarked never saves again.
 func TestRestorePastItsDeadlineMarksReady(t *testing.T) {
