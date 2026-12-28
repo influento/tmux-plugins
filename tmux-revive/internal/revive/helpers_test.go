@@ -595,17 +595,29 @@ func TestSystemdStopping(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:    "unreachable bus",
-			script:  "echo 'Failed to connect to bus' >&2; exit 1\n",
+			name:    "system bus unreachable",
+			script:  "case \"$1\" in --user) echo running ;; *) echo 'Failed to connect to bus' >&2; exit 1 ;; esac\n",
 			wantErr: true,
 		},
 		{
-			name:    "user bus unreachable",
-			script:  "case \"$1\" in --user) echo 'Failed to connect to bus' >&2; exit 1 ;; *) echo running ;; esac\n",
+			name:         "no user scope bus",
+			script:       "case \"$1\" in --user) echo 'Failed to connect to user scope bus via local transport: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined' >&2; exit 1 ;; *) echo running ;; esac\n",
+			wantStopping: false,
+		},
+		{
+			name:    "user unknown state",
+			script:  "case \"$1\" in --user) echo unknown; exit 1 ;; *) echo running ;; esac\n",
+			wantErr: true,
+		},
+		{
+			name:    "user non-connect error",
+			script:  "case \"$1\" in --user) echo 'Access denied' >&2; exit 1 ;; *) echo running ;; esac\n",
 			wantErr: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+			t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
 			writeStub(t, tc.script)
 			stopping, err := SystemdStopping(context.Background())
 			if stopping != tc.wantStopping || (err != nil) != tc.wantErr {
@@ -614,17 +626,43 @@ func TestSystemdStopping(t *testing.T) {
 		})
 	}
 
+	t.Run("missing user bus env skips --user", func(t *testing.T) {
+		t.Setenv("XDG_RUNTIME_DIR", "")
+		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+		writeStub(t, "case \"$1\" in --user) echo 'Access denied' >&2; exit 1 ;; *) echo running ;; esac\n")
+		stopping, err := SystemdStopping(context.Background())
+		if stopping || err != nil {
+			t.Errorf("SystemdStopping = (%v, %v), want (false, nil)", stopping, err)
+		}
+	})
+
 	t.Run("timeout returns unknown error", func(t *testing.T) {
 		sleepPath, err := exec.LookPath("sleep")
 		if err != nil {
 			t.Skip("no sleep")
 		}
+		t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
 		writeStub(t, "exec "+sleepPath+" 10\n")
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 		stopping, err := SystemdStopping(ctx)
 		if stopping || !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("SystemdStopping on timeout = (%v, %v), want (false, DeadlineExceeded)", stopping, err)
+		}
+	})
+
+	t.Run("per-call timeout budget lets user check answer stopping", func(t *testing.T) {
+		sleepPath, err := exec.LookPath("sleep")
+		if err != nil {
+			t.Skip("no sleep")
+		}
+		t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+		t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+		writeStub(t, "case \"$1\" in --user) echo stopping; exit 1 ;; *) exec "+sleepPath+" 10 ;; esac\n")
+		stopping, err := systemdStopping(context.Background(), 50*time.Millisecond)
+		if !stopping || err != nil {
+			t.Errorf("systemdStopping = (%v, %v), want (true, nil)", stopping, err)
 		}
 	})
 }

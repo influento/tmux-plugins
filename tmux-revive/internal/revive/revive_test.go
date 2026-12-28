@@ -1033,7 +1033,7 @@ func TestRestoreNamesNotTypedPanesInOrder(t *testing.T) {
 	}}}})
 	snap, en := e.latest(t)
 	r := &revive.Reviver{Tmux: e.tmux, Store: e.store, LockDir: filepath.Join(e.RuntimeDir, "tmux-revive"),
-		Stopping: func(context.Context) bool { return false }}
+		Stopping: func(context.Context) (bool, error) { return false, nil }}
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	rep, _ := r.Restore(ctx, snap, en)

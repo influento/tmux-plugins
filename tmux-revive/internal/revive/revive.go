@@ -137,26 +137,37 @@ const systemctlTimeout = time.Second
 // error means the state could not be determined (a slow or unreachable
 // systemd, or "unknown"): a save that would lose panes treats that as
 // unsafe and writes nothing. Without systemctl, or when systemd is
-// offline, it reports (false, nil).
+// offline, it reports (false, nil). A missing user session bus is treated
+// as no user manager running.
 func SystemdStopping(ctx context.Context) (bool, error) {
+	return systemdStopping(ctx, systemctlTimeout)
+}
+
+func systemdStopping(ctx context.Context, timeout time.Duration) (bool, error) {
 	if _, err := exec.LookPath("systemctl"); err != nil {
 		return false, nil
 	}
 	var unknownErr error
-	for i, args := range [][]string{{"is-system-running"}, {"--user", "is-system-running"}} {
-		state, err := systemdState(ctx, args...)
-		if err != nil {
-			if unknownErr == nil {
-				unknownErr = err
-			}
-			continue
-		}
+	state, err := systemdState(ctx, timeout, "is-system-running")
+	if err != nil {
+		unknownErr = err
+	} else {
 		if state == "stopping" {
 			return true, nil
 		}
 		// A machine not booted with systemd has no user service manager either.
-		if i == 0 && state == "offline" {
+		if state == "offline" {
 			return false, nil
+		}
+	}
+	if os.Getenv("XDG_RUNTIME_DIR") != "" || os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" {
+		state, err := systemdState(ctx, timeout, "--user", "is-system-running")
+		if err != nil {
+			if !noUserBus(err) && unknownErr == nil {
+				unknownErr = err
+			}
+		} else if state == "stopping" {
+			return true, nil
 		}
 	}
 	if unknownErr != nil {
@@ -165,11 +176,16 @@ func SystemdStopping(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
+func noUserBus(err error) bool {
+	ee, ok := errors.AsType[*exec.ExitError](err)
+	return ok && strings.Contains(string(ee.Stderr), "Failed to connect to")
+}
+
 // systemdState runs one `systemctl ... is-system-running` call with its own
 // timeout budget. is-system-running exits non-zero for every state but
 // running, so a recognized state on stdout is valid even with an exit error.
-func systemdState(ctx context.Context, args ...string) (string, error) {
-	callCtx, cancel := context.WithTimeout(ctx, systemctlTimeout)
+func systemdState(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, err := exec.CommandContext(callCtx, "systemctl", args...).Output()
 	if callCtx.Err() != nil {
