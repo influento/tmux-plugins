@@ -13,7 +13,7 @@ func TestVersionPreservesDebugLog(t *testing.T) {
 
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "tmux-warp")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
 
@@ -23,7 +23,7 @@ func TestVersionPreservesDebugLog(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(bin, "--version")
+	cmd := exec.CommandContext(t.Context(), bin, "--version")
 	cmd.Env = append(os.Environ(), "TMUX_WARP_DEBUG=1", "TMUX_WARP_LOG="+logPath)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
