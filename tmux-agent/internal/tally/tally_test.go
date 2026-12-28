@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/cells"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -325,6 +326,124 @@ func TestWriteTable(t *testing.T) {
 	}, "\n")
 	if b.String() != want {
 		t.Errorf("table:\n%s\nwant:\n%s", b.String(), want)
+	}
+}
+
+// Wide characters in session titles align by terminal cells, not runes,
+// in both writeAligned (Report.WriteTable) and writeColumns (SpenderReport.WriteTable).
+func TestWriteTableWideChars(t *testing.T) {
+	t.Parallel()
+	// "日本語" is 3 runes, 6 cells; "aaaaaaaa" is 8 runes, 8 cells.
+	// "aaaaaaaa · 日本語" is 14 runes, 17 cells.
+	// "bbbbbbbb · ascii" is 16 runes, 16 cells.
+	// By cells, the wide row is 1 cell wider, so "bbbbbbbb · ascii" gets 1 trailing space
+	// before the 2-space column gap, and "total" (5 cells) gets 12 trailing spaces.
+	r := Report{
+		By: "session",
+		Rows: []Row{
+			{Key: "aaaaaaaa · 日本語", Totals: Totals{Output: 10}},
+			{Key: "bbbbbbbb · ascii", Totals: Totals{Output: 20}},
+		},
+		Total: Totals{Output: 30},
+	}
+	var b bytes.Buffer
+	if err := r.WriteTable(&b, 0); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		"session            model  fresh in  cache read  hit  output  subagents  runs",
+		"aaaaaaaa · 日本語                0           0    –      10          –     –",
+		"bbbbbbbb · ascii                 0           0    –      20          –     –",
+		"total                            0           0    –      30          –     –",
+		"",
+	}, "\n")
+	if b.String() != want {
+		t.Errorf("Report.WriteTable:\n%s\nwant:\n%s", b.String(), want)
+	}
+
+	// Verify SpenderReport.WriteTable (writeColumns) aligns the cost column at the same cell offset.
+	sr := SpenderReport{
+		Rows: []Spender{
+			{Key: "aaaaaaaa · 日本語", USD: 1.50},
+			{Key: "bbbbbbbb · ascii", USD: 2.50},
+		},
+		USD: 4.00,
+	}
+	b.Reset()
+	if err := sr.WriteTable(&b, 0); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(b.String(), "\n"), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("SpenderReport.WriteTable lines = %d, want 4:\n%s", len(lines), b.String())
+	}
+	costCol := func(line, marker string) int {
+		i := strings.Index(line, marker)
+		if i < 0 {
+			t.Fatalf("marker %q not found in %q", marker, line)
+		}
+		return cells.Width(line[:i])
+	}
+	wantCol := costCol(lines[0], "cost")
+	for _, tc := range []struct {
+		line, marker string
+	}{
+		{lines[1], "$1.50"},
+		{lines[2], "$2.50"},
+		{lines[3], "$4.00"},
+	} {
+		// Right-aligned column: right edge of value matches right edge of header/values.
+		gotRight := costCol(tc.line, tc.marker) + cells.Width(tc.marker)
+		wantRight := wantCol + cells.Width("cost")
+		// "$1.50" is 5 cells wide vs "cost" 4 cells, so header "cost" is shifted right by 1.
+		if gotRight != wantRight {
+			t.Errorf("line %q: right edge of %q at cell %d, want %d\nfull table:\n%s", tc.line, tc.marker, gotRight, wantRight, b.String())
+		}
+	}
+}
+
+func TestCutCells(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"日本語", 6, "日本語"},
+		{"日本語", 5, "日本…"},
+		{"日本語", 4, "日…"},
+		{"日本語", 1, "…"},
+		{"日本語", 0, ""},
+		{"a\u0301b", 2, "a\u0301b"},
+	} {
+		got := cut(c.in, c.n)
+		if got != c.want {
+			t.Errorf("cut(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
+		}
+		if w := cells.Width(got); w > c.n {
+			t.Errorf("cut(%q, %d) = %q has width %d > %d", c.in, c.n, got, w, c.n)
+		}
+	}
+	for _, c := range []struct {
+		in   string
+		n    int
+		want string
+	}{
+		{"/a/日本語", 9, "/a/日本語"},
+		{"/a/日本語", 7, "…日本語"},
+		{"/a/日本語", 6, "…本語"},
+		{"/a/日本語", 1, "…"},
+		{"/a/日本語", 0, ""},
+		{"xe\u0301b", 2, "…b"},
+		{"xe\u0301b", 3, "xe\u0301b"},
+	} {
+		got := cutLeft(c.in, c.n)
+		if got != c.want {
+			t.Errorf("cutLeft(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
+		}
+		if w := cells.Width(got); w > c.n {
+			t.Errorf("cutLeft(%q, %d) = %q has width %d > %d", c.in, c.n, got, w, c.n)
+		}
 	}
 }
 

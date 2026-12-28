@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/influento/tmux-plugins/internal/cells"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -550,7 +550,7 @@ func (r Report) WriteTable(w io.Writer, top int) error {
 			c := &row.Children[j]
 			key := c.Key
 			if r.By == "path" {
-				key = cutLeft(key, maxKey-utf8.RuneCountInString(childIndent))
+				key = cutLeft(key, maxKey-cells.Width(childIndent))
 			}
 			lines = append(lines, line{key: cut(childIndent+key, maxKey), t: &c.Totals})
 		}
@@ -618,21 +618,38 @@ func number(n int) string {
 	return strconv.Itoa(n)
 }
 
-// cutLeft bounds s to n runes, keeping its end: a folder's last names
+// cutLeft bounds s to n cells, keeping its end: a folder's last names
 // tell it from its neighbours.
 func cutLeft(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
+	if cells.Width(s) <= n {
 		return s
 	}
+	if n < 1 {
+		return ""
+	}
 	r := []rune(s)
-	return "…" + string(r[len(r)-n+1:])
+	w, i := 0, len(r)
+	for i > 0 {
+		rw := cells.RuneWidth(r[i-1])
+		if w+rw > n-1 {
+			break
+		}
+		w += rw
+		i--
+	}
+	for i < len(r) && cells.RuneWidth(r[i]) == 0 {
+		i++
+	}
+	return "…" + string(r[i:])
 }
 
-// cut bounds s to n runes, with an ellipsis when it cuts.
+// cut bounds s to n cells, with an ellipsis when it cuts.
 func cut(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
+	if cells.Width(s) <= n {
 		return s
 	}
-	r := []rune(s)
-	return string(r[:n-1]) + "…"
+	if n < 1 {
+		return ""
+	}
+	return cells.Cut(s, n-1) + "…"
 }

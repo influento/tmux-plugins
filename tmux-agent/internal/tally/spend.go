@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/influento/tmux-plugins/internal/cells"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -531,7 +531,7 @@ func writeAligned(w io.Writer, left int, rows [][]string) error {
 			if i == len(widths) {
 				widths = append(widths, 0)
 			}
-			widths[i] = max(widths[i], utf8.RuneCountInString(c))
+			widths[i] = max(widths[i], cells.Width(c))
 		}
 	}
 	var b strings.Builder
@@ -545,7 +545,7 @@ func writeAligned(w io.Writer, left int, rows [][]string) error {
 				line.WriteString(c)
 				break
 			}
-			space := strings.Repeat(" ", widths[i]-utf8.RuneCountInString(c))
+			space := strings.Repeat(" ", widths[i]-cells.Width(c))
 			switch {
 			case i == 0:
 				line.WriteString(c + space)
