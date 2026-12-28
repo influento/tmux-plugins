@@ -66,17 +66,17 @@ func isTestFlag(arg string) bool {
 // Under -race, every such run writes its race reports to a file, and the
 // test fails if any appear. The runs also skip the race runtime's 1 s
 // sleep at exit, which would push every hook past its time budget.
-func (s *Sandbox) InstallSelf(t testing.TB, name, envVar string) {
-	t.Helper()
+func (s *Sandbox) InstallSelf(tb testing.TB, name, envVar string) {
+	tb.Helper()
 	exe, err := os.Executable()
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	// Hard-link (with a copy fallback across filesystems) rather than symlink
 	// so os.Executable() and /proc/<pid>/stat comm keep name instead of the
 	// test binary's name.
 	if err := installBinary(filepath.Join(s.Bin, name), exe); err != nil {
-		t.Fatalf("install %s: %v", name, err)
+		tb.Fatalf("install %s: %v", name, err)
 	}
 	s.Setenv(envVar, "1")
 	if s.raceDir != "" {
@@ -84,12 +84,12 @@ func (s *Sandbox) InstallSelf(t testing.TB, name, envVar string) {
 	}
 	s.raceDir = filepath.Join(s.Dir, "race")
 	if err := os.MkdirAll(s.raceDir, 0o700); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	opts := strings.TrimSpace(os.Getenv("GORACE") + " atexit_sleep_ms=0 log_path=" + filepath.Join(s.raceDir, "report"))
 	s.Setenv("GORACE", opts)
 	dir := s.raceDir
-	t.Cleanup(func() { checkRaces(t, dir) })
+	tb.Cleanup(func() { checkRaces(tb, dir) })
 }
 
 // installBinary hard-links src to dst, falling back to a copy when they
@@ -102,7 +102,7 @@ func installBinary(dst, src string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }() // only read from
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o755)
 	if err != nil {
 		return err
@@ -116,17 +116,17 @@ func installBinary(dst, src string) error {
 }
 
 // checkRaces fails the test with every race report a sandbox run left.
-func checkRaces(t testing.TB, dir string) {
-	t.Helper()
+func checkRaces(tb testing.TB, dir string) {
+	tb.Helper()
 	files, err := filepath.Glob(filepath.Join(dir, "report.*"))
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
-			t.Fatal(err)
+			tb.Fatal(err)
 		}
-		t.Errorf("a program in the sandbox reported a race (%s):\n%s", filepath.Base(f), b)
+		tb.Errorf("a program in the sandbox reported a race (%s):\n%s", filepath.Base(f), b)
 	}
 }

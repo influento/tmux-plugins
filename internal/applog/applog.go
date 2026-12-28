@@ -25,6 +25,6 @@ func Append(path string, limit int64, line string) {
 	if err != nil {
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()                            // best effort, as above
 	_, _ = f.WriteString(strings.TrimSuffix(line, "\n") + "\n") // one write: lines of processes never mix
 }

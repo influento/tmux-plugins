@@ -22,7 +22,7 @@ func Lock(ctx context.Context, path string) (unlock func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	return func() { f.Close() }, nil
+	return func() { _ = f.Close() }, nil
 }
 
 // LockFile is Lock for a holder that hands the lock on to a process it
@@ -38,7 +38,7 @@ func LockFile(ctx context.Context, path string) (*os.File, error) {
 	for {
 		ok, err := try(f)
 		if err != nil {
-			f.Close()
+			_ = f.Close()
 			return nil, fmt.Errorf("lock %s: %w", path, err)
 		}
 		if ok {
@@ -50,7 +50,7 @@ func LockFile(ctx context.Context, path string) (*os.File, error) {
 		}
 		select {
 		case <-ctx.Done():
-			f.Close()
+			_ = f.Close()
 			return nil, fmt.Errorf("lock %s: %w", path, ctx.Err())
 		case <-tick.C:
 		}
@@ -84,10 +84,10 @@ func Inherit(fd uintptr, path string) (unlock func(), err error) {
 		err = errors.New("another process holds it")
 	}
 	if err != nil {
-		f.Close()
+		_ = f.Close()
 		return nil, fmt.Errorf("lock %s: inherited file %d: %w", path, fd, err)
 	}
-	return func() { f.Close() }, nil
+	return func() { _ = f.Close() }, nil
 }
 
 // TryLock takes the lock in the file at path if it is free. ok is false
@@ -99,13 +99,13 @@ func TryLock(path string) (unlock func(), ok bool, err error) {
 	}
 	ok, err = try(f)
 	if err != nil || !ok {
-		f.Close()
+		_ = f.Close()
 		if err != nil {
 			err = fmt.Errorf("lock %s: %w", path, err)
 		}
 		return nil, false, err
 	}
-	return func() { f.Close() }, true, nil
+	return func() { _ = f.Close() }, true, nil
 }
 
 // try takes the lock on f without waiting. ok is false when another

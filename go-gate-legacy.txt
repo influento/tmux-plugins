@@ -1,11 +1,5 @@
 # Files that failed go-gate when it came in. The gate does not check them until their line is deleted;
 # a line can only be deleted. A package comes after the listed packages it imports: take the first line next.
-internal/applog/applog.go
-internal/lockfile/lockfile.go
-internal/tmux/tmux_test.go
-internal/tmux/tmuxtest/self.go
-internal/tmux/tmuxtest/tmuxtest.go
-internal/tmux/tmuxtest/tmuxtest_test.go
 tmux-agent/internal/sidebar/sidebar.go
 tmux-agent/internal/sidebar/sidebar_test.go
 tmux-agent/internal/attention/attention.go

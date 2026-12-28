@@ -70,8 +70,7 @@ func TestDisplay(t *testing.T) {
 func TestErrorCarriesStderr(t *testing.T) {
 	srv := tmuxtest.Start(t, tmuxtest.Options{})
 	_, err := srv.Client.Run(context.Background(), "select-window", "-t", "no-such-session:9")
-	var te *tmux.Error
-	if !errors.As(err, &te) {
+	if _, ok := errors.AsType[*tmux.Error](err); !ok {
 		t.Fatalf("err = %v, want *tmux.Error", err)
 	}
 	if !strings.Contains(err.Error(), "no-such-session") {

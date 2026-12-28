@@ -33,14 +33,14 @@ import (
 
 // Require skips the test when a program it needs is missing, or fails it when
 // TMUXTEST_REQUIRE is set.
-func Require(t testing.TB, programs ...string) {
-	t.Helper()
+func Require(tb testing.TB, programs ...string) {
+	tb.Helper()
 	for _, p := range programs {
 		if _, err := exec.LookPath(p); err != nil {
 			if os.Getenv("TMUXTEST_REQUIRE") != "" {
-				t.Fatalf("%s is required (TMUXTEST_REQUIRE is set): %v", p, err)
+				tb.Fatalf("%s is required (TMUXTEST_REQUIRE is set): %v", p, err)
 			}
-			t.Skipf("%s not installed", p)
+			tb.Skipf("%s not installed", p)
 		}
 	}
 }
@@ -94,32 +94,32 @@ const systemctlStubScript = "#!/bin/sh\n" + RecordCall +
 // NewSandbox creates the directories and the default stubs: notify-send,
 // claude, swaymsg, systemctl, systemd-inhibit, busctl and loginctl. The runtime directory is short because a unix socket path must fit
 // in 108 bytes, and t.TempDir paths do not.
-func NewSandbox(t testing.TB) *Sandbox {
-	t.Helper()
+func NewSandbox(tb testing.TB) *Sandbox {
+	tb.Helper()
 	reapDeadOnce()
-	dir := t.TempDir()
+	dir := tb.TempDir()
 	rt, err := os.MkdirTemp(shortTempBase(), "tt")
 	if err != nil {
-		t.Fatalf("runtime dir: %v", err)
+		tb.Fatalf("runtime dir: %v", err)
 	}
 	unlock, ok, err := lockfile.TryLock(filepath.Join(rt, ownerLock))
 	if err != nil || !ok {
-		os.RemoveAll(rt)
-		t.Fatalf("lock the sandbox (taken: %v): %v", !ok, err)
+		_ = os.RemoveAll(rt)
+		tb.Fatalf("lock the sandbox (taken: %v): %v", !ok, err)
 	}
 	calls := filepath.Join(dir, "calls")
 	// Runs after the test's own cleanups and before dir goes.
-	t.Cleanup(func() {
+	tb.Cleanup(func() {
 		defer unlock()
 		if left := endSandbox(rt, calls, stopWithin); len(left) > 0 {
-			t.Errorf("processes %v outlived the sandbox", left)
+			tb.Errorf("processes %v outlived the sandbox", left)
 		}
 	})
 	if err := os.Chmod(rt, 0o700); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(rt, sandboxDirFile), []byte(dir), 0o600); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	s := &Sandbox{
 		Dir:        dir,
@@ -134,7 +134,7 @@ func NewSandbox(t testing.TB) *Sandbox {
 	}
 	for _, d := range []string{s.Home, s.ConfigHome, s.StateHome, s.DataHome, s.CacheHome, s.Bin, s.callsDir} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
+			tb.Fatal(err)
 		}
 	}
 	s.env = map[string]string{
@@ -154,12 +154,12 @@ func NewSandbox(t testing.TB) *Sandbox {
 		"TMUXTEST_CALLS":  s.callsDir,
 	}
 	if err := os.MkdirAll(s.env["TMPDIR"], 0o700); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	for _, name := range []string{"notify-send", "claude", "swaymsg", "systemd-inhibit", "busctl", "loginctl"} {
-		s.Stub(t, name, StubScript)
+		s.Stub(tb, name, StubScript)
 	}
-	s.Stub(t, "systemctl", systemctlStubScript)
+	s.Stub(tb, "systemctl", systemctlStubScript)
 	return s
 }
 
@@ -177,7 +177,7 @@ const stopWithin = 5 * time.Second
 func endSandbox(rt, calls string, within time.Duration) []int {
 	left := stopAll("TMUXTEST_CALLS="+calls, within)
 	if len(left) == 0 {
-		os.RemoveAll(rt)
+		_ = os.RemoveAll(rt)
 	}
 	return left
 }
@@ -216,18 +216,29 @@ func reapDead(base string) {
 		if _, err := os.Stat(dirFile); err != nil {
 			// Its test ended meanwhile and removed the runtime folder
 			// before it let go of the lock; TryLock made the folder again.
-			os.RemoveAll(rt)
+			_ = os.RemoveAll(rt)
 			unlock()
 			continue
 		}
 		if len(stopAll("TMUXTEST_CALLS="+filepath.Join(string(dir), "calls"), stopWithin)) == 0 {
 			// The test's temporary folder holds the sandbox's (t.TempDir
 			// makes ROOT/001): all of it was the dead test's.
-			os.RemoveAll(filepath.Dir(string(dir)))
-			os.RemoveAll(rt)
+			removeIn(filepath.Split(filepath.Dir(string(dir))))
+			_ = os.RemoveAll(rt)
 		}
 		unlock()
 	}
+}
+
+// removeIn removes the folder name directly under parent, and nothing
+// outside parent. Best effort: a folder that stays is only litter.
+func removeIn(parent, name string) {
+	root, err := os.OpenRoot(parent)
+	if err != nil {
+		return // gone already
+	}
+	defer func() { _ = root.Close() }()
+	_ = root.RemoveAll(name)
 }
 
 // stopAll kills every process with marker in its environment and waits
@@ -336,18 +347,18 @@ func shortTempBase() string {
 }
 
 // Stub installs an executable named name into the sandbox's bin directory.
-func (s *Sandbox) Stub(t testing.TB, name, script string) {
-	t.Helper()
+func (s *Sandbox) Stub(tb testing.TB, name, script string) {
+	tb.Helper()
 	if err := os.WriteFile(filepath.Join(s.Bin, name), []byte(script), 0o755); err != nil {
-		t.Fatalf("stub %s: %v", name, err)
+		tb.Fatalf("stub %s: %v", name, err)
 	}
 }
 
 // Link puts an existing program into the sandbox's bin directory under name.
-func (s *Sandbox) Link(t testing.TB, name, target string) {
-	t.Helper()
+func (s *Sandbox) Link(tb testing.TB, name, target string) {
+	tb.Helper()
 	if err := os.Symlink(target, filepath.Join(s.Bin, name)); err != nil {
-		t.Fatalf("link %s: %v", name, err)
+		tb.Fatalf("link %s: %v", name, err)
 	}
 }
 
@@ -396,13 +407,13 @@ func (s *Sandbox) LookPath(name string) (string, error) {
 
 // Cmd builds a command found on the sandbox's PATH, with the sandbox's
 // environment and HOME as its folder.
-func (s *Sandbox) Cmd(t testing.TB, name string, args ...string) *exec.Cmd {
-	t.Helper()
+func (s *Sandbox) Cmd(tb testing.TB, name string, args ...string) *exec.Cmd {
+	tb.Helper()
 	path, err := s.LookPath(name)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
-	cmd := exec.Command(path, args...)
+	cmd := exec.CommandContext(context.Background(), path, args...)
 	cmd.Args[0] = name
 	cmd.Env = s.Environ()
 	cmd.Dir = s.Home
@@ -460,17 +471,17 @@ type Server struct {
 }
 
 // Start starts a server in a new sandbox and kills it when the test ends.
-func Start(t testing.TB, opts Options) *Server {
-	t.Helper()
-	Require(t, "tmux")
-	sb := NewSandbox(t)
-	return StartIn(t, sb, opts)
+func Start(tb testing.TB, opts Options) *Server {
+	tb.Helper()
+	Require(tb, "tmux")
+	sb := NewSandbox(tb)
+	return StartIn(tb, sb, opts)
 }
 
 // StartIn starts a server in an existing sandbox.
-func StartIn(t testing.TB, sb *Sandbox, opts Options) *Server {
-	t.Helper()
-	Require(t, "tmux")
+func StartIn(tb testing.TB, sb *Sandbox, opts Options) *Server {
+	tb.Helper()
+	Require(tb, "tmux")
 	if opts.Config == "" {
 		opts.Config = DefaultConfig
 	}
@@ -482,7 +493,7 @@ func StartIn(t testing.TB, sb *Sandbox, opts Options) *Server {
 	}
 	conf := filepath.Join(sb.Dir, "tmux.conf")
 	if err := os.WriteFile(conf, []byte(opts.Config), 0o600); err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	s := &Server{
 		Sandbox: sb,
@@ -490,13 +501,15 @@ func StartIn(t testing.TB, sb *Sandbox, opts Options) *Server {
 		Config:  conf,
 	}
 	s.Client = &tmux.Client{Socket: s.Socket, Config: conf, Env: sb.Environ()}
-	args := []string{"new-session", "-d", "-s", opts.Session,
-		"-x", fmt.Sprint(opts.Width), "-y", fmt.Sprint(opts.Height)}
+	args := []string{
+		"new-session", "-d", "-s", opts.Session,
+		"-x", fmt.Sprint(opts.Width), "-y", fmt.Sprint(opts.Height),
+	}
 	if opts.Command != "" {
 		args = append(args, opts.Command)
 	}
 	if _, err := s.Client.Run(context.Background(), args...); err != nil {
-		t.Fatalf("start tmux: %v", err)
+		tb.Fatalf("start tmux: %v", err)
 	}
 	return s
 }
@@ -507,26 +520,26 @@ func (s *Server) Tmux(args ...string) (string, error) {
 }
 
 // MustTmux runs a tmux command and fails the test on error.
-func (s *Server) MustTmux(t testing.TB, args ...string) string {
-	t.Helper()
+func (s *Server) MustTmux(tb testing.TB, args ...string) string {
+	tb.Helper()
 	out, err := s.Tmux(args...)
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	return out
 }
 
 // Display expands a format for a target.
-func (s *Server) Display(t testing.TB, target, format string) string {
-	t.Helper()
-	return s.MustTmux(t, "display-message", "-p", "-t", target, format)
+func (s *Server) Display(tb testing.TB, target, format string) string {
+	tb.Helper()
+	return s.MustTmux(tb, "display-message", "-p", "-t", target, format)
 }
 
 // PaneEnv is the environment of a program that runs inside pane on this
 // server: the sandbox's, plus TMUX and TMUX_PANE as tmux sets them.
-func (s *Server) PaneEnv(t testing.TB, pane string, extra ...string) []string {
-	t.Helper()
-	pid := s.MustTmux(t, "display-message", "-p", "#{pid}")
+func (s *Server) PaneEnv(tb testing.TB, pane string, extra ...string) []string {
+	tb.Helper()
+	pid := s.MustTmux(tb, "display-message", "-p", "#{pid}")
 	return s.Environ(append([]string{
 		"TMUX=" + s.Socket + "," + pid + ",0",
 		"TMUX_PANE=" + pane,
@@ -549,32 +562,32 @@ func (s *Server) InPane(t *testing.T, pane string) {
 
 // Command builds a command, found on the sandbox's PATH, that runs as if
 // started inside pane.
-func (s *Server) Command(t testing.TB, pane, name string, args ...string) *exec.Cmd {
-	t.Helper()
-	cmd := s.Cmd(t, name, args...)
-	cmd.Env = s.PaneEnv(t, pane)
+func (s *Server) Command(tb testing.TB, pane, name string, args ...string) *exec.Cmd {
+	tb.Helper()
+	cmd := s.Cmd(tb, name, args...)
+	cmd.Env = s.PaneEnv(tb, pane)
 	return cmd
 }
 
 // WaitFor polls cond until it returns true or timeout passes.
-func WaitFor(t testing.TB, timeout time.Duration, what string, cond func() bool) {
-	t.Helper()
+func WaitFor(tb testing.TB, timeout time.Duration, what string, cond func() bool) {
+	tb.Helper()
 	deadline := time.Now().Add(timeout)
 	for {
 		if cond() {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %v waiting for %s", timeout, what)
+			tb.Fatalf("timed out after %v waiting for %s", timeout, what)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 }
 
 // WaitForContent waits until the pane shows text.
-func (s *Server) WaitForContent(t testing.TB, pane, text string) {
-	t.Helper()
-	WaitFor(t, 5*time.Second, fmt.Sprintf("%q in pane %s", text, pane), func() bool {
+func (s *Server) WaitForContent(tb testing.TB, pane, text string) {
+	tb.Helper()
+	WaitFor(tb, 5*time.Second, fmt.Sprintf("%q in pane %s", text, pane), func() bool {
 		out, err := s.Tmux("capture-pane", "-p", "-t", pane)
 		return err == nil && strings.Contains(out, text)
 	})
@@ -594,12 +607,12 @@ type AttachedClient struct {
 
 // Attach attaches a client to session through script(1), which supplies the
 // PTY: the standard library has none. Width and height size the terminal.
-func (s *Server) Attach(t testing.TB, session string, width, height int) *AttachedClient {
-	t.Helper()
+func (s *Server) Attach(tb testing.TB, session string, width, height int) *AttachedClient {
+	tb.Helper()
 	before := s.clientNames()
-	c := s.Sandbox.Terminal(t, fmt.Sprintf("exec tmux -S %s attach-session -t %s",
+	c := s.Sandbox.Terminal(tb, fmt.Sprintf("exec tmux -S %s attach-session -t %s",
 		shellQuote(s.Socket), shellQuote("="+session)), width, height)
-	WaitFor(t, 5*time.Second, "client to attach", func() bool {
+	WaitFor(tb, 5*time.Second, "client to attach", func() bool {
 		return len(s.clientNames()) > len(before)
 	})
 	return c
@@ -608,25 +621,25 @@ func (s *Server) Attach(t testing.TB, session string, width, height int) *Attach
 // Terminal runs a shell command in a new pseudo-terminal of the given size,
 // with the sandbox environment, as a terminal emulator would. The program
 // is killed when the test ends.
-func (s *Sandbox) Terminal(t testing.TB, command string, width, height int) *AttachedClient {
-	t.Helper()
-	Require(t, "script")
+func (s *Sandbox) Terminal(tb testing.TB, command string, width, height int) *AttachedClient {
+	tb.Helper()
+	Require(tb, "script")
 	inner := fmt.Sprintf("stty rows %d cols %d; %s", height, width, command)
-	cmd := exec.Command("script", "-qfec", inner, "/dev/null")
+	cmd := exec.CommandContext(context.Background(), "script", "-qfec", inner, "/dev/null")
 	cmd.Env = s.Environ()
 	cmd.Dir = s.Home
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	cmd.Stderr = cmd.Stdout
 	c := &AttachedClient{cmd: cmd, stdin: stdin, done: make(chan struct{})}
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("terminal: %v", err)
+		tb.Fatalf("terminal: %v", err)
 	}
 	go func() {
 		r := bufio.NewReader(stdout)
@@ -643,7 +656,7 @@ func (s *Sandbox) Terminal(t testing.TB, command string, width, height int) *Att
 		c.err = cmd.Wait()
 		close(c.done)
 	}()
-	t.Cleanup(c.Close)
+	tb.Cleanup(c.Close)
 	return c
 }
 
@@ -667,10 +680,10 @@ func (s *Server) clientNames() []string {
 
 // Type sends raw bytes to the client's terminal, as keys typed by a user.
 // The prefix key is whatever the config sets; C-b is "\x02".
-func (c *AttachedClient) Type(t testing.TB, keys string) {
-	t.Helper()
+func (c *AttachedClient) Type(tb testing.TB, keys string) {
+	tb.Helper()
 	if _, err := io.WriteString(c.stdin, keys); err != nil {
-		t.Fatalf("type %q: %v", keys, err)
+		tb.Fatalf("type %q: %v", keys, err)
 	}
 }
 
@@ -678,10 +691,16 @@ func (c *AttachedClient) Type(t testing.TB, keys string) {
 // its window gains focus. The server needs focus-events on. A new client
 // counts as focused until its terminal reports focus-out; tmux 3.8 shows it
 // in #{client_flags} ("focused"), and has no client_focused format.
-func (c *AttachedClient) Focus(t testing.TB) { c.Type(t, "\x1b[I") }
+func (c *AttachedClient) Focus(tb testing.TB) {
+	tb.Helper()
+	c.Type(tb, "\x1b[I")
+}
 
 // Blur reports focus-out.
-func (c *AttachedClient) Blur(t testing.TB) { c.Type(t, "\x1b[O") }
+func (c *AttachedClient) Blur(tb testing.TB) {
+	tb.Helper()
+	c.Type(tb, "\x1b[O")
+}
 
 // Output returns everything the client's terminal has printed so far.
 func (c *AttachedClient) Output() string {
@@ -692,9 +711,9 @@ func (c *AttachedClient) Output() string {
 
 // Close detaches the client.
 func (c *AttachedClient) Close() {
-	c.stdin.Close()
+	_ = c.stdin.Close() // closed already once the program ended
 	if c.cmd.Process != nil {
-		c.cmd.Process.Kill()
+		_ = c.cmd.Process.Kill() // it may have ended already
 	}
 	select {
 	case <-c.done:
@@ -708,15 +727,15 @@ func shellQuote(s string) string {
 
 // LockHolder is the process that holds the flock of the file at path, as
 // /proc/locks tells it; 0 for none, or no file.
-func LockHolder(t testing.TB, path string) int {
-	t.Helper()
+func LockHolder(tb testing.TB, path string) int {
+	tb.Helper()
 	var st syscall.Stat_t
 	if err := syscall.Stat(path, &st); err != nil {
 		return 0
 	}
 	b, err := os.ReadFile("/proc/locks")
 	if err != nil {
-		t.Fatal(err)
+		tb.Fatal(err)
 	}
 	for line := range strings.Lines(string(b)) {
 		// 1: FLOCK  ADVISORY  WRITE 1234 00:2a:5678 0 EOF

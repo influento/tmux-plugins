@@ -54,11 +54,13 @@ func TestStubStopsWithoutSandbox(t *testing.T) {
 		setup func(t *testing.T, sb *Sandbox)
 	}{
 		{"gone before the call", func(t *testing.T, sb *Sandbox) {
+			t.Helper()
 			if err := os.RemoveAll(sb.callsDir); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		{"gone during the call", func(t *testing.T, sb *Sandbox) {
+			t.Helper()
 			// The calls folder goes right after each folder the stub makes.
 			sb.Stub(t, "mkdir", "#!/bin/sh\n"+shellQuote(realMkdir)+" \"$@\" || exit\nrm -rf \"$TMUXTEST_CALLS\"\n")
 		}},
@@ -71,8 +73,11 @@ func TestStubStopsWithoutSandbox(t *testing.T) {
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
-			done := make(chan error, 1)
-			go func() { done <- cmd.Wait() }()
+			done := make(chan struct{})
+			go func() {
+				_ = cmd.Wait() // only that it ends counts
+				close(done)
+			}()
 			select {
 			case <-done:
 			case <-time.After(5 * time.Second):
@@ -112,8 +117,8 @@ func TestDeadTestsSandboxGoes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(base) })
-	cmd := exec.Command(os.Args[0], "-test.run=^TestDeadTestsSandboxGoes$")
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDeadTestsSandboxGoes$")
 	cmd.Env = append(os.Environ(), inDyingTest+"=1", "TMPDIR="+base)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -175,7 +180,7 @@ func TestSandboxOutOfTimeGoes(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rt, sandboxDirFile), []byte(dir), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sleep", "60")
+	cmd := exec.CommandContext(t.Context(), "sleep", "60")
 	cmd.Env = append(os.Environ(), "TMUXTEST_CALLS="+calls)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
