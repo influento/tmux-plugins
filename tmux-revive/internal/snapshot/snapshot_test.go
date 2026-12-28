@@ -550,16 +550,16 @@ func TestStoreProtectSurvivesReplaceAndPrune(t *testing.T) {
 	if err := st.Protect(src.Path); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); got != src.Path {
-		t.Fatalf("Protected = %q, want %q", got, src.Path)
+	if got := st.Protected(); !slices.Equal(got, []string{src.Path}) {
+		t.Fatalf("Protected = %v, want [%s]", got, src.Path)
 	}
 
 	// Paths outside the store's snapshots folder are ignored.
 	if err := st.Protect(filepath.Join(t.TempDir(), "other.json")); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); got != src.Path {
-		t.Fatalf("Protected after outside path = %q, want %q", got, src.Path)
+	if got := st.Protected(); !slices.Equal(got, []string{src.Path}) {
+		t.Fatalf("Protected after outside path = %v, want [%s]", got, src.Path)
 	}
 
 	// Attempting to replace the protected snapshot keeps it intact.
@@ -612,16 +612,16 @@ func TestStoreProtectSurvivesReplaceAndPrune(t *testing.T) {
 	if err := st.Unprotect(es[len(es)-1].Path); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); got != src.Path {
-		t.Errorf("Protected after Unprotect(other) = %q, want %q", got, src.Path)
+	if got := st.Protected(); !slices.Equal(got, []string{src.Path}) {
+		t.Errorf("Protected after Unprotect(other) = %v, want [%s]", got, src.Path)
 	}
 
 	// Unprotecting src clears protection and allows the next write to prune it.
 	if err := st.Unprotect(src.Path); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); got != "" {
-		t.Errorf("Protected after Unprotect(src) = %q, want empty", got)
+	if got := st.Protected(); len(got) != 0 {
+		t.Errorf("Protected after Unprotect(src) = %v, want empty", got)
 	}
 	last := snapOf(sess("proj-b", win("w2", pane("p-live", "/live"))))
 	last.Time = base.Add(6 * time.Minute)
@@ -639,5 +639,139 @@ func TestStoreProtectSurvivesReplaceAndPrune(t *testing.T) {
 		if e.Path == src.Path {
 			t.Errorf("unprotected snapshot %s was not pruned", src.Path)
 		}
+	}
+}
+
+func TestStoreProtectMultipleAndCap(t *testing.T) {
+	t.Parallel()
+	st := &Store{Dir: t.TempDir()}
+	base := time.Date(2026, 11, 3, 14, 0, 0, 0, time.UTC)
+
+	writeSnap := func(minute int, cwd string) Entry {
+		t.Helper()
+		s := snapOf(sess("proj-a", win("w1", pane("p1", cwd))))
+		s.Time = base.Add(time.Duration(minute) * time.Minute)
+		e, err := st.Write(s, "", 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+
+	// Two failed restores in a row keep both snapshots protected past
+	// Write replacement and prune.
+	snapA := writeSnap(0, "/a")
+	if err := st.Protect(snapA.Path); err != nil {
+		t.Fatal(err)
+	}
+	snapB := writeSnap(1, "/b")
+	if err := st.Protect(snapB.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Protected(); !slices.Equal(got, []string{snapA.Path, snapB.Path}) {
+		t.Fatalf("Protected = %v, want [%s %s]", got, snapA.Path, snapB.Path)
+	}
+
+	// Attempting to replace either protected snapshot keeps both intact.
+	rep1 := snapOf(sess("proj-a", win("w1", pane("p1", "/rep1"))))
+	rep1.Time = base.Add(2 * time.Minute)
+	if _, err := st.Write(rep1, snapA.Path, 2); err != nil {
+		t.Fatal(err)
+	}
+	rep2 := snapOf(sess("proj-a", win("w1", pane("p1", "/rep2"))))
+	rep2.Time = base.Add(3 * time.Minute)
+	if _, err := st.Write(rep2, snapB.Path, 2); err != nil {
+		t.Fatal(err)
+	}
+
+	// Additional writes beyond keep prune unprotected snapshots while
+	// keeping both protected snapshots and keep unprotected ones.
+	writeSnap(4, "/d4")
+	writeSnap(5, "/d5")
+	es, err := st.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != 4 || es[0].Path != snapA.Path || es[1].Path != snapB.Path {
+		t.Fatalf("entries = %v, want [%s %s] plus 2 newest", es, snapA.Path, snapB.Path)
+	}
+
+	// Cap at maxProtected (3): protecting snapC and snapD drops oldest (snapA).
+	snapC := writeSnap(6, "/c")
+	if err := st.Protect(snapC.Path); err != nil {
+		t.Fatal(err)
+	}
+	// Re-protecting snapB moves it to newest without duplicating it.
+	if err := st.Protect(snapB.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Protected(); !slices.Equal(got, []string{snapA.Path, snapC.Path, snapB.Path}) {
+		t.Fatalf("Protected after re-protect = %v, want [A C B]", got)
+	}
+	snapD := writeSnap(7, "/d")
+	if err := st.Protect(snapD.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Protected(); !slices.Equal(got, []string{snapC.Path, snapB.Path, snapD.Path}) {
+		t.Fatalf("Protected after cap overflow = %v, want [C B D]", got)
+	}
+
+	// Deleting a protected file externally frees its slot on the next Protect.
+	if err := os.Remove(snapC.Path); err != nil {
+		t.Fatal(err)
+	}
+	snapE := writeSnap(8, "/e")
+	if err := st.Protect(snapE.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Protected(); !slices.Equal(got, []string{snapB.Path, snapD.Path, snapE.Path}) {
+		t.Fatalf("Protected after stale file pruned = %v, want [B D E]", got)
+	}
+
+	// Unprotecting one leaves the others pinned.
+	if err := st.Unprotect(snapD.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Protected(); !slices.Equal(got, []string{snapB.Path, snapE.Path}) {
+		t.Fatalf("Protected after Unprotect(D) = %v, want [B E]", got)
+	}
+}
+
+func TestStoreProtectRelativePath(t *testing.T) {
+	st := &Store{Dir: t.TempDir()}
+	base := time.Date(2026, 11, 3, 14, 0, 0, 0, time.UTC)
+
+	orig := snapOf(sess("proj-a", win("w1", pane("p1", "/orig"))))
+	orig.Time = base
+	src, err := st.Write(orig, "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(st.Dir)
+	rel := "./snapshots/" + filepath.Base(src.Path)
+	if err := st.Protect(rel); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Protected(); !slices.Equal(got, []string{src.Path}) {
+		t.Fatalf("Protected after Protect(%q) = %v, want [%s]", rel, got, src.Path)
+	}
+
+	// Write with a relative replace path does not replace the protected snapshot.
+	next := snapOf(sess("proj-a", win("w1", pane("p1", "/next"))))
+	next.Time = base.Add(time.Minute)
+	if _, err := st.Write(next, rel, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Load(src.Path); err != nil {
+		t.Fatalf("protected snapshot replaced via relative path: %v", err)
+	}
+
+	// Unprotect with a relative path clears the protection.
+	if err := st.Unprotect(rel); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Protected(); len(got) != 0 {
+		t.Fatalf("Protected after Unprotect(%q) = %v, want empty", rel, got)
 	}
 }

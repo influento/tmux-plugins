@@ -1402,8 +1402,8 @@ func TestFailedRestoreProtectsSourceSnapshot(t *testing.T) {
 	if err == nil || !strings.Contains(string(out), "create sessions") {
 		t.Fatalf("restore: err=%v, want the refused session reported:\n%s", err, out)
 	}
-	if got := e.store.Protected(); got != src.Path {
-		t.Fatalf("Protected = %q, want %q", got, src.Path)
+	if got := e.store.Protected(); !slices.Equal(got, []string{src.Path}) {
+		t.Fatalf("Protected = %v, want [%s]", got, src.Path)
 	}
 
 	// Write enough new snapshots to push out unprotected history past @revive_snapshots.
@@ -1423,7 +1423,8 @@ func TestFailedRestoreProtectsSourceSnapshot(t *testing.T) {
 		t.Errorf("protected source snapshot unreadable: %v", err)
 	}
 
-	// A successful restore of a protected snapshot clears its protection.
+	// A successful restore of a protected snapshot clears its protection
+	// while leaving other protected snapshots pinned.
 	good := oneShell("proj-c", "3", e.Home, "")
 	goodSnap := &snapshot.Snapshot{Version: snapshot.Version, Time: time.Now(), Sessions: []snapshot.Session{good}}
 	goodEntry, err := e.store.Write(goodSnap, "", 2)
@@ -1434,7 +1435,7 @@ func TestFailedRestoreProtectsSourceSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.revive(t, "restore", "--from", filepath.Base(goodEntry.Path))
-	if got := e.store.Protected(); got != "" {
-		t.Errorf("Protected after successful restore = %q, want empty", got)
+	if got := e.store.Protected(); !slices.Equal(got, []string{src.Path}) {
+		t.Errorf("Protected after successful restore = %v, want [%s]", got, src.Path)
 	}
 }

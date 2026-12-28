@@ -1297,6 +1297,7 @@ Packages in `tmux-revive/internal/`:
 - `snapshot`: the snapshot types, their comparison (`Equal`, `SameShape`,
   `Lost`, `LostCommands`) and the store in `$XDG_STATE_HOME/tmux-revive/`:
   `snapshots/` (the newest `@revive_snapshots`, one JSON file each),
+  `protected` (pinned snapshot filenames, newest last, capped at 3),
   `scrollback/<pane id>` and `log` (moved to `log.old` past 256 KiB). Folders 0700, files 0600; writes go
   through a temp file, fsync and rename.
 - `revive`: save, restore, attach, forget, scrollback capture and paint,
@@ -1383,6 +1384,11 @@ Rules:
   the pane and its terminal has the pane's size, prints it and execs the
   login shell. tmux sets a terminal's size a moment after a layout: a zsh
   started at the old width shows a stray `%`.
+- A restore that fails (including a lock wait that times out) pins its
+  source snapshot in `protected` (up to 3 unique names, newest last) so
+  later saves neither replace nor prune it past `@revive_snapshots`, and
+  its scrollback stays kept; a later successful restore of that snapshot
+  clears its pin.
 - Names and folders that go into `-s`, `-n` or `-c` escape `#` as `##`;
   tmux expands formats there.
 - Capture of a pane on the alternate screen (a full-screen program) saves

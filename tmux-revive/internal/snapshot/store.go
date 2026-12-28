@@ -25,6 +25,9 @@ const KeepAll = -1
 // logLimit is the size at which the log moves to log.old.
 const logLimit = 256 << 10
 
+// maxProtected is the cap on snapshots pinned against replacement and pruning.
+const maxProtected = 3
+
 // nameLayout names a snapshot file after its time, so that names sort by
 // time.
 const nameLayout = "20060102T150405.000000000Z"
@@ -46,43 +49,124 @@ func (s *Store) snapDir() string       { return filepath.Join(s.Dir, "snapshots"
 func (s *Store) scrollDir() string     { return filepath.Join(s.Dir, "scrollback") }
 func (s *Store) protectedFile() string { return filepath.Join(s.Dir, "protected") }
 
-// Protected returns the path of the protected snapshot, or "" when none
-// is protected.
-func (s *Store) Protected() string {
+// snapName returns the base filename of path if path lies directly inside
+// s.snapDir(), normalizing both with filepath.Abs so relative paths match.
+func (s *Store) snapName(path string) (string, bool) {
+	if path == "" {
+		return "", false
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", false
+	}
+	absDir, err := filepath.Abs(s.snapDir())
+	if err != nil {
+		return "", false
+	}
+	if filepath.Dir(absPath) != absDir {
+		return "", false
+	}
+	name := filepath.Base(absPath)
+	if name == "" || name == "." || name == ".." {
+		return "", false
+	}
+	return name, true
+}
+
+func (s *Store) protectedNames() []string {
 	b, err := os.ReadFile(s.protectedFile())
 	if err != nil {
-		return ""
+		return nil
 	}
-	name := strings.TrimSpace(string(b))
-	if name == "" || filepath.Base(name) != name {
-		return ""
+	var names []string
+	seen := make(map[string]bool)
+	for line := range strings.SplitSeq(string(b), "\n") {
+		name := strings.TrimSpace(line)
+		if name == "" || name == "." || name == ".." || filepath.Base(name) != name || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
 	}
-	return filepath.Join(s.snapDir(), name)
+	return names
+}
+
+func (s *Store) protectedSet() map[string]bool {
+	names := s.protectedNames()
+	if len(names) == 0 {
+		return nil
+	}
+	set := make(map[string]bool, len(names))
+	for _, name := range names {
+		set[name] = true
+	}
+	return set
+}
+
+// Protected returns the paths of the protected snapshots, oldest first.
+func (s *Store) Protected() []string {
+	names := s.protectedNames()
+	if len(names) == 0 {
+		return nil
+	}
+	paths := make([]string, len(names))
+	for i, name := range names {
+		paths[i] = filepath.Join(s.snapDir(), name)
+	}
+	return paths
 }
 
 // Protect pins a snapshot in this store so that later writes neither
-// replace nor prune it. A path outside the store's snapshots folder is
-// ignored.
+// replace nor prune it. Up to maxProtected unique names are kept, newest
+// last; entries whose files no longer exist are pruned before enforcing
+// the cap. A path outside the store's snapshots folder is ignored.
 func (s *Store) Protect(path string) error {
-	if path == "" || filepath.Clean(filepath.Dir(path)) != filepath.Clean(s.snapDir()) {
+	name, ok := s.snapName(path)
+	if !ok {
 		return nil
+	}
+	var kept []string
+	for _, existing := range s.protectedNames() {
+		if existing == name || !exists(filepath.Join(s.snapDir(), existing)) {
+			continue
+		}
+		kept = append(kept, existing)
+	}
+	kept = append(kept, name)
+	if len(kept) > maxProtected {
+		kept = kept[len(kept)-maxProtected:]
 	}
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
 		return err
 	}
-	return WriteAtomic(s.Dir, s.protectedFile(), []byte(filepath.Base(path)+"\n"))
+	return WriteAtomic(s.Dir, s.protectedFile(), []byte(strings.Join(kept, "\n")+"\n"))
 }
 
-// Unprotect clears the protection when path is the currently protected
-// snapshot.
+// Unprotect removes path from the protected set if it is present.
 func (s *Store) Unprotect(path string) error {
-	if path == "" || s.Protected() != filepath.Clean(path) {
+	name, ok := s.snapName(path)
+	if !ok {
 		return nil
 	}
-	if err := os.Remove(s.protectedFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	names := s.protectedNames()
+	idx := slices.Index(names, name)
+	if idx < 0 {
+		return nil
 	}
-	return nil
+	var kept []string
+	for _, existing := range names {
+		if existing == name || !exists(filepath.Join(s.snapDir(), existing)) {
+			continue
+		}
+		kept = append(kept, existing)
+	}
+	if len(kept) == 0 {
+		if err := os.Remove(s.protectedFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return WriteAtomic(s.Dir, s.protectedFile(), []byte(strings.Join(kept, "\n")+"\n"))
 }
 
 // Entries lists the snapshot files, oldest first.
@@ -171,10 +255,11 @@ func (s *Store) newest(keep func(Entry) bool) (*Snapshot, Entry, bool, error) {
 }
 
 // Write saves snap as a new snapshot file, removes the file replace names
-// (if not ""), and keeps only the newest keep files (DefaultKeep when
-// keep <= 0). The file appears whole or not at all. Once it is there the
-// snapshot is saved: a removal that fails after that goes to the log, and
-// the next Write tries again.
+// (if not "" and not protected), and keeps the newest keep unprotected
+// files (DefaultKeep when keep <= 0) plus any protected snapshots. The
+// file appears whole or not at all. Once it is there the snapshot is
+// saved: a removal that fails after that goes to the log, and the next
+// Write tries again.
 func (s *Store) Write(snap *Snapshot, replace string, keep int) (Entry, error) {
 	dir := s.snapDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -195,8 +280,10 @@ func (s *Store) Write(snap *Snapshot, replace string, keep int) (Entry, error) {
 			t = newest.Add(time.Nanosecond)
 		}
 	}
-	if replace != "" && filepath.Clean(replace) == s.Protected() {
-		replace = ""
+	if replace != "" {
+		if name, ok := s.snapName(replace); ok && s.protectedSet()[name] {
+			replace = ""
+		}
 	}
 	path := filepath.Join(dir, t.Format(nameLayout)+".json")
 	for exists(path) && path != replace {
@@ -232,10 +319,10 @@ func (s *Store) prune(keep int) error {
 	if err != nil {
 		return err
 	}
-	protected := s.Protected()
+	protected := s.protectedSet()
 	unprotected := make([]Entry, 0, len(es))
 	for _, e := range es {
-		if e.Path != protected {
+		if !protected[filepath.Base(e.Path)] {
 			unprotected = append(unprotected, e)
 		}
 	}
