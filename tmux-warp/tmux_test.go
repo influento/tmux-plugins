@@ -23,25 +23,38 @@ func TestJumpSteps(t *testing.T) {
 		// a combining mark shares a cell: "e" + U+0301 + "x" is 3 runes but
 		// 2 grid cells; 'x' (rune col 2) is 1 step right
 		{"combining mark", []string{"éx"}, 2, 0, 0, 1},
-		// zero-width characters share the preceding cell
+		// zero-width characters share the preceding cell, while visible Cf
+		// characters (such as soft hyphen) occupy a cell of their own
 		{"zero-width", []string{"a\u200bx"}, 2, 0, 0, 1},
+		{"soft hyphen", []string{"a\u00adbx"}, 3, 0, 0, 3},
+		{"visible cf arabic number sign", []string{"a\u0600bx"}, 3, 0, 0, 3},
 		// wide runes still take one copy-mode cursor step
 		{"wide rune", []string{"宽x"}, 1, 0, 0, 1},
-		// ZWJ-joined emoji merge into a single grid cell
+		// ZWJ merges any non-ASCII rune into the preceding cell
 		{"zwj emoji", []string{"👩\u200d💻x"}, 3, 0, 0, 1},
 		{"zwj family", []string{"👨\u200d👩\u200d👧x"}, 5, 0, 0, 1},
 		{"zwj with vs16", []string{"🏳\ufe0f\u200d🌈x"}, 4, 0, 0, 1},
 		{"zwj symbol emoji", []string{"🏃\u200d♀\ufe0fx"}, 4, 0, 0, 1},
 		{"zwj black bird", []string{"🐦\u200d⬛x"}, 3, 0, 0, 1},
-		// skin-tone modifiers merge into a preceding emoji cell
+		{"zwj head shaking horiz", []string{"🙂\u200d↔\ufe0fx"}, 4, 0, 0, 1},
+		{"zwj head shaking vert", []string{"🙂\u200d↕\ufe0fx"}, 4, 0, 0, 1},
+		{"zwj non-emoji non-ascii", []string{"👩\u200déx"}, 3, 0, 0, 1},
+		{"zwj wide rune", []string{"👩\u200d宽x"}, 3, 0, 0, 1},
+		{"zwj regional indicator", []string{"👩\u200d🇺x"}, 3, 0, 0, 1},
+		// skin-tone modifiers merge only when the cell's first rune is a supported base
 		{"skin tone emoji", []string{"👋🏽x"}, 2, 0, 0, 1},
 		{"skin tone and zwj", []string{"👩🏽\u200d💻x"}, 4, 0, 0, 1},
+		{"skin tone non-base peace", []string{"✌🏽x"}, 2, 0, 0, 2},
+		{"skin tone non-base grin", []string{"😀🏽x"}, 2, 0, 0, 2},
+		{"skin tone after zwj with non-base first rune", []string{"❤\ufe0f\u200d👨🏽x"}, 5, 0, 0, 2},
 		// standalone or non-emoji skin-tone modifiers take their own cell
 		{"skin tone standalone", []string{"🏽x"}, 1, 0, 0, 1},
 		{"skin tone after ascii", []string{"a🏽x"}, 2, 0, 0, 2},
-		// ZWJ before a non-emoji does not merge the following rune
+		// ZWJ before ASCII does not merge the following rune
 		{"zwj before ascii", []string{"a\u200dbx"}, 3, 0, 0, 2},
 		{"emoji zwj before ascii", []string{"👩\u200dax"}, 3, 0, 0, 2},
+		// tmux caps a cell at 32 UTF-8 bytes; the 35-byte kiss couple spills its trailing tone
+		{"cell byte limit 35 bytes", []string{"👩🏽\u200d❤\ufe0f\u200d💋\u200d👨🏿x"}, 10, 0, 0, 2},
 		// regional-indicator flag pairs merge two by two
 		{"flag pair", []string{"🇺🇸x"}, 2, 0, 0, 1},
 		{"two flag pairs", []string{"🇺🇸🇬🇧x"}, 4, 0, 0, 2},

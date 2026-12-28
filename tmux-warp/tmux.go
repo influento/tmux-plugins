@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/internal/tmux"
 )
@@ -165,71 +166,132 @@ func jumpSteps(content []string, targetX, targetY int) (down, right int) {
 	return targetY, cellCountPrefix(content[targetY], targetX)
 }
 
+// maxCellBytes matches tmux's UTF8_SIZE: once appending a rune would exceed
+// this UTF-8 byte length, tmux stops merging into the current cell.
+const maxCellBytes = 32
+
 // cellCountPrefix counts grid cells among the first n runes of s.
-// Zero-width/combining runes, ZWJ-joined emoji, skin-tone modifiers on emoji,
-// and the second rune of a regional-indicator flag pair merge into the
-// preceding cell in tmux and do not add a cursor step.
+// Zero-width/combining runes, any non-ASCII rune after a ZWJ, skin-tone
+// modifiers on supported base runes, and the second rune of a
+// regional-indicator flag pair merge into the preceding cell in tmux (up to
+// maxCellBytes UTF-8 bytes) and do not add a cursor step.
 func cellCountPrefix(s string, n int) int {
 	cells, i := 0, 0
+	cellBytes := 0
 	afterZWJ := false
-	prevEmoji := false
+	cellSkinBase := false
 	riOdd := false
 	for _, r := range s {
 		if i >= n {
 			break
 		}
 		i++
+		rLen := utf8.RuneLen(r)
 		if isZeroWidth(r) {
-			afterZWJ = cells > 0 && r == '\u200d'
-			continue
-		}
-		if isRegionalIndicator(r) {
-			if riOdd {
-				riOdd = false
+			if cells > 0 && cellBytes+rLen <= maxCellBytes {
+				cellBytes += rLen
+				afterZWJ = r == '\u200d'
 			} else {
-				cells++
-				riOdd = true
+				afterZWJ = false
 			}
-			afterZWJ = false
-			prevEmoji = false
 			continue
 		}
-		riOdd = false
-		if afterZWJ && isEmoji(r) {
+		if afterZWJ && r >= 0x80 && cellBytes+rLen <= maxCellBytes {
+			cellBytes += rLen
 			afterZWJ = false
-			prevEmoji = true
+			riOdd = false
 			continue
 		}
 		afterZWJ = false
-		if isSkinTone(r) && prevEmoji {
+		if isRegionalIndicator(r) {
+			if riOdd && cellBytes+rLen <= maxCellBytes {
+				cellBytes += rLen
+				riOdd = false
+				continue
+			}
+			cells++
+			cellBytes = rLen
+			cellSkinBase = false
+			riOdd = true
+			continue
+		}
+		riOdd = false
+		if isSkinTone(r) && cellSkinBase && cellBytes+rLen <= maxCellBytes {
+			cellBytes += rLen
 			continue
 		}
 		cells++
-		prevEmoji = isEmoji(r)
+		cellBytes = rLen
+		cellSkinBase = isSkinToneBase(r)
 	}
 	return cells
 }
 
 // isZeroWidth reports whether r occupies no grid column of its own — combining
-// marks (Unicode Mn/Me) and format characters (Unicode Cf: ZWSP, ZWNJ, ZWJ,
-// BOM, tag characters) merge into the preceding cell.
+// marks (Unicode Mn/Me) and zero-width format characters (Unicode Cf except
+// the format characters that take a grid cell in tmux 3.8a).
 func isZeroWidth(r rune) bool {
-	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf)
+	if unicode.In(r, unicode.Mn, unicode.Me) {
+		return true
+	}
+	if !unicode.Is(unicode.Cf, r) {
+		return false
+	}
+	return !isVisibleFormat(r)
+}
+
+func isVisibleFormat(r rune) bool {
+	switch {
+	case r == 0x00ad,
+		r >= 0x0600 && r <= 0x0605,
+		r == 0x06dd,
+		r == 0x070f,
+		r == 0x0890 || r == 0x0891,
+		r == 0x08e2,
+		r >= 0xfff9 && r <= 0xfffb,
+		r == 0x110bd,
+		r == 0x110cd,
+		r >= 0x13430 && r <= 0x1343f:
+		return true
+	}
+	return false
 }
 
 func isSkinTone(r rune) bool {
 	return r >= 0x1f3fb && r <= 0x1f3ff
 }
 
-func isRegionalIndicator(r rune) bool {
-	return r >= 0x1f1e6 && r <= 0x1f1ff
+// isSkinToneBase reports whether r is a base code point that tmux 3.8a merges
+// a following skin-tone modifier into (decided by the cell's first rune).
+func isSkinToneBase(r rune) bool {
+	switch {
+	case r >= 0x1f44b && r <= 0x1f450,
+		r >= 0x1f466 && r <= 0x1f469,
+		r == 0x1f46e,
+		r >= 0x1f470 && r <= 0x1f478,
+		r == 0x1f47c,
+		r >= 0x1f481 && r <= 0x1f483,
+		r >= 0x1f485 && r <= 0x1f487,
+		r == 0x1f4aa,
+		r == 0x1f575,
+		r == 0x1f57a,
+		r == 0x1f590,
+		r == 0x1f595 || r == 0x1f596,
+		r >= 0x1f645 && r <= 0x1f647,
+		r >= 0x1f64b && r <= 0x1f64f,
+		r >= 0x1f6b4 && r <= 0x1f6b6,
+		r == 0x1f926,
+		r >= 0x1f937 && r <= 0x1f939,
+		r == 0x1f93d || r == 0x1f93e,
+		r == 0x1f9b5 || r == 0x1f9b6,
+		r == 0x1f9b8 || r == 0x1f9b9,
+		r >= 0x1f9cd && r <= 0x1f9cf,
+		r >= 0x1f9d1 && r <= 0x1f9df:
+		return true
+	}
+	return false
 }
 
-func isEmoji(r rune) bool {
-	if !unicode.Is(unicode.So, r) {
-		return false
-	}
-	return (r >= 0x2600 && r <= 0x27bf) ||
-		(r >= 0x2b00 && r <= 0x2bff) ||
-		(r >= 0x1f000 && r <= 0x1faff)
+func isRegionalIndicator(r rune) bool {
+	return r >= 0x1f1e6 && r <= 0x1f1ff
 }

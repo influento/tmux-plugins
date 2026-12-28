@@ -661,29 +661,50 @@ func TestQueryPromptQuotes(t *testing.T) {
 	}
 }
 
-// Joined emoji sequences (ZWJ, skin-tone modifiers, flag pairs) occupy one
-// grid cell in tmux copy mode; jumping past them must land on the target.
+// Joined emoji sequences (ZWJ, skin-tone modifiers, flag pairs) and their
+// tmux 3.8a boundaries (unmerged skin-tone bases, non-emoji ZWJ targets,
+// 32-byte cell cap, visible Cf runes) must land on the target in copy mode.
 func TestJumpLandsOnJoinedEmoji(t *testing.T) {
 	t.Parallel()
-	const script = `printf '%s\n' '👩‍💻 foo' '👨‍👩‍👧 foo' '👋🏽 foo' '👩🏽‍💻 foo' '🇺🇸 foo'; exec cat`
+	cases := []struct {
+		text    string
+		wantCol int
+	}{
+		{"👩‍💻 foo", 3},
+		{"👨‍👩‍👧 foo", 3},
+		{"👋🏽 foo", 3},
+		{"👩🏽‍💻 foo", 3},
+		{"🇺🇸 foo", 3},
+		{"✌🏽 foo", 5},
+		{"🙂‍↔️ foo", 3},
+		{"👩🏽‍❤️‍💋‍👨🏿 foo", 5},
+		{"a\u00adb foo", 4},
+	}
+	var b strings.Builder
+	b.WriteString("printf '%s\\n'")
+	for _, tc := range cases {
+		fmt.Fprintf(&b, " '%s'", tc.text)
+	}
+	b.WriteString("; exec cat")
+
 	srv := tmuxtest.Start(t, tmuxtest.Options{
-		Command: script,
+		Command: b.String(),
 		Width:   80, Height: 20,
 	})
-	srv.WaitForContent(t, "main", "🇺🇸 foo")
+	srv.WaitForContent(t, "main", "a\u00adb foo")
 	paneID := srv.Display(t, "main", "#{pane_id}")
 
 	content := strings.Split(strings.TrimSuffix(srv.MustTmux(t, "capture-pane", "-p", "-t", paneID), "\n"), "\n")
 	ps := &PaneState{PaneID: paneID}
 	matches := FindMatches(content, "foo")
-	if len(matches) != 5 {
-		t.Fatalf("FindMatches(foo) = %d matches, want 5\ncontent: %q", len(matches), content)
+	if len(matches) != len(cases) {
+		t.Fatalf("FindMatches(foo) = %d matches, want %d\ncontent: %q", len(matches), len(cases), content)
 	}
 	for row, pos := range matches {
 		down, right := jumpSteps(content, pos.Col, pos.Row)
 		srv.MustTmux(t, jumpArgs(ps.PaneID, ps.ScrollPosition, down, right)...)
 		got := srv.Display(t, paneID, "#{pane_in_mode} #{copy_cursor_x},#{copy_cursor_y}")
-		if want := fmt.Sprintf("1 3,%d", row); got != want {
+		if want := fmt.Sprintf("1 %d,%d", cases[row].wantCol, row); got != want {
 			t.Errorf("row %d %q (rune col %d): copy mode and cursor = %q, want %q",
 				row, content[row], pos.Col, got, want)
 		}
