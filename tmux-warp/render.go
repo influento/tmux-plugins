@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/influento/tmux-plugins/internal/cells"
 )
@@ -210,8 +209,4 @@ func screenCol(content []string, p Position) int {
 		runes++
 	}
 	return col + p.Col - runes
-}
-
-func runeLen(s string) int {
-	return utf8.RuneCountInString(s)
 }

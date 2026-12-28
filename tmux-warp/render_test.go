@@ -173,7 +173,7 @@ func TestOverlayLabelsStayWhole(t *testing.T) {
 			if len(matches) == 0 || len(matches[0].Label) < 2 {
 				t.Fatalf("%d matches with label %q, want labels of two characters", len(matches), matches[0].Label)
 			}
-			text, _ := overlayCells(t, renderOverlayBuffer(content, matches, runeLen(tc.query), 80, 1))
+			text, _ := overlayCells(t, renderOverlayBuffer(content, matches, utf8.RuneCountInString(tc.query), 80, 1))
 			for _, m := range matches {
 				if got := text[m.Pos.Col : m.Pos.Col+len(m.Label)]; got != m.Label {
 					t.Errorf("label %q at column %d shows as %q in %q", m.Label, m.Pos.Col, got, text)
