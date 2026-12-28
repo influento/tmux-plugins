@@ -27,6 +27,27 @@ func TestJumpSteps(t *testing.T) {
 		{"zero-width", []string{"a\u200bx"}, 2, 0, 0, 1},
 		// wide runes still take one copy-mode cursor step
 		{"wide rune", []string{"宽x"}, 1, 0, 0, 1},
+		// ZWJ-joined emoji merge into a single grid cell
+		{"zwj emoji", []string{"👩\u200d💻x"}, 3, 0, 0, 1},
+		{"zwj family", []string{"👨\u200d👩\u200d👧x"}, 5, 0, 0, 1},
+		{"zwj with vs16", []string{"🏳\ufe0f\u200d🌈x"}, 4, 0, 0, 1},
+		{"zwj symbol emoji", []string{"🏃\u200d♀\ufe0fx"}, 4, 0, 0, 1},
+		{"zwj black bird", []string{"🐦\u200d⬛x"}, 3, 0, 0, 1},
+		// skin-tone modifiers merge into a preceding emoji cell
+		{"skin tone emoji", []string{"👋🏽x"}, 2, 0, 0, 1},
+		{"skin tone and zwj", []string{"👩🏽\u200d💻x"}, 4, 0, 0, 1},
+		// standalone or non-emoji skin-tone modifiers take their own cell
+		{"skin tone standalone", []string{"🏽x"}, 1, 0, 0, 1},
+		{"skin tone after ascii", []string{"a🏽x"}, 2, 0, 0, 2},
+		// ZWJ before a non-emoji does not merge the following rune
+		{"zwj before ascii", []string{"a\u200dbx"}, 3, 0, 0, 2},
+		{"emoji zwj before ascii", []string{"👩\u200dax"}, 3, 0, 0, 2},
+		// regional-indicator flag pairs merge two by two
+		{"flag pair", []string{"🇺🇸x"}, 2, 0, 0, 1},
+		{"two flag pairs", []string{"🇺🇸🇬🇧x"}, 4, 0, 0, 2},
+		{"three regional indicators", []string{"🇺🇸🇺x"}, 3, 0, 0, 2},
+		// subdivision flag tag characters (Cf) share the preceding cell
+		{"tag flag", []string{"🏴\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007fx"}, 7, 0, 0, 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

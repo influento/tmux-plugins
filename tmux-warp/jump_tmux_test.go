@@ -660,3 +660,33 @@ func TestQueryPromptQuotes(t *testing.T) {
 		srv.MustTmux(t, "send-keys", "-X", "-t", "main", "cancel")
 	}
 }
+
+// Joined emoji sequences (ZWJ, skin-tone modifiers, flag pairs) occupy one
+// grid cell in tmux copy mode; jumping past them must land on the target.
+func TestJumpLandsOnJoinedEmoji(t *testing.T) {
+	t.Parallel()
+	const script = `printf '%s\n' '👩‍💻 foo' '👨‍👩‍👧 foo' '👋🏽 foo' '👩🏽‍💻 foo' '🇺🇸 foo'; exec cat`
+	srv := tmuxtest.Start(t, tmuxtest.Options{
+		Command: script,
+		Width:   80, Height: 20,
+	})
+	srv.WaitForContent(t, "main", "🇺🇸 foo")
+	paneID := srv.Display(t, "main", "#{pane_id}")
+
+	content := strings.Split(strings.TrimSuffix(srv.MustTmux(t, "capture-pane", "-p", "-t", paneID), "\n"), "\n")
+	ps := &PaneState{PaneID: paneID}
+	matches := FindMatches(content, "foo")
+	if len(matches) != 5 {
+		t.Fatalf("FindMatches(foo) = %d matches, want 5\ncontent: %q", len(matches), content)
+	}
+	for row, pos := range matches {
+		down, right := jumpSteps(content, pos.Col, pos.Row)
+		srv.MustTmux(t, jumpArgs(ps.PaneID, ps.ScrollPosition, down, right)...)
+		got := srv.Display(t, paneID, "#{pane_in_mode} #{copy_cursor_x},#{copy_cursor_y}")
+		if want := fmt.Sprintf("1 3,%d", row); got != want {
+			t.Errorf("row %d %q (rune col %d): copy mode and cursor = %q, want %q",
+				row, content[row], pos.Col, got, want)
+		}
+		srv.MustTmux(t, "send-keys", "-X", "-t", paneID, "cancel")
+	}
+}

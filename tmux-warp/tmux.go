@@ -157,35 +157,79 @@ func jumpArgs(paneID string, scrollPos, down, right int) []string {
 // jumpSteps returns the cursor-down and cursor-right steps that reach
 // (targetX, targetY) from the top-left of the captured content. targetX is a
 // rune index into content[targetY]; copy mode moves one grid cell per step, and
-// a grid cell holds one base rune plus any combining marks, so zero-width and
-// combining runes share the previous cell and are not counted. Wide CJK and
-// emoji runes occupy a single grid cell, so they count as one.
+// a grid cell holds one base rune plus any combining marks or joined emoji
+// sequence, so zero-width, combining, and merged emoji runes share the
+// preceding cell and are not counted. Wide CJK and emoji runes occupy a single
+// grid cell, so they count as one.
 func jumpSteps(content []string, targetX, targetY int) (down, right int) {
 	return targetY, cellCountPrefix(content[targetY], targetX)
 }
 
 // cellCountPrefix counts grid cells among the first n runes of s.
+// Zero-width/combining runes, ZWJ-joined emoji, skin-tone modifiers on emoji,
+// and the second rune of a regional-indicator flag pair merge into the
+// preceding cell in tmux and do not add a cursor step.
 func cellCountPrefix(s string, n int) int {
 	cells, i := 0, 0
+	afterZWJ := false
+	prevEmoji := false
+	riOdd := false
 	for _, r := range s {
 		if i >= n {
 			break
 		}
-		if !isZeroWidth(r) {
-			cells++
-		}
 		i++
+		if isZeroWidth(r) {
+			afterZWJ = cells > 0 && r == '\u200d'
+			continue
+		}
+		if isRegionalIndicator(r) {
+			if riOdd {
+				riOdd = false
+			} else {
+				cells++
+				riOdd = true
+			}
+			afterZWJ = false
+			prevEmoji = false
+			continue
+		}
+		riOdd = false
+		if afterZWJ && isEmoji(r) {
+			afterZWJ = false
+			prevEmoji = true
+			continue
+		}
+		afterZWJ = false
+		if isSkinTone(r) && prevEmoji {
+			continue
+		}
+		cells++
+		prevEmoji = isEmoji(r)
 	}
 	return cells
 }
 
 // isZeroWidth reports whether r occupies no grid column of its own — combining
-// marks (Unicode Mn/Me) and explicit zero-width characters merge into the
-// preceding cell.
+// marks (Unicode Mn/Me) and format characters (Unicode Cf: ZWSP, ZWNJ, ZWJ,
+// BOM, tag characters) merge into the preceding cell.
 func isZeroWidth(r rune) bool {
-	switch r {
-	case '\u200b', '\u200c', '\u200d', '\ufeff': // ZWSP, ZWNJ, ZWJ, BOM
-		return true
+	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf)
+}
+
+func isSkinTone(r rune) bool {
+	return r >= 0x1f3fb && r <= 0x1f3ff
+}
+
+func isRegionalIndicator(r rune) bool {
+	return r >= 0x1f1e6 && r <= 0x1f1ff
+}
+
+func isEmoji(r rune) bool {
+	if !unicode.Is(unicode.So, r) {
+		return false
 	}
-	return unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r)
+	return (r >= 0x2600 && r <= 0x27bf) ||
+		(r >= 0x2b00 && r <= 0x2bff) ||
+		(r >= 0x1f000 && r <= 0x1faff)
 }
