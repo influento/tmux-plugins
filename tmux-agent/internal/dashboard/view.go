@@ -63,7 +63,7 @@ func Render(d tally.Dashboard, v View) ([]string, []Hit) {
 		l = l.Fit(v.Width)
 		col := 0
 		for _, x := range l {
-			n := runes(x.Text)
+			n := draw.Width(x.Text)
 			if x.Click != "" {
 				hits = append(hits, Hit{Line: i, From: col, To: col + n, Pick: x.Click})
 			}
@@ -297,13 +297,14 @@ func (v View) actLines(d tally.Dashboard, num string, w int) int {
 func (v View) acts(d tally.Dashboard, num string, w int) []line {
 	p := v.Palette
 	const lead = "→ Act: "
+	leadW := draw.Width(lead)
 	var out []line
 	for _, a := range d.Acts {
 		if a.Block != num {
 			continue
 		}
-		for i, text := range draw.Wrap(a.Text, w-runes(lead)) {
-			pre := cond(i == 0, bold(lead, p.Peach), draw.Spaces(runes(lead)))
+		for i, text := range draw.Wrap(a.Text, w-leadW) {
+			pre := cond(i == 0, bold(lead, p.Peach), draw.Spaces(leadW))
 			out = append(out, line{pre, s(text, p.Text)})
 		}
 	}

@@ -287,3 +287,58 @@ func TestHugeContextSelection(t *testing.T) {
 		}
 	})
 }
+
+// Click hit spans use terminal cell width so wide runes in header chips do not
+// shrink a chip's hit box or shift subsequent chips' hit columns.
+func TestRenderHitsWide(t *testing.T) {
+	t.Parallel()
+	v := View{
+		Width:   120,
+		Height:  40,
+		Palette: testPalette,
+		Marks:   map[string][2]string{"wide": {"世界", "blue"}, "agy": {"✦", "green"}},
+		Periods: []string{"7d"},
+		Agents:  []string{"", "wide", "agy"},
+		Loc:     time.UTC,
+	}
+	d := tally.Dashboard{
+		At:      time.Date(2026, 1, 2, 3, 4, 0, 0, time.UTC),
+		Period:  "7d",
+		Context: make([]tally.ContextSlice, 4),
+	}
+	_, hits := Render(d, v)
+
+	spanOf := func(pick string) (from, to int, ok bool) {
+		for _, h := range hits {
+			if h.Pick != pick {
+				continue
+			}
+			if !ok {
+				from, to, ok = h.From, h.To, true
+			} else {
+				from = min(from, h.From)
+				to = max(to, h.To)
+			}
+		}
+		return from, to, ok
+	}
+
+	// Header is right-aligned to 120 cells with trailing space after each chip:
+	// "[all] " (6), "[世界] " (7), "[✦] " (4).
+	for _, want := range []struct {
+		pick     string
+		from, to int
+	}{
+		{"agent ", 103, 108},
+		{"agent wide", 109, 115},
+		{"agent agy", 116, 119},
+	} {
+		from, to, ok := spanOf(want.pick)
+		if !ok {
+			t.Fatalf("no hit for %q in %v", want.pick, hits)
+		}
+		if from != want.from || to != want.to {
+			t.Errorf("hit %q = [%d, %d), want [%d, %d)", want.pick, from, to, want.from, want.to)
+		}
+	}
+}

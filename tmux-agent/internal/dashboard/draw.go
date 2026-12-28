@@ -1,10 +1,6 @@
 package dashboard
 
-import (
-	"unicode/utf8"
-
-	"github.com/influento/tmux-plugins/tmux-agent/internal/draw"
-)
+import "github.com/influento/tmux-plugins/tmux-agent/internal/draw"
 
 type (
 	seg  = draw.Seg
@@ -13,7 +9,6 @@ type (
 
 func s(text, fg string) seg    { return seg{Text: text, Fg: fg} }
 func bold(text, fg string) seg { return seg{Text: text, Fg: fg, Bold: true} }
-func runes(text string) int    { return utf8.RuneCountInString(text) }
 
 // beside puts blocks of lines side by side, gap cells apart; a short block
 // is padded with blank lines of its width.
