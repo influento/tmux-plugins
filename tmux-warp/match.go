@@ -81,7 +81,7 @@ func AssignLabels(positions []Position, cursorX, cursorY int) []Match {
 	labelIdx := 0
 	for i, item := range items {
 		label := ""
-		if labelIdx < len(labels) && !labelOverlaps(occupied, item.pos, len(labels[labelIdx])) {
+		if !labelOverlaps(occupied, item.pos, len(labels[labelIdx])) {
 			label = labels[labelIdx]
 			labelIdx++
 			for j := range len(label) {
