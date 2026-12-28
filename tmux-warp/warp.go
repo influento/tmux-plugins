@@ -47,7 +47,7 @@ func run() error {
 	}
 	positions := FindMatches(content, query)
 
-	debugLog("first char=%q matches=%d", query, len(positions))
+	debugLog("query=%q matches=%d", query, len(positions))
 
 	if len(positions) == 0 {
 		return nil

@@ -98,6 +98,33 @@ func TestSingleMatchJumps(t *testing.T) {
 	}
 }
 
+// The debug log names the search text as the query: it is a char or a word.
+func TestDebugLogNamesQuery(t *testing.T) {
+	t.Parallel()
+	srv := tmuxtest.Start(t, tmuxtest.Options{
+		Command: jumpScript,
+		Width:   80, Height: 20,
+	})
+	srv.WaitForContent(t, "main", "宽 foo")
+	paneID := srv.Display(t, "main", "#{pane_id}")
+	srv.MustTmux(t, "set-option", "-p", "-t", paneID, optQuery, "two")
+
+	logPath := filepath.Join(t.TempDir(), "debug.log")
+	cmd := exec.CommandContext(t.Context(), filepath.Join(filepath.Dir(buildWarp(t)), "tmux-warp"))
+	cmd.Env = srv.PaneEnv(t, paneID,
+		"TMUX_WARP_DEBUG=1", "TMUX_WARP_LOG="+logPath)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("tmux-warp: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `query="two" matches=1`; !strings.Contains(string(got), want) {
+		t.Errorf("debug log has no %q:\n%s", want, got)
+	}
+}
+
 // buildWarp builds the binary next to a copy of the wrapper, as installs
 // place them.
 func buildWarp(t *testing.T) string {
