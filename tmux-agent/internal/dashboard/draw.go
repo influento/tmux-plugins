@@ -11,9 +11,6 @@ type (
 	line = draw.Line
 )
 
-func s(text, fg string) seg    { return seg{Text: text, Fg: fg} }
-func bold(text, fg string) seg { return seg{Text: text, Fg: fg, Bold: true} }
-
 // beside puts blocks of lines side by side, gap cells apart; a short block
 // is padded with blank lines of its width.
 func beside(gap int, blocks ...[]line) []line {
@@ -82,7 +79,7 @@ func hbar(parts []part, scale float64, width int) line {
 		case len(cover) == 0:
 			out = append(out, draw.Spaces(1))
 		case len(cover) == 1:
-			out = append(out, s(string(eighthsH[max(1, min(8, int(cover[0].to-cover[0].from+0.5)))]), cover[0].colour))
+			out = append(out, draw.Text(string(eighthsH[max(1, min(8, int(cover[0].to-cover[0].from+0.5)))]), cover[0].colour))
 		default:
 			out = append(out, seg{Text: string(eighthsH[max(1, min(7, int(cover[0].to-cover[0].from+0.5)))]), Fg: cover[0].colour, Bg: cover[1].colour})
 		}
@@ -159,7 +156,7 @@ func (b *braille) lines() []line {
 				continue
 			}
 			if bits := b.bits[cy][cx]; bits != 0 {
-				l = append(l, s(string(0x2800+bits), b.colour[cy][cx]))
+				l = append(l, draw.Text(string(0x2800+bits), b.colour[cy][cx]))
 			} else {
 				l = append(l, draw.Spaces(1))
 			}

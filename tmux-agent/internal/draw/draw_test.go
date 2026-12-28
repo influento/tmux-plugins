@@ -45,6 +45,16 @@ func TestWrap(t *testing.T) {
 	}
 }
 
+func TestSegConstructors(t *testing.T) {
+	t.Parallel()
+	if got, want := Text("hi", "#112233"), (Seg{Text: "hi", Fg: "#112233"}); got != want {
+		t.Errorf("Text = %#v; want %#v", got, want)
+	}
+	if got, want := Bold("hi", "#112233"), (Seg{Text: "hi", Fg: "#112233", Bold: true}); got != want {
+		t.Errorf("Bold = %#v; want %#v", got, want)
+	}
+}
+
 func TestLineFit(t *testing.T) {
 	t.Parallel()
 	for _, l := range []Line{{{Text: "世界"}, {Text: "abc"}}, {{Text: "abc"}, {Text: "世界"}}} {

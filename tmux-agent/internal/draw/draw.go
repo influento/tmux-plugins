@@ -59,6 +59,12 @@ func Wrap(text string, w int) []string {
 	return append(out, cur)
 }
 
+// Text is a run of text in fg.
+func Text(text, fg string) Seg { return Seg{Text: text, Fg: fg} }
+
+// Bold is a bold run of text in fg.
+func Bold(text, fg string) Seg { return Seg{Text: text, Fg: fg, Bold: true} }
+
 // Spaces is n blank cells.
 func Spaces(n int) Seg { return Seg{Text: strings.Repeat(" ", max(0, n))} }
 
