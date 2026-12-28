@@ -9,13 +9,14 @@ import (
 	"github.com/influento/tmux-plugins/tmux-revive/internal/snapshot"
 )
 
-// SaveResult is what a save did.
+// SaveResult is what a save did. The zero value is no result: a save that
+// failed returns it with its error.
 type SaveResult int
 
 const (
 	// Coalesced: another save was already waiting, and it reads tmux after
 	// this change, so this one did nothing.
-	Coalesced SaveResult = iota
+	Coalesced SaveResult = iota + 1
 	// NoServer: no server, or a server with no sessions besides the
 	// skipped ones, as during shutdown and kill-server. Nothing is written.
 	NoServer
