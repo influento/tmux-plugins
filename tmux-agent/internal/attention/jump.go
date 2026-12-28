@@ -1,6 +1,7 @@
 package attention
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -271,18 +272,11 @@ func (c *Core) Notification(ctx context.Context, pane string, s State) (title, b
 	name, failed := f[0], f[1] == "1"
 	switch {
 	case s == NeedsYou:
-		return name + " needs you", or(reason, "waiting for a decision"), true, nil
+		return name + " needs you", cmp.Or(reason, "waiting for a decision"), true, nil
 	case s == Done && failed:
-		return name + " failed", or(strings.TrimPrefix(reason, FailedPrefix), "no reason given"), true, nil
+		return name + " failed", cmp.Or(strings.TrimPrefix(reason, FailedPrefix), "no reason given"), true, nil
 	case s == Done:
-		return name + " is done", or(reason, "turn ended"), true, nil
+		return name + " is done", cmp.Or(reason, "turn ended"), true, nil
 	}
 	return "", "", false, nil
-}
-
-func or(v, def string) string {
-	if v == "" {
-		return def
-	}
-	return v
 }

@@ -1,6 +1,7 @@
 package attention
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -77,7 +78,7 @@ func (r PickRow) IsLabel() bool { return r.Label != "" }
 func (r PickRow) Display() string {
 	text := r.Text
 	if r.Open {
-		text = or(r.opened, text)
+		text = cmp.Or(r.opened, text)
 	}
 	left, leftCol := joinLabels(r.Labels, labelSep, r.dimText)
 	right, rightCol := joinLabels(r.Right, " ", r.dimText)
@@ -152,7 +153,7 @@ func joinLabels(labels []LabelText, sep, dim string) (text string, colours []str
 		if text != "" {
 			add(sep, dim)
 		}
-		add(l.Text, or(l.Colour, dim))
+		add(l.Text, cmp.Or(l.Colour, dim))
 	}
 	return text, colours
 }

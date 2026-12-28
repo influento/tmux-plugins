@@ -136,8 +136,8 @@ func (v View) header(d tally.Dashboard, W int) line {
 	return append(head, chips.Right(W-head.Width())...)
 }
 
-func (v View) mark(agent string) string   { return or(v.Marks[agent][0], "•") }
-func (v View) colour(agent string) string { return or(v.Marks[agent][1], v.Palette.Text) }
+func (v View) mark(agent string) string   { return cmp.Or(v.Marks[agent][0], "•") }
+func (v View) colour(agent string) string { return cmp.Or(v.Marks[agent][1], v.Palette.Text) }
 
 // planColour is a plan's colour: its agent's, Mauve for an agent's second.
 func (v View) planColour(d tally.Dashboard, i int) string {

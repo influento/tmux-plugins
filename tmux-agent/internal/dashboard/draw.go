@@ -1,6 +1,10 @@
 package dashboard
 
-import "github.com/influento/tmux-plugins/tmux-agent/internal/draw"
+import (
+	"math"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/draw"
+)
 
 type (
 	seg  = draw.Seg
@@ -35,13 +39,6 @@ func beside(gap int, blocks ...[]line) []line {
 		}
 	}
 	return out
-}
-
-func or(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 // The eighths of a cell that bars fill.
@@ -134,7 +131,7 @@ func (b *braille) dot(x, y float64, colour string, rank int) {
 // line draws from (x0, y0) to (x1, y1) in dots; dash leaves every other
 // run of dash dots out.
 func (b *braille) line(x0, y0, x1, y1 float64, colour string, rank, dash int) {
-	n := int(max(abs(x1-x0), abs(y1-y0))) + 1
+	n := int(max(math.Abs(x1-x0), math.Abs(y1-y0))) + 1
 	for i := range n + 1 {
 		if dash > 0 && (i/dash)%2 == 1 {
 			continue
@@ -142,13 +139,6 @@ func (b *braille) line(x0, y0, x1, y1 float64, colour string, rank, dash int) {
 		t := float64(i) / float64(n)
 		b.dot(x0+(x1-x0)*t, y0+(y1-y0)*t, colour, rank)
 	}
-}
-
-func abs(x float64) float64 {
-	if x < 0 {
-		return -x
-	}
-	return x
 }
 
 // label writes text over the canvas from cell (cx, cy), moved left to fit.
