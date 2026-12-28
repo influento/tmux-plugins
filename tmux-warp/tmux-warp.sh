@@ -8,8 +8,8 @@ set -euo pipefail
 #    characters like $ ; " ` literal -- they are never executed by a shell.
 # 3. Invokes the Go binary, which reads the option and takes over.
 
-tmux set-option -gu @warp_query 2>/dev/null || true
-tmux command-prompt -p 'warp:' "set-option -g @warp_query '%1'"
+tmux set-option -pu @warp_query 2>/dev/null || true
+tmux command-prompt -p 'warp:' "set-option -p @warp_query '%1'"
 
 # Resolve binary path relative to this script.
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

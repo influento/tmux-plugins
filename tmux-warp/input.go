@@ -16,7 +16,8 @@ import (
 
 const inputTimeout = 10 * time.Second
 
-// Global tmux user options used to pass command-prompt input into this binary.
+// Pane-scoped tmux user options used to pass command-prompt input into this
+// binary. Scoping to the pane isolates concurrent runs on the same server.
 // The query/label is stored via set-option (no shell), so input containing
 // shell or tmux metacharacters is stored literally and never executed.
 const (
@@ -24,16 +25,17 @@ const (
 	optLabel = "@warp_label"
 )
 
-// readOptionValue polls a global tmux user option until it is set, returning its
-// value. The command-prompt template sets the option on submit; until then the
-// option is unset, so we keep polling. ok is false on timeout (e.g. the user
-// cancelled the prompt without submitting). Any other tmux failure, such as a
-// server that is gone, is an error at once.
-func readOptionValue(name string) (string, bool, error) {
+// readOptionValue polls a pane-scoped tmux user option until it is set,
+// returning its value. The command-prompt template sets the option on submit;
+// until then the option is unset, so we keep polling. If done is non-nil and
+// closes before the option is seen (e.g. the user cancelled the prompt with
+// Esc), readOptionValue does one final read and returns ok=false if still
+// unset. ok is false on timeout or cancellation. Any other tmux failure, such
+// as a server that is gone, is an error at once.
+func readOptionValue(ctx context.Context, paneID, name string, done <-chan struct{}) (string, bool, error) {
 	var c tmux.Client
-	deadline := time.Now().Add(inputTimeout)
-	for time.Now().Before(deadline) {
-		v, set, err := c.Option(context.Background(), "-g", "", name)
+	readOnce := func() (string, bool, error) {
+		v, set, err := c.Option(context.Background(), "-p", paneID, name)
 		if err != nil {
 			return "", false, err
 		}
@@ -42,31 +44,69 @@ func readOptionValue(name string) (string, bool, error) {
 			debugLog("readOptionValue: %s=%q", name, v)
 			return v, true, nil
 		}
-		time.Sleep(10 * time.Millisecond)
+		return "", false, nil
 	}
-	debugLog("readOptionValue: timeout on %s", name)
-	return "", false, nil
+
+	if v, ok, err := readOnce(); err != nil || ok {
+		return v, ok, err
+	}
+
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-done:
+			v, ok, err := readOnce()
+			if err == nil && !ok {
+				debugLog("readOptionValue: prompt closed without setting %s", name)
+			}
+			return v, ok, err
+		case <-ctx.Done():
+			debugLog("readOptionValue: timeout on %s", name)
+			return "", false, nil
+		case <-ticker.C:
+			if v, ok, err := readOnce(); err != nil || ok {
+				return v, ok, err
+			}
+		}
+	}
 }
 
 // promptChar spawns a tmux command-prompt -1 and polls for the result.
 // Used for label selection after the overlay is rendered. The keypress is stored
-// in a tmux option (not run through a shell) and read back. If the prompt times
-// out, a late keypress harmlessly sets the option, which the next run clears.
-func promptChar(prompt string) (byte, bool, error) {
-	if _, err := tmuxCmd("set-option", "-gu", optLabel); err != nil { // clear any stale value
+// in a pane-scoped tmux option (not run through a shell) and read back.
+func promptChar(ctx context.Context, paneID, prompt string) (byte, bool, error) {
+	if _, err := tmuxCmd("set-option", "-pu", "-t", paneID, optLabel); err != nil { // clear any stale value
 		return 0, false, err
 	}
+	defer func() {
+		if _, err := tmuxCmd("set-option", "-pu", "-t", paneID, optLabel); err != nil {
+			debugLog("clear %s: %v", optLabel, err)
+		}
+	}()
 
 	debugLog("promptChar: spawning command-prompt prompt=%q", prompt)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	// Not through tmuxCmd: without -b, command-prompt holds its client until
 	// the prompt is dismissed, and the answer is read by polling below.
-	cmd := exec.Command("tmux", "command-prompt", "-1", "-p", prompt, "set-option -g "+optLabel+" '%1'")
+	cmd := exec.CommandContext(ctx, "tmux", "command-prompt", "-1", "-p", prompt, "set-option -p "+optLabel+" '%1'")
 	if err := cmd.Start(); err != nil {
 		return 0, false, fmt.Errorf("command-prompt: %w", err)
 	}
-	go cmd.Wait() // reaps the prompt's client; the answer arrives through the option
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
 
-	s, ok, err := readOptionValue(optLabel)
+	s, ok, err := readOptionValue(ctx, paneID, optLabel, done)
 	if err != nil || !ok || len(s) == 0 {
 		return 0, false, err
 	}

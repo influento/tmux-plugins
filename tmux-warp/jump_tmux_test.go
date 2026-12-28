@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -84,14 +85,15 @@ func TestJumpLandsOnTarget(t *testing.T) {
 // without an attached client.
 func TestSingleMatchJumps(t *testing.T) {
 	srv := startJumpPane(t, "vi")
-	srv.MustTmux(t, "set-option", "-g", optQuery, "two")
+	paneID := srv.Display(t, "main", "#{pane_id}")
+	srv.MustTmux(t, "set-option", "-p", "-t", paneID, optQuery, "two")
 	if err := run(); err != nil {
 		t.Fatal(err)
 	}
 	if got := srv.Display(t, "main", "#{copy_cursor_x},#{copy_cursor_y}"); got != "6,3" {
 		t.Errorf("cursor = %s, want 6,3 (the 't' of \"two\")", got)
 	}
-	if _, err := srv.Tmux("show-options", "-gv", optQuery); err == nil {
+	if _, err := srv.Tmux("show-options", "-pv", "-t", paneID, optQuery); err == nil {
 		t.Error("the query option is still set after the run")
 	}
 }
@@ -273,4 +275,118 @@ func TestAltScreenBottomRowComesBack(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Errorf("screen after warp:\n%q\nwant:\n%q", got, before)
+}
+
+// Pressing Esc at the label prompt exits command-prompt without setting
+// @warp_label; warp must restore the screen immediately instead of waiting out
+// inputTimeout (10s).
+func TestCancelLabelPromptRestoresImmediately(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	sh := buildWarp(t)
+	srv := tmuxtest.Start(t, tmuxtest.Options{Command: altScript, Width: 80, Height: 20})
+	srv.WaitForContent(t, "main", "three")
+	tmuxtest.WaitFor(t, 5*time.Second, "raw mode", func() bool {
+		return srv.Display(t, "main", "#{pane_current_command}") == "sleep"
+	})
+	srv.MustTmux(t, "bind-key", "s", "run-shell", sh)
+	c := srv.Attach(t, "main", 80, 20)
+	before := srv.MustTmux(t, "capture-pane", "-p", "-t", "main")
+
+	c.Type(t, "\x02s")
+	tmuxtest.WaitFor(t, 5*time.Second, "the query prompt", func() bool {
+		return strings.Contains(c.Output(), "warp:")
+	})
+	c.Type(t, "foo\r")
+	tmuxtest.WaitFor(t, 5*time.Second, "the label prompt", func() bool {
+		return strings.Contains(c.Output(), "label:")
+	})
+
+	start := time.Now()
+	c.Type(t, "\x1b") // Esc cancels command-prompt
+
+	var got string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if got = srv.MustTmux(t, "capture-pane", "-p", "-t", "main"); got == before {
+			if elapsed := time.Since(start); elapsed >= 3*time.Second {
+				t.Errorf("cancel took %v, want immediate restore", elapsed)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Errorf("screen after Esc cancel (waited %v):\n%q\nwant:\n%q", time.Since(start), got, before)
+}
+
+// Pane-scoped options keep concurrent runs on different panes of the same
+// server from overwriting each other's @warp_query.
+func TestPaneScopedQueryIsolation(t *testing.T) {
+	srv := startJumpPane(t, "vi")
+	paneA := srv.Display(t, "main", "#{pane_id}")
+	paneB := srv.MustTmux(t, "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", paneA, jumpScript)
+	srv.WaitForContent(t, paneB, "宽 foo")
+
+	srv.MustTmux(t, "set-option", "-p", "-t", paneA, optQuery, "one")
+	srv.MustTmux(t, "set-option", "-p", "-t", paneB, optQuery, "two")
+
+	srv.InPane(t, paneA)
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.Display(t, paneA, "#{copy_cursor_x},#{copy_cursor_y}"); got != "9,2" {
+		t.Errorf("paneA cursor = %s, want 9,2 (the 'o' of \"one\")", got)
+	}
+	if got, err := srv.Tmux("show-options", "-pv", "-t", paneB, optQuery); err != nil || got != "two" {
+		t.Fatalf("paneB %s after paneA run = %q, %v; want \"two\"", optQuery, got, err)
+	}
+
+	srv.MustTmux(t, "select-pane", "-t", paneB)
+	srv.InPane(t, paneB)
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := srv.Display(t, paneB, "#{copy_cursor_x},#{copy_cursor_y}"); got != "6,3" {
+		t.Errorf("paneB cursor = %s, want 6,3 (the 't' of \"two\")", got)
+	}
+}
+
+// promptChar cancels and reaps its child command-prompt when ctx expires, and
+// readOptionValue stops immediately when done closes.
+func TestPromptCharTimeoutAndDone(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	srv := startJumpPane(t, "vi")
+	paneID := srv.Display(t, "main", "#{pane_id}")
+	_ = srv.Attach(t, "main", 80, 20)
+
+	// Timeout cancels the child command-prompt and returns ok=false without error.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	ch, ok, err := promptChar(ctx, paneID, "label:")
+	if err != nil || ok || ch != 0 {
+		t.Fatalf("promptChar on timeout = %q, %v, %v; want 0, false, nil", ch, ok, err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("promptChar timeout took %v, want ~200ms", elapsed)
+	}
+
+	// readOptionValue with an already-closed done channel does one final read:
+	// returns ok=false immediately when unset, and ok=true when set.
+	closed := make(chan struct{})
+	close(closed)
+
+	longCtx, longCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer longCancel()
+	if v, ok, err := readOptionValue(longCtx, paneID, optLabel, closed); err != nil || ok || v != "" {
+		t.Fatalf("readOptionValue(closed, unset) = %q, %v, %v; want \"\", false, nil", v, ok, err)
+	}
+
+	srv.MustTmux(t, "set-option", "-p", "-t", paneID, optLabel, "j")
+	if v, ok, err := readOptionValue(longCtx, paneID, optLabel, closed); err != nil || !ok || v != "j" {
+		t.Fatalf("readOptionValue(closed, set) = %q, %v, %v; want \"j\", true, nil", v, ok, err)
+	}
 }

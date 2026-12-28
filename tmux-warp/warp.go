@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -19,14 +20,16 @@ func run() error {
 	// wrapper's command-prompt. Using a tmux option (not run-shell) means query
 	// characters like $ ; " ` are stored literally and never run through a shell.
 	debugLog("waiting for query from %s", optQuery)
-	query, ok, err := readOptionValue(optQuery)
+	queryCtx, queryCancel := context.WithTimeout(context.Background(), inputTimeout)
+	query, ok, err := readOptionValue(queryCtx, ps.PaneID, optQuery, nil)
+	queryCancel()
 	if err != nil {
 		return fmt.Errorf("read query: %w", err)
 	}
 	if !ok || query == "" {
 		return nil
 	}
-	if _, err := tmuxCmd("set-option", "-gu", optQuery); err != nil { // clear after reading
+	if _, err := tmuxCmd("set-option", "-pu", "-t", ps.PaneID, optQuery); err != nil { // clear after reading
 		debugLog("clear %s: %v", optQuery, err)
 	}
 
@@ -60,7 +63,11 @@ func run() error {
 	}
 	defer renderer.Close()
 
-	target, err := pickLabel(renderer, ps, content, query, positions, promptChar)
+	target, err := pickLabel(renderer, ps, content, query, positions, func(prompt string) (byte, bool, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), inputTimeout)
+		defer cancel()
+		return promptChar(ctx, ps.PaneID, prompt)
+	})
 	if err != nil || target == nil {
 		return err
 	}
