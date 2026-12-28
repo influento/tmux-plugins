@@ -102,6 +102,37 @@ func labelOverlaps[T any](occupied map[Position]T, pos Position, width int) bool
 	return false
 }
 
+// labelable returns the matches that get a label, in reading order. Labels of
+// two or more characters cover the screen columns after their match, so a
+// match that starts under the label of the match before it on its row is left
+// out: the two labels would overwrite each other, and neither could be read.
+func labelable(content []string, positions []Position) []Position {
+	width := labelWidth(len(positions))
+	if width == 1 {
+		return positions
+	}
+	var kept []Position
+	row, free := -1, 0 // the last labelled row, and its first column past that label
+	for _, p := range positions {
+		col := screenCol(content, p)
+		if p.Row == row && col < free {
+			continue
+		}
+		kept = append(kept, p)
+		row, free = p.Row, col+width
+	}
+	return kept
+}
+
+// labelWidth is the length of the labels generateLabels gives n matches.
+func labelWidth(n int) int {
+	width := 1
+	for room := len(labelKeys); room < n; room *= len(labelKeys) {
+		width++
+	}
+	return width
+}
+
 func generateLabels(n int, keys []byte) []string {
 	if len(keys) == 0 {
 		return nil

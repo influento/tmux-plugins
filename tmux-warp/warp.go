@@ -93,7 +93,7 @@ func runOverlayLoop(renderer *Renderer, ps *PaneState, content []string, query s
 	}
 
 	// Render with labels and wait for label key.
-	matches := AssignLabels(positions, ps.CursorX, ps.CursorY)
+	matches := AssignLabels(labelable(content, positions), ps.CursorX, ps.CursorY)
 	renderer.RenderOverlay(content, matches, runeLen(query), ps.PaneHeight)
 
 	maxLabelLen := 0

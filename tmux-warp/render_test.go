@@ -42,9 +42,9 @@ func TestRenderOverlayBufferBasics(t *testing.T) {
 	}
 }
 
-// cells decodes an overlay row into its visible runes and the colour each is
+// overlayCells decodes an overlay row into its visible runes and the colour each is
 // drawn in: colorHit, colorDim, or "label" for any label colour.
-func cells(t *testing.T, out string) (text string, styles []string) {
+func overlayCells(t *testing.T, out string) (text string, styles []string) {
 	t.Helper()
 	// colorHit is also the green label colour; it decodes as "hit". The
 	// cases use labels in other colours.
@@ -111,13 +111,73 @@ func TestRenderOverlayKeepsEveryColumn(t *testing.T) {
 	letter := map[string]byte{"label": 'l', "hit": 'h', "dim": 'd'}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			text, styles := cells(t, renderOverlayBuffer([]string{tc.line}, tc.matches, tc.queryLen, 1))
+			text, styles := overlayCells(t, renderOverlayBuffer([]string{tc.line}, tc.matches, tc.queryLen, 1))
 			var got []byte
 			for _, s := range styles {
 				got = append(got, letter[s])
 			}
 			if text != tc.wantText || string(got) != tc.wantStyles {
 				t.Errorf("overlay = %q styles %q, want %q styles %q", text, got, tc.wantText, tc.wantStyles)
+			}
+		})
+	}
+}
+
+// A label takes one screen column for each of its characters, at the column
+// where its match starts, and the text after it stays in its columns: a wide
+// rune under a label gives up both of its columns, and a combining mark goes
+// with its base rune.
+func TestRenderOverlayKeepsScreenColumns(t *testing.T) {
+	tests := []struct {
+		name     string
+		line     string
+		matches  []Match
+		wantText string
+	}{
+		{"labels on wide runes", "日本日本", []Match{
+			{Pos: Position{Col: 0}, Label: "j"}, {Pos: Position{Col: 2}, Label: "f"}},
+			"j 本f 本"},
+		{"label tail on half a wide rune", "a日b", []Match{{Pos: Position{Col: 0}, Label: "jf"}},
+			"jf b"},
+		{"label tail after a combining mark", "e\u0301xy", []Match{{Pos: Position{Col: 0}, Label: "jf"}},
+			"jfy"},
+		{"label after a wide rune and a combining mark", "日e\u0301 ab", []Match{{Pos: Position{Col: 4}, Label: "jf"}},
+			"日e\u0301 jf"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			text, _ := overlayCells(t, renderOverlayBuffer([]string{tc.line}, tc.matches, 1, 1))
+			if text != tc.wantText {
+				t.Errorf("overlay of %q = %q, want %q", tc.line, text, tc.wantText)
+			}
+		})
+	}
+}
+
+// Every label the overlay shows is whole and starts at its match, also when
+// matches stand closer together than a label is long.
+func TestOverlayLabelsStayWhole(t *testing.T) {
+	tests := []struct {
+		name  string
+		line  string
+		query string
+	}{
+		{"doubled letter", strings.Repeat("hello ", 10), "l"},
+		{"run of one letter", strings.Repeat("a", 30), "a"},
+		{"overlapping word matches", strings.Repeat("a", 30), "aa"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			content := []string{tc.line}
+			matches := AssignLabels(labelable(content, FindMatches(content, tc.query)), 0, 0)
+			if len(matches) == 0 || len(matches[0].Label) < 2 {
+				t.Fatalf("%d matches with label %q, want labels of two characters", len(matches), matches[0].Label)
+			}
+			text, _ := overlayCells(t, renderOverlayBuffer(content, matches, runeLen(tc.query), 1))
+			for _, m := range matches {
+				if got := text[m.Pos.Col : m.Pos.Col+len(m.Label)]; got != m.Label {
+					t.Errorf("label %q at column %d shows as %q in %q", m.Label, m.Pos.Col, got, text)
+				}
 			}
 		})
 	}

@@ -24,6 +24,10 @@ func TestFindMatches(t *testing.T) {
 		// byte offset must be counted against the lower-cased line. 'b' is at
 		// rune column 2; the pre-fix code reported 1.
 		{"unicode case-fold column", []string{"İab"}, "b", []Position{{Row: 0, Col: 2}}},
+		// The search goes on one byte after a match, inside a multi-byte rune:
+		// valid UTF-8 never matches there, so the columns still count runes.
+		{"overlapping multi-byte", []string{"ééé"}, "éé", []Position{{Row: 0, Col: 0}, {Row: 0, Col: 1}}},
+		{"wide runes", []string{"日本 日本"}, "本", []Position{{Row: 0, Col: 1}, {Row: 0, Col: 4}}},
 	}
 
 	for _, tc := range tests {
@@ -163,6 +167,47 @@ func TestAssignLabelsSkipsOverlapping(t *testing.T) {
 			t.Errorf("cols 3 and 7 do not overlap col 5, got %q and %q", byCol[3], byCol[7])
 		}
 	})
+}
+
+func TestLabelWidth(t *testing.T) {
+	for _, n := range []int{1, 9, 10, 81, 82, 729, 730} {
+		if got, want := labelWidth(n), len(generateLabels(n, labelKeys)[0]); got != want {
+			t.Errorf("labelWidth(%d) = %d, generateLabels gives labels of %d", n, got, want)
+		}
+	}
+}
+
+// With labels of two characters, a match that starts under the label of the
+// match before it gets none; a wide rune leaves room for the label on it.
+func TestLabelable(t *testing.T) {
+	cols := func(row int, cols ...int) []Position {
+		var ps []Position
+		for _, c := range cols {
+			ps = append(ps, Position{Row: row, Col: c})
+		}
+		return ps
+	}
+	tests := []struct {
+		name    string
+		content []string
+		query   string
+		want    []Position
+	}{
+		{"one-character labels keep every match", []string{"aaaaaaaaa"}, "a", cols(0, 0, 1, 2, 3, 4, 5, 6, 7, 8)},
+		{"doubled letter keeps its first", []string{"hello hello hello hello hello"}, "l", cols(0, 2, 8, 14, 20, 26)},
+		{"run keeps every second", []string{"aaaaaaaaaa"}, "a", cols(0, 0, 2, 4, 6, 8)},
+		{"wide runes keep every match", []string{"日日日日日日日日日日"}, "日", cols(0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)},
+		{"each row on its own", []string{"aaa aaa", "aaa a"}, "a",
+			append(cols(0, 0, 2, 4, 6), cols(1, 0, 2, 4)...)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := labelable(tc.content, FindMatches(tc.content, tc.query))
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("labelable(%q, %q) = %v, want %v", tc.content, tc.query, got, tc.want)
+			}
+		})
+	}
 }
 
 func containsByte(b []byte, c byte) bool {

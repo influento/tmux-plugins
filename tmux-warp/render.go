@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/influento/tmux-plugins/internal/cells"
 )
 
 // Catppuccin Mocha palette.
@@ -67,37 +69,49 @@ func (r *Renderer) RenderOverlay(content []string, matches []Match, queryLen int
 }
 
 // renderOverlayBuffer builds the ANSI overlay string: content dimmed, matches
-// highlighted, and labels drawn on top. Every column of a row is drawn once,
-// so the text keeps its place: a label replaces the head of its match and the
-// rest of the match stays. Label characters that extend past the end of their
-// line are still emitted, so multi-char labels on matches near the right edge
-// stay fully visible. A label that would overlap an earlier label is skipped.
+// highlighted, and labels drawn on top. Every screen column of a row is drawn
+// once, so the text keeps its place: a label replaces the head of its match
+// and the rest of the match stays. A label character takes one column, so a
+// wide rune it covers gives up both of its columns (the other is a space),
+// and a combining mark goes with its base rune. Label characters that extend
+// past the end of their line are still emitted, so multi-char labels on
+// matches near the right edge stay fully visible. A label that would overlap
+// an earlier label is skipped.
 func renderOverlayBuffer(content []string, matches []Match, queryLen, height int) string {
-	// Label characters at match positions, plus the furthest column a label
+	// Label characters by screen column, plus the furthest column a label
 	// reaches on each row (so we can render past end-of-line).
+	type screenCell struct{ row, col int }
 	type labelCell struct {
 		ch    byte
 		color string
 	}
-	labelOverlay := make(map[Position]labelCell)
+	labelOverlay := make(map[screenCell]labelCell)
 	labelRowEnd := make(map[int]int) // row -> exclusive max column reached by a label
 	shown := 0
 	for _, m := range matches {
-		if m.Label == "" || labelOverlaps(labelOverlay, m.Pos, len(m.Label)) {
+		if m.Label == "" {
+			continue
+		}
+		start := screenCol(content, m.Pos)
+		overlap := false
+		for j := range len(m.Label) {
+			if _, taken := labelOverlay[screenCell{row: m.Pos.Row, col: start + j}]; taken {
+				overlap = true
+				break
+			}
+		}
+		if overlap {
 			continue
 		}
 		color := labelColors[shown%len(labelColors)]
 		shown++
 		for j := 0; j < len(m.Label); j++ {
-			pos := Position{Row: m.Pos.Row, Col: m.Pos.Col + j}
-			labelOverlay[pos] = labelCell{ch: m.Label[j], color: color}
-			if pos.Col+1 > labelRowEnd[pos.Row] {
-				labelRowEnd[pos.Row] = pos.Col + 1
-			}
+			labelOverlay[screenCell{row: m.Pos.Row, col: start + j}] = labelCell{ch: m.Label[j], color: color}
 		}
+		labelRowEnd[m.Pos.Row] = max(labelRowEnd[m.Pos.Row], start+len(m.Label))
 	}
 
-	// Cells covered by a match, its first cell included.
+	// Runes covered by a match, its first rune included.
 	inMatch := make(map[Position]bool)
 	for _, m := range matches {
 		for c := range queryLen {
@@ -113,35 +127,56 @@ func renderOverlayBuffer(content []string, matches []Match, queryLen, height int
 			color = c
 		}
 	}
+	// writeLabels draws the columns [from, to) of a row that a label covers
+	// in part or past the line's end: the label's characters, and a space
+	// in each column no label has.
+	writeLabels := func(row, from, to int) {
+		for col := from; col < to; col++ {
+			if lc, ok := labelOverlay[screenCell{row: row, col: col}]; ok {
+				setColor(lc.color)
+				buf.WriteByte(lc.ch)
+			} else {
+				buf.WriteByte(' ')
+			}
+		}
+	}
 
 	for row := range height {
 		line := ""
 		if row < len(content) {
 			line = content[row]
 		}
-		runes := []rune(line)
 
-		// Render past end-of-line if a label's tail spills over.
-		maxCol := max(len(runes), labelRowEnd[row])
-
-		for col := range maxCol {
-			pos := Position{Row: row, Col: col}
-			lc, isLabel := labelOverlay[pos]
+		col := 0            // the screen column of the next rune
+		underLabel := false // the last base rune gave its columns to a label
+		for i, r := range []rune(line) {
+			width := cells.RuneWidth(r)
+			if width == 0 {
+				if !underLabel {
+					buf.WriteRune(r)
+				}
+				continue
+			}
+			underLabel = false
+			for c := col; c < col+width; c++ {
+				if _, ok := labelOverlay[screenCell{row: row, col: c}]; ok {
+					underLabel = true
+				}
+			}
 			switch {
-			case isLabel:
-				setColor(lc.color)
-				buf.WriteByte(lc.ch)
-			case col >= len(runes):
-				// Past end-of-line but no label here: pad so columns stay aligned.
-				buf.WriteByte(' ')
-			case inMatch[pos]:
+			case underLabel:
+				writeLabels(row, col, col+width)
+			case inMatch[Position{Row: row, Col: i}]:
 				setColor(colorHit)
-				buf.WriteRune(runes[col])
+				buf.WriteRune(r)
 			default:
 				setColor(colorDim)
-				buf.WriteRune(runes[col])
+				buf.WriteRune(r)
 			}
+			col += width
 		}
+		// Past end-of-line a label's tail spills over.
+		writeLabels(row, col, labelRowEnd[row])
 
 		// Use \n\r for proper TTY line wrapping (like tmux-jump).
 		if row < height-1 {
@@ -150,6 +185,23 @@ func renderOverlayBuffer(content []string, matches []Match, queryLen, height int
 	}
 
 	return buf.String()
+}
+
+// screenCol is the screen column where the rune at p starts: a wide rune
+// before it takes two columns, a combining mark none.
+func screenCol(content []string, p Position) int {
+	if p.Row >= len(content) {
+		return p.Col
+	}
+	col, runes := 0, 0
+	for _, r := range content[p.Row] {
+		if runes == p.Col {
+			break
+		}
+		col += cells.RuneWidth(r)
+		runes++
+	}
+	return col + p.Col - runes
 }
 
 func runeLen(s string) int {
