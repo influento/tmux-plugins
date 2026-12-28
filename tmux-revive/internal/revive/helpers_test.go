@@ -12,6 +12,7 @@ import (
 
 	"github.com/influento/tmux-plugins/internal/foreground"
 	"github.com/influento/tmux-plugins/internal/tmux"
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-revive/internal/snapshot"
 )
 
@@ -267,4 +268,65 @@ func TestCommitSkipsPruningOnOptionReadFailure(t *testing.T) {
 	if len(es) != existing+1 {
 		t.Errorf("snapshots kept = %d, want %d (must not prune on option read failure)", len(es), existing+1)
 	}
+}
+
+// A trailing select-layout failure after a split-window that printed its
+// pane id must not be dropped when create moves on to the next command.
+func TestCreatePreservesTrailingCommandError(t *testing.T) {
+	t.Parallel()
+	srv := tmuxtest.Start(t, tmuxtest.Options{})
+	ctx := context.Background()
+	first, err := srv.Client.Output(ctx, "display-message", "-p", "#{pane_id}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Reviver{Tmux: srv.Client}
+
+	t.Run("next command succeeds", func(t *testing.T) {
+		cmds := [][]string{
+			{"split-window", "-d", "-t", first, "-P", "-F", "#{pane_id}", ";", "select-layout", "-t", first, "bogus-layout"},
+			{"split-window", "-d", "-t", first, "-P", "-F", "#{pane_id}", ";", "select-layout", "-t", first, "tiled"},
+			{"split-window", "-d", "-t", first, "-P", "-F", "#{pane_id}", ";", "select-layout", "-t", first, "tiled"},
+		}
+		lines, err := r.create(ctx, cmds)
+		if err == nil || !strings.Contains(err.Error(), "bogus-layout") {
+			t.Fatalf("create err = %v, want bogus-layout error", err)
+		}
+		if len(lines) != 3 || lines[0] == "" || lines[1] == "" || lines[2] == "" {
+			t.Errorf("lines = %q, want 3 created pane ids", lines)
+		}
+	})
+
+	t.Run("next command fails with a different error", func(t *testing.T) {
+		cmds := [][]string{
+			{"split-window", "-d", "-t", first, "-P", "-F", "#{pane_id}", ";", "select-layout", "-t", first, "bogus-layout"},
+			{"split-window", "-d", "-t", "%9999", "-P", "-F", "#{pane_id}", ";", "select-layout", "-t", "%9999", "tiled"},
+			{"split-window", "-d", "-t", first, "-P", "-F", "#{pane_id}", ";", "select-layout", "-t", first, "tiled"},
+		}
+		lines, err := r.create(ctx, cmds)
+		if err == nil || !strings.Contains(err.Error(), "bogus-layout") || !strings.Contains(err.Error(), "%9999") {
+			t.Fatalf("create err = %v, want both bogus-layout and %%9999 errors", err)
+		}
+		if len(lines) != 3 || lines[0] == "" || lines[1] != "" || lines[2] == "" {
+			t.Errorf("lines = %q, want created, empty, created", lines)
+		}
+	})
+
+	t.Run("normal mid-batch refusal is not duplicated", func(t *testing.T) {
+		cmds := [][]string{
+			{"split-window", "-d", "-t", first, "-P", "-F", "#{pane_id}", ";", "select-layout", "-t", first, "tiled"},
+			{"split-window", "-d", "-t", "%9999", "-P", "-F", "#{pane_id}", ";", "select-layout", "-t", "%9999", "tiled"},
+			{"split-window", "-d", "-t", first, "-P", "-F", "#{pane_id}", ";", "select-layout", "-t", first, "tiled"},
+		}
+		lines, err := r.create(ctx, cmds)
+		if err == nil {
+			t.Fatal("create err = nil, want %9999 error")
+		}
+		if got := strings.Count(err.Error(), "can't find pane: %9999"); got != 1 {
+			t.Errorf("err = %q, want one refusal (got %d)", err, got)
+		}
+		if len(lines) != 3 || lines[0] == "" || lines[1] != "" || lines[2] == "" {
+			t.Errorf("lines = %q, want created, empty, created", lines)
+		}
+	})
 }

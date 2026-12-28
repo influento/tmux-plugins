@@ -390,32 +390,40 @@ func (r *Reviver) create(ctx context.Context, cmds [][]string) ([]string, error)
 		for _, c := range rest {
 			args = append(append(args, c...), ";")
 		}
-		out, err := r.Tmux.RunAll(ctx, args...)
+		out, batchErr := r.Tmux.RunAll(ctx, args...)
 		got := outLines(out)
 		lines = append(lines, got[:min(len(got), len(rest))]...)
-		if err == nil || len(lines) == len(cmds) {
-			if err != nil {
-				errs = append(errs, err)
+		if batchErr == nil || len(lines) == len(cmds) {
+			if batchErr != nil {
+				errs = append(errs, batchErr)
 			}
 			break
 		}
-		if !refused(err) {
+		if !refused(batchErr) {
 			// A timeout, or a server gone: tmux may still be running the
 			// batch, so nothing in it runs again.
-			errs = append(errs, err)
+			errs = append(errs, batchErr)
 			break
 		}
-		out, err = r.Tmux.Run(ctx, cmds[len(lines)]...)
+		out, err := r.Tmux.Run(ctx, cmds[len(lines)]...)
 		line := ""
-		if got := outLines(out); len(got) > 0 {
-			line = got[0]
+		if single := outLines(out); len(single) > 0 {
+			line = single[0]
 		}
 		if err != nil {
+			if len(got) > 0 && !sameRefusal(batchErr, err) {
+				errs = append(errs, batchErr)
+			}
 			errs = append(errs, err)
 			if !refused(err) {
 				lines = append(lines, line)
 				break
 			}
+		} else if len(got) > 0 {
+			// The next command succeeded on its own, so batchErr came from
+			// a trailing command (such as select-layout) after the last
+			// printed pane id.
+			errs = append(errs, batchErr)
 		}
 		lines = append(lines, line)
 	}
@@ -423,6 +431,17 @@ func (r *Reviver) create(ctx context.Context, cmds [][]string) ([]string, error)
 		lines = append(lines, "")
 	}
 	return lines, errors.Join(errs...)
+}
+
+// sameRefusal reports whether two tmux errors carry the same refusal message.
+func sameRefusal(a, b error) bool {
+	ta, oka := errors.AsType[*tmux.Error](a)
+	tb, okb := errors.AsType[*tmux.Error](b)
+	if !oka || !okb {
+		return false
+	}
+	sa, sb := strings.TrimSpace(ta.Stderr), strings.TrimSpace(tb.Stderr)
+	return sa != "" && sa == sb
 }
 
 // refused reports whether tmux ran and refused a command; not a timeout,
