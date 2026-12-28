@@ -60,36 +60,40 @@ func run() error {
 	}
 	defer renderer.Close()
 
-	return runOverlayLoop(renderer, ps, content, query, positions)
+	target, err := pickLabel(renderer, ps, content, query, positions, promptChar)
+	if err != nil || target == nil {
+		return err
+	}
+	debugLog("jumping to row=%d col=%d", target.Pos.Row, target.Pos.Col)
+	return jumpToPosition(ps, content, target.Pos.Col, target.Pos.Row)
 }
 
-func runOverlayLoop(renderer *Renderer, ps *PaneState, content []string, query string, positions []Position) error {
-	// Save/restore screen.
-	var savedScreen string
+// pickLabel shows the labelled overlay and reads label keys from readKey
+// until they name a match: nil when the user cancels or types no label. The
+// pane's screen is back as it was when pickLabel returns, also on a panic, so
+// the caller's jump moves the cursor on the real content.
+func pickLabel(renderer *Renderer, ps *PaneState, content []string, query string, positions []Position,
+	readKey func(prompt string) (byte, bool, error)) (*Match, error) {
 	if ps.AlternateScreen {
 		// Capture with ANSI colors for proper restore.
 		out, err := tmuxCmd("capture-pane", "-ep", "-t", ps.PaneID)
 		if err != nil {
-			return fmt.Errorf("capture-pane colors: %w", err)
+			return nil, fmt.Errorf("capture-pane colors: %w", err)
 		}
-		savedScreen = strings.TrimSuffix(out, "\n")
+		savedScreen := strings.TrimSuffix(out, "\n")
 		renderer.write("\x1b[2J\x1b[H") // clear screen
-	} else {
-		renderer.EnterAltScreen()
-		renderer.write("\x1b[H")
-	}
-
-	cleanup := func() {
-		if ps.AlternateScreen {
+		defer func() {
 			renderer.write(colorRst + "\x1b[2J\x1b[H")
 			// Raw-mode programs turn off output processing, so a bare \n
 			// would not return to column 0.
 			renderer.write(strings.ReplaceAll(savedScreen, "\n", "\r\n"))
 			renderer.write(fmt.Sprintf("\x1b[%d;%dH", ps.CursorY+1, ps.CursorX+1))
 			renderer.write(colorRst)
-		} else {
-			renderer.ExitAltScreen()
-		}
+		}()
+	} else {
+		renderer.EnterAltScreen()
+		defer renderer.ExitAltScreen()
+		renderer.write("\x1b[H")
 	}
 
 	// Render with labels and wait for label key.
@@ -108,24 +112,20 @@ func runOverlayLoop(renderer *Renderer, ps *PaneState, content []string, query s
 	// Collect label chars one at a time, up to the max label length.
 	var label string
 	for len(label) < maxLabelLen {
-		ch, ok, err := promptChar("label:")
+		ch, ok, err := readKey("label:")
 		if err != nil {
-			cleanup()
-			return fmt.Errorf("label prompt: %w", err)
+			return nil, fmt.Errorf("label prompt: %w", err)
 		}
 		if !ok {
-			cleanup()
 			debugLog("label prompt timeout/cancel")
-			return nil
+			return nil, nil
 		}
 		label += string(ch)
 		debugLog("label input so far: %q", label)
 
-		// Exact match — jump immediately.
+		// Exact match: the caller jumps there.
 		if target := findMatchByLabel(matches, label); target != nil {
-			cleanup()
-			debugLog("jumping to row=%d col=%d", target.Pos.Row, target.Pos.Col)
-			return jumpToPosition(ps, content, target.Pos.Col, target.Pos.Row)
+			return target, nil
 		}
 
 		// Check if any labels still have this prefix — if not, bail.
@@ -141,9 +141,8 @@ func runOverlayLoop(renderer *Renderer, ps *PaneState, content []string, query s
 		}
 	}
 
-	cleanup()
 	debugLog("no match for label %q", label)
-	return nil
+	return nil, nil
 }
 
 func findMatchByLabel(matches []Match, label string) *Match {
