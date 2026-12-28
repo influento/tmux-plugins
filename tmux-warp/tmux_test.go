@@ -18,12 +18,15 @@ func TestJumpSteps(t *testing.T) {
 	}{
 		{"origin", content, 0, 0, 0, 0},
 		{"after an empty row", content, 1, 2, 2, 1},
-		{"row past end keeps x", content, 3, 99, 99, 3},
 		// runes, not bytes: "é" is 2 bytes but 1 rune
 		{"multibyte", []string{"éx"}, 1, 0, 0, 1},
 		// a combining mark shares a cell: "e" + U+0301 + "x" is 3 runes but
 		// 2 grid cells; 'x' (rune col 2) is 1 step right
 		{"combining mark", []string{"éx"}, 2, 0, 0, 1},
+		// zero-width characters share the preceding cell
+		{"zero-width", []string{"a\u200bx"}, 2, 0, 0, 1},
+		// wide runes still take one copy-mode cursor step
+		{"wide rune", []string{"宽x"}, 1, 0, 0, 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -121,23 +121,19 @@ func jumpArgs(paneID string, scrollPos, down, right int) []string {
 
 // jumpSteps returns the cursor-down and cursor-right steps that reach
 // (targetX, targetY) from the top-left of the captured content. targetX is a
-// rune index into the row; copy mode moves one grid cell per step, and a grid
-// cell holds one base rune plus any combining marks, so zero-width and
+// rune index into content[targetY]; copy mode moves one grid cell per step, and
+// a grid cell holds one base rune plus any combining marks, so zero-width and
 // combining runes share the previous cell and are not counted. Wide CJK and
 // emoji runes occupy a single grid cell, so they count as one.
 func jumpSteps(content []string, targetX, targetY int) (down, right int) {
-	if targetY < len(content) {
-		return targetY, cellCountPrefix(content[targetY], targetX)
-	}
-	return targetY, targetX
+	return targetY, cellCountPrefix(content[targetY], targetX)
 }
 
-// cellCountPrefix counts grid cells among the first n runes of s. A negative n
-// counts the whole string.
+// cellCountPrefix counts grid cells among the first n runes of s.
 func cellCountPrefix(s string, n int) int {
 	cells, i := 0, 0
 	for _, r := range s {
-		if n >= 0 && i >= n {
+		if i >= n {
 			break
 		}
 		if !isZeroWidth(r) {
