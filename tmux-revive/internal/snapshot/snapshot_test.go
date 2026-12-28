@@ -532,3 +532,112 @@ func TestStoreSnapshotPath(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreProtectSurvivesReplaceAndPrune(t *testing.T) {
+	t.Parallel()
+	st := &Store{Dir: t.TempDir()}
+	base := time.Date(2026, 11, 3, 14, 0, 0, 0, time.UTC)
+
+	orig := snapOf(sess("proj-a", win("w1", pane("p-orig", "/orig"))))
+	orig.Time = base
+	src, err := st.Write(orig, "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.WriteScrollback("p-orig", []byte("saved scrollback")); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Protect(src.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Protected(); got != src.Path {
+		t.Fatalf("Protected = %q, want %q", got, src.Path)
+	}
+
+	// Paths outside the store's snapshots folder are ignored.
+	if err := st.Protect(filepath.Join(t.TempDir(), "other.json")); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Protected(); got != src.Path {
+		t.Fatalf("Protected after outside path = %q, want %q", got, src.Path)
+	}
+
+	// Attempting to replace the protected snapshot keeps it intact.
+	next := snapOf(sess("proj-a", win("w1", pane("p-next", "/next"))))
+	next.Time = base.Add(time.Minute)
+	e2, err := st.Write(next, src.Path, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e2.Path == src.Path {
+		t.Fatalf("Write overwrote protected path %s", src.Path)
+	}
+	if got, err := st.Load(src.Path); err != nil || got.Sessions[0].Windows[0].Panes[0].Cwd != "/orig" {
+		t.Fatalf("protected snapshot changed or missing: %+v, %v", got, err)
+	}
+
+	// Further writes beyond keep prune older unprotected snapshots while
+	// keeping the protected snapshot and keep unprotected ones.
+	for i := 2; i <= 5; i++ {
+		s := snapOf(sess("proj-b", win("w2", pane("p-live", "/live"))))
+		s.Time = base.Add(time.Duration(i) * time.Minute)
+		if _, err := st.Write(s, "", 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	es, err := st.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != 3 {
+		t.Fatalf("entries = %d, want 3 (protected + 2 newest)", len(es))
+	}
+	if es[0].Path != src.Path {
+		t.Errorf("oldest kept = %s, want protected %s", es[0].Path, src.Path)
+	}
+
+	// Scrollback referenced by the protected snapshot is not pruned.
+	if err := st.PruneScrollback(map[string]bool{"p-live": true}); err != nil {
+		t.Fatal(err)
+	}
+	sbPath, err := st.ScrollbackPath("p-orig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(sbPath); err != nil {
+		t.Errorf("protected snapshot scrollback pruned: %v", err)
+	}
+
+	// Unprotecting a different path leaves src protected.
+	if err := st.Unprotect(es[len(es)-1].Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Protected(); got != src.Path {
+		t.Errorf("Protected after Unprotect(other) = %q, want %q", got, src.Path)
+	}
+
+	// Unprotecting src clears protection and allows the next write to prune it.
+	if err := st.Unprotect(src.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Protected(); got != "" {
+		t.Errorf("Protected after Unprotect(src) = %q, want empty", got)
+	}
+	last := snapOf(sess("proj-b", win("w2", pane("p-live", "/live"))))
+	last.Time = base.Add(6 * time.Minute)
+	if _, err := st.Write(last, "", 2); err != nil {
+		t.Fatal(err)
+	}
+	es, err = st.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != 2 {
+		t.Fatalf("entries after unprotect = %d, want 2", len(es))
+	}
+	for _, e := range es {
+		if e.Path == src.Path {
+			t.Errorf("unprotected snapshot %s was not pruned", src.Path)
+		}
+	}
+}

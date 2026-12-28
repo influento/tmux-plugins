@@ -42,8 +42,48 @@ type Entry struct {
 	Time time.Time
 }
 
-func (s *Store) snapDir() string   { return filepath.Join(s.Dir, "snapshots") }
-func (s *Store) scrollDir() string { return filepath.Join(s.Dir, "scrollback") }
+func (s *Store) snapDir() string       { return filepath.Join(s.Dir, "snapshots") }
+func (s *Store) scrollDir() string     { return filepath.Join(s.Dir, "scrollback") }
+func (s *Store) protectedFile() string { return filepath.Join(s.Dir, "protected") }
+
+// Protected returns the path of the protected snapshot, or "" when none
+// is protected.
+func (s *Store) Protected() string {
+	b, err := os.ReadFile(s.protectedFile())
+	if err != nil {
+		return ""
+	}
+	name := strings.TrimSpace(string(b))
+	if name == "" || filepath.Base(name) != name {
+		return ""
+	}
+	return filepath.Join(s.snapDir(), name)
+}
+
+// Protect pins a snapshot in this store so that later writes neither
+// replace nor prune it. A path outside the store's snapshots folder is
+// ignored.
+func (s *Store) Protect(path string) error {
+	if path == "" || filepath.Clean(filepath.Dir(path)) != filepath.Clean(s.snapDir()) {
+		return nil
+	}
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+	return WriteAtomic(s.Dir, s.protectedFile(), []byte(filepath.Base(path)+"\n"))
+}
+
+// Unprotect clears the protection when path is the currently protected
+// snapshot.
+func (s *Store) Unprotect(path string) error {
+	if path == "" || s.Protected() != filepath.Clean(path) {
+		return nil
+	}
+	if err := os.Remove(s.protectedFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
 
 // Entries lists the snapshot files, oldest first.
 func (s *Store) Entries() ([]Entry, error) {
@@ -155,6 +195,9 @@ func (s *Store) Write(snap *Snapshot, replace string, keep int) (Entry, error) {
 			t = newest.Add(time.Nanosecond)
 		}
 	}
+	if replace != "" && filepath.Clean(replace) == s.Protected() {
+		replace = ""
+	}
 	path := filepath.Join(dir, t.Format(nameLayout)+".json")
 	for exists(path) && path != replace {
 		t = t.Add(time.Nanosecond)
@@ -189,12 +232,19 @@ func (s *Store) prune(keep int) error {
 	if err != nil {
 		return err
 	}
+	protected := s.Protected()
+	unprotected := make([]Entry, 0, len(es))
+	for _, e := range es {
+		if e.Path != protected {
+			unprotected = append(unprotected, e)
+		}
+	}
 	errs := []error{removeStaleTemps(s.snapDir())}
-	for len(es) > keep {
-		if err := os.Remove(es[0].Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	for len(unprotected) > keep {
+		if err := os.Remove(unprotected[0].Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
-		es = es[1:]
+		unprotected = unprotected[1:]
 	}
 	return errors.Join(errs...)
 }

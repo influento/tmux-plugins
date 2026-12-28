@@ -1386,3 +1386,55 @@ func TestRestoredShellReadsItsPaneSize(t *testing.T) {
 		}
 	}
 }
+
+// A failed restore still marks the server ready, and protects its source
+// snapshot so later saves do not push it out; a later successful restore of
+// that snapshot clears the protection.
+func TestFailedRestoreProtectsSourceSnapshot(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "set -g @revive_snapshots 2\n")
+	refused := oneShell("proj-a", "1", e.Home, "")
+	refused.Windows[0].Width = 100000 // tmux: "width too large"
+	e.writeSnapshot(t, []snapshot.Session{refused, oneShell("proj-b", "2", e.Home, "")})
+	_, src := e.latest(t)
+
+	out, err := e.Cmd(t, "tmux-revive", "restore").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "create sessions") {
+		t.Fatalf("restore: err=%v, want the refused session reported:\n%s", err, out)
+	}
+	if got := e.store.Protected(); got != src.Path {
+		t.Fatalf("Protected = %q, want %q", got, src.Path)
+	}
+
+	// Write enough new snapshots to push out unprotected history past @revive_snapshots.
+	for i := range 4 {
+		e.mustTmux(t, "new-window", "-d", "-t", "=proj-b:")
+		e.saveNow(t)
+		e.waitSnapshot(t, "the new window saved", func(s *snapshot.Snapshot) bool { return s.Panes() == i+2 })
+	}
+	es, err := e.store.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != 3 || es[0].Path != src.Path {
+		t.Fatalf("entries = %v, want protected %s plus 2 newest", es, src.Path)
+	}
+	if _, err := e.store.Load(src.Path); err != nil {
+		t.Errorf("protected source snapshot unreadable: %v", err)
+	}
+
+	// A successful restore of a protected snapshot clears its protection.
+	good := oneShell("proj-c", "3", e.Home, "")
+	goodSnap := &snapshot.Snapshot{Version: snapshot.Version, Time: time.Now(), Sessions: []snapshot.Session{good}}
+	goodEntry, err := e.store.Write(goodSnap, "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.Protect(goodEntry.Path); err != nil {
+		t.Fatal(err)
+	}
+	e.revive(t, "restore", "--from", filepath.Base(goodEntry.Path))
+	if got := e.store.Protected(); got != "" {
+		t.Errorf("Protected after successful restore = %q, want empty", got)
+	}
+}

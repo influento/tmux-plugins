@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -54,6 +55,11 @@ func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from sna
 	rep, ran, err = func() (Report, bool, error) {
 		unlock, err := lockfile.Lock(ctx, r.lockPath("save"))
 		if err != nil {
+			if from.Path != "" {
+				if perr := r.Store.Protect(from.Path); perr != nil {
+					r.logf("protect snapshot %s: %v", filepath.Base(from.Path), perr)
+				}
+			}
 			return Report{From: from}, true, err
 		}
 		defer unlock()
@@ -84,6 +90,15 @@ func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from sna
 		}
 		if rerr != nil {
 			err = errors.Join(err, rerr)
+		}
+		if from.Path != "" {
+			if err != nil {
+				if perr := r.Store.Protect(from.Path); perr != nil {
+					r.logf("protect snapshot %s: %v", filepath.Base(from.Path), perr)
+				}
+			} else if perr := r.Store.Unprotect(from.Path); perr != nil {
+				r.logf("unprotect snapshot %s: %v", filepath.Base(from.Path), perr)
+			}
 		}
 		return rep, true, err
 	}()
