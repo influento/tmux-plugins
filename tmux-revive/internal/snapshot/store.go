@@ -130,7 +130,17 @@ func (s *Store) Write(snap *Snapshot, replace string, keep int) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
+	es, err := s.Entries()
+	if err != nil {
+		return Entry{}, err
+	}
 	t := snap.Time.UTC()
+	// Keep names strictly increasing across backward clock steps.
+	if len(es) > 0 {
+		if newest := es[len(es)-1].Time; !t.After(newest) {
+			t = newest.Add(time.Nanosecond)
+		}
+	}
 	path := filepath.Join(dir, t.Format(nameLayout)+".json")
 	for exists(path) && path != replace {
 		t = t.Add(time.Nanosecond)

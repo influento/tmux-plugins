@@ -126,6 +126,81 @@ func TestStoreKeepsTheNewest(t *testing.T) {
 	}
 }
 
+func TestStoreWriteAfterBackwardClockStep(t *testing.T) {
+	t.Parallel()
+	st := &Store{Dir: t.TempDir()}
+	base := time.Date(2026, 11, 3, 14, 0, 0, 0, time.UTC)
+	const keep = 3
+	for i := range keep {
+		s := snapOf(sess("proj-a", win("w1", pane("p1", "/a"))))
+		s.Time = base.Add(time.Duration(i) * time.Minute)
+		s.Sessions[0].LastAttached = int64(i)
+		if _, err := st.Write(s, "", keep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newestBefore := base.Add((keep - 1) * time.Minute)
+
+	// Clock steps back before every existing snapshot: the new save must
+	// still sort last, survive prune, and be returned by Latest.
+	back1 := snapOf(sess("proj-a", win("w1", pane("p1", "/a"))))
+	back1.Time = base.Add(-time.Hour)
+	back1.Sessions[0].LastAttached = 10
+	e1, err := st.Write(back1, "", keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e1.Time.After(newestBefore) {
+		t.Fatalf("first backward entry time = %v, want after %v", e1.Time, newestBefore)
+	}
+	latest, gotE, ok, err := st.Latest()
+	if err != nil || !ok || latest.Sessions[0].LastAttached != 10 || gotE.Path != e1.Path {
+		t.Fatalf("Latest after first backward write = %+v %v %v %v, want LastAttached=10 at %s", latest, gotE, ok, err, e1.Path)
+	}
+	es, err := st.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != keep || es[len(es)-1].Path != e1.Path {
+		t.Fatalf("entries = %v, want %d ending with %s", es, keep, e1.Path)
+	}
+
+	// A second save while still behind the previous wall time sorts after the first.
+	back2 := snapOf(sess("proj-a", win("w1", pane("p1", "/a"))))
+	back2.Time = base.Add(-59 * time.Minute)
+	back2.Sessions[0].LastAttached = 11
+	e2, err := st.Write(back2, "", keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e2.Time.After(e1.Time) {
+		t.Fatalf("second backward entry time = %v, want after %v", e2.Time, e1.Time)
+	}
+	latest, gotE, ok, err = st.Latest()
+	if err != nil || !ok || latest.Sessions[0].LastAttached != 11 || gotE.Path != e2.Path {
+		t.Fatalf("Latest after second backward write = %+v %v %v %v, want LastAttached=11 at %s", latest, gotE, ok, err, e2.Path)
+	}
+
+	// Replacing the newest snapshot while still behind removes the old file and wins Latest.
+	back3 := snapOf(sess("proj-a", win("w1", pane("p1", "/a"))))
+	back3.Time = base.Add(-58 * time.Minute)
+	back3.Sessions[0].LastAttached = 12
+	e3, err := st.Write(back3, e2.Path, keep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e3.Time.After(e2.Time) {
+		t.Fatalf("replaced backward entry time = %v, want after %v", e3.Time, e2.Time)
+	}
+	if _, err := os.Stat(e2.Path); !os.IsNotExist(err) {
+		t.Errorf("replaced snapshot %s still exists: %v", e2.Path, err)
+	}
+	latest, gotE, ok, err = st.Latest()
+	if err != nil || !ok || latest.Sessions[0].LastAttached != 12 || gotE.Path != e3.Path {
+		t.Fatalf("Latest after replace = %+v %v %v %v, want LastAttached=12 at %s", latest, gotE, ok, err, e3.Path)
+	}
+}
+
 func TestStoreReplace(t *testing.T) {
 	st := &Store{Dir: t.TempDir()}
 	s := snapOf(sess("proj-a"))
