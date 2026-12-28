@@ -146,11 +146,20 @@ func (e *env) resumeJSON(t *testing.T) []resumeRow {
 	if code != 0 {
 		t.Fatalf("resume --json: exit %d, %s", code, stderr)
 	}
-	var rows []resumeRow
-	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+	var got struct {
+		Version  int
+		Sessions []resumeRow
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("%v: %q", err, out)
 	}
-	return rows
+	if got.Version != 1 {
+		t.Errorf("resume --json: version %d; want 1: %q", got.Version, out)
+	}
+	if got.Sessions == nil {
+		t.Errorf("resume --json: no sessions list: %q", out)
+	}
+	return got.Sessions
 }
 
 // resume --json gives every agent's sessions of the last 7 days, the

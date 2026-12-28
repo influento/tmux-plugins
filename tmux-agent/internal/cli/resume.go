@@ -31,6 +31,12 @@ const resumeSpan = 7 * 24 * time.Hour
 // start the command, with the popup open.
 const typeHereTimeout = 8 * time.Second
 
+// pastSessionsJSON is what `resume --json` prints.
+type pastSessionsJSON struct {
+	Version  int                 `json:"version"`
+	Sessions []agent.PastSession `json:"sessions"`
+}
+
 // resumeCommand shows the sessions of every agent that can go on: on the
 // terminal, in a popup on a client, or as JSON.
 func (a *app) resumeCommand(args []string, stdin io.Reader) error {
@@ -57,7 +63,7 @@ func (a *app) resumeCommand(args []string, stdin io.Reader) error {
 		}
 		enc := json.NewEncoder(a.stdout)
 		enc.SetIndent("", "  ")
-		return enc.Encode(sessions)
+		return enc.Encode(pastSessionsJSON{Version: contractVersion, Sessions: sessions})
 	}
 	if *pane == "" {
 		return errors.New("not inside tmux: pass --pane")
