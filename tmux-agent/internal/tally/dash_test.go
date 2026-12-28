@@ -265,6 +265,26 @@ func TestDashboardRules(t *testing.T) {
 	}
 }
 
+// The acts come in the blocks' order, and a block's in its rules' order.
+func TestDashboardActsOrder(t *testing.T) {
+	t.Parallel()
+	sub := spent("claude", "s1", "proj-a", time.Hour, out(3))
+	sub.Subagent, sub.Type = true, "Explore"
+	d := dashOf([]Entry{spent("claude", "s1", "proj-a", time.Hour, out(7)), sub}, Calls{
+		Session: Entry{Agent: "claude", Session: "s1", Parent: "s1"}, Known: true,
+		Returns: []store.IdleReturn{{At: dashNow.Add(-time.Hour), Tokens: 1e6, Model: "claude-model", Hour: true}},
+	})
+	want := []Act{
+		{"2", "proj-a is 100% of the period, none the period before"},
+		{"6–7", "cold returns are 10% of Claude's spend"},
+		{"6–7", "proj-a's subagents are 30% of its spend"},
+		{"8", "proj-a is 100% of Claude's spend, $100"},
+	}
+	if !slices.Equal(d.Acts, want) {
+		t.Errorf("acts = %q; want %q", d.Acts, want)
+	}
+}
+
 // The period's entries add up by agent, repository, model and day. An
 // entry without a price counts only its tokens, one of the period before
 // only for its repository's spend then, and an older one for nothing.
