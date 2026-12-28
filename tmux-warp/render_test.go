@@ -98,6 +98,15 @@ func TestRenderOverlayKeepsEveryColumn(t *testing.T) {
 		{"overlapping matches", "aaa", []Match{
 			{Pos: Position{Col: 0}, Label: "j"}, {Pos: Position{Col: 1}, Label: "f"}}, 2,
 			"jfa", "llh"},
+		{"dense multi-char labels skip overlap", "aaa", []Match{
+			{Pos: Position{Col: 0}, Label: "jj"},
+			{Pos: Position{Col: 1}, Label: "jf"},
+			{Pos: Position{Col: 2}, Label: "jh"}}, 1,
+			"jjjh", "llll"},
+		{"dense multi-char label skips left overlap", "aaa", []Match{
+			{Pos: Position{Col: 1}, Label: "jj"},
+			{Pos: Position{Col: 0}, Label: "jf"}}, 1,
+			"ajj", "hll"},
 	}
 	letter := map[string]byte{"label": 'l', "hit": 'h', "dim": 'd'}
 	for _, tc := range tests {

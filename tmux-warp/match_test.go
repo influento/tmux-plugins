@@ -103,6 +103,68 @@ func TestAssignLabelsEmpty(t *testing.T) {
 	}
 }
 
+func TestAssignLabelsSkipsOverlapping(t *testing.T) {
+	// 10 adjacent matches on one row require 2-char labels.
+	positions := make([]Position, 10)
+	for i := range positions {
+		positions[i] = Position{Row: 0, Col: i}
+	}
+
+	t.Run("cursor at start", func(t *testing.T) {
+		matches := AssignLabels(positions, 0, 0)
+		if len(matches) != 10 {
+			t.Fatalf("got %d matches, want 10", len(matches))
+		}
+		seen := make(map[Position]bool)
+		wantLabelled := 0
+		for _, m := range matches {
+			if m.Pos.Col%2 == 0 {
+				if len(m.Label) != 2 {
+					t.Errorf("col %d: got label %q, want 2-char label", m.Pos.Col, m.Label)
+				}
+				wantLabelled++
+				for j := range len(m.Label) {
+					p := Position{Row: m.Pos.Row, Col: m.Pos.Col + j}
+					if seen[p] {
+						t.Errorf("cell %v covered by multiple labels", p)
+					}
+					seen[p] = true
+				}
+			} else if m.Label != "" {
+				t.Errorf("col %d: got label %q, want empty (overlaps col %d)", m.Pos.Col, m.Label, m.Pos.Col-1)
+			}
+		}
+		if wantLabelled != 5 {
+			t.Errorf("got %d labelled matches, want 5", wantLabelled)
+		}
+	})
+
+	t.Run("cursor in middle", func(t *testing.T) {
+		matches := AssignLabels(positions, 5, 0)
+		byCol := make(map[int]string, len(matches))
+		seen := make(map[Position]bool)
+		for _, m := range matches {
+			byCol[m.Pos.Col] = m.Label
+			for j := range len(m.Label) {
+				p := Position{Row: m.Pos.Row, Col: m.Pos.Col + j}
+				if seen[p] {
+					t.Errorf("cell %v covered by multiple labels", p)
+				}
+				seen[p] = true
+			}
+		}
+		if byCol[5] == "" {
+			t.Error("closest match (col 5) should be labelled")
+		}
+		if byCol[4] != "" || byCol[6] != "" {
+			t.Errorf("cols 4 and 6 overlap col 5's 2-char label, got %q and %q", byCol[4], byCol[6])
+		}
+		if byCol[3] == "" || byCol[7] == "" {
+			t.Errorf("cols 3 and 7 do not overlap col 5, got %q and %q", byCol[3], byCol[7])
+		}
+	})
+}
+
 func containsByte(b []byte, c byte) bool {
 	for _, x := range b {
 		if x == c {

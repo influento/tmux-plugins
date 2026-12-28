@@ -50,6 +50,8 @@ func FindMatches(content []string, query string) []Position {
 }
 
 // AssignLabels assigns labels to matches sorted by distance from cursor.
+// A match whose multi-char label would overlap a closer match's label is left
+// unlabelled so labels stay readable.
 func AssignLabels(positions []Position, cursorX, cursorY int) []Match {
 	if len(positions) == 0 {
 		return nil
@@ -75,14 +77,29 @@ func AssignLabels(positions []Position, cursorX, cursorY int) []Match {
 	labels := generateLabels(len(items), labelKeys)
 
 	matches := make([]Match, len(items))
+	occupied := make(map[Position]struct{})
+	labelIdx := 0
 	for i, item := range items {
 		label := ""
-		if i < len(labels) {
-			label = labels[i]
+		if labelIdx < len(labels) && !labelOverlaps(occupied, item.pos, len(labels[labelIdx])) {
+			label = labels[labelIdx]
+			labelIdx++
+			for j := range len(label) {
+				occupied[Position{Row: item.pos.Row, Col: item.pos.Col + j}] = struct{}{}
+			}
 		}
 		matches[i] = Match{Pos: item.pos, Label: label}
 	}
 	return matches
+}
+
+func labelOverlaps[T any](occupied map[Position]T, pos Position, width int) bool {
+	for j := range width {
+		if _, taken := occupied[Position{Row: pos.Row, Col: pos.Col + j}]; taken {
+			return true
+		}
+	}
+	return false
 }
 
 func generateLabels(n int, keys []byte) []string {

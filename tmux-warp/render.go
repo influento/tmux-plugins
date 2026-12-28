@@ -71,7 +71,7 @@ func (r *Renderer) RenderOverlay(content []string, matches []Match, queryLen int
 // so the text keeps its place: a label replaces the head of its match and the
 // rest of the match stays. Label characters that extend past the end of their
 // line are still emitted, so multi-char labels on matches near the right edge
-// stay fully visible.
+// stay fully visible. A label that would overlap an earlier label is skipped.
 func renderOverlayBuffer(content []string, matches []Match, queryLen, height int) string {
 	// Label characters at match positions, plus the furthest column a label
 	// reaches on each row (so we can render past end-of-line).
@@ -81,11 +81,13 @@ func renderOverlayBuffer(content []string, matches []Match, queryLen, height int
 	}
 	labelOverlay := make(map[Position]labelCell)
 	labelRowEnd := make(map[int]int) // row -> exclusive max column reached by a label
-	for i, m := range matches {
-		if m.Label == "" {
+	shown := 0
+	for _, m := range matches {
+		if m.Label == "" || labelOverlaps(labelOverlay, m.Pos, len(m.Label)) {
 			continue
 		}
-		color := labelColors[i%len(labelColors)]
+		color := labelColors[shown%len(labelColors)]
+		shown++
 		for j := 0; j < len(m.Label); j++ {
 			pos := Position{Row: m.Pos.Row, Col: m.Pos.Col + j}
 			labelOverlay[pos] = labelCell{ch: m.Label[j], color: color}
