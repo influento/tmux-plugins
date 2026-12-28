@@ -69,6 +69,8 @@ func newResolver(agent string, tallies []store.Usage, at Attribution) *resolver 
 }
 
 // parentOf is the session that started a session, or "".
+// Attribution runs per agent, so a parent recorded under another agent is
+// not followed.
 func (r *resolver) parentOf(session string) string {
 	u, ok := r.tallies[session]
 	if !ok {
