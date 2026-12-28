@@ -368,3 +368,46 @@ func TestRenderHitsWide(t *testing.T) {
 		}
 	}
 }
+
+func TestRunwayLegend(t *testing.T) {
+	t.Parallel()
+	v := View{
+		Palette: testPalette,
+		Marks:   map[string][2]string{"agy": {"✦", "blue"}, "claude": {"◆", "yellow"}},
+		Loc:     time.UTC,
+	}
+
+	t.Run("plans and past weeks", func(t *testing.T) {
+		t.Parallel()
+		b := v.runway(tally.Dashboard{Plans: []tally.Plan{
+			{Agent: "claude", Name: "pro"},
+			{Agent: "agy", Name: "team"},
+		}}, 80)
+		if len(b.body) == 0 {
+			t.Fatal("runway returned empty body")
+		}
+		want := "━ ◆ pro   ━ ✦ team   ━ past weeks"
+		if got := text(b.body[0]); got != want {
+			t.Errorf("legend = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("no plans", func(t *testing.T) {
+		t.Parallel()
+		b := v.runway(tally.Dashboard{}, 80)
+		if len(b.body) == 0 {
+			t.Fatal("runway returned empty body")
+		}
+		if got, want := text(b.body[0]), "━ past weeks"; got != want {
+			t.Errorf("legend = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("narrow width", func(t *testing.T) {
+		t.Parallel()
+		b := v.runway(tally.Dashboard{Plans: []tally.Plan{{Agent: "agy", Name: "team"}}}, 20)
+		if len(b.body) != 0 {
+			t.Errorf("narrow runway body len = %d, want 0", len(b.body))
+		}
+	})
+}

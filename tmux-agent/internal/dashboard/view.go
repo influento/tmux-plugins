@@ -339,7 +339,6 @@ func (v View) runway(d tally.Dashboard, w int) block {
 		labels[row] = l
 	}
 	legend := line{}
-	defer func() { b.body[0] = append(legend, s("━ ", p.Overlay0), s("past weeks", p.Subtext0)) }()
 	for i, pl := range d.Plans {
 		colour := v.planColour(d, i)
 		legend = append(legend, s("━ ", colour), s(v.mark(pl.Agent)+" "+pl.Name+"   ", p.Subtext0))
@@ -379,6 +378,7 @@ func (v View) runway(d tally.Dashboard, w int) block {
 			place(int(Y(*wk.Projected))/4, line{bold(fmt.Sprintf("%s %d%% at reset", v.mark(pl.Agent), int(*wk.Projected)), colour)})
 		}
 	}
+	legend = append(legend, s("━ ", p.Overlay0), s("past weeks", p.Subtext0))
 	yl := map[int]string{0: "100%", int(Y(75)) / 4: " 75%", int(Y(50)) / 4: " 50%", int(Y(25)) / 4: " 25%", ch - 1: "  0%"}
 	b.body = append(b.body, legend, nil)
 	for i, l := range g.lines() {
