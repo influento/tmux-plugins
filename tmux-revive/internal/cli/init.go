@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/hookjob"
+	"github.com/influento/tmux-plugins/internal/shell"
 	"github.com/influento/tmux-plugins/tmux-revive/internal/revive"
 )
 
@@ -61,9 +62,9 @@ func (a *app) tmuxInit(ctx context.Context) error {
 	return err
 }
 
-func (a *app) shellInit(shell string) error {
-	if shell != "zsh" {
-		return fmt.Errorf("shell-init: %q is not supported; only zsh", shell)
+func (a *app) shellInit(name string) error {
+	if name != "zsh" {
+		return fmt.Errorf("shell-init: %q is not supported; only zsh", name)
 	}
 	progs := revive.DefaultPrograms
 	if a.getenv("TMUX") != "" {
@@ -73,11 +74,7 @@ func (a *app) shellInit(shell string) error {
 			progs = v
 		}
 	}
-	var quoted []string
-	for p := range strings.FieldsSeq(progs) {
-		quoted = append(quoted, zshQuote(p))
-	}
-	fmt.Fprintf(a.stdout, zshInit, strings.Join(quoted, " "))
+	fmt.Fprintf(a.stdout, zshInit, shell.Join(strings.Fields(progs)))
 	return nil
 }
 
@@ -106,7 +103,3 @@ add-zsh-hook chpwd _tmux_revive_chpwd
 add-zsh-hook preexec _tmux_revive_preexec
 add-zsh-hook precmd _tmux_revive_precmd
 `
-
-func zshQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}

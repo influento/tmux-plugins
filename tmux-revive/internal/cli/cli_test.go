@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
+	"github.com/influento/tmux-plugins/internal/tmux"
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-revive/internal/revive"
 )
 
 func TestParseWhen(t *testing.T) {
@@ -53,7 +56,7 @@ func TestUsageAndVersion(t *testing.T) {
 	}
 }
 
-// The zsh hooks are valid zsh, and quote the program names they hold.
+// The zsh hooks are valid zsh, and hold the default program names.
 func TestShellInitZsh(t *testing.T) {
 	a := newApp("dev", nil, nil, func(string) string { return "" })
 	var out bytes.Buffer
@@ -62,7 +65,8 @@ func TestShellInitZsh(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := out.String()
-	for _, want := range []string{"add-zsh-hook chpwd", "ZSH_SUBSHELL", "'nvim'", "'ssh'", "&!"} {
+	programs := "_tmux_revive_programs=(vi vim nvim emacs man less more tail top htop irssi weechat mutt ssh)\n"
+	for _, want := range []string{"add-zsh-hook chpwd", "ZSH_SUBSHELL", programs, "&!"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("script lacks %q:\n%s", want, script)
 		}
@@ -80,6 +84,42 @@ func TestShellInitZsh(t *testing.T) {
 	}
 	if b, err := exec.Command(zsh, "-n", f).CombinedOutput(); err != nil {
 		t.Errorf("zsh -n: %v\n%s", err, b)
+	}
+}
+
+// A program name from @revive_programs that zsh would expand or split
+// reaches the hooks as the one word it is.
+func TestShellInitQuotesPrograms(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{})
+	s.MustTmux(t, "set-option", "-g", revive.OptPrograms, "nvim it's =notes $HOME;x *.go")
+
+	var out bytes.Buffer
+	a := newApp("dev", &out, io.Discard, func(k string) string {
+		if k == "TMUX" {
+			return s.Socket + ",0,0"
+		}
+		return ""
+	})
+	a.tmux = &tmux.Client{Socket: s.Socket, Env: s.Environ(), Timeout: 5 * time.Second}
+	if err := a.shellInit("zsh"); err != nil {
+		t.Fatal(err)
+	}
+	script := out.String()
+	if want := `_tmux_revive_programs=(nvim 'it'\''s' '=notes' '$HOME;x' '*.go')` + "\n"; !strings.Contains(script, want) {
+		t.Errorf("script lacks %q:\n%s", want, script)
+	}
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh not installed")
+	}
+	f := filepath.Join(t.TempDir(), "init.zsh")
+	if err := os.WriteFile(f, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := exec.Command(zsh, "-f", "-c", `source "$1" && print -rl -- "${_tmux_revive_programs[@]}"`, "zsh", f).CombinedOutput()
+	if want := "nvim\nit's\n=notes\n$HOME;x\n*.go\n"; err != nil || string(got) != want {
+		t.Errorf("zsh holds the programs %q (%v), want %q", got, err, want)
 	}
 }
 
