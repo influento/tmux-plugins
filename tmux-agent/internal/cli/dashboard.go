@@ -62,13 +62,10 @@ func (a *app) dashboard(args []string, stdin io.Reader) int {
 		fmt.Fprintf(a.stderr, "tmux-agent dashboard: %v\n", err)
 		return 1
 	}
-	build := func() tally.Dashboard {
-		in.Now, in.Period, in.Agent = time.Now(), dashPeriods[pi].d, agents[ai]
-		return tally.BuildDashboard(in)
-	}
+	s := &dashState{in: in, agents: agents, pi: pi, ai: ai}
+	s.rebuild(time.Now())
 	if *asJSON {
-		d := build()
-		if err := d.WriteJSON(a.stdout); err != nil {
+		if err := s.data.WriteJSON(a.stdout); err != nil {
 			fmt.Fprintf(a.stderr, "tmux-agent dashboard: %v\n", err)
 			return 1
 		}
@@ -80,7 +77,133 @@ func (a *app) dashboard(args []string, stdin io.Reader) int {
 		return 1
 	}
 	defer t.close()
-	view := dashboard.View{Palette: theme.Read(context.Background(), a.tmux), Marks: map[string][2]string{}, Agents: agents, Loc: time.Local}
+	s.view = a.dashView(agents)
+	a.dashLoop(s, t)
+	return code
+}
+
+// dashState holds the interactive dashboard's selection, scroll, rendered
+// layout and underlying data.
+type dashState struct {
+	in     tally.DashInput
+	agents []string
+	pi, ai int
+	view   dashboard.View
+	data   tally.Dashboard
+	lines  []string
+	hits   []dashboard.Hit
+	scroll int
+}
+
+// rebuild recomputes the dashboard data for the current period, agent and time.
+func (s *dashState) rebuild(now time.Time) {
+	s.in.Now = now
+	s.in.Period = dashPeriods[s.pi].d
+	s.in.Agent = s.agents[s.ai]
+	s.data = tally.BuildDashboard(s.in)
+}
+
+func (s *dashState) clampScroll() {
+	s.scroll = max(0, min(s.scroll, len(s.lines)-s.view.Height))
+}
+
+// draw renders the dashboard for t's size and writes the visible slice.
+func (s *dashState) draw(t *term) {
+	s.view.Width, s.view.Height = t.size()
+	s.lines, s.hits = dashboard.Render(s.data, s.view)
+	s.clampScroll()
+	t.draw(s.lines[s.scroll:min(len(s.lines), s.scroll+s.view.Height)])
+}
+
+// press takes the key k, and reports whether it ends the dashboard.
+func (s *dashState) press(k string) bool {
+	if b, x, y, isMouse := mouse(k); isMouse {
+		switch b {
+		case mouseWheelUp:
+			s.scroll -= wheelLines
+		case mouseWheelDown:
+			s.scroll += wheelLines
+		case mouseLeft:
+			s.click(x, y)
+		}
+		return false
+	}
+	switch k {
+	case "q", "\x1b", "\x03":
+		return true
+	case "a":
+		s.ai = (s.ai + 1) % len(s.agents)
+	case "j", "\x1b[B":
+		s.scroll++
+	case "k", "\x1b[A":
+		s.scroll--
+	case " ", "\x1b[6~":
+		s.scroll += s.view.Height - 1
+	case "\x1b[5~":
+		s.scroll -= s.view.Height - 1
+	default:
+		for i, p := range dashPeriods {
+			if k == string(p.key) {
+				s.pi = i
+			}
+		}
+	}
+	return false
+}
+
+func (s *dashState) click(x, y int) {
+	pick := ""
+	for _, h := range s.hits {
+		if h.Line == s.scroll+y && h.From <= x && x < h.To {
+			pick = h.Pick
+		}
+	}
+	if name, ok := strings.CutPrefix(pick, "period "); ok {
+		if i := slices.IndexFunc(dashPeriods, func(p dashPeriod) bool { return p.name == name }); i >= 0 {
+			s.pi = i
+		}
+	} else if name, ok := strings.CutPrefix(pick, "agent "); ok {
+		if i := slices.Index(s.agents, name); i >= 0 {
+			s.ai = i
+		}
+	}
+}
+
+// drainKeys takes the key that woke the loop and any keys waiting behind it
+// before the next draw: a turn of the wheel is some 20 of them, and a draw
+// for each lagged behind. A change of the period or the agent draws first:
+// a click after it is on what that draws.
+func (s *dashState) drainKeys(k string, ok bool, keys <-chan string) bool {
+	was := [2]int{s.pi, s.ai}
+	for {
+		if !ok || s.press(k) {
+			return true
+		}
+		s.clampScroll()
+		if [2]int{s.pi, s.ai} != was {
+			s.rebuild(time.Now())
+			return false
+		}
+		select {
+		case k, ok = <-keys:
+		default:
+			return false
+		}
+	}
+}
+
+type dashRead struct {
+	in  tally.DashInput
+	err error
+}
+
+func (a *app) dashView(agents []string) dashboard.View {
+	view := dashboard.View{
+		Palette: theme.Read(context.Background(), a.tmux),
+		Marks:   map[string][2]string{},
+		Agents:  agents,
+		Loc:     time.Local,
+	}
 	for _, p := range dashPeriods {
 		view.Periods = append(view.Periods, p.name)
 	}
@@ -90,87 +213,35 @@ func (a *app) dashboard(args []string, stdin io.Reader) int {
 			view.Marks[ag.Name()] = [2]string{glyph, colour}
 		}
 	}
+	return view
+}
+
+// dashLoop runs the interactive dashboard until the user quits or the
+// terminal closes.
+func (a *app) dashLoop(s *dashState, t *term) {
 	// The dashboard shows the tallies as they are at once, and again once
 	// the read of what the transcripts gained (seconds: every subagent's
 	// files) ends; the keys never wait for a read.
-	type read struct {
-		in  tally.DashInput
-		err error
-	}
-	fresh, reading := make(chan read, 1), false
-	reread := func() {
-		reading = true
-		go func() {
-			in, err := a.dashReread()
-			fresh <- read{in, err}
-		}()
-	}
+	fresh := make(chan dashRead, 1)
+	reading := false
 	tick := time.NewTicker(dashRedraw)
 	defer tick.Stop()
-	d, scroll, first := build(), 0, true
-	var hits []dashboard.Hit
-	// press takes the key k, and reports whether it ends the dashboard.
-	press := func(k string) bool {
-		if b, x, y, isMouse := mouse(k); isMouse {
-			switch b {
-			case mouseWheelUp:
-				scroll -= wheelLines
-			case mouseWheelDown:
-				scroll += wheelLines
-			case mouseLeft:
-				pick := ""
-				for _, h := range hits {
-					if h.Line == scroll+y && h.From <= x && x < h.To {
-						pick = h.Pick
-					}
-				}
-				if name, ok := strings.CutPrefix(pick, "period "); ok {
-					pi = slices.IndexFunc(dashPeriods, func(p dashPeriod) bool { return p.name == name })
-				} else if name, ok := strings.CutPrefix(pick, "agent "); ok {
-					ai = slices.Index(agents, name)
-				}
-			}
-		} else {
-			switch {
-			case k == "q" || k == "\x1b" || k == "\x03":
-				return true
-			case k == "a":
-				ai = (ai + 1) % len(agents)
-			case k == "j" || k == "\x1b[B":
-				scroll++
-			case k == "k" || k == "\x1b[A":
-				scroll--
-			case k == " " || k == "\x1b[6~":
-				scroll += view.Height - 1
-			case k == "\x1b[5~":
-				scroll -= view.Height - 1
-			default:
-				for i, p := range dashPeriods {
-					if k == string(p.key) {
-						pi = i
-					}
-				}
-			}
-		}
-		return false
-	}
+	first := true
 	for {
-		view.Width, view.Height = t.size()
-		var lines []string
-		lines, hits = dashboard.Render(d, view)
-		scroll = max(0, min(scroll, len(lines)-view.Height))
-		t.draw(lines[scroll:min(len(lines), scroll+view.Height)])
+		s.draw(t)
 		if first {
 			first = false
-			reread() // after the draw, whose processors it would take
+			reading = true
+			go a.dashRereadAsync(fresh) // after the draw, whose processors it would take
 		}
 		select {
 		case <-t.stop:
-			return code
+			return
 		case <-t.resized:
 		case <-tick.C:
 			if !reading {
-				reread()
+				reading = true
+				go a.dashRereadAsync(fresh)
 			}
 		case r := <-fresh:
 			reading = false
@@ -178,31 +249,19 @@ func (a *app) dashboard(args []string, stdin io.Reader) int {
 				a.logf("dashboard: %v", r.err)
 				break
 			}
-			in = r.in
-			d = build()
+			s.in = r.in
+			s.rebuild(time.Now())
 		case k, ok := <-t.keys:
-			// The keys that wait are taken before the next draw: a turn of
-			// the wheel is some 20 of them, and a draw for each lagged
-			// behind. A change of the period or the agent draws first: a
-			// click after it is on what that draws.
-			was := [2]int{pi, ai}
-			for more := true; more; {
-				if !ok || press(k) {
-					return code
-				}
-				scroll = max(0, min(scroll, len(lines)-view.Height))
-				if [2]int{pi, ai} != was {
-					d = build()
-					break
-				}
-				select {
-				case k, ok = <-t.keys:
-				default:
-					more = false
-				}
+			if s.drainKeys(k, ok, t.keys) {
+				return
 			}
 		}
 	}
+}
+
+func (a *app) dashRereadAsync(fresh chan<- dashRead) {
+	in, err := a.dashReread()
+	fresh <- dashRead{in: in, err: err}
 }
 
 // dashReread reads what the transcripts gained, then what the dashboard is
