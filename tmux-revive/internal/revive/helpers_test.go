@@ -128,6 +128,59 @@ func TestLastUsed(t *testing.T) {
 	}
 }
 
+// missing plans only the windows the server lacks: not one that is live
+// by its id, nor one with no panes. Only a new session's first planned
+// window is marked first, and a pane id that a live pane or an earlier
+// planned pane holds is given to no second pane.
+func TestMissingWindows(t *testing.T) {
+	t.Parallel()
+	win := func(index int, id string, panes ...string) snapshot.Window {
+		w := snapshot.Window{Index: index, ID: id}
+		for i, p := range panes {
+			w.Panes = append(w.Panes, snapshot.Pane{Index: i, ID: p})
+		}
+		return w
+	}
+	snap := &snapshot.Snapshot{Sessions: []snapshot.Session{
+		{Name: "proj-a", Windows: []snapshot.Window{
+			win(0, "w-live", "p1"),
+			win(1, "w-gone", "p-moved", "p2"),
+		}},
+		{Name: "proj-b", Windows: []snapshot.Window{
+			win(0, "w-empty"),
+			win(1, "w-b1", "p3"),
+			win(2, "w-b2", "p3", "p4"),
+		}},
+	}}
+	live := liveState{
+		sessions: map[string]map[int]bool{"proj-a": {0: true}},
+		ids:      map[string]bool{"w-live": true},
+		panes:    map[string]bool{"p1": true, "p-moved": true},
+	}
+	var got []string
+	for _, rw := range live.missing(snap) {
+		ids := make([]string, len(rw.w.Panes))
+		for i, p := range rw.w.Panes {
+			ids[i] = p.ID
+		}
+		if len(rw.panes) != len(rw.w.Panes) {
+			t.Errorf("%s: room for %d made panes, want %d", rw.w.ID, len(rw.panes), len(rw.w.Panes))
+		}
+		got = append(got, rw.session+" "+rw.w.ID+" first="+strconv.FormatBool(rw.first)+" panes="+strings.Join(ids, ","))
+	}
+	want := []string{
+		"proj-a w-gone first=false panes=,p2",
+		"proj-b w-b1 first=true panes=p3",
+		"proj-b w-b2 first=false panes=,p4",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("missing:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if id := snap.Sessions[0].Windows[1].Panes[0].ID; id != "p-moved" {
+		t.Errorf("the snapshot's own pane id = %q, want it left as p-moved", id)
+	}
+}
+
 // build leaves forgotten sessions out, saves a linked window once, and
 // keeps a name only when automatic-rename is off.
 func TestBuild(t *testing.T) {

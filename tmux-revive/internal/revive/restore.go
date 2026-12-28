@@ -205,9 +205,48 @@ type restoreWindow struct {
 	panes []string
 }
 
+// creation is a command that makes one pane, the first of a new session
+// or window or a split, and the pane's place.
+type creation struct {
+	cmd  []string
+	rw   *restoreWindow
+	pane int    // the pane's place in rw.panes
+	rest string // what tmux printed after the pane's id
+}
+
 // typeTask is a command to type into a restored pane.
 type typeTask struct {
 	pane, label, text string
+}
+
+// missing are the windows of snap that the server lacks, in saved order:
+// those with panes whose id no live window has. It notes their panes' ids
+// in l.panes.
+func (l liveState) missing(snap *snapshot.Snapshot) []*restoreWindow {
+	var wins []*restoreWindow
+	for _, sess := range snap.Sessions {
+		_, exists := l.sessions[sess.Name]
+		first := !exists
+		for _, w := range sess.Windows {
+			if len(w.Panes) == 0 || (w.ID != "" && l.ids[w.ID]) {
+				continue
+			}
+			// A live pane may hold a saved pane's id: it moved to another
+			// window since. The restored copy gets a new id at the next save,
+			// and no scrollback, so that no two panes write one file.
+			w.Panes = slices.Clone(w.Panes)
+			for i := range w.Panes {
+				if id := w.Panes[i].ID; l.panes[id] {
+					w.Panes[i].ID = ""
+				} else if id != "" {
+					l.panes[id] = true
+				}
+			}
+			wins = append(wins, &restoreWindow{session: sess.Name, first: first, w: w, panes: make([]string, len(w.Panes))})
+			first = false
+		}
+	}
+	return wins
 }
 
 func (r *Reviver) restoreLocked(ctx context.Context, snap *snapshot.Snapshot) (Report, error) {
@@ -216,41 +255,26 @@ func (r *Reviver) restoreLocked(ctx context.Context, snap *snapshot.Snapshot) (R
 	if err != nil {
 		return rep, err
 	}
-	var wins []*restoreWindow
-	for _, sess := range snap.Sessions {
-		_, exists := live.sessions[sess.Name]
-		first := !exists
-		for _, w := range sess.Windows {
-			if len(w.Panes) == 0 || (w.ID != "" && live.ids[w.ID]) {
-				continue
-			}
-			// A live pane may hold a saved pane's id: it moved to another
-			// window since. The restored copy gets a new id at the next save,
-			// and no scrollback, so that no two panes write one file.
-			w.Panes = slices.Clone(w.Panes)
-			for i := range w.Panes {
-				if id := w.Panes[i].ID; live.panes[id] {
-					w.Panes[i].ID = ""
-				} else if id != "" {
-					live.panes[id] = true
-				}
-			}
-			wins = append(wins, &restoreWindow{session: sess.Name, first: first, w: w, panes: make([]string, len(w.Panes))})
-			first = false
-		}
-	}
+	wins := live.missing(snap)
 	if len(wins) == 0 {
 		rep.Target = r.target(ctx, snap)
 		return rep, nil
 	}
-	var errs []error
+	// Each step makes what the next one needs: the sessions hold the other
+	// windows, and a window's first pane is the one its other panes split.
+	sessions, sessErr := r.createSessions(ctx, wins, live)
+	rep.Sessions = sessions
+	winErr := r.createWindows(ctx, wins, live)
+	paneErr := r.splitPanes(ctx, wins)
+	return r.finish(ctx, snap, wins, rep, errors.Join(sessErr, winErr, paneErr))
+}
 
-	// New sessions first: the first one starts the server when none runs,
-	// and tmux.conf is loaded before the rest.
-	var (
-		cmds [][]string
-		made []*restoreWindow
-	)
+// createSessions makes the new sessions, each with its first window, and
+// returns the names of those tmux made. They come first: the first one
+// starts the server when none runs, and tmux.conf is loaded before the
+// rest. It notes in live the index tmux gave each first window.
+func (r *Reviver) createSessions(ctx context.Context, wins []*restoreWindow, live liveState) ([]string, error) {
+	var cs []creation
 	for _, rw := range wins {
 		if !rw.first {
 			continue
@@ -260,34 +284,29 @@ func (r *Reviver) restoreLocked(ctx context.Context, snap *snapshot.Snapshot) (R
 			"-x", strconv.Itoa(max(rw.w.Width, 10)), "-y", strconv.Itoa(max(rw.w.Height, 5))}
 		cmd = append(cmd, r.paneArgs(rw.w, p, true)...)
 		cmd = append(cmd, "-P", "-F", "#{pane_id} #{window_index}")
-		cmds = append(cmds, appendCommand(cmd, r.paneCommand(p)))
-		made = append(made, rw)
+		cs = append(cs, creation{cmd: appendCommand(cmd, r.paneCommand(p)), rw: rw})
 	}
-	lines, err := r.create(ctx, cmds)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("create sessions: %w", err))
-	}
-	for i, line := range lines {
-		if line == "" {
+	err := r.createPanes(ctx, "create sessions", cs)
+	var made []string
+	for _, c := range cs {
+		if c.rw.panes[0] == "" {
 			continue
 		}
-		rw := made[i]
-		id, idx, _ := strings.Cut(line, " ")
-		rw.panes[0] = id
-		rep.Sessions = append(rep.Sessions, rw.session)
-		if live.sessions[rw.session] == nil {
-			live.sessions[rw.session] = map[int]bool{}
+		made = append(made, c.rw.session)
+		if live.sessions[c.rw.session] == nil {
+			live.sessions[c.rw.session] = map[int]bool{}
 		}
-		live.sessions[rw.session][atoi(idx)] = true
+		live.sessions[c.rw.session][atoi(c.rest)] = true
 	}
+	return made, err
+}
 
-	// The other windows, each at its saved index when that is free, in the
-	// sessions that exist. Windows whose saved index is taken run last,
-	// without an index, so tmux does not place one at a later window's
-	// free saved index.
-	var unindexedCmds [][]string
-	var unindexedMade []*restoreWindow
-	cmds, made = nil, nil
+// createWindows makes the other windows, each at its saved index when that
+// is free, in the sessions that exist. Windows whose saved index is taken
+// run last, without an index, so tmux does not place one at a later
+// window's free saved index.
+func (r *Reviver) createWindows(ctx context.Context, wins []*restoreWindow, live liveState) error {
+	var indexed, unindexed []creation
 	for _, rw := range wins {
 		used, ok := live.sessions[rw.session]
 		if rw.first || !ok {
@@ -303,57 +322,57 @@ func (r *Reviver) restoreLocked(ctx context.Context, snap *snapshot.Snapshot) (R
 		cmd := []string{"new-window", "-d", "-t", target}
 		cmd = append(cmd, r.paneArgs(rw.w, p, true)...)
 		cmd = append(cmd, "-P", "-F", "#{pane_id}")
-		cmd = appendCommand(cmd, r.paneCommand(p))
+		c := creation{cmd: appendCommand(cmd, r.paneCommand(p)), rw: rw}
 		if free {
-			cmds = append(cmds, cmd)
-			made = append(made, rw)
+			indexed = append(indexed, c)
 		} else {
-			unindexedCmds = append(unindexedCmds, cmd)
-			unindexedMade = append(unindexedMade, rw)
+			unindexed = append(unindexed, c)
 		}
 	}
-	cmds = append(cmds, unindexedCmds...)
-	made = append(made, unindexedMade...)
-	lines, err = r.create(ctx, cmds)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("create windows: %w", err))
-	}
-	for i, line := range lines {
-		made[i].panes[0] = line
-	}
+	return r.createPanes(ctx, "create windows", append(indexed, unindexed...))
+}
 
-	// The other panes. Each split goes right after the window's first
-	// pane, so splitting in reverse order leaves the panes in saved order,
-	// which is the order select-layout gives them their cells. A tiled
-	// layout after each split keeps every pane big enough to split.
-	type paneAt struct {
-		rw *restoreWindow
-		k  int
-	}
-	cmds = nil
-	var where []paneAt
+// splitPanes makes the other panes of the windows that exist. Each split
+// goes right after the window's first pane, so splitting in reverse order
+// leaves the panes in saved order, which is the order select-layout gives
+// them their cells. A tiled layout after each split keeps every pane big
+// enough to split.
+func (r *Reviver) splitPanes(ctx context.Context, wins []*restoreWindow) error {
+	var cs []creation
 	for _, rw := range wins {
-		if rw.panes[0] == "" {
+		first := rw.panes[0]
+		if first == "" {
 			continue
 		}
 		for k := len(rw.w.Panes) - 1; k >= 1; k-- {
 			p := rw.w.Panes[k]
-			cmd := []string{"split-window", "-d", "-t", rw.panes[0]}
+			cmd := []string{"split-window", "-d", "-t", first}
 			cmd = append(cmd, r.paneArgs(rw.w, p, false)...)
 			cmd = append(cmd, "-P", "-F", "#{pane_id}")
 			cmd = appendCommand(cmd, r.paneCommand(p))
-			cmds = append(cmds, append(cmd, ";", "select-layout", "-t", rw.panes[0], "tiled"))
-			where = append(where, paneAt{rw, k})
+			cmd = append(cmd, ";", "select-layout", "-t", first, "tiled")
+			cs = append(cs, creation{cmd: cmd, rw: rw, pane: k})
 		}
 	}
-	lines, err = r.create(ctx, cmds)
-	if err != nil {
-		errs = append(errs, fmt.Errorf("split panes: %w", err))
+	return r.createPanes(ctx, "split panes", cs)
+}
+
+// createPanes runs the creations' commands, as create does, and gives each
+// pane tmux made its place in its window. An error says what failed.
+func (r *Reviver) createPanes(ctx context.Context, what string, cs []creation) error {
+	cmds := make([][]string, len(cs))
+	for i, c := range cs {
+		cmds[i] = c.cmd
 	}
+	lines, err := r.create(ctx, cmds)
 	for i, line := range lines {
-		where[i].rw.panes[where[i].k] = line
+		c := &cs[i]
+		c.rw.panes[c.pane], c.rest, _ = strings.Cut(line, " ")
 	}
-	return r.finish(ctx, snap, wins, rep, errors.Join(errs...))
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	return nil
 }
 
 // create runs commands that each make one window or pane and print one
