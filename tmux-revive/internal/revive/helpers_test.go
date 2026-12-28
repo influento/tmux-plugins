@@ -798,7 +798,7 @@ func TestFinishZoomContinuesPastFailure(t *testing.T) {
 	}
 
 	r := &Reviver{Tmux: srv.Client}
-	_, err := r.finish(ctx, &snapshot.Snapshot{}, wins, Report{Sessions: []string{"proj-a"}}, nil)
+	_, _, err := r.finish(ctx, &snapshot.Snapshot{}, wins, Report{Sessions: []string{"proj-a"}}, nil)
 	if err == nil || !strings.Contains(err.Error(), "zoom:") || !strings.Contains(err.Error(), "%9999") {
 		t.Fatalf("finish err = %v, want zoom error mentioning %%9999", err)
 	}

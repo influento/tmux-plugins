@@ -15,7 +15,7 @@ tmux-plugins/
   internal/typein/     # types a command into a pane's shell, and runs it once it shows whole
   internal/cells/      # how many terminal cells text takes
   internal/shell/      # quoting words for a POSIX shell or zsh
-  internal/lockfile/   # flock locks: Lock waits until ctx ends, TryLock does not
+  internal/lockfile/   # flock locks: Lock waits until ctx ends, TryLock does not; a holder can hand its lock to a child
   internal/layout/     # tmux 3.8 JSON layouts: remove panes, scale, number
   internal/applog/     # a log file that moves to .old past a size
   internal/agentbox/   # an agent's box: a systemd scope tmux-agent makes, jobgate caps
@@ -1362,6 +1362,16 @@ Rules:
   with `-po` so a paint that already finished is not overwritten), `paint`
   sets it to `0` once it prints the scrollback, and capture keeps marked
   panes in `live` without overwriting their files.
+- Attach does not wait for the typing: a shell can take 30 s to show its
+  prompt, and the terminal shows nothing until attach is the client. Once
+  the layout is back and the server is marked ready (the terminals behind
+  the first attach at once too), attach starts `tmux-revive
+  finish-restore` in a session of its own, with the commands on its stdin
+  and the open file of the save lock (`lockfile.LockFile`, `Inherit`), and
+  becomes the client. The lock stays held until the typing ends, so no
+  save sees a shell before its program; finish-restore then logs the
+  restore and saves. If it cannot start, attach types as `restore` always
+  does: before it returns.
 - A save with the same state writes nothing. A save with the same
   sessions, windows and panes (other folders, layouts, names) replaces the
   newest snapshot, so resizes and `cd` do not push older states out.

@@ -40,6 +40,11 @@ type Report struct {
 // into the pane's shell, once the shell is ready, exactly once. Saves wait
 // until it is done, so the first snapshot after it sees the programs it
 // started.
+//
+// Attach's restore does not wait for the typing when TypeLater is set: a
+// shell can take typeTimeout to start, and the terminal has nothing to
+// show until attach returns. The typing then runs in another process,
+// which holds the save lock in its place.
 func (r *Reviver) Restore(ctx context.Context, snap *snapshot.Snapshot, from snapshot.Entry) (Report, error) {
 	rep, _, err := r.restore(ctx, snap, from, false)
 	return rep, err
@@ -48,12 +53,13 @@ func (r *Reviver) Restore(ctx context.Context, snap *snapshot.Snapshot, from sna
 // errReadyCheck wraps an error from reading @revive_ready under the save lock.
 var errReadyCheck = errors.New("check ready")
 
-// restore is Restore; with unlessReady it restores nothing on a server
-// found ready under the save lock, where another restore came first, and
-// reports ran false.
-func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from snapshot.Entry, unlessReady bool) (rep Report, ran bool, err error) {
+// restore is Restore; forAttach it restores nothing on a server found
+// ready under the save lock, where another restore came first, and reports
+// ran false; and it leaves the typing to TypeLater, when that takes it.
+func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from snapshot.Entry, forAttach bool) (rep Report, ran bool, err error) {
+	handed := false
 	rep, ran, err = func() (Report, bool, error) {
-		unlock, err := lockfile.Lock(ctx, r.lockPath("save"))
+		save, err := lockfile.LockFile(ctx, r.lockPath("save"))
 		if err != nil {
 			if from.Path != "" {
 				if perr := r.Store.Protect(from.Path); perr != nil {
@@ -62,8 +68,9 @@ func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from sna
 			}
 			return Report{From: from}, true, err
 		}
-		defer unlock()
-		if unlessReady {
+		// A process that TypeLater started holds the lock on.
+		defer save.Close()
+		if forAttach {
 			ok, err := r.ready(ctx)
 			if err != nil {
 				return Report{From: from}, false, fmt.Errorf("%w: %w", errReadyCheck, err)
@@ -72,8 +79,12 @@ func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from sna
 				return Report{From: from}, false, nil
 			}
 		}
-		rep, err := r.restoreLocked(ctx, snap)
+		rep, todo, err := r.restoreLocked(ctx, snap)
 		rep.From = from
+		later := forAttach && r.TypeLater != nil && len(todo.Tasks) > 0
+		if !later {
+			rep.Typed, rep.NotTyped = r.typeAll(ctx, todo)
+		}
 		// What the server now holds is its state, even after a failure.
 		if cerr := r.keepClients(ctx, snap); cerr != nil && !errors.Is(cerr, errNoServer) {
 			err = errors.Join(err, cerr)
@@ -100,21 +111,34 @@ func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from sna
 				r.logf("unprotect snapshot %s: %v", filepath.Base(from.Path), perr)
 			}
 		}
+		if later {
+			// The server is ready, so the terminals behind this one attach
+			// too; the lock goes along, so no save comes before the typing.
+			herr := r.handOff(save, rep, todo, err)
+			if handed = herr == nil; !handed {
+				r.logf("restore: typing here, as no other process took it: %v", herr)
+				rep.Typed, rep.NotTyped = r.typeAll(ctx, todo)
+			}
+		}
 		return rep, true, err
 	}()
-	if !ran {
-		return rep, false, err
+	if !ran || handed {
+		return rep, ran, err
 	}
 	r.logRestore(rep, err)
 	if len(rep.Sessions) > 0 || rep.Windows > 0 {
-		// Typing may have used up ctx; the save after a restore still runs.
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), afterRestore)
-		defer cancel()
-		if _, serr := r.Save(sctx, 0); serr != nil {
-			err = errors.Join(err, serr)
-		}
+		err = errors.Join(err, r.saveRestored(ctx))
 	}
 	return rep, true, err
+}
+
+// saveRestored is the save after a restore. Typing may have used up ctx;
+// the save still runs.
+func (r *Reviver) saveRestored(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), afterRestore)
+	defer cancel()
+	_, err := r.Save(ctx, 0)
+	return err
 }
 
 // keepClients keeps snap's clients on the server, for the terminals that
@@ -244,9 +268,18 @@ type creation struct {
 	rest string // what tmux printed after the pane's id
 }
 
-// typeTask is a command to type into a restored pane.
+// typeTask is a command to type into a restored pane. Its fields are
+// exported for the hand-over to the process that types (unfinished).
 type typeTask struct {
-	pane, label, text string
+	Pane  string // the tmux pane id
+	Label string // session:window.pane, for the report
+	Text  string
+}
+
+// typing is what a restore types once its layout exists.
+type typing struct {
+	Tasks []typeTask
+	Shell string // the default-shell
 }
 
 // missing are the windows of snap that the server lacks, in saved order:
@@ -285,16 +318,18 @@ func (l liveState) missing(snap *snapshot.Snapshot) []*restoreWindow {
 	return wins
 }
 
-func (r *Reviver) restoreLocked(ctx context.Context, snap *snapshot.Snapshot) (Report, error) {
+// restoreLocked makes the layout, and returns what is left to type; the
+// caller holds the save lock.
+func (r *Reviver) restoreLocked(ctx context.Context, snap *snapshot.Snapshot) (Report, typing, error) {
 	var rep Report
 	live, err := r.readLive(ctx)
 	if err != nil {
-		return rep, err
+		return rep, typing{}, err
 	}
 	wins := live.missing(snap)
 	if len(wins) == 0 {
 		rep.Target = r.target(ctx, snap)
-		return rep, nil
+		return rep, typing{}, nil
 	}
 	// Each step makes what the next one needs: the sessions hold the other
 	// windows, and a window's first pane is the one its other panes split.
@@ -496,10 +531,10 @@ func refused(err error) bool {
 	return errors.As(err, &exit)
 }
 
-// finish lays out, marks and selects what was created, types the
-// commands, and fills in the report. createErr is a failure while
-// creating, which still leaves what exists to finish.
-func (r *Reviver) finish(ctx context.Context, snap *snapshot.Snapshot, wins []*restoreWindow, rep Report, createErr error) (Report, error) {
+// finish lays out, marks and selects what was created, and fills in the
+// report but for the typing, which it returns. createErr is a failure
+// while creating, which still leaves what exists to finish.
+func (r *Reviver) finish(ctx context.Context, snap *snapshot.Snapshot, wins []*restoreWindow, rep Report, createErr error) (Report, typing, error) {
 	var args, zoom []string
 	var tasks []typeTask
 	newSession := map[string]bool{}
@@ -557,7 +592,7 @@ func (r *Reviver) finish(ctx context.Context, snap *snapshot.Snapshot, wins []*r
 			}
 			if text != "" {
 				label := fmt.Sprintf("%s:%d.%d", rw.session, rw.w.Index, p.Index)
-				tasks = append(tasks, typeTask{pane: id, label: label, text: text})
+				tasks = append(tasks, typeTask{Pane: id, Label: label, Text: text})
 			}
 		}
 		args = append(args, "select-pane", "-t", active, ";")
@@ -572,9 +607,8 @@ func (r *Reviver) finish(ctx context.Context, snap *snapshot.Snapshot, wins []*r
 	errs = append(errs, r.runEach(ctx, args))
 	errs = append(errs, r.zoomPanes(ctx, zoom))
 	shellPath, _ := r.option(ctx, "default-shell", "")
-	rep.Typed, rep.NotTyped = r.typeAll(ctx, tasks, shellPath)
 	rep.Target = r.target(ctx, snap)
-	return rep, errors.Join(errs...)
+	return rep, typing{Tasks: tasks, Shell: shellPath}, errors.Join(errs...)
 }
 
 // zoomPanes zooms each pane on its own, so one failure costs only that

@@ -18,6 +18,18 @@ const pollEvery = 5 * time.Millisecond
 
 // Lock takes the lock in the file at path, waiting until ctx ends.
 func Lock(ctx context.Context, path string) (unlock func(), err error) {
+	f, err := LockFile(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	return func() { f.Close() }, nil
+}
+
+// LockFile is Lock for a holder that hands the lock on to a process it
+// starts: it returns the open file that holds the lock, which goes to the
+// child as one of exec.Cmd.ExtraFiles, where Inherit takes it. The lock is
+// free once both have closed the file.
+func LockFile(ctx context.Context, path string) (*os.File, error) {
 	f, err := open(path)
 	if err != nil {
 		return nil, err
@@ -30,7 +42,7 @@ func Lock(ctx context.Context, path string) (unlock func(), err error) {
 			return nil, fmt.Errorf("lock %s: %w", path, err)
 		}
 		if ok {
-			return func() { f.Close() }, nil
+			return f, nil
 		}
 		if tick == nil {
 			tick = time.NewTicker(pollEvery)
@@ -43,6 +55,39 @@ func Lock(ctx context.Context, path string) (unlock func(), err error) {
 		case <-tick.C:
 		}
 	}
+}
+
+// Inherit takes the lock in the file at path from the parent process,
+// which took it with LockFile and passed its file on as fd. It fails when
+// fd is not that file, or when another process holds the lock. It marks fd
+// close-on-exec, as open does.
+func Inherit(fd uintptr, path string) (unlock func(), err error) {
+	// Checked before fd becomes a file: closing one would close whatever
+	// else the process has open there.
+	var got syscall.Stat_t
+	if err := syscall.Fstat(int(fd), &got); err != nil {
+		return nil, fmt.Errorf("lock %s: inherited file %d: %w", path, fd, err)
+	}
+	want, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("lock %s: %w", path, err)
+	}
+	if st, ok := want.Sys().(*syscall.Stat_t); !ok || st.Dev != got.Dev || st.Ino != got.Ino {
+		return nil, fmt.Errorf("lock %s: inherited file %d is another file", path, fd)
+	}
+	syscall.CloseOnExec(int(fd))
+	f := os.NewFile(fd, path)
+	// The parent's lock is on the open file both share: taking it again
+	// changes nothing, and fails if the file came without it.
+	ok, err := try(f)
+	if err == nil && !ok {
+		err = errors.New("another process holds it")
+	}
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("lock %s: inherited file %d: %w", path, fd, err)
+	}
+	return func() { f.Close() }, nil
 }
 
 // TryLock takes the lock in the file at path if it is free. ok is false

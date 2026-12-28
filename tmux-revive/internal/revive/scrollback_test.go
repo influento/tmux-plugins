@@ -356,7 +356,7 @@ func TestFinishKeepsAlreadyClearedPainting(t *testing.T) {
 	}}
 	r := &Reviver{Tmux: s.Client, Store: &snapshot.Store{Dir: t.TempDir()}, LockDir: t.TempDir()}
 
-	if _, err := r.finish(context.Background(), snap, wins, Report{Sessions: []string{"proj-a"}}, nil); err != nil {
+	if _, _, err := r.finish(context.Background(), snap, wins, Report{Sessions: []string{"proj-a"}}, nil); err != nil {
 		t.Fatalf("finish() err = %v, want nil", err)
 	}
 	if v, ok, err := s.Client.Option(context.Background(), "-p", pane, OptPainting); err != nil || !ok || v != "0" {

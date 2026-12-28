@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -85,5 +86,60 @@ func TestLockFreeMakesNoTicker(t *testing.T) {
 	})
 	if lock > tryLock {
 		t.Errorf("Lock of a free lock: %v allocations, want at most TryLock's %v", lock, tryLock)
+	}
+}
+
+// A lock handed on stays held until both holders let it go. A duplicate of
+// the file stands in for the one a child process inherits: both share the
+// open file, which holds the lock.
+func TestInheritKeepsTheLock(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "a.lock")
+	f, err := LockFile(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := Inherit(uintptr(fd), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := TryLock(path); ok || err != nil {
+		t.Errorf("TryLock after the first holder let go: ok=%v err=%v, want false, nil", ok, err)
+	}
+	unlock()
+	free, ok, err := TryLock(path)
+	if !ok || err != nil {
+		t.Fatalf("TryLock after both let go: ok=%v err=%v, want true, nil", ok, err)
+	}
+	free()
+}
+
+// Inherit refuses a file that is not the lock's, and leaves it open.
+func TestInheritRefusesAnotherFile(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.lock")
+	unlock, err := Lock(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	other, err := os.Create(filepath.Join(dir, "other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = other.Close() }()
+	if _, err := Inherit(other.Fd(), path); err == nil {
+		t.Error("Inherit took a file that is not the lock file")
+	}
+	if _, err := other.Stat(); err != nil {
+		t.Errorf("the refused file was closed: %v", err)
 	}
 }

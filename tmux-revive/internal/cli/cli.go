@@ -50,6 +50,8 @@ const usage = `usage:
   tmux-revive --version
 internal:
   tmux-revive paint FILE             print saved scrollback, then become the shell
+  tmux-revive finish-restore         type the commands of the restore that
+                                     attach made, while attach is the client
   tmux-revive scrollback-loop        capture scrollback every
                                      @revive_scrollback_interval seconds
   tmux-revive shutdown-guard         save and capture as a shutdown starts
@@ -86,6 +88,9 @@ func newApp(version string, stdout, stderr io.Writer, getenv func(string) string
 	a.store = &snapshot.Store{Dir: revive.StateDir(getenv)}
 	self, _ := os.Executable() // unknown: restored panes start without their scrollback
 	a.r = &revive.Reviver{Tmux: a.tmux, Store: a.store, LockDir: revive.RuntimeDir(getenv), Self: self}
+	if self != "" {
+		a.r.TypeLater = a.typeLater
+	}
 	return a
 }
 
@@ -159,6 +164,7 @@ var commands = map[string]command{
 	"shell-init":      {args: 1, run: func(a *app, args []string) error { return a.shellInit(args[0]) }},
 	"tmux-init":       {run: func(a *app, _ []string) error { return a.withTimeout(70*time.Second, a.tmuxInit) }},
 	"paint":           {args: 1, run: func(a *app, args []string) error { return a.paint(args[0]) }},
+	"finish-restore":  {run: func(a *app, _ []string) error { return a.finishRestore() }},
 	"scrollback-loop": {run: func(a *app, _ []string) error { return a.scrollbackLoop() }},
 	"shutdown-guard":  {run: func(a *app, _ []string) error { return a.shutdownGuard() }},
 	"shutdown-wait":   {run: func(a *app, _ []string) error { return a.shutdownWait() }},
@@ -213,6 +219,55 @@ func (a *app) attach(args []string) error {
 		argv = a.tmuxArgv("attach-session", "-t", "="+target)
 	}
 	return a.exec(argv[0], argv)
+}
+
+// saveLockFD is where finish-restore finds the file that holds the save
+// lock: the first of its exec.Cmd.ExtraFiles.
+const saveLockFD = 3
+
+// typeLater starts tmux-revive finish-restore, which types a restore's
+// commands while this process becomes the tmux client: with the save lock,
+// rest on its stdin, and a session of its own, so that what ends the
+// terminal does not end it.
+func (a *app) typeLater(save *os.File, rest []byte) error {
+	in, out, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(a.r.Self, "finish-restore")
+	cmd.Stdin = in
+	cmd.ExtraFiles = []*os.File{save}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	err = cmd.Start()
+	in.Close()
+	if err != nil {
+		out.Close()
+		return err
+	}
+	// All of rest, before this process is replaced: the pipe is no
+	// goroutine's to fill.
+	_, err = out.Write(rest)
+	if err = errors.Join(err, out.Close()); err != nil {
+		// It read a part at most, and types nothing; attach types.
+		return errors.Join(err, cmd.Process.Kill(), cmd.Wait())
+	}
+	return cmd.Process.Release()
+}
+
+// finishRestore is the process typeLater starts. Nobody reads what it
+// prints, so its failure goes to the log.
+func (a *app) finishRestore() error {
+	err := a.withTimeout(3*time.Minute, func(ctx context.Context) error {
+		rest, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			return err
+		}
+		return a.r.FinishRestore(ctx, saveLockFD, rest)
+	})
+	if err != nil {
+		a.store.Logf(time.Now(), "finish-restore: %v", err)
+	}
+	return err
 }
 
 // stdinTTY is the terminal on stdin, as tmux names a client's tty; "" when

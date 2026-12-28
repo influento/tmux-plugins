@@ -134,6 +134,7 @@ func TestCommandArgumentCount(t *testing.T) {
 		{"attach", "extra"}, {"restore", "extra"}, {"save", "extra"},
 		{"list", "extra"}, {"stop", "extra"}, {"capture", "extra"}, {"tmux-init", "extra"},
 		{"scrollback-loop", "extra"}, {"shutdown-guard", "extra"}, {"shutdown-wait", "extra"},
+		{"finish-restore", "extra"},
 		{"forget-session"}, {"forget-session", ""}, {"forget-session", "proj-a", "extra"},
 		{"shell-init"}, {"shell-init", "zsh", "extra"},
 		{"paint"}, {"paint", "file", "extra"},

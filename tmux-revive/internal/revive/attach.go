@@ -73,8 +73,9 @@ func (r *Reviver) Attach(ctx context.Context, tty string) (string, error) {
 			if errors.Is(err, errReadyCheck) {
 				return "", errors.Join(append(errs, err)...)
 			}
-			// Typing may have used up ctx. What is left must still run, or
-			// the terminal lands on a new main beside the restored sessions.
+			// Typing, when no other process took it, may have used up ctx.
+			// What is left must still run, or the terminal lands on a new
+			// main beside the restored sessions.
 			afterCtx, afterCancel := context.WithTimeout(context.WithoutCancel(ctx), afterRestore)
 			if merr := r.MarkReady(afterCtx); merr != nil && !errors.Is(merr, errNoServer) {
 				err = errors.Join(err, merr)

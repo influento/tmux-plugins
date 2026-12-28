@@ -97,6 +97,11 @@ type Reviver struct {
 	// down; a non-nil error means the state is unknown. SystemdStopping
 	// when nil.
 	Stopping func(ctx context.Context) (bool, error)
+	// TypeLater starts a process that runs FinishRestore with rest, and
+	// that inherits save, the open file that holds the save lock. With it
+	// Attach returns once a restore's layout exists. Nil, or an error:
+	// Attach types the commands itself, and returns after that.
+	TypeLater func(save *os.File, rest []byte) error
 }
 
 func (r *Reviver) now() time.Time {
