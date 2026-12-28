@@ -88,3 +88,56 @@ func TestHookEvents(t *testing.T) {
 		t.Errorf("optionHook = %q", optionHook)
 	}
 }
+
+func TestPerServerLock(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "tmux.sock")
+	if err := os.WriteFile(sock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp("dev", nil, nil, func(k string) string {
+		if k == "TMUX" {
+			return sock + ",1234,0"
+		}
+		return ""
+	})
+	a.r.LockDir = dir
+
+	unlock, alive, ok, err := a.perServer("scrollback")
+	if err != nil || !ok {
+		t.Fatalf("first perServer: ok=%v, err=%v", ok, err)
+	}
+	if !alive() {
+		t.Error("alive() = false while socket exists")
+	}
+	if _, _, ok2, err2 := a.perServer("scrollback"); err2 != nil || ok2 {
+		t.Errorf("second perServer while held: ok=%v, err=%v; want false, nil", ok2, err2)
+	}
+	unlock()
+
+	unlock2, _, ok3, err3 := a.perServer("scrollback")
+	if err3 != nil || !ok3 {
+		t.Fatalf("perServer after unlock: ok=%v, err=%v", ok3, err3)
+	}
+	unlock2()
+
+	if err := os.Remove(sock); err != nil {
+		t.Fatal(err)
+	}
+	if alive() {
+		t.Error("alive() = true after socket removed")
+	}
+}
+
+func TestTermSizeNonTTY(t *testing.T) {
+	t.Parallel()
+	f, err := os.CreateTemp(t.TempDir(), "not-a-tty")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, _, err := termSize(int(f.Fd())); err == nil || !strings.Contains(err.Error(), "terminal size:") {
+		t.Errorf("termSize(regular file) err = %v; want terminal size error", err)
+	}
+}
