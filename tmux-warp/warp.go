@@ -105,7 +105,7 @@ func pickLabel(renderer *Renderer, ps *PaneState, content []string, query string
 
 	// Render with labels and wait for label key.
 	matches := AssignLabels(labelable(content, positions), ps.CursorX, ps.CursorY)
-	renderer.RenderOverlay(content, matches, runeLen(query), ps.PaneHeight)
+	renderer.RenderOverlay(content, matches, runeLen(query), ps.PaneWidth, ps.PaneHeight)
 
 	maxLabelLen := 0
 	for _, m := range matches {

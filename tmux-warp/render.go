@@ -62,9 +62,9 @@ func (r *Renderer) ExitAltScreen() {
 
 // RenderOverlay renders pane content with matches highlighted and labels overlaid.
 // This follows tmux-jump's approach: write directly to TTY with \n\r line endings.
-func (r *Renderer) RenderOverlay(content []string, matches []Match, queryLen int, height int) {
+func (r *Renderer) RenderOverlay(content []string, matches []Match, queryLen, width, height int) {
 	r.write("\x1b[H") // cursor home
-	r.write(renderOverlayBuffer(content, matches, queryLen, height))
+	r.write(renderOverlayBuffer(content, matches, queryLen, width, height))
 	r.write(colorRst)
 }
 
@@ -74,10 +74,10 @@ func (r *Renderer) RenderOverlay(content []string, matches []Match, queryLen int
 // and the rest of the match stays. A label character takes one column, so a
 // wide rune it covers gives up both of its columns (the other is a space),
 // and a combining mark goes with its base rune. Label characters that extend
-// past the end of their line are still emitted, so multi-char labels on
-// matches near the right edge stay fully visible. A label that would overlap
-// an earlier label is skipped.
-func renderOverlayBuffer(content []string, matches []Match, queryLen, height int) string {
+// past the end of a short line are still emitted, while a label that would
+// extend past width is shifted left to fit so it does not wrap and shift rows
+// below. A label that would overlap an earlier label is skipped.
+func renderOverlayBuffer(content []string, matches []Match, queryLen, width, height int) string {
 	// Label characters by screen column, plus the furthest column a label
 	// reaches on each row (so we can render past end-of-line).
 	type screenCell struct{ row, col int }
@@ -93,6 +93,14 @@ func renderOverlayBuffer(content []string, matches []Match, queryLen, height int
 			continue
 		}
 		start := screenCol(content, m.Pos)
+		if width > 0 {
+			if len(m.Label) > width {
+				continue
+			}
+			if start+len(m.Label) > width {
+				start = width - len(m.Label)
+			}
+		}
 		overlap := false
 		for j := range len(m.Label) {
 			if _, taken := labelOverlay[screenCell{row: m.Pos.Row, col: start + j}]; taken {
