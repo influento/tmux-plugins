@@ -8,13 +8,13 @@ import (
 var version = "dev"
 
 func main() {
-	initDebugLog()
-
 	args := os.Args[1:]
 	if len(args) >= 1 && args[0] == "--version" {
 		fmt.Println(version)
 		return
 	}
+
+	initDebugLog()
 
 	// The search query is read from the @warp_query tmux option, set by the
 	// shell wrapper's command-prompt. Any positional argument from an older
