@@ -201,7 +201,9 @@ func (s *Store) ScrollbackPath(id string) (string, error) {
 }
 
 // WriteScrollback replaces the pane's scrollback file with data, unless it
-// already holds exactly that.
+// already holds exactly that. The new file lasts through a crash only once
+// SyncScrollback ran: a capture writes many files, and a sync of the folder
+// for each one doubles its time on the disk.
 func (s *Store) WriteScrollback(id string, data []byte) (changed bool, err error) {
 	path, err := s.ScrollbackPath(id)
 	if err != nil {
@@ -213,7 +215,13 @@ func (s *Store) WriteScrollback(id string, data []byte) (changed bool, err error
 	if err := os.MkdirAll(s.scrollDir(), 0o700); err != nil {
 		return false, err
 	}
-	return true, WriteAtomic(s.scrollDir(), path, data)
+	return true, replaceFile(s.scrollDir(), path, data)
+}
+
+// SyncScrollback makes the files WriteScrollback wrote last through a
+// crash.
+func (s *Store) SyncScrollback() error {
+	return syncDir(s.scrollDir())
 }
 
 // PruneScrollback removes the scrollback files of panes that are neither
@@ -307,6 +315,15 @@ func removeStaleTemps(dir string) error {
 // WriteAtomic writes data to a temporary file in dir and renames it to
 // path, so that a reader or a crash never sees half a file.
 func WriteAtomic(dir, path string, data []byte) error {
+	if err := replaceFile(dir, path, data); err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+// replaceFile is WriteAtomic without the sync of dir, which a crash needs
+// to keep the new name.
+func replaceFile(dir, path string, data []byte) error {
 	f, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
 		return err
@@ -324,9 +341,10 @@ func WriteAtomic(dir, path string, data []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
+	return os.Rename(tmp, path)
+}
+
+func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
 		return err

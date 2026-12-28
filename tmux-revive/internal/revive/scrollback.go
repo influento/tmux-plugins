@@ -40,6 +40,7 @@ func (r *Reviver) Capture(ctx context.Context) error {
 	}
 	live := map[string]bool{}
 	var errs []error
+	var changed bool
 	for _, line := range outLines(out) {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -77,9 +78,14 @@ func (r *Reviver) Capture(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		if _, err := r.Store.WriteScrollback(f[1], cleanScrollback(text)); err != nil {
+		wrote, err := r.Store.WriteScrollback(f[1], cleanScrollback(text))
+		if err != nil {
 			errs = append(errs, err)
 		}
+		changed = changed || wrote
+	}
+	if changed {
+		errs = append(errs, r.Store.SyncScrollback())
 	}
 	errs = append(errs, r.Store.PruneScrollback(live))
 	return errors.Join(errs...)

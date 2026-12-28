@@ -349,6 +349,36 @@ func TestScrollbackFiles(t *testing.T) {
 	}
 }
 
+// A capture writes each pane's file, then syncs their folder once: every
+// file is whole under its own name before the sync, with no temporary
+// file left beside it.
+func TestSyncScrollbackAfterWrites(t *testing.T) {
+	t.Parallel()
+	st := &Store{Dir: t.TempDir()}
+	want := map[string]string{"p1": "a\n", "p2": "b\n", "p3": "c\n"}
+	for id, text := range want {
+		if changed, err := st.WriteScrollback(id, []byte(text)); err != nil || !changed {
+			t.Fatalf("write %s: changed=%v err=%v", id, changed, err)
+		}
+	}
+	if err := st.SyncScrollback(); err != nil {
+		t.Fatalf("SyncScrollback: %v", err)
+	}
+	des, err := os.ReadDir(st.scrollDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(des) != len(want) {
+		t.Errorf("the folder holds %d files, want %d: %v", len(des), len(want), des)
+	}
+	for id, text := range want {
+		path, _ := st.ScrollbackPath(id)
+		if b, err := os.ReadFile(path); err != nil || string(b) != text {
+			t.Errorf("%s = %q, %v; want %q", id, b, err, text)
+		}
+	}
+}
+
 func TestLogMovesAsideWhenLarge(t *testing.T) {
 	st := &Store{Dir: t.TempDir()}
 	path := filepath.Join(st.Dir, "log")
