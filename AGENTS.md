@@ -244,7 +244,7 @@ Packages in `tmux-agent/internal/`:
 - `resume`: the resume popup's list, search and drawing, as text (the
   sessions are `agent/resume.go`'s, the terminal and the keys `cli`'s).
 - `dashboard`: draws `tmux-agent dashboard` as text (its numbers and acts
-  are `tally/dash.go`'s).
+  are `tally/dash*.go`'s).
 - `sidebar`: the panel as a pane that follows its client (see below).
 - `ui`: fzf, notify-send, swaymsg. `cli`: the subcommands, wiring the rest.
 - `parallel`: one function over a list, several items at once, in order.
@@ -1011,7 +1011,7 @@ Rules:
   whose transcript is gone has no contexts (`?`) and counts its writes as an
   hour's.
 - The dashboard (`tmux-agent dashboard`, for a popup): the numbers in
-  `tally/dash.go` (`--json` gives them all), the drawing in `dashboard`.
+  `tally/dash*.go` (`--json` gives them all), the drawing in `dashboard`.
   It prices as `tokens spenders` does, per agent, and reads the usage log
   for each plan: an agent's set of limits, agy's per group (`LimitReader`
   names a model's group). It draws the tallies as they are at once, then
@@ -1020,7 +1020,7 @@ Rules:
   header's chips, through the terminal's SGR mouse) never wait for it. A plan's week projects from the pace since the
   window's start, once a reading is 12 h in. Each block ends with an Act
   line for each of its rules that fires; the thresholds are the constants
-  there. Block 5 counts each session's own spend (its runs are sessions of
+  in `dash_acts.go`. Block 5 counts each session's own spend (its runs are sessions of
   their own) by its main agent's p90 context in the period; block 8 counts
   a session with its runs, its share of its agent's spend. agy's cache
   lives for no time Google tells: its tally keeps each return after 5 min

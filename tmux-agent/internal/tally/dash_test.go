@@ -1,6 +1,7 @@
 package tally
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -262,6 +263,53 @@ func TestDashboardRules(t *testing.T) {
 			t.Errorf("%s: block %s acts = %q; want %q", c.name, c.block, got, c.want)
 		}
 	}
+}
+
+// The period's entries add up by agent, repository, model and day. An
+// entry without a price counts only its tokens, one of the period before
+// only for its repository's spend then, and an older one for nothing.
+func TestDashboardSpend(t *testing.T) {
+	t.Parallel()
+	week := 7 * 24 * time.Hour
+	sub := spent("claude", "s1", "proj-a", time.Hour, out(0.4))
+	sub.Subagent, sub.Type = true, "Explore"
+	unpriced := spent("claude", "s4", "proj-a", time.Hour, in(2))
+	unpriced.Model = "unpriced"
+	d := dashOf([]Entry{
+		spent("claude", "s1", "proj-a", time.Hour, in(1)), // $10, a miss
+		sub, // $4
+		spent("claude", "s2", "proj-b", 25*time.Hour, store.Tokens{CacheRead: 1e6}), // $1, the day before
+		spent("agy", "s3", "proj-a", time.Hour, out(2.5)),                           // $25
+		unpriced,
+		spent("claude", "s0", "proj-a", week+time.Hour, out(1)),
+		spent("claude", "s9", "proj-a", 2*week+time.Hour, out(9)),
+	})
+	wantJSON := func(name string, got any, want string) {
+		t.Helper()
+		b, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != want {
+			t.Errorf("%s = %s; want %s", name, b, want)
+		}
+	}
+	if d.USD != 40 || d.Unpriced != 2_000_000 {
+		t.Errorf("spend $%v, %d tokens unpriced; want $40, 2000000", d.USD, d.Unpriced)
+	}
+	wantJSON("agents", d.Spend, `[{"agent":"agy","usd":25,"unpriced_tokens":0},{"agent":"claude","usd":15,"unpriced_tokens":2000000}]`)
+	wantJSON("repos", d.Repos, `[{"repo":"proj-a","usd":39,"by_agent":{"agy":25,"claude":14},"previous_usd":10,"misses_usd":10,"cache_hit":0,"subagents_usd":4},`+
+		`{"repo":"proj-b","usd":1,"by_agent":{"claude":1},"previous_usd":0,"misses_usd":0,"cache_hit":1,"subagents_usd":0}]`)
+	wantJSON("models", d.Models, `[{"agent":"agy","model":"agy-model","effort":"high","usd":25,"share":0.625,"main_usd":25,"main_cache_hit":null,"subagent_runs":0},`+
+		`{"agent":"claude","model":"claude-model","effort":"high","usd":15,"share":0.375,"main_usd":11,"main_cache_hit":0.5,"subagent_runs":1},`+
+		`{"agent":"claude","model":"unpriced","effort":"high","usd":0,"share":0,"main_usd":0,"main_cache_hit":0,"subagent_runs":0}]`)
+	wantJSON("cache", d.Cache, `{"cache_hit":0.25,"misses_usd":10,"misses_share":0.25}`)
+	wantJSON("subagents", d.Workflow.Subagents, `{"usd":4,"share":0.1,"runs":1,"types":{"claude-model":1}}`)
+	if len(d.Days) != 8 {
+		t.Fatalf("%d days; want 8, from the 7th to the 14th", len(d.Days))
+	}
+	wantJSON("the first day", d.Days[0], `{"start":"2026-12-07T00:00:00Z","usd":{}}`)
+	wantJSON("the last two days", d.Days[6:], `[{"start":"2026-12-13T00:00:00Z","usd":{"claude":1}},{"start":"2026-12-14T00:00:00Z","usd":{"agy":25,"claude":14}}]`)
 }
 
 // An unused group of limits shows no plan, and a skip's reasons count
