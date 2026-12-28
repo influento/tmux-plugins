@@ -35,7 +35,7 @@ var ErrStopped = errors.New("tmux was stopped on purpose")
 
 // Stop saves, captures the scrollback, marks the server as stopped on
 // purpose, then kills it. pane is the caller's $TMUX_PANE, "" outside
-// tmux. With no server running it does nothing.
+// tmux. With no server running it writes no mark and returns errNoServer.
 func (r *Reviver) Stop(ctx context.Context, pane string) error {
 	if pane != "" {
 		v, ok, err := r.Tmux.Option(ctx, "-p", pane, optAgent)

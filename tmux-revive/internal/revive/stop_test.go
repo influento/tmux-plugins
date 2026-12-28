@@ -27,6 +27,21 @@ func exists(t *testing.T, path string) bool {
 	return err == nil
 }
 
+func TestStopWithNoServer(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	out, err := e.Cmd(t, "tmux-revive", "stop").CombinedOutput()
+	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != 1 {
+		t.Errorf("stop with no server: err = %v, want exit 1\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "no tmux server") {
+		t.Errorf("stop with no server says %q, want no tmux server", out)
+	}
+	if exists(t, e.stoppedMark()) {
+		t.Error("stop wrote its mark")
+	}
+}
+
 func TestStopRefusesAnAgentPane(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, "")
