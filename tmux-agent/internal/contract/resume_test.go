@@ -197,6 +197,34 @@ func TestResumeJSON(t *testing.T) {
 	}
 }
 
+// An agent whose transcripts cannot be listed costs only its own sessions:
+// resume --json gives the other agents', and says why on stderr.
+func TestResumeJSONOneAgentFails(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.threePast(t)
+	cmd := e.Command(t, e.pane, "tmux-agent", "resume", "--json")
+	// A folder whose name is no pattern: Claude Code's transcripts cannot be
+	// listed.
+	cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+filepath.Join(e.Home, "bad["))
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("resume --json: %v, %s", err, stderr.String())
+	}
+	var rows []resumeRow
+	if err := json.Unmarshal(out, &rows); err != nil {
+		t.Fatalf("%v: %q", err, out)
+	}
+	if len(rows) != 1 || rows[0].Agent != "agy" || rows[0].Session != resumeAgyA {
+		t.Errorf("resume --json = %+v, want agy's session %s alone", rows, resumeAgyA)
+	}
+	if !strings.Contains(stderr.String(), "claude: ") {
+		t.Errorf("stderr is %q, want why claude's sessions are not listed", stderr.String())
+	}
+}
+
 // The list keeps what it read of the transcripts for the next one, which
 // says the same, but for a transcript written since; a damaged file of the
 // reads costs only the reads.

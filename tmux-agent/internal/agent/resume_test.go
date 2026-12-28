@@ -1,12 +1,14 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,18 +21,22 @@ import (
 // pastAgent stands in for an adapter whose sessions can all go on, and
 // whose transcripts tell the same of each.
 type pastAgent struct {
-	files []SessionFiles
-	dir   string // the folder the sessions resume in
-	reads atomic.Int64
+	name   string // "" is fakeagent
+	failed error  // of the list of its transcripts
+	files  []SessionFiles
+	dir    string // the folder the sessions resume in
+	reads  atomic.Int64
 	// A read tells entered, then waits for release; nil for neither.
 	entered chan<- struct{}
 	release <-chan struct{}
 }
 
-func (*pastAgent) Name() string    { return "fakeagent" }
-func (*pastAgent) Command() string { return "fakeagent" }
+func (p *pastAgent) Name() string    { return cmp.Or(p.name, "fakeagent") }
+func (p *pastAgent) Command() string { return p.Name() }
 
-func (p *pastAgent) Transcripts(func(string) string) ([]SessionFiles, error) { return p.files, nil }
+func (p *pastAgent) Transcripts(func(string) string) ([]SessionFiles, error) {
+	return p.files, p.failed
+}
 
 func (*pastAgent) ReadUsage(string, int64, []string) (UsageRead, error) { return UsageRead{}, nil }
 
@@ -135,5 +141,36 @@ func TestPastSessionsCutShort(t *testing.T) {
 	}
 	if got := whole(); got != 0 {
 		t.Errorf("the list after one cut short read %d transcripts, want none: all were read before", got)
+	}
+}
+
+// An agent whose transcripts cannot be listed costs only its own sessions:
+// the list has the other agent's, and the error names the agent.
+func TestPastSessionsOneAgentFails(t *testing.T) {
+	t.Parallel()
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	failed := errors.New("no folder of transcripts")
+	broken := &pastAgent{name: "brokenagent", failed: failed}
+	a := &pastAgent{dir: t.TempDir()}
+	const id = "d0000000-1111-4222-8333-444444444444"
+	sf := SessionFiles{Session: id, Transcript: filepath.Join(t.TempDir(), id+".jsonl")}
+	if err := os.WriteFile(sf.Transcript, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.files = []SessionFiles{sf}
+	runtimeDir := t.TempDir()
+	e := &Env{
+		Tmux:     s.Client,
+		Registry: NewRegistry(broken, a),
+		Store:    &store.Store{Dir: t.TempDir()},
+		Getenv:   func(k string) string { return map[string]string{"XDG_RUNTIME_DIR": runtimeDir}[k] },
+	}
+
+	sessions, err := e.PastSessions(context.Background(), time.Now().Add(-time.Hour), events.Log{Dir: t.TempDir()})
+	if !errors.Is(err, failed) || !strings.Contains(fmt.Sprint(err), "brokenagent") {
+		t.Errorf("the list's error is %v, want %q of brokenagent", err, failed)
+	}
+	if len(sessions) != 1 || sessions[0].Agent != "fakeagent" || sessions[0].Session != id {
+		t.Errorf("the list is %+v, want fakeagent's session %s", sessions, id)
 	}
 }

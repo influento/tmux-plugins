@@ -54,9 +54,12 @@ func (a *app) resumeCommand(args []string, stdin io.Reader) error {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 	if *asJSON {
-		sessions, err := a.pastSessions(ctx)
+		sessions, left, err := a.pastSessions(ctx)
 		if err != nil {
 			return err
+		}
+		if left != nil {
+			fmt.Fprintf(a.stderr, "tmux-agent resume: %v\n", left)
 		}
 		if sessions == nil {
 			sessions = []agent.PastSession{}
@@ -72,15 +75,26 @@ func (a *app) resumeCommand(args []string, stdin io.Reader) error {
 	if err != nil {
 		return err
 	}
-	sessions, err := a.pastSessions(ctx)
+	sessions, left, err := a.pastSessions(ctx)
 	if err != nil {
 		return err
 	}
-	return a.resumeLoop(resume.New(sessions, a.env.RepoOf(ctx, from.dir)), from, stdin)
+	p := resume.New(sessions, a.env.RepoOf(ctx, from.dir))
+	if left != nil {
+		p.Note = left.Error()
+	}
+	return a.resumeLoop(p, from, stdin)
 }
 
-func (a *app) pastSessions(ctx context.Context) ([]agent.PastSession, error) {
-	return a.env.PastSessions(ctx, time.Now().Add(-resumeSpan), a.events)
+// pastSessions are the sessions to resume. left says why some are not
+// among them (an agent whose transcripts cannot be listed), for the user to
+// read beside the others; a list with none, or one cut short, is the error.
+func (a *app) pastSessions(ctx context.Context) (sessions []agent.PastSession, left, err error) {
+	sessions, err = a.env.PastSessions(ctx, time.Now().Add(-resumeSpan), a.events)
+	if err != nil && (len(sessions) == 0 || ctx.Err() != nil) {
+		return nil, nil, err
+	}
+	return sessions, err, nil
 }
 
 // resumePopup opens the popup on the client, for the pane it shows.

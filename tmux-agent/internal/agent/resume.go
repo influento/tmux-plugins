@@ -3,6 +3,8 @@ package agent
 import (
 	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -50,7 +52,8 @@ const reviewerRoles = "*reviewer"
 // since that can go on, the newest first: none that runs in a pane now, no
 // run of one prompt, no reviewer's, and none without a prompt, or whose
 // folder is gone. log names the windows of sessions whose transcript does
-// not.
+// not. An agent whose transcripts cannot be listed costs only its own
+// sessions: the others' come with its error.
 func (e *Env) PastSessions(ctx context.Context, since time.Time, log events.Log) ([]PastSession, error) {
 	// All that is slow starts at once: the log, the processes, and each
 	// agent's list of transcripts.
@@ -58,16 +61,17 @@ func (e *Env) PastSessions(ctx context.Context, since time.Time, log events.Log)
 	running := sync.OnceValues(func() (map[string]bool, error) { return e.runningSessions(ctx) })
 	kept := e.loadPast()
 	places := &places{byDir: map[string]func() place{}, limits: map[[3]string]func() int64{}, home: e.getenv("HOME")}
+	agents := e.Registry.Agents()
 	var (
 		mu   sync.Mutex
 		out  []PastSession
-		errs []error
+		errs = make([]error, len(agents)+1) // each agent's, then the context's
 		wg   sync.WaitGroup
 		slot = make(chan struct{}, runtime.GOMAXPROCS(0))
 	)
 	wg.Go(func() { windows() })
 	wg.Go(func() { _, _ = running() })
-	for _, a := range e.Registry.Agents() {
+	for i, a := range agents {
 		ur, ok := a.(UsageReader)
 		if !ok {
 			continue
@@ -75,10 +79,11 @@ func (e *Env) PastSessions(ctx context.Context, since time.Time, log events.Log)
 		wg.Go(func() {
 			files, err := ur.Transcripts(e.getenv)
 			runs, rerr := running()
-			if err = cmp.Or(rerr, err); err != nil {
-				mu.Lock()
-				defer mu.Unlock()
-				errs = append(errs, err)
+			if rerr != nil {
+				return // the whole list's error, below
+			}
+			if err != nil {
+				errs[i] = fmt.Errorf("%s: %w", a.Name(), err)
 				return
 			}
 			for _, sf := range files {
@@ -112,14 +117,17 @@ func (e *Env) PastSessions(ctx context.Context, since time.Time, log events.Log)
 		})
 	}
 	wg.Wait()
-	if len(errs) > 0 {
-		return nil, errs[0]
+	// Without the running sessions the list would offer one that runs.
+	if _, err := running(); err != nil {
+		return nil, err
 	}
-	kept.save(ctx.Err() == nil)
+	errs[len(agents)] = ctx.Err()
+	err := errors.Join(errs...)
+	kept.save(err == nil)
 	slices.SortFunc(out, func(x, y PastSession) int {
 		return cmp.Or(y.At.Compare(x.At), cmp.Compare(x.Session, y.Session))
 	})
-	return out, ctx.Err()
+	return out, err
 }
 
 // pastSession reads one session; ok is false for one that cannot go on,
