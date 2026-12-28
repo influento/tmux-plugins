@@ -28,7 +28,7 @@ func (a *app) scrollbackLoop() error {
 	// a tick under way gives up its save and capture.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
 	defer stop()
-	replaced := replacedCheck()
+	replaced := a.replacedCheck()
 	for {
 		octx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		interval := a.r.ScrollbackInterval(octx)

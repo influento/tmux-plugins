@@ -75,6 +75,7 @@ type app struct {
 	stdout  io.Writer
 	stderr  io.Writer
 	getenv  func(string) string
+	argv    []string // the command line this process was started with
 	tmux    *tmux.Client
 	store   *snapshot.Store
 	r       *revive.Reviver
@@ -83,7 +84,7 @@ type app struct {
 }
 
 func newApp(version string, stdout, stderr io.Writer, getenv func(string) string) *app {
-	a := &app{version: version, stdout: stdout, stderr: stderr, getenv: getenv, exec: execve}
+	a := &app{version: version, stdout: stdout, stderr: stderr, getenv: getenv, argv: os.Args, exec: execve}
 	a.tmux = &tmux.Client{Timeout: 5 * time.Second}
 	a.store = &snapshot.Store{Dir: revive.StateDir(getenv)}
 	self, _ := os.Executable() // unknown: restored panes start without their scrollback
@@ -120,7 +121,7 @@ func Main(version string, args []string, stdout, stderr io.Writer) int {
 	err := a.command(cmd, rest)
 	if errors.Is(err, errReplaced) {
 		a.store.Logf(time.Now(), "%s: the program was replaced on disk; running the new one", cmd)
-		err = runReplacement()
+		err = a.runReplacement()
 	}
 	if errors.Is(err, errUsage) {
 		fmt.Fprint(stderr, usage)
@@ -234,15 +235,14 @@ func (a *app) typeLater(save *os.File, rest []byte) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(a.r.Self, "finish-restore")
+	cmd := exec.CommandContext(context.Background(), a.r.Self, "finish-restore")
 	cmd.Stdin = in
 	cmd.ExtraFiles = []*os.File{save}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	err = cmd.Start()
-	in.Close()
+	_ = in.Close()
 	if err != nil {
-		out.Close()
-		return err
+		return errors.Join(err, out.Close())
 	}
 	// All of rest, before this process is replaced: the pipe is no
 	// goroutine's to fill.
@@ -417,8 +417,8 @@ var errReplaced = errors.New("replaced on disk")
 
 // replacedCheck reports whether the program this process was started as
 // is no longer the file it runs.
-func replacedCheck() func() bool {
-	path, err := exec.LookPath(os.Args[0])
+func (a *app) replacedCheck() func() bool {
+	path, err := exec.LookPath(a.argv[0])
 	if err != nil {
 		return func() bool { return false }
 	}
@@ -436,10 +436,6 @@ func replacedCheck() func() bool {
 // place. A new file still being written (go build writes in place) does
 // not run: then the process runs its own program again, which takes its
 // lock back and looks again. It returns only when both fail.
-func runReplacement() error {
-	path, err := exec.LookPath(os.Args[0])
-	if err == nil {
-		err = syscall.Exec(path, os.Args, os.Environ())
-	}
-	return errors.Join(err, syscall.Exec("/proc/self/exe", os.Args, os.Environ()))
+func (a *app) runReplacement() error {
+	return errors.Join(a.exec(a.argv[0], a.argv), a.exec("/proc/self/exe", a.argv))
 }

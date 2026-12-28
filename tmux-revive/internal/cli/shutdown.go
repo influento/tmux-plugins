@@ -40,7 +40,7 @@ func (a *app) shutdownGuard() error {
 	// tmux sends its run-shell jobs SIGTERM as it exits: the guard stops
 	// what it started, or the lock stays held for no server.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
-	return runGuard(ctx, stop, alive, replacedCheck(), time.Second, a.holdShutdownLock, a.watchLogout)
+	return runGuard(ctx, stop, alive, a.replacedCheck(), time.Second, a.holdShutdownLock, a.watchLogout)
 }
 
 func runGuard(ctx context.Context, stop context.CancelFunc, alive, replaced func() bool, interval time.Duration, workers ...func(context.Context)) error {
@@ -91,9 +91,9 @@ func (a *app) holdShutdownLock(ctx context.Context) {
 		// A lock that ends at once is no lock: systemd-inhibit or busctl
 		// failed (busctl before systemd 257 has no wait).
 		if err != nil {
-			a.logFailure(&b, "shutdown lock: %v: %s", err, bytes.TrimSpace(out))
+			a.logFailuref(&b, "shutdown lock: %v: %s", err, bytes.TrimSpace(out))
 		} else if time.Since(started) < time.Second {
-			a.logFailure(&b, "shutdown lock: ended at once: %s", bytes.TrimSpace(out))
+			a.logFailuref(&b, "shutdown lock: ended at once: %s", bytes.TrimSpace(out))
 		} else {
 			b.reset()
 		}
@@ -128,7 +128,7 @@ func (a *app) watchLogout(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			a.logFailure(&b, "logout watch: %v", err)
+			a.logFailuref(&b, "logout watch: %v", err)
 			if !sleepCtx(ctx, b.delay) {
 				return
 			}
@@ -144,7 +144,8 @@ func (a *app) waitAndRecheck(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	waited := make(chan error, 1)
-	go func() { waited <- logind.WaitSessionRemoved(ctx) }()
+	var wait sync.WaitGroup
+	wait.Go(func() { waited <- logind.WaitSessionRemoved(ctx) })
 	listening := time.NewTimer(listenTime)
 	defer listening.Stop()
 	select {
@@ -154,7 +155,7 @@ func (a *app) waitAndRecheck(ctx context.Context) error {
 	}
 	if _, err := a.checkLogout(ctx); err != nil {
 		cancel()
-		<-waited
+		wait.Wait()
 		return err
 	}
 	return <-waited
@@ -240,7 +241,7 @@ type backoff struct {
 
 func (b *backoff) reset() { b.delay, b.last = 0, "" }
 
-func (a *app) logFailure(b *backoff, format string, args ...any) {
+func (a *app) logFailuref(b *backoff, format string, args ...any) {
 	b.delay = min(max(2*b.delay, time.Second), 10*time.Minute)
 	if line := fmt.Sprintf(format, args...); line != b.last {
 		b.last = line

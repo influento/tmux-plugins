@@ -24,7 +24,8 @@ import (
 func fakeProc(t *testing.T, procs map[int]struct {
 	tpgid int
 	argv  []string
-}) {
+},
+) {
 	t.Helper()
 	root := t.TempDir()
 	for pid, p := range procs {

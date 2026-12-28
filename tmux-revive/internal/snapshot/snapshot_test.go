@@ -550,7 +550,7 @@ func TestStoreProtectSurvivesReplaceAndPrune(t *testing.T) {
 	if err := st.Protect(src.Path); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); !slices.Equal(got, []string{src.Path}) {
+	if got := protectedPaths(st); !slices.Equal(got, []string{src.Path}) {
 		t.Fatalf("Protected = %v, want [%s]", got, src.Path)
 	}
 
@@ -558,7 +558,7 @@ func TestStoreProtectSurvivesReplaceAndPrune(t *testing.T) {
 	if err := st.Protect(filepath.Join(t.TempDir(), "other.json")); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); !slices.Equal(got, []string{src.Path}) {
+	if got := protectedPaths(st); !slices.Equal(got, []string{src.Path}) {
 		t.Fatalf("Protected after outside path = %v, want [%s]", got, src.Path)
 	}
 
@@ -612,7 +612,7 @@ func TestStoreProtectSurvivesReplaceAndPrune(t *testing.T) {
 	if err := st.Unprotect(es[len(es)-1].Path); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); !slices.Equal(got, []string{src.Path}) {
+	if got := protectedPaths(st); !slices.Equal(got, []string{src.Path}) {
 		t.Errorf("Protected after Unprotect(other) = %v, want [%s]", got, src.Path)
 	}
 
@@ -620,7 +620,7 @@ func TestStoreProtectSurvivesReplaceAndPrune(t *testing.T) {
 	if err := st.Unprotect(src.Path); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); len(got) != 0 {
+	if got := protectedPaths(st); len(got) != 0 {
 		t.Errorf("Protected after Unprotect(src) = %v, want empty", got)
 	}
 	last := snapOf(sess("proj-b", win("w2", pane("p-live", "/live"))))
@@ -668,7 +668,7 @@ func TestStoreProtectMultipleAndCap(t *testing.T) {
 	if err := st.Protect(snapB.Path); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); !slices.Equal(got, []string{snapA.Path, snapB.Path}) {
+	if got := protectedPaths(st); !slices.Equal(got, []string{snapA.Path, snapB.Path}) {
 		t.Fatalf("Protected = %v, want [%s %s]", got, snapA.Path, snapB.Path)
 	}
 
@@ -705,14 +705,14 @@ func TestStoreProtectMultipleAndCap(t *testing.T) {
 	if err := st.Protect(snapB.Path); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); !slices.Equal(got, []string{snapA.Path, snapC.Path, snapB.Path}) {
+	if got := protectedPaths(st); !slices.Equal(got, []string{snapA.Path, snapC.Path, snapB.Path}) {
 		t.Fatalf("Protected after re-protect = %v, want [A C B]", got)
 	}
 	snapD := writeSnap(7, "/d")
 	if err := st.Protect(snapD.Path); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); !slices.Equal(got, []string{snapC.Path, snapB.Path, snapD.Path}) {
+	if got := protectedPaths(st); !slices.Equal(got, []string{snapC.Path, snapB.Path, snapD.Path}) {
 		t.Fatalf("Protected after cap overflow = %v, want [C B D]", got)
 	}
 
@@ -724,7 +724,7 @@ func TestStoreProtectMultipleAndCap(t *testing.T) {
 	if err := st.Protect(snapE.Path); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); !slices.Equal(got, []string{snapB.Path, snapD.Path, snapE.Path}) {
+	if got := protectedPaths(st); !slices.Equal(got, []string{snapB.Path, snapD.Path, snapE.Path}) {
 		t.Fatalf("Protected after stale file pruned = %v, want [B D E]", got)
 	}
 
@@ -732,7 +732,7 @@ func TestStoreProtectMultipleAndCap(t *testing.T) {
 	if err := st.Unprotect(snapD.Path); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); !slices.Equal(got, []string{snapB.Path, snapE.Path}) {
+	if got := protectedPaths(st); !slices.Equal(got, []string{snapB.Path, snapE.Path}) {
 		t.Fatalf("Protected after Unprotect(D) = %v, want [B E]", got)
 	}
 }
@@ -753,7 +753,7 @@ func TestStoreProtectRelativePath(t *testing.T) {
 	if err := st.Protect(rel); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); !slices.Equal(got, []string{src.Path}) {
+	if got := protectedPaths(st); !slices.Equal(got, []string{src.Path}) {
 		t.Fatalf("Protected after Protect(%q) = %v, want [%s]", rel, got, src.Path)
 	}
 
@@ -771,7 +771,16 @@ func TestStoreProtectRelativePath(t *testing.T) {
 	if err := st.Unprotect(rel); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Protected(); len(got) != 0 {
+	if got := protectedPaths(st); len(got) != 0 {
 		t.Fatalf("Protected after Unprotect(%q) = %v, want empty", rel, got)
 	}
+}
+
+// protectedPaths is the paths of the protected snapshots, oldest first.
+func protectedPaths(s *Store) []string {
+	var paths []string
+	for _, name := range s.protectedNames() {
+		paths = append(paths, filepath.Join(s.snapDir(), name))
+	}
+	return paths
 }

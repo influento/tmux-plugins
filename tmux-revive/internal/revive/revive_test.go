@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -142,6 +144,21 @@ func (e *env) latest(t *testing.T) (*snapshot.Snapshot, snapshot.Entry) {
 	return snap, en
 }
 
+// protected is the paths of the snapshots the store's protected file names,
+// oldest first.
+func (e *env) protected(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(e.store.Dir, "protected"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	var paths []string
+	for name := range strings.FieldsSeq(string(b)) {
+		paths = append(paths, e.store.SnapshotPath(name))
+	}
+	return paths
+}
+
 // waitSnapshot waits for the newest snapshot to pass cond.
 func (e *env) waitSnapshot(t *testing.T, what string, cond func(*snapshot.Snapshot) bool) *snapshot.Snapshot {
 	t.Helper()
@@ -190,9 +207,9 @@ func (e *env) serverRunning() bool {
 // does not keep.
 var paneIDsAre = regexp.MustCompile(`"I":"%[0-9]+"`)
 
-// comparable is snap as a restore must bring it back: layouts without
+// comparableState is snap as a restore must bring it back: layouts without
 // pane ids, and no attach times.
-func comparable(snap *snapshot.Snapshot) string {
+func comparableState(snap *snapshot.Snapshot) string {
 	c := *snap
 	c.Time = time.Time{}
 	c.Sessions = slices.Clone(snap.Sessions)
@@ -204,7 +221,10 @@ func comparable(snap *snapshot.Snapshot) string {
 			s.Windows[j].Layout = paneIDsAre.ReplaceAllString(s.Windows[j].Layout, "")
 		}
 	}
-	b, _ := json.MarshalIndent(c, "", "  ") // a Snapshot always marshals
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		panic(err) // a Snapshot always marshals
+	}
 	return string(b)
 }
 
@@ -243,12 +263,12 @@ func TestSaveKillRestore(t *testing.T) {
 	e.saveNow(t) // gives the new panes their ids, which capture needs
 	e.revive(t, "capture")
 	before := e.waitSnapshot(t, "the full state saved", func(s *snapshot.Snapshot) bool {
-		return s.Panes() == 7 && strings.Contains(comparable(s), `"watchprog"`) && strings.Contains(comparable(s), sessionUUID)
+		return s.Panes() == 7 && strings.Contains(comparableState(s), `"watchprog"`) && strings.Contains(comparableState(s), sessionUUID)
 	})
 	_, beforeEntry := e.latest(t)
 	for _, want := range []string{`"name": "edit"`, `"name": "w#1"`, `"zoomed": true`, `"index": 3`, `"cwd": "` + dirB + `"`} {
-		if !strings.Contains(comparable(before), want) {
-			t.Errorf("snapshot lacks %s:\n%s", want, comparable(before))
+		if !strings.Contains(comparableState(before), want) {
+			t.Errorf("snapshot lacks %s:\n%s", want, comparableState(before))
 		}
 	}
 
@@ -265,9 +285,9 @@ func TestSaveKillRestore(t *testing.T) {
 	tmuxtest.WaitFor(t, 10*time.Second, "the resume command to run", func() bool { return len(e.Calls("claude")) == 1 })
 	e.waitForeground(t, "=proj-a:1", "watchprog")
 	after := e.waitSnapshot(t, "the restored state saved", func(s *snapshot.Snapshot) bool {
-		return comparable(s) == comparable(before)
+		return comparableState(s) == comparableState(before)
 	})
-	if got, want := comparable(after), comparable(before); got != want {
+	if got, want := comparableState(after), comparableState(before); got != want {
 		t.Errorf("restored:\n%s\nwant:\n%s", got, want)
 	}
 	if c := e.Calls("claude"); len(c) != 1 || !slices.Equal(c[0].Args, []string{"--resume", sessionUUID}) {
@@ -297,8 +317,10 @@ func TestServerStopKeepsTheSnapshot(t *testing.T) {
 			}
 			if stop == "SIGTERM" {
 				pid := e.mustTmux(t, "display-message", "-p", "#{pid}")
-				var n int
-				fmt.Sscan(pid, &n)
+				n, err := strconv.Atoi(pid)
+				if err != nil {
+					t.Fatal(err)
+				}
 				if err := syscall.Kill(n, syscall.SIGTERM); err != nil {
 					t.Fatal(err)
 				}
@@ -552,11 +574,11 @@ func TestHooksSave(t *testing.T) {
 	e.waitSnapshot(t, "a split saved", func(s *snapshot.Snapshot) bool { return s.Panes() == 3 })
 	e.mustTmux(t, "set-option", "-p", "-t", "=proj-a:1.0", "@revive_cmd", "nvim notes")
 	e.waitSnapshot(t, "@revive_cmd saved", func(s *snapshot.Snapshot) bool {
-		return strings.Contains(comparable(s), `"command": "nvim notes"`)
+		return strings.Contains(comparableState(s), `"command": "nvim notes"`)
 	})
 	e.mustTmux(t, "set-option", "-p", "-t", "=proj-a:1.1", "@revive_cmd", "printf 'a\nb'")
 	e.waitSnapshot(t, "a command with a newline saved", func(s *snapshot.Snapshot) bool {
-		return strings.Contains(comparable(s), `"command": "printf 'a\nb'"`)
+		return strings.Contains(comparableState(s), `"command": "printf 'a\nb'"`)
 	})
 	e.mustTmux(t, "rename-session", "-t", "=proj-a", "proj-z")
 	e.waitSnapshot(t, "a rename saved", func(s *snapshot.Snapshot) bool { return s.Sessions[0].Name == "proj-z" })
@@ -876,7 +898,7 @@ func TestRestoreAddsOnlyWhatIsMissing(t *testing.T) {
 	e.mustTmux(t, "new-window", "-t", "=proj-a:")
 	e.mustTmux(t, "rename-window", "-t", "=proj-a:1", "keep-me")
 	e.waitSnapshot(t, "two windows saved", func(s *snapshot.Snapshot) bool {
-		return strings.Contains(comparable(s), `"name": "keep-me"`)
+		return strings.Contains(comparableState(s), `"name": "keep-me"`)
 	})
 	es, err := e.store.Entries()
 	if err != nil {
@@ -1005,8 +1027,10 @@ func TestRestorePastItsDeadlineMarksReady(t *testing.T) {
 	}
 	e.writeSnapshot(t, []snapshot.Session{oneShell("proj-a", "1", e.Home, "claude --resume "+sessionUUID)})
 	snap, en := e.latest(t)
-	r := &revive.Reviver{Tmux: e.tmux, Store: e.store, LockDir: filepath.Join(e.RuntimeDir, "tmux-revive"),
-		Stopping: func(context.Context) (bool, error) { return false, nil }}
+	r := &revive.Reviver{
+		Tmux: e.tmux, Store: e.store, LockDir: filepath.Join(e.RuntimeDir, "tmux-revive"),
+		Stopping: func(context.Context) (bool, error) { return false, nil },
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	rep, _ := r.Restore(ctx, snap, en)
@@ -1041,8 +1065,10 @@ func TestRestoreNamesNotTypedPanesInOrder(t *testing.T) {
 		},
 	}}}})
 	snap, en := e.latest(t)
-	r := &revive.Reviver{Tmux: e.tmux, Store: e.store, LockDir: filepath.Join(e.RuntimeDir, "tmux-revive"),
-		Stopping: func(context.Context) (bool, error) { return false, nil }}
+	r := &revive.Reviver{
+		Tmux: e.tmux, Store: e.store, LockDir: filepath.Join(e.RuntimeDir, "tmux-revive"),
+		Stopping: func(context.Context) (bool, error) { return false, nil },
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	rep, _ := r.Restore(ctx, snap, en)
@@ -1059,8 +1085,10 @@ func TestRestoreKeepsPaneIDsUnique(t *testing.T) {
 	e := newEnv(t, "")
 	e.start(t, "proj-a", e.Home)
 	e.mustTmux(t, "set-option", "-p", "-t", "=proj-a:0.0", "@revive_pane", "pdup")
-	snap := &snapshot.Snapshot{Version: snapshot.Version, Time: time.Now().Add(-time.Hour),
-		Sessions: []snapshot.Session{oneShell("proj-b", "dup", e.Home, "")}}
+	snap := &snapshot.Snapshot{
+		Version: snapshot.Version, Time: time.Now().Add(-time.Hour),
+		Sessions: []snapshot.Session{oneShell("proj-b", "dup", e.Home, "")},
+	}
 	en, err := e.store.Write(snap, "", 0)
 	if err != nil {
 		t.Fatal(err)
@@ -1411,7 +1439,7 @@ func TestFailedRestoreProtectsSourceSnapshot(t *testing.T) {
 	if err == nil || !strings.Contains(string(out), "create sessions") {
 		t.Fatalf("restore: err=%v, want the refused session reported:\n%s", err, out)
 	}
-	if got := e.store.Protected(); !slices.Equal(got, []string{src.Path}) {
+	if got := e.protected(t); !slices.Equal(got, []string{src.Path}) {
 		t.Fatalf("Protected = %v, want [%s]", got, src.Path)
 	}
 
@@ -1444,7 +1472,7 @@ func TestFailedRestoreProtectsSourceSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.revive(t, "restore", "--from", filepath.Base(goodEntry.Path))
-	if got := e.store.Protected(); !slices.Equal(got, []string{src.Path}) {
+	if got := e.protected(t); !slices.Equal(got, []string{src.Path}) {
 		t.Errorf("Protected after successful restore = %v, want [%s]", got, src.Path)
 	}
 }

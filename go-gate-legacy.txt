@@ -37,15 +37,3 @@ tmux-agent/internal/conformance/go_test.go
 tmux-agent/internal/conformance/hooks_test.go
 tmux-agent/internal/conformance/notify_test.go
 tmux-agent/internal/contract/launcher_test.go
-tmux-revive/internal/snapshot/store.go
-tmux-revive/internal/revive/helpers_test.go
-tmux-revive/internal/revive/restore.go
-tmux-revive/internal/revive/revive_test.go
-tmux-revive/internal/revive/save.go
-tmux-revive/internal/revive/state.go
-tmux-revive/internal/revive/typing.go
-tmux-revive/internal/cli/cli.go
-tmux-revive/internal/cli/cli_test.go
-tmux-revive/internal/cli/shutdown.go
-tmux-revive/internal/conformance/attach_test.go
-tmux-revive/internal/selftest/selftest.go

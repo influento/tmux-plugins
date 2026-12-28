@@ -131,13 +131,24 @@ func TestCommandArgumentCount(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"nope"},
-		{"attach", "extra"}, {"restore", "extra"}, {"save", "extra"},
-		{"list", "extra"}, {"stop", "extra"}, {"capture", "extra"}, {"tmux-init", "extra"},
-		{"scrollback-loop", "extra"}, {"shutdown-guard", "extra"}, {"shutdown-wait", "extra"},
+		{"attach", "extra"},
+		{"restore", "extra"},
+		{"save", "extra"},
+		{"list", "extra"},
+		{"stop", "extra"},
+		{"capture", "extra"},
+		{"tmux-init", "extra"},
+		{"scrollback-loop", "extra"},
+		{"shutdown-guard", "extra"},
+		{"shutdown-wait", "extra"},
 		{"finish-restore", "extra"},
-		{"forget-session"}, {"forget-session", ""}, {"forget-session", "proj-a", "extra"},
-		{"shell-init"}, {"shell-init", "zsh", "extra"},
-		{"paint"}, {"paint", "file", "extra"},
+		{"forget-session"},
+		{"forget-session", ""},
+		{"forget-session", "proj-a", "extra"},
+		{"shell-init"},
+		{"shell-init", "zsh", "extra"},
+		{"paint"},
+		{"paint", "file", "extra"},
 	} {
 		if err := a.command(args[0], args[1:]); !errors.Is(err, errUsage) {
 			t.Errorf("%q: %v; want the usage error", args, err)
@@ -218,7 +229,7 @@ func TestShellInitZsh(t *testing.T) {
 	if err := os.WriteFile(f, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if b, err := exec.Command(zsh, "-n", f).CombinedOutput(); err != nil {
+	if b, err := exec.CommandContext(t.Context(), zsh, "-n", f).CombinedOutput(); err != nil {
 		t.Errorf("zsh -n: %v\n%s", err, b)
 	}
 }
@@ -253,7 +264,7 @@ func TestShellInitQuotesPrograms(t *testing.T) {
 	if err := os.WriteFile(f, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := exec.Command(zsh, "-f", "-c", `source "$1" && print -rl -- "${_tmux_revive_programs[@]}"`, "zsh", f).CombinedOutput()
+	got, err := exec.CommandContext(t.Context(), zsh, "-f", "-c", `source "$1" && print -rl -- "${_tmux_revive_programs[@]}"`, "zsh", f).CombinedOutput()
 	if want := "nvim\nit's\n=notes\n$HOME;x\n*.go\n"; err != nil || string(got) != want {
 		t.Errorf("zsh holds the programs %q (%v), want %q", got, err, want)
 	}
@@ -315,7 +326,11 @@ func TestTermSizeNonTTY(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if _, _, err := termSize(int(f.Fd())); err == nil || !strings.Contains(err.Error(), "terminal size:") {
 		t.Errorf("termSize(regular file) err = %v; want terminal size error", err)
 	}

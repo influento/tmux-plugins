@@ -46,30 +46,30 @@ type Report struct {
 // show until attach returns. The typing then runs in another process,
 // which holds the save lock in its place.
 func (r *Reviver) Restore(ctx context.Context, snap *snapshot.Snapshot, from snapshot.Entry) (Report, error) {
-	rep, _, err := r.restore(ctx, snap, from, false)
-	return rep, err
+	return r.restore(ctx, snap, from, false)
 }
 
 // errReadyCheck wraps an error from reading @revive_ready under the save lock.
 var errReadyCheck = errors.New("check ready")
 
 // restore is Restore; forAttach it restores nothing on a server found
-// ready under the save lock, where another restore came first, and reports
-// ran false; and it leaves the typing to TypeLater, when that takes it.
-func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from snapshot.Entry, forAttach bool) (Report, bool, error) {
+// ready under the save lock, where another restore came first; and it
+// leaves the typing to TypeLater, when that takes it.
+func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from snapshot.Entry, forAttach bool) (Report, error) {
 	rep, ran, handed, err := r.restoreUnderLock(ctx, snap, from, forAttach)
 	if !ran || handed {
-		return rep, ran, err
+		return rep, err
 	}
 	r.logRestore(rep, err)
 	if len(rep.Sessions) > 0 || rep.Windows > 0 {
 		err = errors.Join(err, r.saveRestored(ctx))
 	}
-	return rep, true, err
+	return rep, err
 }
 
 // restoreUnderLock runs the save-locked part of restore so the lock is
-// released before saveRestored acquires it again.
+// released before saveRestored acquires it again. It reports whether it ran
+// and whether TypeLater took the typing.
 func (r *Reviver) restoreUnderLock(ctx context.Context, snap *snapshot.Snapshot, from snapshot.Entry, forAttach bool) (Report, bool, bool, error) {
 	save, err := lockfile.LockFile(ctx, r.lockPath("save"))
 	if err != nil {
@@ -81,7 +81,7 @@ func (r *Reviver) restoreUnderLock(ctx context.Context, snap *snapshot.Snapshot,
 		return Report{From: from}, true, false, err
 	}
 	// A process that TypeLater started holds the lock on.
-	defer save.Close()
+	defer func() { _ = save.Close() }()
 	if forAttach {
 		ok, err := r.ready(ctx)
 		if err != nil {
@@ -356,8 +356,10 @@ func (r *Reviver) createSessions(ctx context.Context, wins []*restoreWindow, liv
 			continue
 		}
 		p := rw.w.Panes[0]
-		cmd := []string{"new-session", "-d", "-s", escapeFormat(rw.session),
-			"-x", strconv.Itoa(max(rw.w.Width, 10)), "-y", strconv.Itoa(max(rw.w.Height, 5))}
+		cmd := []string{
+			"new-session", "-d", "-s", escapeFormat(rw.session),
+			"-x", strconv.Itoa(max(rw.w.Width, 10)), "-y", strconv.Itoa(max(rw.w.Height, 5)),
+		}
 		cmd = append(cmd, r.paneArgs(rw.w, p, true)...)
 		cmd = append(cmd, "-P", "-F", "#{pane_id} #{window_index}")
 		pcmd := r.paneCommand(p)

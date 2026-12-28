@@ -44,15 +44,15 @@ func Main(m *testing.M) {
 // when the test ends. Install's cleanup runs after the server's (cleanups
 // run last-registered first), and waits for those saves, so that none
 // writes into a sandbox being removed.
-func Install(t testing.TB, sb *tmuxtest.Sandbox) {
-	t.Helper()
-	sb.InstallSelf(t, "tmux-revive", envVar)
+func Install(tb testing.TB, sb *tmuxtest.Sandbox) {
+	tb.Helper()
+	sb.InstallSelf(tb, "tmux-revive", envVar)
 	lockDir := filepath.Join(sb.RuntimeDir, "tmux-revive")
-	t.Cleanup(func() {
+	tb.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := WaitIdle(ctx, lockDir); err != nil {
-			t.Errorf("saves still running at the end of the test: %v", err)
+			tb.Errorf("saves still running at the end of the test: %v", err)
 		}
 	})
 }

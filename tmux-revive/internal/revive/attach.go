@@ -135,7 +135,7 @@ func (r *Reviver) restoreLatest(ctx context.Context) (rep Report, hasSnap bool, 
 	if err != nil || !ok || len(snap.Sessions) == 0 {
 		return Report{}, false, err
 	}
-	rep, _, err = r.restore(ctx, snap, e, true)
+	rep, err = r.restore(ctx, snap, e, true)
 	return rep, true, err
 }
 

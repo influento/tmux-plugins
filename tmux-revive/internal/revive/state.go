@@ -247,7 +247,7 @@ func (r *Reviver) programs(ctx context.Context) (map[string]bool, error) {
 		return nil, err
 	}
 	set := map[string]bool{}
-	for _, p := range strings.Fields(v) {
+	for p := range strings.FieldsSeq(v) {
 		set[p] = true
 	}
 	return set, nil

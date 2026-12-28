@@ -103,19 +103,6 @@ func (s *Store) protectedSet() map[string]bool {
 	return set
 }
 
-// Protected returns the paths of the protected snapshots, oldest first.
-func (s *Store) Protected() []string {
-	names := s.protectedNames()
-	if len(names) == 0 {
-		return nil
-	}
-	paths := make([]string, len(names))
-	for i, name := range names {
-		paths[i] = filepath.Join(s.snapDir(), name)
-	}
-	return paths
-}
-
 // Protect pins a snapshot in this store so that later writes neither
 // replace nor prune it. Up to maxProtected unique names are kept, newest
 // last; entries whose files no longer exist are pruned before enforcing
@@ -240,13 +227,13 @@ func (s *Store) newest(keep func(Entry) bool) (*Snapshot, Entry, bool, error) {
 	if err != nil {
 		return nil, Entry{}, false, err
 	}
-	for i := len(es) - 1; i >= 0; i-- {
-		if !keep(es[i]) {
+	for _, e := range slices.Backward(es) {
+		if !keep(e) {
 			continue
 		}
-		snap, err := s.Load(es[i].Path)
+		snap, err := s.Load(e.Path)
 		if err == nil {
-			return snap, es[i], true, nil
+			return snap, e, true, nil
 		}
 		// Load's error names the file.
 		s.Logf(time.Now(), "snapshot skipped: %v", err)
@@ -476,14 +463,12 @@ func replaceFile(dir, path string, data []byte) error {
 		return err
 	}
 	tmp := f.Name()
-	defer os.Remove(tmp) // gone after the rename; cleans up on failure
+	defer func() { _ = os.Remove(tmp) }() // gone after the rename; cleans up on failure
 	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
+		return errors.Join(err, f.Close())
 	}
 	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
+		return errors.Join(err, f.Close())
 	}
 	if err := f.Close(); err != nil {
 		return err
@@ -496,6 +481,6 @@ func syncDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	defer d.Close()
+	defer func() { _ = d.Close() }()
 	return d.Sync()
 }
