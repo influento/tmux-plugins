@@ -95,15 +95,22 @@ func TestJumpArgs(t *testing.T) {
 func TestParsePaneStateInMode(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name    string
-		out     string
-		want    bool
-		wantErr bool
+		name      string
+		out       string
+		wantMode  bool
+		wantCopy  bool
+		wantRankX int
+		wantRankY int
+		wantErr   bool
 	}{
-		{"not in mode", "%1|/dev/pts/1|3|4||80|24|0|0\n", false, false},
-		{"single mode", "%1|/dev/pts/1|3|4|5|80|24|0|1\n", true, false},
-		{"stacked modes", "%1|/dev/pts/1|3|4|5|80|24|0|2\n", true, false},
-		{"invalid mode count", "%1|/dev/pts/1|3|4||80|24|0|x\n", false, true},
+		{"not in mode", "%1|/dev/pts/1|3|4||80|24|0|0||\n", false, false, 3, 4, false},
+		{"single mode with copy cursor", "%1|/dev/pts/1|3|4|5|80|24|0|1|10|2\n", true, true, 10, 2, false},
+		{"single mode copy cursor at origin", "%1|/dev/pts/1|3|4|5|80|24|0|1|0|0\n", true, true, 0, 0, false},
+		{"single mode without copy cursor", "%1|/dev/pts/1|3|4|5|80|24|0|1||\n", true, false, 3, 4, false},
+		{"stacked modes", "%1|/dev/pts/1|3|4|5|80|24|0|2|7|1\n", true, true, 7, 1, false},
+		{"invalid mode count", "%1|/dev/pts/1|3|4||80|24|0|x||\n", false, false, 0, 0, true},
+		{"invalid copy_cursor_x", "%1|/dev/pts/1|3|4|5|80|24|0|1|x|2\n", false, false, 0, 0, true},
+		{"invalid copy_cursor_y", "%1|/dev/pts/1|3|4|5|80|24|0|1|2|\n", false, false, 0, 0, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -118,8 +125,15 @@ func TestParsePaneStateInMode(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parsePaneState(%q) error = %v", tc.out, err)
 			}
-			if ps.InCopyMode != tc.want {
-				t.Errorf("InCopyMode = %v, want %v", ps.InCopyMode, tc.want)
+			if ps.InCopyMode != tc.wantMode {
+				t.Errorf("InCopyMode = %v, want %v", ps.InCopyMode, tc.wantMode)
+			}
+			if ps.HasCopyCursor != tc.wantCopy {
+				t.Errorf("HasCopyCursor = %v, want %v", ps.HasCopyCursor, tc.wantCopy)
+			}
+			gotX, gotY := ps.rankCursor()
+			if gotX != tc.wantRankX || gotY != tc.wantRankY {
+				t.Errorf("rankCursor() = (%d, %d), want (%d, %d)", gotX, gotY, tc.wantRankX, tc.wantRankY)
 			}
 		})
 	}

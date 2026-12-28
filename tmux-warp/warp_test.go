@@ -142,3 +142,31 @@ func TestPickLabelRestoresScreenOnPanic(t *testing.T) {
 		t.Errorf("screen not restored after the panic: %q", out)
 	}
 }
+
+// In copy mode, labels are ranked from the copy-mode cursor, not the program's
+// cursor underneath.
+func TestPickLabelRanksFromCopyCursor(t *testing.T) {
+	t.Parallel()
+	r, _ := fileRenderer(t)
+	content := []string{"top foo", "", "", "", "", "bottom foo"}
+	positions := FindMatches(content, "foo")
+	ps := &PaneState{
+		PaneWidth:     80,
+		PaneHeight:    len(content),
+		CursorX:       7,
+		CursorY:       5, // program cursor next to "bottom foo"
+		CopyCursorX:   4,
+		CopyCursorY:   0, // copy-mode cursor on "top foo"
+		HasCopyCursor: true,
+		InCopyMode:    true,
+	}
+
+	got, err := pickLabel(r, ps, content, "foo", positions, typedKeys(string(labelKeys[0]), nil))
+	if err != nil {
+		t.Fatalf("pickLabel: %v", err)
+	}
+	want := Position{Row: 0, Col: 4}
+	if got == nil || got.Pos != want {
+		t.Errorf("first label picked %+v, want %+v (nearest to copy cursor)", got, want)
+	}
+}

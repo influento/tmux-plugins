@@ -16,6 +16,9 @@ type PaneState struct {
 	TTYPath         string
 	CursorX         int
 	CursorY         int
+	CopyCursorX     int
+	CopyCursorY     int
+	HasCopyCursor   bool
 	ScrollPosition  int
 	PaneWidth       int
 	PaneHeight      int
@@ -23,8 +26,17 @@ type PaneState struct {
 	InCopyMode      bool
 }
 
+// rankCursor returns the cursor position to rank match labels from: the
+// copy-mode cursor when active, otherwise the pane's program cursor.
+func (ps *PaneState) rankCursor() (x, y int) {
+	if ps.InCopyMode && ps.HasCopyCursor {
+		return ps.CopyCursorX, ps.CopyCursorY
+	}
+	return ps.CursorX, ps.CursorY
+}
+
 func capturePaneState() (*PaneState, error) {
-	format := "#{pane_id}|#{pane_tty}|#{cursor_x}|#{cursor_y}|#{scroll_position}|#{pane_width}|#{pane_height}|#{alternate_on}|#{pane_in_mode}"
+	format := "#{pane_id}|#{pane_tty}|#{cursor_x}|#{cursor_y}|#{scroll_position}|#{pane_width}|#{pane_height}|#{alternate_on}|#{pane_in_mode}|#{copy_cursor_x}|#{copy_cursor_y}"
 	out, err := tmuxCmd("display-message", "-p", format)
 	if err != nil {
 		return nil, fmt.Errorf("display-message: %w", err)
@@ -34,7 +46,7 @@ func capturePaneState() (*PaneState, error) {
 
 func parsePaneState(out string) (*PaneState, error) {
 	parts := strings.Split(strings.TrimSpace(out), "|")
-	if len(parts) != 9 {
+	if len(parts) != 11 {
 		return nil, fmt.Errorf("unexpected display-message output: %q", out)
 	}
 
@@ -72,6 +84,17 @@ func parsePaneState(out string) (*PaneState, error) {
 		return nil, fmt.Errorf("parse pane_in_mode: %w", err)
 	}
 	ps.InCopyMode = modes > 0
+	if parts[9] != "" || parts[10] != "" {
+		ps.CopyCursorX, err = strconv.Atoi(parts[9])
+		if err != nil {
+			return nil, fmt.Errorf("parse copy_cursor_x: %w", err)
+		}
+		ps.CopyCursorY, err = strconv.Atoi(parts[10])
+		if err != nil {
+			return nil, fmt.Errorf("parse copy_cursor_y: %w", err)
+		}
+		ps.HasCopyCursor = true
+	}
 
 	return ps, nil
 }

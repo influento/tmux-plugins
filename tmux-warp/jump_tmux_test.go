@@ -531,3 +531,48 @@ func TestPromptCharTimeoutAndDone(t *testing.T) {
 		t.Fatalf("readOptionValue(closed, set) = %q, %v, %v; want \"j\", true, nil", v, ok, err)
 	}
 }
+
+// When invoked from copy mode, capturePaneState records copy_cursor_x/y and
+// pickLabel ranks the shortest label from the copy cursor rather than the
+// underlying program cursor.
+func TestCopyModeRanksFromCopyCursor(t *testing.T) {
+	srv := startJumpPane(t, "vi")
+	paneID := srv.Display(t, "main", "#{pane_id}")
+
+	// Enter copy mode and move the copy cursor to top-left (0,0), while the
+	// underlying program cursor remains below row 5 ("宽 foo").
+	srv.MustTmux(t, "copy-mode", "-t", paneID)
+	srv.MustTmux(t, "send-keys", "-X", "-t", paneID, "top-line")
+	srv.MustTmux(t, "send-keys", "-X", "-t", paneID, "start-of-line")
+
+	ps, err := capturePaneState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ps.InCopyMode || !ps.HasCopyCursor {
+		t.Fatalf("InCopyMode=%v HasCopyCursor=%v, want true, true", ps.InCopyMode, ps.HasCopyCursor)
+	}
+	if ps.CopyCursorX != 0 || ps.CopyCursorY != 0 {
+		t.Fatalf("copy cursor = (%d,%d), want (0,0)", ps.CopyCursorX, ps.CopyCursorY)
+	}
+	if ps.CursorY <= 5 {
+		t.Fatalf("program CursorY = %d, want > 5 so it differs from copy cursor", ps.CursorY)
+	}
+
+	content, err := captureContent(ps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	positions := FindMatches(content, "foo")
+	r, _ := fileRenderer(t)
+	got, err := pickLabel(r, ps, content, "foo", positions, typedKeys(string(labelKeys[0]), nil))
+	if err != nil {
+		t.Fatalf("pickLabel: %v", err)
+	}
+	// Nearest "foo" to (0,0) is row 3 col 2 ("  foo two", dist=sqrt(13));
+	// nearest to the program cursor (0,6) would be row 5 col 2 ("宽 foo").
+	want := Position{Row: 3, Col: 2}
+	if got == nil || got.Pos != want {
+		t.Errorf("first label picked %+v, want %+v", got, want)
+	}
+}
