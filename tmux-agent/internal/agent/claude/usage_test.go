@@ -12,11 +12,11 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 )
 
-// call is an assistant line of model call id at minute min, with input,
+// call is an assistant line of model call id at minute, with input,
 // cache write, cache read and output tokens 1, 10, 100 and 1000 times n.
-func call(id string, min, n int, extra string) string {
+func call(id string, minute, n int, extra string) string {
 	return fmt.Sprintf(`{"type":"assistant",%s"timestamp":"2026-01-05T10:%02d:00.000Z","message":{"id":%q,"model":"model-a","content":[],"usage":{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":%d}}}`,
-		extra, min, id, n, 10*n, 100*n, 1000*n)
+		extra, minute, id, n, 10*n, 100*n, 1000*n)
 }
 
 func sum(calls []agent.Call) agent.Tokens {
@@ -83,7 +83,9 @@ func TestReadUsageGoesOn(t *testing.T) {
 	if _, err := f.WriteString(rest); err != nil {
 		t.Fatal(err)
 	}
-	f.Close()
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
 	b, err := (Claude{}).ReadUsage(p, a.To, a.Recent)
 	if err != nil {
 		t.Fatal(err)

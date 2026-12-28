@@ -142,7 +142,7 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 	killed, hungUp := fwd.end()
 	stopWatch()
 	<-watching
-	code, desc := 0, "exit 0"
+	var desc string
 	switch {
 	case err != nil:
 		code, desc = 1, "lost"
@@ -175,7 +175,7 @@ type sigForward struct {
 	ended  bool
 	killed bool
 	hangup bool
-	late   atomic.Int32
+	late   atomic.Int64
 	signal func(os.Signal) error
 	done   chan struct{}
 }
@@ -192,14 +192,14 @@ func startSigForward(sigs <-chan os.Signal, signalFn func(os.Signal) error) *sig
 func (f *sigForward) run(sigs <-chan os.Signal) {
 	defer close(f.done)
 	for s := range sigs {
-		if s != syscall.SIGTERM && s != syscall.SIGHUP {
+		sig, ok := s.(syscall.Signal)
+		if !ok || (sig != syscall.SIGTERM && sig != syscall.SIGHUP) {
 			continue
 		}
-		sig := s.(syscall.Signal)
 		f.mu.Lock()
 		if f.ended {
 			f.mu.Unlock()
-			f.late.Store(int32(sig))
+			f.late.Store(int64(sig))
 			continue
 		}
 		// proc.Signal uses the child's pidfd on Linux, so a signal arriving
@@ -207,7 +207,7 @@ func (f *sigForward) run(sigs <-chan os.Signal) {
 		// ErrProcessDone instead of reaching a recycled PID.
 		if err := f.signal(sig); err != nil {
 			f.mu.Unlock()
-			f.late.Store(int32(sig))
+			f.late.Store(int64(sig))
 			continue
 		}
 		f.killed = true
@@ -324,14 +324,19 @@ const sigsetSize = 8
 // is SIG_DFL; the old one goes back as it was read.
 func stopByTSTP() {
 	var dfl, old [4]uint64
-	_, _, errno := syscall.RawSyscall6(syscall.SYS_RT_SIGACTION, uintptr(syscall.SIGTSTP),
-		uintptr(unsafe.Pointer(&dfl)), uintptr(unsafe.Pointer(&old)), sigsetSize, 0, 0)
-	if errno != 0 {
+	if sigactionTSTP(&dfl, &old) != 0 {
 		return
 	}
 	_ = syscall.Tgkill(os.Getpid(), syscall.Gettid(), syscall.SIGTSTP)
-	_, _, _ = syscall.RawSyscall6(syscall.SYS_RT_SIGACTION, uintptr(syscall.SIGTSTP),
-		uintptr(unsafe.Pointer(&old)), 0, sigsetSize, 0, 0)
+	_ = sigactionTSTP(&old, nil)
+}
+
+// sigactionTSTP sets SIGTSTP's action to act, and reads the one before
+// into old unless that is nil.
+func sigactionTSTP(act, old *[4]uint64) syscall.Errno {
+	_, _, errno := syscall.RawSyscall6(syscall.SYS_RT_SIGACTION, uintptr(syscall.SIGTSTP),
+		uintptr(unsafe.Pointer(act)), uintptr(unsafe.Pointer(old)), sigsetSize, 0, 0)
+	return errno
 }
 
 // dieBy ends the launcher with the agent's signal. Go's runtime dies from

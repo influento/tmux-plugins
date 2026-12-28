@@ -226,8 +226,12 @@ func TestContextLimit(t *testing.T) {
 			".claude/cache/model-catalog/org-a-cc.json": catalogA,
 			".claude/cache/model-catalog/org-b-cc.json": `{"fetchedAt":20,"catalog":`,
 		}, nil, "src/proj-a", "model-short", 167_000},
-		{"the catalog in the config folder", map[string]string{"cfg/cache/model-catalog/org-a-cc.json": catalogA},
-			map[string]string{"CLAUDE_CONFIG_DIR": "cfg"}, "src/proj-a", "model-short", 167_000},
+		{
+			"the catalog in the config folder",
+			map[string]string{"cfg/cache/model-catalog/org-a-cc.json": catalogA},
+			map[string]string{"CLAUDE_CONFIG_DIR": "cfg"},
+			"src/proj-a", "model-short", 167_000,
+		},
 		{"project wins", map[string]string{
 			".claude/settings.json":            `{"autoCompactWindow":400000}`,
 			"src/proj-a/.claude/settings.json": `{"autoCompactWindow":300000}`,
@@ -244,8 +248,12 @@ func TestContextLimit(t *testing.T) {
 			".claude/settings.json": `{"autoCompactWindow":400000}`,
 			"managed.json":          `{"autoCompactWindow":600000}`,
 		}, nil, "src/proj-a", "model-long", 567_000},
-		{"config folder", map[string]string{"cfg/settings.json": `{"autoCompactWindow":400000}`},
-			map[string]string{"CLAUDE_CONFIG_DIR": "cfg"}, "src/proj-a", "model-long", 367_000},
+		{
+			"config folder",
+			map[string]string{"cfg/settings.json": `{"autoCompactWindow":400000}`},
+			map[string]string{"CLAUDE_CONFIG_DIR": "cfg"},
+			"src/proj-a", "model-long", 367_000,
+		},
 		{"unreadable file", map[string]string{
 			".claude/settings.json":            `{"autoCompactWindow":400000}`,
 			"src/proj-a/.claude/settings.json": `{"autoCompactWindow":`,
@@ -311,8 +319,11 @@ func TestReadStatus(t *testing.T) {
 		want        agent.Status
 		ok          bool
 	}{
-		{"a session's status", `{"session_id":"s-1","model":{"id":"model-a"},"workspace":{"current_dir":"/p/proj-a/sub","project_dir":"/p/proj-a"},"context_window":{"total_input_tokens":0,"context_window_size":200000,"current_usage":null,"used_percentage":null}}`,
-			agent.Status{Session: "s-1", Window: 200_000, Project: "/p/proj-a"}, true},
+		{
+			"a session's status", `{"session_id":"s-1","model":{"id":"model-a"},"workspace":{"current_dir":"/p/proj-a/sub","project_dir":"/p/proj-a"},"context_window":{"total_input_tokens":0,"context_window_size":200000,"current_usage":null,"used_percentage":null}}`,
+			agent.Status{Session: "s-1", Window: 200_000, Project: "/p/proj-a"},
+			true,
+		},
 		{"no workspace", `{"session_id":"s-1","context_window":{"context_window_size":1000000}}`, agent.Status{Session: "s-1", Window: 1_000_000}, true},
 		{"no session", `{"context_window":{"context_window_size":200000}}`, agent.Status{}, false},
 		{"no window", `{"session_id":"s-1","context_window":null}`, agent.Status{}, false},

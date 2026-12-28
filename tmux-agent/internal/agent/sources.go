@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"maps"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -71,7 +72,7 @@ func (w *fileWatch) set(paths map[string]func(string) bool) {
 	}
 	for path, wd := range w.byPath {
 		if _, ok := paths[path]; !ok {
-			_, _ = syscall.InotifyRmWatch(w.fd, uint32(wd)) // gone already: nothing to remove
+			_, _ = syscall.InotifyRmWatch(w.fd, uint32(wd&math.MaxUint32)) // gone already: nothing to remove
 			delete(w.byPath, path)
 			delete(w.byWd, wd)
 		}
@@ -107,7 +108,7 @@ func (w *fileWatch) handle(buf []byte) {
 	for off := 0; off+syscall.SizeofInotifyEvent <= len(buf); {
 		// Field by field: Go pads syscall.InotifyEvent past the header's
 		// size, so a cast would reach over the end of buf.
-		wd := int(int32(binary.NativeEndian.Uint32(buf[off:])))
+		wd := int(binary.NativeEndian.Uint32(buf[off:]))
 		mask := binary.NativeEndian.Uint32(buf[off+4:])
 		size := int(binary.NativeEndian.Uint32(buf[off+12:]))
 		start := off + syscall.SizeofInotifyEvent
@@ -284,7 +285,7 @@ func readable(fd uintptr) bool {
 	p := struct {
 		fd              int32
 		events, revents int16
-	}{fd: int32(fd), events: pollIn}
+	}{fd: int32(fd & math.MaxInt32), events: pollIn}
 	var now syscall.Timespec
 	n, _, errno := syscall.Syscall6(syscall.SYS_PPOLL, uintptr(unsafe.Pointer(&p)), 1, uintptr(unsafe.Pointer(&now)), 0, 0, 0)
 	return errno == 0 && n == 1 && p.revents&pollIn != 0
@@ -344,7 +345,7 @@ func (e *Env) wake(pane, word string) bool {
 	if err != nil {
 		return false
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	if err := c.SetWriteDeadline(time.Now().Add(wakeWriteTimeout)); err != nil {
 		return false
 	}
@@ -358,8 +359,8 @@ var ErrWatched = errors.New("the pane has a watcher")
 // listenWakes takes the pane's watch socket for as long as the watcher
 // lives: a lock next to it makes the watcher the pane's only one
 // (ErrWatched otherwise), and a socket left by one that is gone is
-// replaced. close removes the socket and lets the lock go.
-func listenWakes(path string) (conn *net.UnixConn, close func(), err error) {
+// replaced. release removes the socket and lets the lock go.
+func listenWakes(path string) (conn *net.UnixConn, release func(), err error) {
 	unlock, ok, err := lockfile.TryLock(path + ".lock")
 	if err != nil {
 		return nil, nil, err

@@ -290,10 +290,10 @@ func processTree() map[int][]proc {
 }
 
 // agentAncestors counts the agent processes from pid up to, not including,
-// stop (the launcher; 0 for none), or to init. It stops counting at max.
-func agentAncestors(pid int, names []string, stop, max int) int {
+// stop (the launcher; 0 for none), or to init. It stops counting at limit.
+func agentAncestors(pid int, names []string, stop, limit int) int {
 	n := 0
-	for pid > 1 && pid != stop && n < max {
+	for pid > 1 && pid != stop && n < limit {
 		p, err := readProc(pid)
 		if err != nil {
 			break

@@ -211,8 +211,10 @@ func TestSubagentsAcrossClear(t *testing.T) {
 func TestScanSubagents(t *testing.T) {
 	e, a, _, _ := subEnv(t)
 	ctx := context.Background()
-	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA, ToolEnd: true,
-		Subagent: &Subagent{ID: "a1", Prompt: "from the hook", Model: "model-hook"}}); err != nil {
+	if err := e.Apply(ctx, a, Event{
+		Kind: Working, SessionID: sessionA, ToolEnd: true,
+		Subagent: &Subagent{ID: "a1", Prompt: "from the hook", Model: "model-hook"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	t0 := time.Date(2026, 11, 12, 3, 15, 37, 0, time.UTC)
@@ -231,8 +233,10 @@ func TestScanSubagents(t *testing.T) {
 	// a1 ends while a fill waits for its files.
 	go func() {
 		time.Sleep(300 * time.Millisecond)
-		a.set("a1", Subagent{ID: "a1", Type: "Explore", Model: "model-a", Result: "Found it.", Outcome: OutcomeDone,
-			Started: t0, Ended: t0.Add(52 * time.Second), Tokens: &Tokens{Input: 3, Output: 30}})
+		a.set("a1", Subagent{
+			ID: "a1", Type: "Explore", Model: "model-a", Result: "Found it.", Outcome: OutcomeDone,
+			Started: t0, Ended: t0.Add(52 * time.Second), Tokens: &Tokens{Input: 3, Output: 30},
+		})
 	}()
 	if n, err := e.ScanSubagents(ctx, a, sf, []string{"a1"}, 5*time.Second); err != nil || n != 1 {
 		t.Fatalf("fill filled %d (%v), want 1", n, err)

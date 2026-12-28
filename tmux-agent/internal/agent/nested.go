@@ -133,7 +133,7 @@ func (e *Env) SweepNested(ctx context.Context) error {
 		pid        int
 	}
 	var panes []pane
-	for _, l := range strings.Split(out, "\n") {
+	for l := range strings.SplitSeq(out, "\n") {
 		f := strings.SplitN(l, "\x1f", 5)
 		if len(f) < 5 || f[2] == "" {
 			continue

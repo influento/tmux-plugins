@@ -333,7 +333,11 @@ func TestKeepWatched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
 	getenv := func(k string) string {
 		return map[string]string{"TMUX": "/s,4242,0", "XDG_RUNTIME_DIR": dir}[k]
 	}
@@ -347,8 +351,14 @@ func TestKeepWatched(t *testing.T) {
 		kind Kind
 		want string
 	}{
-		{SessionStart, wakeScan}, {Working, wakePing}, {NeedsInput, wakePing}, {SubagentStart, wakeScan},
-		{SubagentEnd, wakePing}, {TurnEnd, wakeScan}, {Compacted, wakeScan}, {SessionEnd, ""},
+		{SessionStart, wakeScan},
+		{Working, wakePing},
+		{NeedsInput, wakePing},
+		{SubagentStart, wakeScan},
+		{SubagentEnd, wakePing},
+		{TurnEnd, wakeScan},
+		{Compacted, wakeScan},
+		{SessionEnd, ""},
 	} {
 		e.keepWatched(fileAgent{}, Event{Kind: tc.kind})
 		buf := make([]byte, 16)
@@ -500,7 +510,7 @@ func TestFollowANewTranscript(t *testing.T) {
 	}
 	defer files.close()
 	w := &watchState{a: fileAgent{}, files: files}
-	w.follow(&Env{}, context.Background(), transcript, "")
+	w.follow(context.Background(), &Env{}, transcript, "")
 
 	change := func(what string) {
 		t.Helper()
@@ -534,7 +544,7 @@ func TestFollowANewTranscript(t *testing.T) {
 	change("the transcript's start")
 	write(t, transcript, "{}")
 	change("a write before the next look")
-	w.follow(&Env{}, context.Background(), transcript, "")
+	w.follow(context.Background(), &Env{}, transcript, "")
 	write(t, transcript, "{}")
 	change("a write after it")
 	write(t, filepath.Join(dir, "other.jsonl"), "{}")
@@ -561,7 +571,7 @@ func TestFollowFilesInOneFolder(t *testing.T) {
 				Git:    func(context.Context, string) (git.Head, error) { return git.Head{Dir: dir}, nil },
 			}
 			w := &watchState{a: a, process: pid, files: files}
-			w.follow(e, t.Context(), filepath.Join(dir, sessionA+".jsonl"), dir)
+			w.follow(t.Context(), e, filepath.Join(dir, sessionA+".jsonl"), dir)
 
 			write(t, filepath.Join(dir, "other"), "")
 			quiet(t, files)
@@ -870,6 +880,7 @@ func TestIdleAskedWithoutTheLock(t *testing.T) {
 	t.Parallel()
 	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
 	look := func(ctx context.Context, t *testing.T, e *Env, a Agent) error {
+		t.Helper()
 		files, err := newFileWatch()
 		if err != nil {
 			t.Fatal(err)

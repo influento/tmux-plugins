@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -36,27 +37,63 @@ func TestReadHook(t *testing.T) {
 		ok   bool
 		want agent.Event
 	}{
-		{"start", map[string]any{"hook_event_name": "SessionStart", "session_id": sid, "transcript_path": "/t", "cwd": "/src/proj-a", "source": "startup"},
-			true, agent.Event{Kind: agent.SessionStart, SessionID: sid, Transcript: "/t", Cwd: "/src/proj-a"}},
-		{"resume", map[string]any{"hook_event_name": "SessionStart", "session_id": sid, "source": "resume"},
-			true, agent.Event{Kind: agent.SessionStart, SessionID: sid, Resume: true}},
-		{"compact", map[string]any{"hook_event_name": "SessionStart", "session_id": sid, "transcript_path": "/t", "source": "compact"},
-			true, agent.Event{Kind: agent.Compacted, SessionID: sid, Transcript: "/t"}},
-		{"end other", map[string]any{"hook_event_name": "SessionEnd", "reason": "other"},
-			true, agent.Event{Kind: agent.SessionEnd, End: agent.EndUnknown}},
-		{"end exit", map[string]any{"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"},
-			true, agent.Event{Kind: agent.SessionEnd, End: agent.EndExited}},
-		{"end clear", map[string]any{"hook_event_name": "SessionEnd", "reason": "clear"},
-			true, agent.Event{Kind: agent.SessionEnd, End: agent.EndExited, Clear: true}},
+		{
+			"start",
+			map[string]any{"hook_event_name": "SessionStart", "session_id": sid, "transcript_path": "/t", "cwd": "/src/proj-a", "source": "startup"},
+			true,
+			agent.Event{Kind: agent.SessionStart, SessionID: sid, Transcript: "/t", Cwd: "/src/proj-a"},
+		},
+		{
+			"resume",
+			map[string]any{"hook_event_name": "SessionStart", "session_id": sid, "source": "resume"},
+			true,
+			agent.Event{Kind: agent.SessionStart, SessionID: sid, Resume: true},
+		},
+		{
+			"compact",
+			map[string]any{"hook_event_name": "SessionStart", "session_id": sid, "transcript_path": "/t", "source": "compact"},
+			true,
+			agent.Event{Kind: agent.Compacted, SessionID: sid, Transcript: "/t"},
+		},
+		{
+			"end other",
+			map[string]any{"hook_event_name": "SessionEnd", "reason": "other"},
+			true,
+			agent.Event{Kind: agent.SessionEnd, End: agent.EndUnknown},
+		},
+		{
+			"end exit",
+			map[string]any{"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"},
+			true,
+			agent.Event{Kind: agent.SessionEnd, End: agent.EndExited},
+		},
+		{
+			"end clear",
+			map[string]any{"hook_event_name": "SessionEnd", "reason": "clear"},
+			true,
+			agent.Event{Kind: agent.SessionEnd, End: agent.EndExited, Clear: true},
+		},
 		{"prompt", map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": "go"}, true, agent.Event{Kind: agent.Working, Submitted: true, Prompt: "go"}},
 		{"notification dropped", map[string]any{"hook_event_name": "Notification", "notification_type": "idle_prompt"}, false, agent.Event{}},
-		{"notification long", map[string]any{"hook_event_name": "Notification", "notification_type": "agent_needs_input", "message": strings.Repeat("y", 80)},
-			true, agent.Event{Kind: agent.NeedsInput, Reason: strings.Repeat("y", 64)}},
-		{"notification empty", map[string]any{"hook_event_name": "Notification", "notification_type": "elicitation_dialog"},
-			true, agent.Event{Kind: agent.NeedsInput, Reason: "needs input"}},
+		{
+			"notification long",
+			map[string]any{"hook_event_name": "Notification", "notification_type": "agent_needs_input", "message": strings.Repeat("y", 80)},
+			true,
+			agent.Event{Kind: agent.NeedsInput, Reason: strings.Repeat("y", 64)},
+		},
+		{
+			"notification empty",
+			map[string]any{"hook_event_name": "Notification", "notification_type": "elicitation_dialog"},
+			true,
+			agent.Event{Kind: agent.NeedsInput, Reason: "needs input"},
+		},
 		{"stop", map[string]any{"hook_event_name": "Stop", "transcript_path": "/t"}, true, agent.Event{Kind: agent.TurnEnd, Transcript: "/t"}},
-		{"stop in a worktree", map[string]any{"hook_event_name": "Stop", "cwd": "/src/proj-a/.claude/worktrees/wt-a"},
-			true, agent.Event{Kind: agent.TurnEnd, Cwd: "/src/proj-a/.claude/worktrees/wt-a"}},
+		{
+			"stop in a worktree",
+			map[string]any{"hook_event_name": "Stop", "cwd": "/src/proj-a/.claude/worktrees/wt-a"},
+			true,
+			agent.Event{Kind: agent.TurnEnd, Cwd: "/src/proj-a/.claude/worktrees/wt-a"},
+		},
 		{"stop with subagents", map[string]any{"hook_event_name": "Stop", "background_tasks": []any{
 			map[string]any{"id": "a1", "type": "subagent", "status": "running"},
 			map[string]any{"id": "b2", "type": "shell", "status": "running"},
@@ -65,10 +102,18 @@ func TestReadHook(t *testing.T) {
 		}}, true, agent.Event{Kind: agent.TurnEnd, Subagents: []string{"a1", "a4"}, Awaits: 1, ActiveJobs: []agent.ActiveJob{
 			{ID: "b2", Kind: agent.JobKindShell, Source: agent.JobSourceNative, Awaits: true},
 		}}},
-		{"stop with odd tasks", map[string]any{"hook_event_name": "Stop", "background_tasks": "none"},
-			true, agent.Event{Kind: agent.TurnEnd}},
-		{"subagent tool", map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a1", "tool_name": "Bash"},
-			true, agent.Event{Kind: agent.Working, ToolEnd: true, By: "a1", Tool: toolKey(adapter.Fields{"tool_name": json.RawMessage(`"Bash"`)})}},
+		{
+			"stop with odd tasks",
+			map[string]any{"hook_event_name": "Stop", "background_tasks": "none"},
+			true,
+			agent.Event{Kind: agent.TurnEnd},
+		},
+		{
+			"subagent tool",
+			map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a1", "tool_name": "Bash"},
+			true,
+			agent.Event{Kind: agent.Working, ToolEnd: true, By: "a1", Tool: toolKey(adapter.Fields{"tool_name": json.RawMessage(`"Bash"`)})},
+		},
 		{"stop with its turn", map[string]any{"hook_event_name": "Stop", "prompt_id": "p1", "last_assistant_message": "a\nb", "session_crons": []any{
 			map[string]any{"id": "c1", "schedule": "0 9 * * *", "recurring": true, "prompt": "go\non"},
 			map[string]any{"id": "c2", "schedule": "5 9 1 1 *", "recurring": false, "prompt": "yyy… [+500 chars]"},
@@ -80,18 +125,34 @@ func TestReadHook(t *testing.T) {
 			{ID: "c2", Kind: agent.JobKindTimer, Source: agent.JobSourceNative, Summary: "yyy… [+500 chars]", Schedule: "5 9 1 1 *"},
 		}}},
 		{"unknown", map[string]any{"hook_event_name": "TeammateIdle"}, false, agent.Event{}},
-		{"subagent start", map[string]any{"hook_event_name": "SubagentStart", "agent_id": "a1", "agent_type": "general-purpose"},
-			true, agent.Event{Kind: agent.SubagentStart, By: "a1", Subagent: &agent.Subagent{ID: "a1", Type: "general-purpose"}}},
-		{"subagent end", map[string]any{"hook_event_name": "SubagentStop", "agent_id": "a1", "agent_type": "Explore", "agent_transcript_path": "/t/subagents/agent-a1.jsonl"},
-			true, agent.Event{Kind: agent.SubagentEnd, By: "a1", Subagent: &agent.Subagent{ID: "a1", Type: "Explore", Transcript: "/t/subagents/agent-a1.jsonl"}}},
+		{
+			"subagent start",
+			map[string]any{"hook_event_name": "SubagentStart", "agent_id": "a1", "agent_type": "general-purpose"},
+			true,
+			agent.Event{Kind: agent.SubagentStart, By: "a1", Subagent: &agent.Subagent{ID: "a1", Type: "general-purpose"}},
+		},
+		{
+			"subagent end",
+			map[string]any{"hook_event_name": "SubagentStop", "agent_id": "a1", "agent_type": "Explore", "agent_transcript_path": "/t/subagents/agent-a1.jsonl"},
+			true,
+			agent.Event{Kind: agent.SubagentEnd, By: "a1", Subagent: &agent.Subagent{ID: "a1", Type: "Explore", Transcript: "/t/subagents/agent-a1.jsonl"}},
+		},
 		// Claude Code's hidden helpers (prompt suggestions) end with no
 		// type and never start.
 		{"hidden helper end", map[string]any{"hook_event_name": "SubagentStop", "agent_id": "a2", "agent_type": ""}, false, agent.Event{}},
 		{"subagent end without id", map[string]any{"hook_event_name": "SubagentStop", "agent_type": "Explore"}, false, agent.Event{}},
-		{"agent call", map[string]any{"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_input": agentInput,
-			"tool_response": map[string]any{"status": "async_launched", "agentId": "a3", "description": "probe", "resolvedModel": "model-a", "prompt": "look\nhere"}},
-			true, agent.Event{Kind: agent.Working, ToolEnd: true, Tool: agentKey,
-				Subagent: &agent.Subagent{ID: "a3", Type: "Explore", Description: "probe", Prompt: "look\nhere", Model: "model-a"}}},
+		{
+			"agent call",
+			map[string]any{
+				"hook_event_name": "PostToolUse", "tool_name": "Agent", "tool_input": agentInput,
+				"tool_response": map[string]any{"status": "async_launched", "agentId": "a3", "description": "probe", "resolvedModel": "model-a", "prompt": "look\nhere"},
+			},
+			true,
+			agent.Event{
+				Kind: agent.Working, ToolEnd: true, Tool: agentKey,
+				Subagent: &agent.Subagent{ID: "a3", Type: "Explore", Description: "probe", Prompt: "look\nhere", Model: "model-a"},
+			},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -155,8 +216,10 @@ func TestReadHookPeerTo(t *testing.T) {
 }
 
 func TestReadHookTools(t *testing.T) {
-	ask := payload(t, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
-		"tool_input": map[string]any{"questions": []any{map[string]any{"question": "Which store?"}}}})
+	ask := payload(t, map[string]any{
+		"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion",
+		"tool_input": map[string]any{"questions": []any{map[string]any{"question": "Which store?"}}},
+	})
 	ev, _, _ := Claude{}.ReadHook(t.Context(), ask, nil)
 	if ev.Kind != agent.NeedsInput || ev.Reason != "question: Which store?" || ev.Tool == "" {
 		t.Errorf("question = %+v", ev)
@@ -246,12 +309,10 @@ func writeTranscript(t *testing.T, lines ...string) string {
 
 func TestTitle(t *testing.T) {
 	user := func(text string) string {
-		b, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": text}})
-		return string(b)
+		return string(payload(t, map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": text}}))
 	}
 	ai := func(title string) string {
-		b, _ := json.Marshal(map[string]any{"type": "ai-title", "aiTitle": title, "sessionId": "s"})
-		return string(b)
+		return string(payload(t, map[string]any{"type": "ai-title", "aiTitle": title, "sessionId": "s"}))
 	}
 	cases := []struct {
 		name  string
@@ -327,14 +388,11 @@ func TestUserText(t *testing.T) {
 func TestInterrupted(t *testing.T) {
 	at := time.Date(2026, 11, 6, 20, 12, 5, 0, time.UTC)
 	line := func(m map[string]any) string {
-		b, _ := json.Marshal(m)
-		return string(b)
+		return string(payload(t, m))
 	}
 	msg := func(typ string, content any, extra map[string]any) string {
 		m := map[string]any{"type": typ, "timestamp": at.Format(time.RFC3339Nano), "message": map[string]any{"content": content}}
-		for k, v := range extra {
-			m[k] = v
-		}
+		maps.Copy(m, extra)
 		return line(m)
 	}
 	text := func(s string) []any { return []any{map[string]any{"type": "text", "text": s}} }

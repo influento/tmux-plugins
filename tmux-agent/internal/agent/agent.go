@@ -683,8 +683,10 @@ const (
 	Compacted          // the agent compacted its context
 )
 
-var kindNames = [...]string{"none", "session-start", "working", "needs-input", "turn-end",
-	"session-end", "subagent-start", "subagent-end", "compacted"}
+var kindNames = [...]string{
+	"none", "session-start", "working", "needs-input", "turn-end",
+	"session-end", "subagent-start", "subagent-end", "compacted",
+}
 
 func (k Kind) String() string {
 	if int(k) < 0 || int(k) >= len(kindNames) {

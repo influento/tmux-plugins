@@ -28,13 +28,17 @@ func jsonLines(t *testing.T, vs ...any) string {
 }
 
 func userLine(at, content string) map[string]any {
-	return map[string]any{"type": "user", "timestamp": at, "isSidechain": true,
-		"message": map[string]any{"role": "user", "content": content}}
+	return map[string]any{
+		"type": "user", "timestamp": at, "isSidechain": true,
+		"message": map[string]any{"role": "user", "content": content},
+	}
 }
 
 func assistantLine(at, id string, usage map[string]any, blocks ...map[string]any) map[string]any {
-	return map[string]any{"type": "assistant", "timestamp": at, "isSidechain": true, "effort": "medium", "perTurnEffort": "medium",
-		"message": map[string]any{"id": id, "model": "model-a", "role": "assistant", "content": blocks, "usage": usage}}
+	return map[string]any{
+		"type": "assistant", "timestamp": at, "isSidechain": true, "effort": "medium", "perTurnEffort": "medium",
+		"message": map[string]any{"id": id, "model": "model-a", "role": "assistant", "content": blocks, "usage": usage},
+	}
 }
 
 func usage(in, write, read, out int) map[string]any {
@@ -44,6 +48,7 @@ func usage(in, write, read, out int) map[string]any {
 // A history: the prompt first, one model call written as two lines (its
 // usage counts once), a request blob without a time, a handback.
 func sampleHistory(t *testing.T) string {
+	t.Helper()
 	return jsonLines(t,
 		userLine("2026-11-12T03:15:37.545Z", "Check the build in proj-a."),
 		map[string]any{"type": "api-request-blob", "message": map[string]any{"content": "big"}},
@@ -109,7 +114,10 @@ func subagentFiles(t *testing.T, transcript, id string, m map[string]any, histor
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	data, _ := json.Marshal(m)
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "agent-"+id+".meta.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}

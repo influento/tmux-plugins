@@ -282,7 +282,7 @@ func (e *Env) readCheckout(ctx context.Context, w *watchState, git bool) (before
 	}
 	cwd := w.folderOf(before)
 	if cwd != w.cwd {
-		w.follow(e, ctx, w.transcript, cwd)
+		w.follow(ctx, e, w.transcript, cwd)
 	}
 	if git && cwd != "" {
 		l := e.gitLabelOf(ctx, cwd, func() string { return w.start })
@@ -431,7 +431,7 @@ func (e *Env) lookSession(ctx context.Context, w *watchState, l live, label *att
 
 // follow points the file watch at the git folder of cwd, and at the files
 // followFiles does. It runs git when cwd is new: never under the lock.
-func (w *watchState) follow(e *Env, ctx context.Context, transcript, cwd string) {
+func (w *watchState) follow(ctx context.Context, e *Env, transcript, cwd string) {
 	if cwd != w.cwd {
 		w.cwd, w.gitDir = cwd, ""
 		if cwd != "" {
@@ -761,7 +761,7 @@ func (e *Env) WatchAll(ctx context.Context) error {
 	}
 	var tree map[int][]proc
 	names := e.Registry.ProcessNames()
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.SplitN(line, "\x1f", 4)
 		if len(f) < 4 || f[2] == "" || f[3] == "1" {
 			continue

@@ -185,7 +185,7 @@ func TestFileWatchLostEvents(t *testing.T) {
 func TestExitWatch(t *testing.T) {
 	start := func() *exec.Cmd {
 		t.Helper()
-		cmd := exec.Command("sleep", "60")
+		cmd := exec.CommandContext(t.Context(), "sleep", "60")
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -281,7 +281,11 @@ func TestListenWakes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
 	getenv := func(k string) string {
 		return map[string]string{"TMUX": "/s,4242,0", "XDG_RUNTIME_DIR": dir}[k]
 	}
@@ -336,7 +340,11 @@ func TestWakeFullQueueDoesNotBlock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
 	getenv := func(k string) string {
 		return map[string]string{"TMUX": "/s,4242,0", "XDG_RUNTIME_DIR": dir}[k]
 	}

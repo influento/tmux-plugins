@@ -41,7 +41,7 @@ func (u *usageAgent) ReadUsage(transcript string, from int64, recent []string) (
 	if err != nil {
 		return UsageRead{}, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if _, err := f.Seek(from, 0); err != nil {
 		return UsageRead{}, err
 	}
@@ -86,7 +86,11 @@ func writeLines(t *testing.T, path string, appendTo bool, lines ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	if _, err := f.WriteString(strings.Join(lines, "\n") + "\n"); err != nil {
 		t.Fatal(err)
 	}

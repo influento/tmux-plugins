@@ -444,16 +444,15 @@ func contentText(content json.RawMessage) string {
 
 // lineTime reads a line's timestamp without parsing the line.
 func lineTime(line []byte) (time.Time, bool) {
-	i := bytes.Index(line, timeMark)
-	if i < 0 {
+	_, rest, ok := bytes.Cut(line, timeMark)
+	if !ok {
 		return time.Time{}, false
 	}
-	rest := line[i+len(timeMark):]
-	j := bytes.IndexByte(rest, '"')
-	if j < 0 {
+	at, _, ok := bytes.Cut(rest, []byte{'"'})
+	if !ok {
 		return time.Time{}, false
 	}
-	t, err := time.Parse(time.RFC3339Nano, string(rest[:j]))
+	t, err := time.Parse(time.RFC3339Nano, string(at))
 	return t, err == nil
 }
 

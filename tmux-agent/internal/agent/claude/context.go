@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -125,8 +126,7 @@ func projectOf(cwd, start string, getenv func(string) string) string {
 // compaction, and the model of that call; after a compaction, of the last
 // call before it.
 func lastContext(lines [][]byte) (used int64, model string, ok bool) {
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := lines[i]
+	for _, line := range slices.Backward(lines) {
 		if !bytes.Contains(line, []byte(`"assistant"`)) && !bytes.Contains(line, []byte(`"compact_boundary"`)) {
 			continue
 		}

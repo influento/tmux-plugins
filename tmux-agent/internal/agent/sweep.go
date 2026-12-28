@@ -56,7 +56,7 @@ func (e *Env) titleFixes(ctx context.Context) ([][]string, error) {
 	var order []string
 	windows := map[string]*window{}
 	commands := e.Registry.CommandNames()
-	for _, l := range strings.Split(out, "\n") {
+	for l := range strings.SplitSeq(out, "\n") {
 		f := strings.SplitN(l, "\x1f", 8)
 		if len(f) < 8 {
 			continue
@@ -131,7 +131,7 @@ func (e *Env) SweepAgents(ctx context.Context) error {
 	livePanes := map[string]bool{}
 	liveSessions := map[string]bool{}
 	server := e.server()
-	for _, l := range strings.Split(out, "\n") {
+	for l := range strings.SplitSeq(out, "\n") {
 		f := strings.SplitN(l, "\x1f", 7)
 		if len(f) < 7 {
 			continue
@@ -345,7 +345,7 @@ func (e *Env) SweepTurns(ctx context.Context) error {
 	}
 	type pane struct{ id, agent, session, transcript string }
 	var cut []pane
-	for _, l := range strings.Split(out, "\n") {
+	for l := range strings.SplitSeq(out, "\n") {
 		f := strings.SplitN(l, "\x1f", 7)
 		if len(f) < 7 || f[1] == "" || f[3] == "" {
 			continue

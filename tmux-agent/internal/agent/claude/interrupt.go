@@ -2,6 +2,7 @@ package claude
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,9 +22,9 @@ const interruptMark = "[Request interrupted by user"
 // user: the last message, a subagent's left out, is the interrupt mark.
 func (Claude) Interrupted(transcript string) (time.Time, bool) {
 	lines := adapter.TailLines(transcript, interruptTail)
-	for i := len(lines) - 1; i >= 0; i-- {
+	for _, line := range slices.Backward(lines) {
 		var e transcriptRow
-		if json.Unmarshal(lines[i], &e) != nil || (e.Type != "user" && e.Type != "assistant") || e.Sidechain || e.Meta {
+		if json.Unmarshal(line, &e) != nil || (e.Type != "user" && e.Type != "assistant") || e.Sidechain || e.Meta {
 			continue
 		}
 		if e.Type == "user" && strings.HasPrefix(firstText(e.Message.Content), interruptMark) && !e.Timestamp.IsZero() {

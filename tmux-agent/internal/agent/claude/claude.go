@@ -404,8 +404,11 @@ func toolKey(f adapter.Fields) string {
 		dec.UseNumber()
 		_ = dec.Decode(&input) // no input: the name alone
 	}
-	canon, _ := json.Marshal(input) // maps marshal with sorted keys
-	sum := sha256.Sum256(append([]byte(f.Str("tool_name")+"\x00"), canon...))
+	key := []byte(f.Str("tool_name") + "\x00")
+	if canon, err := json.Marshal(input); err == nil { // maps marshal with sorted keys
+		key = append(key, canon...)
+	}
+	sum := sha256.Sum256(key)
 	return hex.EncodeToString(sum[:8])
 }
 

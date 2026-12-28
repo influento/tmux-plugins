@@ -1,29 +1,5 @@
 # Files that failed go-gate when it came in. The gate does not check them until their line is deleted;
 # a line can only be deleted. A package comes after the listed packages it imports: take the first line next.
-tmux-agent/internal/agent/agent.go
-tmux-agent/internal/agent/launch.go
-tmux-agent/internal/agent/lineage.go
-tmux-agent/internal/agent/nested.go
-tmux-agent/internal/agent/procs.go
-tmux-agent/internal/agent/sources.go
-tmux-agent/internal/agent/sources_test.go
-tmux-agent/internal/agent/subagents_test.go
-tmux-agent/internal/agent/sweep.go
-tmux-agent/internal/agent/task.go
-tmux-agent/internal/agent/task_test.go
-tmux-agent/internal/agent/usage_test.go
-tmux-agent/internal/agent/watch.go
-tmux-agent/internal/agent/watch_test.go
-tmux-agent/internal/agent/claude/claude.go
-tmux-agent/internal/agent/claude/claude_test.go
-tmux-agent/internal/agent/claude/context.go
-tmux-agent/internal/agent/claude/context_test.go
-tmux-agent/internal/agent/claude/interrupt.go
-tmux-agent/internal/agent/claude/subagents.go
-tmux-agent/internal/agent/claude/subagents_test.go
-tmux-agent/internal/agent/claude/title.go
-tmux-agent/internal/agent/claude/usage.go
-tmux-agent/internal/agent/claude/usage_test.go
 tmux-agent/internal/cli/cli.go
 tmux-agent/internal/cli/cli_test.go
 tmux-agent/internal/cli/sidebar_resize_test.go
