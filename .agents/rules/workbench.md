@@ -251,6 +251,11 @@ the commit message.
 When the user refuses a permission that you asked for, that is the user's
 answer. Never look for another way to do what was refused.
 
+If a requirement, test, or gate check contradicts the task and cannot be
+satisfied honestly, stop and run `workbench block <id> "<why>"`
+(`BLOCKED_NEEDS_HUMAN`). Never weaken tests, add skip/suppression markers,
+or edit frozen configs to force a pass.
+
 ## Trials
 
 Work in trials only when the user, or the project's `AGENTS.md`, picks

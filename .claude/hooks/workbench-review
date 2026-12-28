@@ -96,6 +96,8 @@ try:
         state = dict(line.rstrip("\n").split("=", 1) for line in fh if "=" in line)
 except OSError:
     sys.exit(0)
+if state.get("blocked"):
+    sys.exit(0)
 ready = state.get("ready", "")
 # test_only: review saw this code, and only wb-tester runs.
 if not ready or (ready == state.get("reviewed", "") and not state.get("test_only")):
