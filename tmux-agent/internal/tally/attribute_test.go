@@ -64,11 +64,7 @@ func attributionEntries(t *testing.T) []Entry {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := Entries(st, []string{"fakeagent"}, Attribution{Owner: owner, Home: "/home/u"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return entries
+	return loadEntries(t, st, []string{"fakeagent"}, Attribution{Owner: owner, Home: "/home/u"})
 }
 
 // rows groups the attribution store's entries and maps each row's key to
@@ -176,10 +172,7 @@ func TestParentFromProcessTree(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	entries, err := Entries(st, []string{"fakeagent"}, Attribution{Owner: owner, Home: "/home/u"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := loadEntries(t, st, []string{"fakeagent"}, Attribution{Owner: owner, Home: "/home/u"})
 	r, err := Group(entries, Options{By: "path", Sort: "total", Loc: time.UTC})
 	if err != nil {
 		t.Fatal(err)

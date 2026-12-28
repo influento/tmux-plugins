@@ -62,14 +62,8 @@ type Data struct {
 // IsRun reports whether another session started the entry's.
 func (e Entry) IsRun() bool { return e.Parent != e.Session }
 
-// Entries reads the store's tallies and subagent records of the agents. A
-// subagent is counted at its start.
-func Entries(st *store.Store, agents []string, at Attribution) ([]Entry, error) {
-	d, err := Load(st, agents, at)
-	return d.Entries, err
-}
-
-// Load reads the same and each session's calls.
+// Load reads the store's tallies, subagent records, and each session's
+// calls of the agents. A subagent is counted at its start.
 func Load(st *store.Store, agents []string, at Attribution) (Data, error) {
 	var out []Entry
 	var calls []Calls

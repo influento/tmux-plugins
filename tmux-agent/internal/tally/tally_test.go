@@ -51,12 +51,18 @@ func testStore(t *testing.T) *store.Store {
 	return st
 }
 
-func group(t *testing.T, by, sortBy string, since time.Time, loc *time.Location) []Row {
+func loadEntries(t *testing.T, st *store.Store, agents []string, at Attribution) []Entry {
 	t.Helper()
-	entries, err := Entries(testStore(t), []string{"fakeagent"}, Attribution{})
+	d, err := Load(st, agents, at)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return d.Entries
+}
+
+func group(t *testing.T, by, sortBy string, since time.Time, loc *time.Location) []Row {
+	t.Helper()
+	entries := loadEntries(t, testStore(t), []string{"fakeagent"}, Attribution{})
 	r, err := Group(entries, Options{Since: since, By: by, Sort: sortBy, Loc: loc})
 	if err != nil {
 		t.Fatal(err)
@@ -135,10 +141,7 @@ func TestHitRate(t *testing.T) {
 // Every row, its runs' line and the total carry the hit rate and the
 // tokens of each model and effort, the most first; by model a row is one.
 func TestGroupModels(t *testing.T) {
-	entries, err := Entries(testStore(t), []string{"fakeagent"}, Attribution{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := loadEntries(t, testStore(t), []string{"fakeagent"}, Attribution{})
 	r, err := Group(entries, Options{By: "session", Sort: "total", Loc: time.UTC})
 	if err != nil {
 		t.Fatal(err)
@@ -202,10 +205,7 @@ func TestUseLabel(t *testing.T) {
 }
 
 func TestGroupFilters(t *testing.T) {
-	entries, err := Entries(testStore(t), []string{"fakeagent"}, Attribution{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := loadEntries(t, testStore(t), []string{"fakeagent"}, Attribution{})
 	cases := []struct {
 		name, model, effort string
 		want                []string
@@ -248,10 +248,7 @@ func TestEntriesOldTally(t *testing.T) {
 		`"hours":{"2026-01-05T10":{"model-a":{"input":0,"cache_write":0,"cache_read":9,"output":3}}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := Entries(st, []string{"fakeagent"}, Attribution{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := loadEntries(t, st, []string{"fakeagent"}, Attribution{})
 	r, err := Group(entries, Options{By: "model", Sort: "output", Loc: time.UTC})
 	if err != nil {
 		t.Fatal(err)
@@ -310,10 +307,7 @@ func TestCount(t *testing.T) {
 }
 
 func TestWriteTable(t *testing.T) {
-	entries, err := Entries(testStore(t), []string{"fakeagent"}, Attribution{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := loadEntries(t, testStore(t), []string{"fakeagent"}, Attribution{})
 	r, err := Group(entries, Options{By: "session", Sort: "total", Loc: time.UTC})
 	if err != nil {
 		t.Fatal(err)
@@ -358,10 +352,7 @@ func TestWriteJSON(t *testing.T) {
 
 // By model the key names the model and effort: no model column.
 func TestWriteTableByModel(t *testing.T) {
-	entries, err := Entries(testStore(t), []string{"fakeagent"}, Attribution{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := loadEntries(t, testStore(t), []string{"fakeagent"}, Attribution{})
 	r, err := Group(entries, Options{By: "model", Sort: "total", Loc: time.UTC, Effort: "high"})
 	if err != nil {
 		t.Fatal(err)
@@ -382,10 +373,7 @@ func TestWriteTableByModel(t *testing.T) {
 }
 
 func TestWriteJSONModels(t *testing.T) {
-	entries, err := Entries(testStore(t), []string{"fakeagent"}, Attribution{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := loadEntries(t, testStore(t), []string{"fakeagent"}, Attribution{})
 	r, err := Group(entries, Options{By: "day", Sort: "total", Loc: time.UTC})
 	if err != nil {
 		t.Fatal(err)
