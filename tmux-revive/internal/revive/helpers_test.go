@@ -1,14 +1,18 @@
 package revive
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/influento/tmux-plugins/internal/foreground"
+	"github.com/influento/tmux-plugins/internal/tmux"
+	"github.com/influento/tmux-plugins/tmux-revive/internal/snapshot"
 )
 
 // fakeProc writes a process table with the given processes: pid → tpgid
@@ -146,5 +150,68 @@ func TestBuild(t *testing.T) {
 	}
 	if len(b.Windows) != 1 || b.Windows[0].ID != "w3" {
 		t.Errorf("proj-b = %+v, want only w3 (w2 is saved with proj-a)", b)
+	}
+}
+
+// A tmux error reading @revive_snapshots in commit must not look like an
+// unset option and prune a larger configured history down to DefaultKeep.
+func TestCommitSkipsPruningOnOptionReadFailure(t *testing.T) {
+	t.Parallel()
+	st := &snapshot.Store{Dir: t.TempDir()}
+	base := time.Date(2026, 11, 3, 14, 0, 0, 0, time.UTC)
+	existing := snapshot.DefaultKeep + 5
+	for i := range existing {
+		s := &snapshot.Snapshot{
+			Version: snapshot.Version,
+			Time:    base.Add(time.Duration(i) * time.Minute),
+			Sessions: []snapshot.Session{{
+				Name: "proj-a",
+				Windows: []snapshot.Window{{
+					ID:    "w" + strconv.Itoa(i),
+					Panes: []snapshot.Pane{{ID: "p" + strconv.Itoa(i), Cwd: "/a"}},
+				}},
+			}},
+		}
+		if _, err := st.Write(s, "", snapshot.DefaultKeep+10); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r := &Reviver{
+		Tmux:     &tmux.Client{Socket: filepath.Join(t.TempDir(), "missing.sock")},
+		Store:    st,
+		Stopping: func(context.Context) bool { return false },
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if got, err := r.intOption(ctx, OptSnapshots, snapshot.DefaultKeep); err == nil || got != snapshot.DefaultKeep {
+		t.Fatalf("intOption on canceled ctx = (%d, %v), want (%d, non-nil)", got, err, snapshot.DefaultKeep)
+	}
+
+	next := &snapshot.Snapshot{
+		Version: snapshot.Version,
+		Time:    base.Add(time.Duration(existing) * time.Minute),
+		Sessions: []snapshot.Session{{
+			Name: "proj-a",
+			Windows: []snapshot.Window{{
+				ID:    "w-next",
+				Panes: []snapshot.Pane{{ID: "p-next", Cwd: "/a"}},
+			}},
+		}},
+	}
+	res, err := r.commit(ctx, next)
+	if err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	if res != Written {
+		t.Fatalf("commit result = %v, want Written", res)
+	}
+	es, err := st.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != existing+1 {
+		t.Errorf("snapshots kept = %d, want %d (must not prune on option read failure)", len(es), existing+1)
 	}
 }

@@ -16,8 +16,11 @@ import (
 	"github.com/influento/tmux-plugins/internal/applog"
 )
 
-// DefaultKeep is how many snapshots Write keeps when keep is <= 0.
+// DefaultKeep is how many snapshots Write keeps when keep is 0.
 const DefaultKeep = 20
+
+// KeepAll, passed as keep to Write, skips pruning old snapshots.
+const KeepAll = -1
 
 // logLimit is the size at which the log moves to log.old.
 const logLimit = 256 << 10
@@ -152,7 +155,10 @@ func (s *Store) Write(snap *Snapshot, replace string, keep int) (Entry, error) {
 }
 
 func (s *Store) prune(keep int) error {
-	if keep <= 0 {
+	if keep < 0 {
+		return removeStaleTemps(s.snapDir())
+	}
+	if keep == 0 {
 		keep = DefaultKeep
 	}
 	es, err := s.Entries()

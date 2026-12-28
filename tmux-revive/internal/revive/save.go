@@ -175,7 +175,11 @@ func (r *Reviver) commit(ctx context.Context, snap *snapshot.Snapshot) (SaveResu
 }
 
 func (r *Reviver) keep(ctx context.Context) int {
-	return r.intOption(ctx, OptSnapshots, snapshot.DefaultKeep)
+	n, err := r.intOption(ctx, OptSnapshots, snapshot.DefaultKeep)
+	if err != nil {
+		return snapshot.KeepAll
+	}
+	return n
 }
 
 // Forget marks a session so that no save keeps it, then saves, so that the

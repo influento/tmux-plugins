@@ -16,7 +16,7 @@ import (
 // scrollback, and restore starts the program again anyway. Files of panes
 // that are neither live nor in a kept snapshot go.
 func (r *Reviver) Capture(ctx context.Context) error {
-	lines := r.intOption(ctx, OptScrollbackLines, DefaultScrollbackLines)
+	lines, _ := r.intOption(ctx, OptScrollbackLines, DefaultScrollbackLines)
 	if lines == 0 {
 		return nil
 	}

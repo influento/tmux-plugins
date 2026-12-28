@@ -338,3 +338,24 @@ func TestWriteSucceedsWhenCleanupFails(t *testing.T) {
 		})
 	}
 }
+
+func TestStoreKeepAllSkipsPruning(t *testing.T) {
+	t.Parallel()
+	st := &Store{Dir: t.TempDir()}
+	base := time.Date(2026, 11, 3, 14, 0, 0, 0, time.UTC)
+	want := DefaultKeep + 5
+	for i := range want {
+		s := snapOf(sess("proj-a", win("w1", pane("p1", "/a"))))
+		s.Time = base.Add(time.Duration(i) * time.Minute)
+		if _, err := st.Write(s, "", KeepAll); err != nil {
+			t.Fatal(err)
+		}
+	}
+	es, err := st.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(es) != want {
+		t.Errorf("entries = %d, want %d (KeepAll must not prune)", len(es), want)
+	}
+}

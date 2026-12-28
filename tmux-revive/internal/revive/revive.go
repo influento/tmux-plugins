@@ -182,17 +182,17 @@ func (r *Reviver) option(ctx context.Context, name, def string) (string, error) 
 }
 
 // intOption reads a global numeric option, with def when it is unset or
-// not a number.
-func (r *Reviver) intOption(ctx context.Context, name string, def int) int {
+// not a number. A tmux failure returns def and the error.
+func (r *Reviver) intOption(ctx context.Context, name string, def int) (int, error) {
 	v, err := r.option(ctx, name, "")
 	if err != nil {
-		return def
+		return def, err
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(v))
 	if err != nil || n < 0 {
-		return def
+		return def, nil
 	}
-	return n
+	return n, nil
 }
 
 // skipper returns a test for the sessions attach never lands on and save
@@ -216,7 +216,8 @@ func (r *Reviver) skipper(ctx context.Context) func(string) bool {
 // ScrollbackInterval is the seconds between scrollback captures; 0 means
 // none.
 func (r *Reviver) ScrollbackInterval(ctx context.Context) int {
-	return r.intOption(ctx, OptScrollbackInterval, DefaultScrollbackInterval)
+	n, _ := r.intOption(ctx, OptScrollbackInterval, DefaultScrollbackInterval)
+	return n
 }
 
 // markReady sets @revive_ready. It runs even when ctx has ended, as when
