@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/influento/tmux-plugins/internal/lockfile"
 )
 
 func TestParseWhen(t *testing.T) {
@@ -138,5 +142,41 @@ func TestTermSizeNonTTY(t *testing.T) {
 	defer f.Close()
 	if _, _, err := termSize(int(f.Fd())); err == nil || !strings.Contains(err.Error(), "terminal size:") {
 		t.Errorf("termSize(regular file) err = %v; want terminal size error", err)
+	}
+}
+
+// A save lock that never goes free (a restore that hangs) holds a save and
+// capture for its limit, not without end: the logout watch and the
+// shutdown's lock wait behind it.
+func TestSaveAndCaptureGivesUpAStuckLock(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	env := map[string]string{
+		"XDG_STATE_HOME":  filepath.Join(dir, "state"),
+		"XDG_RUNTIME_DIR": filepath.Join(dir, "run"),
+	}
+	a := newApp("dev", io.Discard, io.Discard, func(name string) string { return env[name] })
+	a.tmux.Socket = filepath.Join(dir, "no-server")
+	unlock, err := lockfile.Lock(context.Background(), filepath.Join(a.r.LockDir, "save.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.saveAndCapture(context.Background(), 50*time.Millisecond, "logout")
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the save still waits for the lock")
+	}
+	log, err := os.ReadFile(filepath.Join(a.store.Dir, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "logout save: "; !strings.Contains(string(log), want) || !strings.Contains(string(log), context.DeadlineExceeded.Error()) {
+		t.Errorf("log = %q; want %q with the deadline", log, want)
 	}
 }

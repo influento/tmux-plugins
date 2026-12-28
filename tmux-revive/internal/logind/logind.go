@@ -22,6 +22,11 @@ const (
 	iface   = "org.freedesktop.login1.Manager"
 )
 
+// askTime is the most logind gets to answer a question. A bus that does
+// not answer would hold the caller, which has a lock to take or a save to
+// make, without end.
+const askTime = 2 * time.Second
+
 // UserClosing is the state of a user with no login session left whose
 // processes still run: the user's service manager, and every program it
 // runs (tmux among them), stops a few seconds later.
@@ -65,6 +70,8 @@ func WaitShutdown(ctx context.Context) (bool, error) {
 // PreparingForShutdown reports whether a shutdown has started: logind
 // takes no new delay lock until it is cancelled.
 func PreparingForShutdown(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, askTime)
+	defer cancel()
 	out, err := busctl(ctx, "get-property", service, manager, iface, "PreparingForShutdown")
 	if err != nil {
 		return false, err
@@ -88,6 +95,8 @@ func WaitSessionRemoved(ctx context.Context) error {
 // UserState is logind's state of the user uid: offline, lingering,
 // online, active or closing.
 func UserState(ctx context.Context, uid int) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, askTime)
+	defer cancel()
 	out, err := exec.CommandContext(ctx, "loginctl", "show-user", strconv.Itoa(uid), "--property=State", "--value").Output()
 	if err != nil {
 		return "", fmt.Errorf("loginctl show-user: %w", commandError(err))

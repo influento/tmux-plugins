@@ -17,6 +17,11 @@ import (
 // lockWhy is what `systemd-inhibit --list` shows for the guard's lock.
 const lockWhy = "Saving the scrollback of tmux panes"
 
+// listenTime is how long busctl gets to listen for logind's signal before
+// shutdown-wait asks logind whether it missed one: busctl tells nobody
+// when it listens.
+const listenTime = time.Second
+
 // shutdownGuard closes the gap of up to one scrollback interval that a
 // reboot, a poweroff or a logout would lose: it saves and captures as the
 // shutdown starts, under a logind delay lock, and as the user's last login
@@ -106,7 +111,7 @@ func (a *app) watchLogout(ctx context.Context) {
 		}
 		if state == logind.UserClosing && !revive.SystemdStopping(ctx) {
 			a.store.Logf(time.Now(), "logout: saving the scrollback")
-			a.saveAndCapture(ctx, "logout")
+			a.saveAndCapture(ctx, saveTime, "logout")
 			a.store.Logf(time.Now(), "logout: scrollback saved")
 		}
 	}
@@ -118,14 +123,49 @@ func (a *app) watchLogout(ctx context.Context) {
 func (a *app) shutdownWait() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer stop()
-	starting, err := logind.WaitShutdown(ctx)
+	starting, err := a.shutdownStarts(ctx)
 	if err != nil || !starting {
 		return err
 	}
 	a.store.Logf(time.Now(), "shutdown: saving the scrollback")
-	a.saveAndCapture(ctx, "shutdown")
+	a.saveAndCapture(ctx, saveTime, "shutdown")
 	a.store.Logf(time.Now(), "shutdown: scrollback saved")
 	return nil
+}
+
+// shutdownStarts waits for logind's signal: true when a shutdown starts,
+// false when one is cancelled. The lock is taken before busctl listens,
+// and a shutdown that starts in between sends its signal to nobody: one
+// look at logind's property, once busctl listens, tells of it. The lock
+// was given, so no shutdown was under way before it.
+func (a *app) shutdownStarts(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // ends the wait when the property told first
+	type answer struct {
+		starting bool
+		err      error
+	}
+	signalled := make(chan answer, 1) // room for one: the wait can end unread
+	go func() {
+		starting, err := logind.WaitShutdown(ctx)
+		signalled <- answer{starting, err}
+	}()
+	listening := time.NewTimer(listenTime)
+	defer listening.Stop()
+	select {
+	case s := <-signalled:
+		return s.starting, s.err
+	case <-listening.C:
+	}
+	preparing, err := logind.PreparingForShutdown(ctx)
+	if err != nil && ctx.Err() == nil {
+		a.store.Logf(time.Now(), "shutdown wait: %v", err)
+	}
+	if preparing {
+		return true, nil
+	}
+	s := <-signalled
+	return s.starting, s.err
 }
 
 // backoff is the wait before a failed step runs again: 1 s, doubling to

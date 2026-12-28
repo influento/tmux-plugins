@@ -17,7 +17,9 @@ import (
 // command, then copies the scrollback folder as it is when the lock goes
 // to $HOME/released-<pid>. busctl's waits end when the test writes the
 // signal's value to $HOME/shutdown or $HOME/session-removed, and each
-// value ends one wait; PreparingForShutdown reads $HOME/preparing.
+// value ends one wait; PreparingForShutdown reads $HOME/preparing. While
+// $HOME/silent is there, logind answers no question: the property's read
+// and loginctl hang.
 func stubLogind(t *testing.T, e *env) {
 	t.Helper()
 	e.Stub(t, "systemd-inhibit", "#!/bin/sh\necho $$ >> \"$HOME/pids\"\n"+tmuxtest.RecordCall+`
@@ -41,9 +43,15 @@ take() {
 case "$*" in
   *" wait "*PrepareForShutdown) take shutdown ;;
   *" wait "*SessionRemoved) take session-removed ;;
-  *PreparingForShutdown) cat "$HOME/preparing" 2>/dev/null || echo "b false" ;;
+  *PreparingForShutdown)
+    [ -e "$HOME/silent" ] && exec sleep 60
+    cat "$HOME/preparing" 2>/dev/null || echo "b false" ;;
   *) exit 1 ;;
 esac
+`)
+	e.Stub(t, "loginctl", "#!/bin/sh\n"+tmuxtest.RecordCall+`
+[ -e "$HOME/silent" ] && exec sleep 60
+exit 0
 `)
 }
 
@@ -141,6 +149,40 @@ func TestShutdownSavesTheScrollback(t *testing.T) {
 	e.signal(t, "preparing", "b false")
 	tmuxtest.WaitFor(t, 10*time.Second, "a new lock after the cancel", func() bool {
 		return len(e.Calls("systemd-inhibit")) == 3
+	})
+}
+
+// A shutdown that starts after the lock is taken and before shutdown-wait
+// listens sends its signal to nobody: logind's property tells of it, and
+// the save runs under the lock all the same.
+func TestShutdownBeforeTheWaitListens(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	stubLogind(t, e)
+	e.signal(t, "preparing", "b true")
+	e.start(t, "proj-a", e.mkdir(t, "proj-a"))
+	tmuxtest.WaitFor(t, 10*time.Second, "the save of a shutdown that no signal told of", func() bool {
+		log, _ := os.ReadFile(filepath.Join(e.store.Dir, "log"))
+		return strings.Contains(string(log), "shutdown: scrollback saved")
+	})
+}
+
+// A logind that answers no question (a stuck bus) holds the guard for the
+// question's time, not without end: the logout watch waits for the next
+// session's end, and a new lock is taken once the old one went.
+func TestShutdownGuardGoesOnPastASilentLogind(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	stubLogind(t, e)
+	e.start(t, "proj-a", e.mkdir(t, "proj-a"))
+	e.waitWaits(t, "PrepareForShutdown", 1)
+	e.waitWaits(t, "SessionRemoved", 1)
+	e.signal(t, "silent", "")
+	e.signal(t, "session-removed", `us 1 "/org/freedesktop/login1/session/_31"`)
+	e.signal(t, "shutdown", "b false")
+	e.waitWaits(t, "SessionRemoved", 2)
+	tmuxtest.WaitFor(t, 10*time.Second, "a new lock", func() bool {
+		return len(e.Calls("systemd-inhibit")) == 2
 	})
 }
 

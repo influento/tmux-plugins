@@ -71,14 +71,19 @@ func (a *app) perServer(name string) (unlock func(), alive func() bool, ok bool,
 // programs started since the last tmux event and gives new panes their
 // ids, then a capture, which keeps only panes with an id.
 func (a *app) tick() {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	a.saveAndCapture(ctx, "timed")
+	a.saveAndCapture(context.Background(), saveTime, "timed")
 }
 
-// saveAndCapture saves, then captures every pane's scrollback; why names
-// the occasion in the log.
-func (a *app) saveAndCapture(ctx context.Context, why string) {
+// saveTime is the most a save and capture gets. One that still runs then
+// is stuck (a save lock that never goes free), and what waits for it,
+// the timer, the logout watch or the shutdown's lock, must go on.
+const saveTime = 2 * time.Minute
+
+// saveAndCapture saves, then captures every pane's scrollback, and gives
+// up after limit; why names the occasion in the log.
+func (a *app) saveAndCapture(ctx context.Context, limit time.Duration, why string) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	if _, err := a.r.Save(ctx, 0); err != nil {
 		a.store.Logf(time.Now(), "%s save: %v", why, err)
 	}
