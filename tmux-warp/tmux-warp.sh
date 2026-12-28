@@ -6,10 +6,16 @@ set -euo pipefail
 # 2. Uses tmux command-prompt to store the search query (char or word) into the
 #    @warp_query tmux option. Storing via set-option (not run-shell) keeps query
 #    characters like $ ; " ` literal -- they are never executed by a shell.
-# 3. Invokes the Go binary, which reads the option and takes over.
+# 3. Ends here if the prompt was cancelled; else becomes the Go binary, which
+#    reads the option and takes over.
 
 tmux set-option -pu @warp_query 2>/dev/null || true
 tmux command-prompt -p 'warp:' "set-option -p @warp_query '%1'"
+
+# command-prompt holds its client until the prompt is dismissed. One left with
+# Esc sets no query: the binary would wait out its timeout for it, and a
+# foreground binding would hold its client that long.
+tmux show-options -pv @warp_query >/dev/null 2>&1 || exit 0
 
 # Resolve binary path relative to this script.
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,4 +31,4 @@ if [[ -z "${binary}" ]]; then
   exit 1
 fi
 
-"${binary}"
+exec "${binary}"

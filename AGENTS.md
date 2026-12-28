@@ -135,7 +135,8 @@ press label to jump.
 
 1. **Shell wrapper** (`tmux-warp.sh`): clears `@warp_query`, then calls
    `tmux command-prompt` to store the search query (char or word) into the
-   `@warp_query` tmux option, then invokes the Go binary
+   `@warp_query` tmux option, then execs the Go binary; a prompt left with
+   Esc sets no query, and the wrapper ends without the binary
 2. **Go binary** (`tmux-warp`): polls the `@warp_query` option for the query,
    finds matches in pane content, renders overlay with labels to pane TTY,
    spawns `command-prompt -1` for label selection into `@warp_label`

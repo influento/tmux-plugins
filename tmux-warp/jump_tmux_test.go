@@ -147,6 +147,80 @@ func buildWarp(t *testing.T) string {
 	return sh
 }
 
+// stubWarp puts a copy of the wrapper next to a stand-in for the binary that
+// only writes its process id to the file ran.
+func stubWarp(t *testing.T) (sh, ran string) {
+	t.Helper()
+	dir := t.TempDir()
+	ran = filepath.Join(dir, "ran")
+	stub := fmt.Sprintf("#!/bin/sh\necho $$ >'%s'\n", ran)
+	if err := os.WriteFile(filepath.Join(dir, "tmux-warp"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wrapper, err := os.ReadFile("tmux-warp.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh = filepath.Join(dir, "tmux-warp.sh")
+	if err := os.WriteFile(sh, wrapper, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return sh, ran
+}
+
+// Esc at the query prompt ends the wrapper without the binary: the binary
+// would wait out inputTimeout for a query that never comes, and hold a
+// foreground binding's client meanwhile.
+func TestCancelledQueryStartsNoBinary(t *testing.T) {
+	t.Parallel()
+	sh, ran := stubWarp(t)
+	srv := tmuxtest.Start(t, tmuxtest.Options{Command: "exec cat", Width: 80, Height: 20})
+	// The second command runs once the wrapper has ended.
+	srv.MustTmux(t, "bind-key", "s", fmt.Sprintf("run-shell '%s' ; set-option -g @warp_ended 1", sh))
+	c := srv.Attach(t, "main", 80, 20)
+
+	c.Type(t, "\x02s")
+	tmuxtest.WaitFor(t, 5*time.Second, "the query prompt", func() bool {
+		return strings.Contains(c.Output(), "warp:")
+	})
+	c.Type(t, "\x1b") // Esc cancels command-prompt
+	tmuxtest.WaitFor(t, 5*time.Second, "the wrapper's end", func() bool {
+		_, err := srv.Tmux("show-options", "-gv", "@warp_ended")
+		return err == nil
+	})
+	if pid, err := os.ReadFile(ran); err == nil {
+		t.Errorf("the binary ran (pid %s) after a cancelled query prompt", strings.TrimSpace(string(pid)))
+	}
+}
+
+// The wrapper becomes the binary: no bash stays behind it while it runs.
+func TestWrapperExecsBinary(t *testing.T) {
+	t.Parallel()
+	sh, ran := stubWarp(t)
+	srv := tmuxtest.Start(t, tmuxtest.Options{Command: "exec cat", Width: 80, Height: 20})
+	c := srv.Attach(t, "main", 80, 20)
+
+	cmd := exec.CommandContext(t.Context(), sh)
+	cmd.Env = srv.PaneEnv(t, srv.Display(t, "main", "#{pane_id}"))
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	tmuxtest.WaitFor(t, 5*time.Second, "the query prompt", func() bool {
+		return strings.Contains(c.Output(), "warp:")
+	})
+	c.Type(t, "foo\r")
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("wrapper: %v", err)
+	}
+	got, err := os.ReadFile(ran)
+	if err != nil {
+		t.Fatalf("the binary did not run after a submitted query: %v", err)
+	}
+	if want := fmt.Sprint(cmd.Process.Pid); strings.TrimSpace(string(got)) != want {
+		t.Errorf("binary's pid = %s, want the wrapper's own, %s", strings.TrimSpace(string(got)), want)
+	}
+}
+
 // The key binding works in the foreground and with run-shell -b on the tmux
 // this repo targets: the query prompt, the labels and the label prompt all
 // reach the client either way.
