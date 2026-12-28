@@ -283,3 +283,58 @@ func TestPruneRemovesStaleTemps(t *testing.T) {
 		}
 	}
 }
+
+// A snapshot that is on disk is saved: what Write cannot clean up after
+// it goes to the log, not to the caller as a failed write.
+func TestWriteSucceedsWhenCleanupFails(t *testing.T) {
+	t.Parallel()
+	// os.Remove refuses a folder that is not empty, whoever runs the test.
+	blocker := func(t *testing.T, st *Store, name string) string {
+		t.Helper()
+		path := filepath.Join(st.snapDir(), name)
+		if err := os.MkdirAll(filepath.Join(path, "sub"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	tests := []struct {
+		name  string
+		block func(t *testing.T, st *Store) (replace, blocked string)
+	}{
+		{"stale temp", func(t *testing.T, st *Store) (string, string) {
+			t.Helper()
+			path := blocker(t, st, ".tmp-1")
+			old := time.Now().Add(-2 * time.Hour)
+			if err := os.Chtimes(path, old, old); err != nil {
+				t.Fatal(err)
+			}
+			return "", path
+		}},
+		{"replaced snapshot", func(t *testing.T, st *Store) (string, string) {
+			t.Helper()
+			path := blocker(t, st, "replaced.json")
+			return path, path
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			st := &Store{Dir: t.TempDir()}
+			replace, blocked := tt.block(t, st)
+			e, err := st.Write(snapOf(sess("proj-a", win("w1", pane("p1", "/a")))), replace)
+			if err != nil {
+				t.Fatalf("Write = %v, want nil: the snapshot is on disk", err)
+			}
+			if _, err := st.Load(e.Path); err != nil {
+				t.Fatalf("the written snapshot does not load: %v", err)
+			}
+			log, err := os.ReadFile(filepath.Join(st.Dir, "log"))
+			if err != nil {
+				t.Fatalf("no log of the cleanup that failed: %v", err)
+			}
+			if !strings.Contains(string(log), filepath.Base(blocked)) {
+				t.Errorf("log = %q, want the file that stayed, %s", log, filepath.Base(blocked))
+			}
+		})
+	}
+}

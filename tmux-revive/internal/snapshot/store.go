@@ -123,7 +123,8 @@ func (s *Store) newest(keep func(Entry) bool) (*Snapshot, Entry, bool, error) {
 
 // Write saves snap as a new snapshot file, removes the file replace names
 // (if not ""), and keeps only the newest Keep files. The file appears
-// whole or not at all.
+// whole or not at all. Once it is there the snapshot is saved: a removal
+// that fails after that goes to the log, and the next Write tries again.
 func (s *Store) Write(snap *Snapshot, replace string) (Entry, error) {
 	dir := s.snapDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -142,12 +143,19 @@ func (s *Store) Write(snap *Snapshot, replace string) (Entry, error) {
 	if err := writeAtomic(dir, path, append(b, '\n')); err != nil {
 		return Entry{}, err
 	}
+	var errs []error
 	if replace != "" && replace != path {
 		if err := os.Remove(replace); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return Entry{}, err
+			errs = append(errs, err)
 		}
 	}
-	return Entry{Path: path, Time: t}, s.prune()
+	errs = append(errs, s.prune())
+	if err := errors.Join(errs...); err != nil {
+		// errors.Join puts each error on a line of its own; the log has
+		// one line per entry.
+		s.Logf(snap.Time, "snapshot %s written, cleanup failed: %s", filepath.Base(path), strings.ReplaceAll(err.Error(), "\n", "; "))
+	}
+	return Entry{Path: path, Time: t}, nil
 }
 
 func (s *Store) prune() error {
