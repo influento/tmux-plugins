@@ -41,8 +41,9 @@ const (
 	weekLength  = 7 * 24 * time.Hour
 	projectWait = 12 * time.Hour // a projection before it is noise
 	roomBelow   = 90.0           // a plan has room below it, projected or used
-	// fullAt is the use that says a week is used up: Claude Code's status
-	// line said 99, never 100, from its lockout to the reset (Dec 2026).
+	// fullAt is the use that says a limit is used up: Claude Code's status
+	// line said 99 for a week, never 100, from its lockout to the reset
+	// (Dec 2026).
 	fullAt    = 99.0
 	sameReset = time.Hour // resets this close are one: agy's move by seconds
 	pastWeeks = 2
@@ -145,9 +146,13 @@ func (w *Window) project() {
 	}
 }
 
-// room reports whether the plan can take more work this week: not one
-// that is full or told to slow down.
+// room reports whether the plan can take more work now: not one whose
+// 5-hour limit or week is full, or that is told to slow down. A week with
+// no reading says neither.
 func (p Plan) room() bool {
+	if p.FiveHour != nil && p.FiveHour.Used >= fullAt {
+		return false
+	}
 	if p.Week == nil {
 		return true
 	}
@@ -161,14 +166,15 @@ func (p Plan) room() bool {
 }
 
 // roomFor is the plan with room that work on p can move to: the one with
-// the least use; "" for none.
+// the least use, and one whose week has no reading, its use unknown, only
+// when no other has room; "" for none.
 func (d *Dashboard) roomFor(p Plan) string {
 	best, used := "", math.Inf(1)
 	for _, o := range d.all {
 		if o.Agent == p.Agent && o.Group == p.Group || !o.room() {
 			continue
 		}
-		u := 0.0
+		u := math.MaxFloat64
 		if o.Week != nil {
 			u = o.Week.Used
 		}

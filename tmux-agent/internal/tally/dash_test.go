@@ -155,6 +155,13 @@ func TestDashboardRunwayRules(t *testing.T) {
 		return store.Reading{At: dashNow.Add(-time.Minute), Agent: "claude", FiveHour: &store.Limit{Used: used, Resets: &r}, SevenDay: &store.Limit{Used: 1, Resets: &resets}}
 	}
 	other := reading("agy", "", resets, 3.5, 10)
+	otherFive := func(used float64) store.Reading {
+		r := other
+		at := dashNow.Add(time.Hour)
+		r.FiveHour = &store.Limit{Used: used, Resets: &at}
+		return r
+	}
+	lastWeek := reading("agy", "", dashNow.Add(-24*time.Hour), 3.5, 20)
 	for _, c := range []struct {
 		name     string
 		readings []store.Reading
@@ -173,6 +180,18 @@ func TestDashboardRunwayRules(t *testing.T) {
 		}},
 		{"an unused group has room", []store.Reading{reading("claude", "", resets, 3.5, 51), reading("agy", "3p", resets, 3.5, 0)}, []string{
 			"Claude runs out ~Thu 08:42, 3h early: move its work to Agy",
+		}},
+		{"a plan with a reading this week goes before one with none", []store.Reading{reading("claude", "", resets, 3.5, 51), lastWeek, reading("codex", "", resets, 3.5, 10)}, []string{
+			"Claude runs out ~Thu 08:42, 3h early: move its work to Codex",
+		}},
+		{"only a plan with no reading this week", []store.Reading{reading("claude", "", resets, 3.5, 51), lastWeek}, []string{
+			"Claude runs out ~Thu 08:42, 3h early: move its work to Agy",
+		}},
+		{"the other's 5h is full: no room", []store.Reading{reading("claude", "", resets, 3.5, 51), otherFive(99)}, []string{
+			"Claude runs out ~Thu 08:42, 3h early: no other plan has room", "Agy 5h at 99%, resets at 13:00",
+		}},
+		{"the other's 5h is under full", []store.Reading{reading("claude", "", resets, 3.5, 51), otherFive(98.9)}, []string{
+			"Claude runs out ~Thu 08:42, 3h early: move its work to Agy", "Agy 5h at 98.9%, resets at 13:00",
 		}},
 		{"on pace for 100%", []store.Reading{reading("claude", "", resets, 3.5, 50)}, []string{"Claude is on pace for 100%: slow down"}},
 		{"on pace for 90%", []store.Reading{reading("claude", "", resets, 3.5, 45)}, []string{"Claude is on pace for 90%: slow down"}},
