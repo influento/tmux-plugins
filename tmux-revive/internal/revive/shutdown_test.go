@@ -167,6 +167,38 @@ func TestShutdownBeforeTheWaitListens(t *testing.T) {
 	})
 }
 
+// Two login sessions can end close together: the first ends busctl wait
+// while the user is still active, and the second can end in the gap
+// before the next wait subscribes. Rechecking the user's state once the
+// next wait is listening catches the missed logout.
+func TestLogoutSavesWhenSecondSessionEndsInGap(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	stubLogind(t, e)
+	e.Stub(t, "loginctl", "#!/bin/sh\n"+tmuxtest.RecordCall+`
+if rm "$HOME/still-active" 2>/dev/null; then
+  echo active
+else
+  echo closing
+fi
+`)
+	e.signal(t, "still-active", "")
+	e.start(t, "proj-a", e.mkdir(t, "proj-a"))
+	e.waitWaits(t, "SessionRemoved", 1)
+	text := e.printAfterCapture(t, "proj-a")
+	scrollback := filepath.Join(e.StateHome, "tmux-revive", "scrollback")
+
+	e.signal(t, "session-removed", `us 1 "/org/freedesktop/login1/session/_31"`)
+	e.waitWaits(t, "SessionRemoved", 2)
+	tmuxtest.WaitFor(t, 10*time.Second, "the save of a logout whose signal fell in the gap", func() bool {
+		log, _ := os.ReadFile(filepath.Join(e.store.Dir, "log"))
+		return strings.Contains(string(log), "logout: scrollback saved")
+	})
+	if !scrollbackHas(t, scrollback, text) {
+		t.Fatal("the scrollback file lacks the last output")
+	}
+}
+
 // A logind that answers no question (a stuck bus) holds the guard for the
 // question's time, not without end: the logout watch waits for the next
 // session's end, and a new lock is taken once the old one went.
