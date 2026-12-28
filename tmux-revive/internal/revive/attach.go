@@ -62,8 +62,12 @@ func (r *Reviver) Attach(ctx context.Context, tty string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	ready, err := r.isReady(ctx, sessions)
+	if err != nil {
+		return "", err
+	}
 	target := ""
-	if !r.isReady(ctx, sessions) {
+	if !ready {
 		for attempt := range restoreAttempts {
 			rep, hasSnap, err := r.restoreLatest(ctx)
 			// Typing may have used up ctx. What is left must still run, or
@@ -165,14 +169,23 @@ func (r *Reviver) sessions(ctx context.Context) ([]liveSession, error) {
 
 // isReady reports whether the server was already restored: then no
 // terminal restores onto it again.
-func (r *Reviver) isReady(ctx context.Context, sessions []liveSession) bool {
-	return len(sessions) > 0 && r.ready(ctx)
+func (r *Reviver) isReady(ctx context.Context, sessions []liveSession) (bool, error) {
+	if len(sessions) == 0 {
+		return false, nil
+	}
+	return r.ready(ctx)
 }
 
-// ready reads @revive_ready; false when no server runs.
-func (r *Reviver) ready(ctx context.Context) bool {
+// ready reads @revive_ready; false with nil error when no server runs.
+func (r *Reviver) ready(ctx context.Context) (bool, error) {
 	v, err := r.option(ctx, OptReady, "")
-	return err == nil && v == "1"
+	if errors.Is(err, errNoServer) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return v == "1", nil
 }
 
 func hasSession(sessions []liveSession, name string) bool {

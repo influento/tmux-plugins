@@ -2,6 +2,7 @@ package revive
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -329,4 +330,28 @@ func TestCreatePreservesTrailingCommandError(t *testing.T) {
 			t.Errorf("lines = %q, want created, empty, created", lines)
 		}
 	})
+}
+
+// ready returns an error when @revive_ready cannot be read, rather than
+// reporting the server as not restored; a missing server is not an error.
+func TestReadyReturnsErrorOnReadFailure(t *testing.T) {
+	t.Parallel()
+	r := &Reviver{
+		Tmux: &tmux.Client{Socket: filepath.Join(t.TempDir(), "missing.sock")},
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if ok, err := r.ready(canceled); ok || !errors.Is(err, context.Canceled) {
+		t.Errorf("ready(canceled) = (%v, %v), want (false, context.Canceled)", ok, err)
+	}
+	if ok, err := r.isReady(canceled, []liveSession{{name: "proj-a"}}); ok || !errors.Is(err, context.Canceled) {
+		t.Errorf("isReady(canceled, non-empty) = (%v, %v), want (false, context.Canceled)", ok, err)
+	}
+	if ok, err := r.isReady(canceled, nil); ok || err != nil {
+		t.Errorf("isReady(canceled, nil) = (%v, %v), want (false, nil)", ok, err)
+	}
+	if ok, err := r.ready(context.Background()); ok || err != nil {
+		t.Errorf("ready(no server) = (%v, %v), want (false, nil)", ok, err)
+	}
 }

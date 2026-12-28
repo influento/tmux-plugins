@@ -54,8 +54,14 @@ func (r *Reviver) restore(ctx context.Context, snap *snapshot.Snapshot, from sna
 			return Report{From: from}, true, err
 		}
 		defer unlock()
-		if unlessReady && r.ready(ctx) {
-			return Report{From: from}, false, nil
+		if unlessReady {
+			ok, err := r.ready(ctx)
+			if err != nil {
+				return Report{From: from}, false, err
+			}
+			if ok {
+				return Report{From: from}, false, nil
+			}
 		}
 		rep, err := r.restoreLocked(ctx, snap)
 		rep.From = from
