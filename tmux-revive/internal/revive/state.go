@@ -213,7 +213,9 @@ func (r *Reviver) programs(ctx context.Context) (map[string]bool, error) {
 }
 
 // build turns the live panes into a snapshot. Forgotten sessions are left
-// out. A window linked into several sessions is saved once, with the first.
+// out. A window linked into several sessions is saved once, with the first;
+// window links and grouped sessions are not saved, so a session whose
+// windows were all saved under another is omitted rather than stored empty.
 func build(panes []livePane, programs map[string]bool) *snapshot.Snapshot {
 	snap := &snapshot.Snapshot{Version: snapshot.Version}
 	sessionAt := map[string]int{}
@@ -222,18 +224,18 @@ func build(panes []livePane, programs map[string]bool) *snapshot.Snapshot {
 		if p.forgotten {
 			continue
 		}
-		si, ok := sessionAt[p.session]
-		if !ok {
+		pos, seenWin := windowAt[p.window]
+		si, seenSess := sessionAt[p.session]
+		if seenWin && (!seenSess || pos[0] != si) {
+			continue // linked: saved with its first session
+		}
+		if !seenSess {
 			si = len(snap.Sessions)
 			sessionAt[p.session] = si
 			snap.Sessions = append(snap.Sessions, snapshot.Session{Name: p.session, LastAttached: p.lastAttached})
 		}
-		pos, ok := windowAt[p.window]
-		if ok && pos[0] != si {
-			continue // linked: saved with its first session
-		}
 		sess := &snap.Sessions[si]
-		if !ok {
+		if !seenWin {
 			pos = [2]int{si, len(sess.Windows)}
 			windowAt[p.window] = pos
 			w := snapshot.Window{

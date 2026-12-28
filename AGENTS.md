@@ -1354,6 +1354,9 @@ Rules:
   newest snapshot, so resizes and `cd` do not push older states out.
 - `forget-session` marks the session `@revive_forgotten` and saves before
   the session goes, so it stays closed after a restore.
+- A window linked into several sessions is saved once, with the first;
+  window links and grouped sessions are not restored, and a session whose
+  windows are all linked from earlier sessions is omitted from the snapshot.
 - Restore adds only what is missing, by session name and window id. A
   restored pane whose `@revive_pane` a live pane holds gets a new id and no
   scrollback. A session, window or pane tmux refuses costs only itself; the

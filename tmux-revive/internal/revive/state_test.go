@@ -59,3 +59,21 @@ func TestWithoutSkipped(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildOmitsLinkOnlySession(t *testing.T) {
+	t.Parallel()
+	panes := []livePane{
+		{session: "proj-a", lastAttached: 10, window: "@1", winIndex: 0, windowID: "w1", pane: "%1", paneID: "p1"},
+		{session: "proj-a", lastAttached: 10, window: "@2", winIndex: 1, windowID: "w2", pane: "%2", paneID: "p2"},
+		// Grouped session sharing all windows with proj-a: must not be stored empty.
+		{session: "proj-g", lastAttached: 20, window: "@1", winIndex: 0, windowID: "w1", pane: "%1", paneID: "p1"},
+		{session: "proj-g", lastAttached: 20, window: "@2", winIndex: 1, windowID: "w2", pane: "%2", paneID: "p2"},
+	}
+	snap := build(panes, nil)
+	if len(snap.Sessions) != 1 || snap.Sessions[0].Name != "proj-a" {
+		t.Fatalf("sessions = %+v, want only proj-a", snap.Sessions)
+	}
+	if got := snap.LastUsed(func(string) bool { return true }); got != "proj-a" {
+		t.Errorf("LastUsed = %q, want proj-a", got)
+	}
+}
