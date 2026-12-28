@@ -95,7 +95,7 @@ func (a *app) saveAndCapture(ctx context.Context, limit time.Duration, why strin
 	defer cancel()
 	// Not Save: coalesced behind a hook's queued save it writes nothing, and
 	// the capture would run before that save gives the new panes their ids.
-	if err := a.r.SaveNow(ctx); err != nil {
+	if _, err := a.r.SaveNow(ctx); err != nil {
 		a.store.Logf(time.Now(), "%s save: %v", why, err)
 	}
 	if err := a.r.Capture(ctx); err != nil {

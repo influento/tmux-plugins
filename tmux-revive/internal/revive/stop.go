@@ -25,6 +25,10 @@ const stoppedFor = 60 * time.Second
 // tmux, an agent does not.
 var ErrAgentPane = errors.New("refused: run from an agent's pane")
 
+// ErrNotSaved refuses a stop when the server's live state was not saved
+// (a server never restored, or a save skipped during shutdown).
+var ErrNotSaved = errors.New("refused: state not saved")
+
 // ErrStopped is an attach --reattach in a window that was open when the
 // user stopped tmux: the window closes, and nothing is restored.
 var ErrStopped = errors.New("tmux was stopped on purpose")
@@ -49,8 +53,14 @@ func (r *Reviver) Stop(ctx context.Context, pane string) error {
 	if len(sessions) == 0 {
 		return errNoServer
 	}
-	if err := r.SaveNow(ctx); err != nil {
+	res, err := r.SaveNow(ctx)
+	if err != nil {
 		return err
+	}
+	switch res {
+	case Written, Replaced, Unchanged, NoServer:
+	default:
+		return fmt.Errorf("%w (%s)", ErrNotSaved, res)
 	}
 	if err := r.Capture(ctx); err != nil {
 		return err
@@ -69,14 +79,13 @@ func (r *Reviver) Stop(ctx context.Context, pane string) error {
 // the state is saved (a capture, which skips a pane with no id; the
 // server's end): a save a hook queued may still wait for it, and a
 // coalesced save would return before writing.
-func (r *Reviver) SaveNow(ctx context.Context) error {
+func (r *Reviver) SaveNow(ctx context.Context) (SaveResult, error) {
 	unlock, err := lockfile.Lock(ctx, r.lockPath("save"))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer unlock()
-	_, err = r.saveLocked(ctx)
-	return err
+	return r.saveLocked(ctx)
 }
 
 func (r *Reviver) stoppedPath() string {

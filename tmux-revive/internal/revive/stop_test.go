@@ -50,6 +50,48 @@ func TestStopRefusesAnAgentPane(t *testing.T) {
 	}
 }
 
+func TestStopRefusesWhenNotReady(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	e.mustTmux(t, "new-session", "-d", "-s", "proj-a", "-c", e.Home)
+	out, err := e.Cmd(t, "tmux-revive", "stop").CombinedOutput()
+	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != 1 {
+		t.Errorf("stop on a server that is not ready: err = %v, want exit 1\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "not ready") {
+		t.Errorf("stop says %q, want the refusal's reason", out)
+	}
+	if exists(t, e.stoppedMark()) {
+		t.Error("stop wrote its mark")
+	}
+	if !e.serverRunning() {
+		t.Error("the server is gone")
+	}
+}
+
+func TestStopRefusesWhenStopping(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	e.start(t, "proj-a", e.Home)
+	e.mustTmux(t, "new-window", "-t", "=proj-a:")
+	e.saveNow(t)
+	e.Stub(t, "systemctl", "#!/bin/sh\necho stopping\nexit 1\n")
+	e.mustTmux(t, "kill-window", "-t", "=proj-a:1")
+	out, err := e.Cmd(t, "tmux-revive", "stop").CombinedOutput()
+	if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != 1 {
+		t.Errorf("stop while shutting down: err = %v, want exit 1\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "stopping") {
+		t.Errorf("stop says %q, want the refusal's reason", out)
+	}
+	if exists(t, e.stoppedMark()) {
+		t.Error("stop wrote its mark")
+	}
+	if !e.serverRunning() {
+		t.Error("the server is gone")
+	}
+}
+
 func TestStopThenReattachDoesNotRestore(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, "")
