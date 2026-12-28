@@ -49,7 +49,7 @@ func (r *Reviver) Stop(ctx context.Context, pane string) error {
 	if len(sessions) == 0 {
 		return errNoServer
 	}
-	if err := r.saveForStop(ctx); err != nil {
+	if err := r.SaveNow(ctx); err != nil {
 		return err
 	}
 	if err := r.Capture(ctx); err != nil {
@@ -65,9 +65,11 @@ func (r *Reviver) Stop(ctx context.Context, pane string) error {
 	return nil
 }
 
-// saveForStop saves under the save lock: a save a hook queued may still
-// wait for it, and a coalesced save would return before writing.
-func (r *Reviver) saveForStop(ctx context.Context) error {
+// SaveNow saves under the save lock, for a caller that goes on only once
+// the state is saved (a capture, which skips a pane with no id; the
+// server's end): a save a hook queued may still wait for it, and a
+// coalesced save would return before writing.
+func (r *Reviver) SaveNow(ctx context.Context) error {
 	unlock, err := lockfile.Lock(ctx, r.lockPath("save"))
 	if err != nil {
 		return err
