@@ -221,6 +221,9 @@ func (a *app) logFailure(b *backoff, format string, args ...any) {
 
 // sleepCtx waits d, and reports false when ctx ends first.
 func sleepCtx(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
