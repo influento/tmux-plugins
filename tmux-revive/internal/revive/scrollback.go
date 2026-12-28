@@ -30,9 +30,6 @@ func (r *Reviver) Capture(ctx context.Context) error {
 		"#{alternate_saved_y}",
 	}, sep))
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
@@ -99,7 +96,6 @@ func isCaptureGone(err error) bool {
 		return false
 	}
 	return strings.Contains(te.Stderr, "can't find") ||
-		strings.Contains(te.Stderr, "no such") ||
 		strings.Contains(te.Stderr, "no alternate screen")
 }
 
