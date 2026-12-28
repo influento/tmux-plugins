@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 
 	"github.com/influento/tmux-plugins/internal/cells"
 )
@@ -32,7 +33,7 @@ type Renderer struct {
 }
 
 func newRenderer(ttyPath string) (*Renderer, error) {
-	f, err := os.OpenFile(ttyPath, os.O_WRONLY|os.O_APPEND, 0)
+	f, err := os.OpenFile(ttyPath, os.O_WRONLY|os.O_APPEND|syscall.O_NOCTTY, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open tty %s: %w", ttyPath, err)
 	}
