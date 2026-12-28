@@ -681,7 +681,11 @@ func (v View) cacheLife(c tally.CacheLife) []line {
 	var rows [][2]line
 	cw := lifeCell
 	for i, g := range gaps {
-		r := [2]line{v.keptCell(g.Kept, g.Returns), v.keptCell(warmed[i].Kept, warmed[i].Returns)}
+		var w tally.GapSpan
+		if i < len(warmed) {
+			w = warmed[i]
+		}
+		r := [2]line{v.keptCell(g.Kept, g.Returns), v.keptCell(w.Kept, w.Returns)}
 		cw = max(cw, r[0].Width()+1, r[1].Width()+1)
 		rows = append(rows, r)
 	}

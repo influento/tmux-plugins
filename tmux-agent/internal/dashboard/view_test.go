@@ -172,6 +172,32 @@ func TestWorkflowCacheLifePings(t *testing.T) {
 	}
 }
 
+// An idle span with no span after pings beside it shows "–" there.
+func TestWorkflowCacheLifeFewerWarmed(t *testing.T) {
+	t.Parallel()
+	v := View{Palette: testPalette}
+	gaps := spans([2]int{}, [2]int{}, [2]int{10, 9}, [2]int{}, [2]int{10, 6})
+	for _, c := range []struct {
+		name   string
+		warmed []tally.GapSpan
+		after  []string // 30–60m's cell
+	}{
+		{"none", nil, []string{"–"}},
+		{"some", spans([2]int{}, [2]int{}, [2]int{3, 1}, [2]int{}, [2]int{})[:3], []string{"1/3", "·", "few"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			body := v.workflow(tally.Dashboard{CacheLife: []tally.CacheLife{{Agent: "agy", Gaps: gaps, Warmed: c.warmed}}}, 120).body
+			if _, noPing, after := cells(row(t, body, "30–60m")); !slices.Equal(noPing, []string{bar(9), "90%", "(9/10)"}) || !slices.Equal(after, c.after) {
+				t.Errorf("row 30–60m = %q %q, want after ping %q", noPing, after, c.after)
+			}
+			if _, noPing, after := cells(row(t, body, ">2h")); !slices.Equal(noPing, []string{bar(6), "60%", "(6/10)"}) || !slices.Equal(after, []string{"–"}) {
+				t.Errorf("row >2h = %q %q, want after ping –", noPing, after)
+			}
+		})
+	}
+}
+
 // With no gap returns in the period, block 6–7 has no cache after idle.
 func TestWorkflowNoCacheLife(t *testing.T) {
 	t.Parallel()
