@@ -2,12 +2,14 @@ package revive
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/influento/tmux-plugins/internal/layout"
+	"github.com/influento/tmux-plugins/internal/tmux"
 	"github.com/influento/tmux-plugins/tmux-revive/internal/snapshot"
 )
 
@@ -160,7 +162,8 @@ func atoi64(s string) int64 {
 }
 
 // assignIDs gives every window and pane without a revive id one, on the
-// server and in panes.
+// server and in panes. A window or pane that closed since readPanes is
+// skipped so it does not abort the save or leave later targets unnamed.
 func (r *Reviver) assignIDs(ctx context.Context, panes []livePane) error {
 	winIDs := map[string]string{}
 	for _, p := range panes {
@@ -195,8 +198,46 @@ func (r *Reviver) assignIDs(ctx context.Context, panes []livePane) error {
 	if len(args) == 0 {
 		return nil
 	}
-	_, err := r.Tmux.RunAll(ctx, args...)
-	return noServer(err)
+	var errs []error
+	for _, batch := range tmux.Batches(args) {
+		if _, err := r.Tmux.Run(ctx, batch...); err == nil {
+			continue
+		} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		} else if err := noServer(err); errors.Is(err, errNoServer) {
+			return err
+		}
+		for _, cmd := range tmux.Commands(batch) {
+			if _, err := r.Tmux.Run(ctx, cmd...); err != nil {
+				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					return err
+				}
+				if err := noServer(err); errors.Is(err, errNoServer) {
+					return err
+				}
+				if isTargetGone(err) {
+					continue
+				}
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// isTargetGone reports whether err means only that the target window or
+// pane closed since list-panes.
+func isTargetGone(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	te, ok := errors.AsType[*tmux.Error](err)
+	if !ok {
+		return false
+	}
+	return strings.Contains(te.Stderr, "can't find") ||
+		strings.Contains(te.Stderr, "no such window") ||
+		strings.Contains(te.Stderr, "no such pane")
 }
 
 // programs is the set of programs restore starts again.

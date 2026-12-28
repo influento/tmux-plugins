@@ -1,9 +1,14 @@
 package revive
 
 import (
+	"context"
+	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/influento/tmux-plugins/internal/layout"
+	"github.com/influento/tmux-plugins/internal/tmux"
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 )
 
 func TestWithoutSkipped(t *testing.T) {
@@ -97,4 +102,122 @@ func TestBuildSkipsLinkedWindowInLaterSession(t *testing.T) {
 	if len(s1.Windows) != 1 || s1.Windows[0].ID != "w2" || len(s1.Windows[0].Panes) != 1 || s1.Windows[0].Panes[0].ID != "p2" {
 		t.Errorf("proj-b windows = %+v, want single window w2 with 1 pane (p2)", s1.Windows)
 	}
+}
+
+func TestAssignIDsIgnoresGonePane(t *testing.T) {
+	t.Parallel()
+	srv := tmuxtest.Start(t, tmuxtest.Options{})
+	ctx := context.Background()
+	if _, err := srv.Client.Run(ctx, "new-window", "-d"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.Client.Run(ctx, "split-window", "-d"); err != nil {
+		t.Fatal(err)
+	}
+	r := &Reviver{Tmux: srv.Client}
+	panes, err := r.readPanes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(panes) != 3 {
+		t.Fatalf("readPanes = %d panes, want 3", len(panes))
+	}
+
+	// Kill the first pane so the first batch command fails, as when a pane
+	// closes between list-panes and assignIDs.
+	gone := panes[0]
+	if _, err := srv.Client.Run(ctx, "kill-pane", "-t", gone.pane); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.assignIDs(ctx, panes); err != nil {
+		t.Fatalf("assignIDs with a closed pane: %v", err)
+	}
+
+	live, err := r.readPanes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live) != 2 {
+		t.Fatalf("surviving panes = %d, want 2", len(live))
+	}
+	wantWin := map[string]string{}
+	wantPane := map[string]string{}
+	for _, p := range panes[1:] {
+		wantWin[p.window] = p.windowID
+		wantPane[p.pane] = p.paneID
+	}
+	for _, p := range live {
+		if p.windowID == "" || p.windowID != wantWin[p.window] {
+			t.Errorf("window %s @revive_id = %q, want %q", p.window, p.windowID, wantWin[p.window])
+		}
+		if p.paneID == "" || p.paneID != wantPane[p.pane] {
+			t.Errorf("pane %s @revive_pane = %q, want %q", p.pane, p.paneID, wantPane[p.pane])
+		}
+	}
+}
+
+func TestAssignIDsIgnoresGoneWindow(t *testing.T) {
+	t.Parallel()
+	srv := tmuxtest.Start(t, tmuxtest.Options{})
+	ctx := context.Background()
+	if _, err := srv.Client.Run(ctx, "new-window", "-d"); err != nil {
+		t.Fatal(err)
+	}
+	r := &Reviver{Tmux: srv.Client}
+	panes, err := r.readPanes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(panes) != 2 {
+		t.Fatalf("readPanes = %d panes, want 2", len(panes))
+	}
+
+	// Kill the entire first window so both set-option -w and set-option -p fail.
+	if _, err := srv.Client.Run(ctx, "kill-window", "-t", panes[0].window); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.assignIDs(ctx, panes); err != nil {
+		t.Fatalf("assignIDs with a closed window: %v", err)
+	}
+
+	live, err := r.readPanes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(live) != 1 {
+		t.Fatalf("surviving panes = %d, want 1", len(live))
+	}
+	if live[0].windowID == "" || live[0].windowID != panes[1].windowID {
+		t.Errorf("surviving window @revive_id = %q, want %q", live[0].windowID, panes[1].windowID)
+	}
+	if live[0].paneID == "" || live[0].paneID != panes[1].paneID {
+		t.Errorf("surviving pane @revive_pane = %q, want %q", live[0].paneID, panes[1].paneID)
+	}
+}
+
+func TestAssignIDsReturnsNoServerAndCancel(t *testing.T) {
+	t.Parallel()
+	r := &Reviver{Tmux: &tmux.Client{Socket: filepath.Join(t.TempDir(), "missing.sock")}}
+
+	t.Run("no server", func(t *testing.T) {
+		t.Parallel()
+		panes := []livePane{{window: "@1", pane: "%1"}}
+		err := r.assignIDs(context.Background(), panes)
+		if !errors.Is(err, errNoServer) {
+			t.Fatalf("assignIDs on missing server = %v, want errNoServer", err)
+		}
+	})
+
+	t.Run("canceled context", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		panes := []livePane{{window: "@1", pane: "%1"}}
+		err := r.assignIDs(ctx, panes)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("assignIDs on canceled ctx = %v, want context.Canceled", err)
+		}
+	})
 }
