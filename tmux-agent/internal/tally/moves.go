@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -252,10 +251,6 @@ func firstAfter(calls []MoveCall, t time.Time) *MoveCall {
 
 func (r MoveReport) WriteJSON(w io.Writer) error { return writeIndented(w, r) }
 
-// digits are the numbers in a skip's reason, which one line of the table
-// counts as one reason.
-var digits = regexp.MustCompile(`[0-9][0-9.]*`)
-
 // WriteTable prints the last top moves, stops and undone moves (all for
 // 0), the net of the idle ones and the cost of the full ones, then the
 // skips, one line per reason.
@@ -266,7 +261,7 @@ func (r MoveReport) WriteTable(w io.Writer, top int) error {
 	var unpricedIdle, unpricedFull int64
 	for _, m := range r.Moves {
 		if m.What == store.HandoffSkipped {
-			skips[m.Trigger+"\x00"+digits.ReplaceAllString(m.Why, "#")]++
+			skips[m.Trigger+"\x00"+skipReason(m.Why)]++
 			continue
 		}
 		moves = append(moves, m)

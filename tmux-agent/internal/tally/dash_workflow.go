@@ -195,13 +195,16 @@ func (d *Dashboard) moves(in DashInput, since time.Time) {
 }
 
 // skipReason is a skip's reason without what differs from skip to skip
-// (the context's size, a duration), so that one reason counts once.
+// (the context's size, a duration, the limit's share), so that one reason
+// counts once.
 func skipReason(why string) string {
 	why = skipContext.ReplaceAllString(why, "context under $1")
+	why = skipShare.ReplaceAllString(why, "")
 	return cmp.Or(skipDuration.ReplaceAllString(why, ""), "?")
 }
 
 var (
 	skipContext  = regexp.MustCompile(`^context \d+ under (\d+)`)
 	skipDuration = regexp.MustCompile(` (for|in) [0-9.hms]+$`)
+	skipShare    = regexp.MustCompile(` is at [0-9.]+%$`)
 )
