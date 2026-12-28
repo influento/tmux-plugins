@@ -561,6 +561,17 @@ func (a *app) logf(format string, args ...any) {
 	writeLog(a.logPath, format, args...)
 }
 
+// printErr prints an error on the caller's terminal, as a line of
+// tmux-agent's.
+func (a *app) printErr(err error) {
+	fmt.Fprintf(a.stderr, "tmux-agent %v\n", err)
+}
+
+// logErr writes an error to the log.
+func (a *app) logErr(err error) {
+	a.logf("%v", err)
+}
+
 // debugf writes a line to the log when TMUX_AGENT_DEBUG is set: each hook
 // event and each change of the context share.
 func (a *app) debugf(format string, args ...any) {

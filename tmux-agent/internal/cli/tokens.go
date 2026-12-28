@@ -70,7 +70,7 @@ func (a *app) printTokenReport(spec reportSpec, args []string, now time.Time) (i
 			return 0, exitWith(exitUsage, "%v", err)
 		}
 	}
-	code := a.scanTokens(true) // a failed read leaves the tallies as they were
+	code := a.scanTokens(true, a.printErr) // a failed read leaves the tallies as they were
 	d, err := a.tokenData()
 	if err != nil {
 		return 0, err
@@ -96,7 +96,7 @@ func (a *app) tokenReport(args []string, now time.Time) int {
 	}
 	if len(args) == 1 && args[0] == "scan" {
 		_ = syscall.Setpriority(syscall.PRIO_PROCESS, 0, 10) // best effort
-		return a.scanTokens(false)
+		return a.scanTokens(false, a.printErr)
 	}
 	if len(args) > 0 && args[0] == "moves" {
 		return a.moveReport(args[1:], now)
@@ -204,8 +204,10 @@ func (a *app) runOwner(name, cwd string) string {
 // scanTokens brings every agent's token tallies up to date. One pass runs
 // at a time: a first one reads every transcript, and each tmux-init starts
 // one. With wait, a pass waits for the one that runs, then reads what is
-// left; without, it leaves the work to that one.
-func (a *app) scanTokens(wait bool) int {
+// left; without, it leaves the work to that one. fail takes each error:
+// printErr for a caller with a terminal to print on, logErr for one that
+// draws on it.
+func (a *app) scanTokens(wait bool, fail func(error)) int {
 	ctx, cancel := context.WithTimeout(context.Background(), scanTimeout)
 	defer cancel()
 	lock := filepath.Join(store.RuntimeDir(a.getenv), "tokens.lock")
@@ -221,7 +223,7 @@ func (a *app) scanTokens(wait bool) int {
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(a.stderr, "tmux-agent tokens scan: %v\n", err)
+		fail(fmt.Errorf("tokens scan: %w", err))
 		return 1
 	}
 	defer unlock()
@@ -235,13 +237,13 @@ func (a *app) scanTokens(wait bool) int {
 	for _, ag := range a.reg.Agents() {
 		if wait { // tmux-init starts a subagents scan beside this one
 			if _, err := a.env.ScanAllSubagents(ctx, ag, a.getenv); err != nil {
-				fmt.Fprintf(a.stderr, "tmux-agent tokens: subagents of %s: %v\n", ag.Name(), err)
+				fail(fmt.Errorf("tokens: subagents of %s: %w", ag.Name(), err))
 				code = 1
 			}
 		}
 		n, err := a.env.ScanUsage(ctx, ag, a.getenv)
 		if err != nil {
-			fmt.Fprintf(a.stderr, "tmux-agent tokens scan %s: %v\n", ag.Name(), err)
+			fail(fmt.Errorf("tokens scan %s: %w", ag.Name(), err))
 			code = 1
 		}
 		a.logf("tokens scan %s: %d read", ag.Name(), n)

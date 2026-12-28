@@ -55,7 +55,7 @@ func (a *app) dashboard(args []string, stdin io.Reader) int {
 	}
 	code := 0
 	if *asJSON {
-		code = a.scanTokens(true) // a failed read leaves the tallies as they were
+		code = a.scanTokens(true, a.printErr) // a failed read leaves the tallies as they were
 	}
 	in, err := a.dashInput()
 	if err != nil {
@@ -101,8 +101,7 @@ func (a *app) dashboard(args []string, stdin io.Reader) int {
 	reread := func() {
 		reading = true
 		go func() {
-			a.scanTokens(true) // a failed read leaves the tallies as they were
-			in, err := a.dashInput()
+			in, err := a.dashReread()
 			fresh <- read{in, err}
 		}()
 	}
@@ -204,6 +203,14 @@ func (a *app) dashboard(args []string, stdin io.Reader) int {
 			}
 		}
 	}
+}
+
+// dashReread reads what the transcripts gained, then what the dashboard is
+// made of. It runs behind the drawn dashboard, whose terminal is raw and on
+// the alternate screen: its errors go to the log.
+func (a *app) dashReread() (tally.DashInput, error) {
+	a.scanTokens(true, a.logErr) // a failed read leaves the tallies as they were
+	return a.dashInput()
 }
 
 // dashInput reads what the dashboard is made of, but the time and the
