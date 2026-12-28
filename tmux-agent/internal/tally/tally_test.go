@@ -537,10 +537,7 @@ func TestLoadBoundsReads(t *testing.T) {
 
 func TestNilLocationDefaults(t *testing.T) {
 	t.Parallel()
-	entries, err := Entries(testStore(t), []string{"fakeagent"}, Attribution{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := loadEntries(t, testStore(t), []string{"fakeagent"}, Attribution{})
 	gotGroup, err := Group(entries, Options{By: "day", Sort: "total"})
 	if err != nil {
 		t.Fatal(err)
