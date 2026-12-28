@@ -92,9 +92,6 @@ func (d *Dashboard) idle(in DashInput, since time.Time) {
 	var each []float64
 	agents := map[string]bool{}
 	for _, c := range in.Data.Calls {
-		if in.Agent != "" && c.Session.Agent != in.Agent {
-			continue
-		}
 		for _, r := range c.Returns {
 			if hourOf(r.At).Before(since) {
 				continue
@@ -124,9 +121,6 @@ func (d *Dashboard) cacheLife(in DashInput, since time.Time) {
 	agents := map[string]*CacheLife{}
 	for _, c := range in.Data.Calls {
 		ag := c.Session.Agent
-		if in.Agent != "" && ag != in.Agent {
-			continue
-		}
 		for _, g := range c.Gaps {
 			if g.At.Before(since) {
 				continue
@@ -182,7 +176,7 @@ func (d *Dashboard) moves(in DashInput, since time.Time) {
 	m := &d.Workflow.Moves
 	m.Why = map[string]int{}
 	for _, h := range in.Handoffs {
-		if h.At.Before(since) || in.Agent != "" && h.Agent != "" && h.Agent != in.Agent {
+		if h.At.Before(since) {
 			continue
 		}
 		switch h.What {

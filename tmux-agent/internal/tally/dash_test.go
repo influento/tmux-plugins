@@ -512,3 +512,73 @@ func TestContextActsPickHugeByBound(t *testing.T) {
 		})
 	}
 }
+
+// Filtering by Agent narrows spend, context, idle returns, cache life,
+// handoffs (keeping agent-less records), sessions and shown plans to that
+// agent, while runway acts still see other agents' plans with room and the
+// caller's input slices stay untouched.
+func TestDashboardAgentFilter(t *testing.T) {
+	t.Parallel()
+	resets := dashNow.Add(3 * 24 * time.Hour)
+	at := dashNow.Add(-time.Hour)
+	hour := at.Truncate(time.Hour)
+	input := DashInput{
+		Data: Data{
+			Entries: []Entry{
+				spent("claude", "s1", "proj-a", time.Hour, out(10)),
+				spent("agy", "s2", "proj-b", time.Hour, out(20)),
+			},
+			Calls: []Calls{
+				{
+					Session:  Entry{Agent: "claude", Session: "s1", Parent: "s1"},
+					Known:    true,
+					Contexts: map[time.Time][]int64{hour: {150_000}},
+					Returns:  []store.IdleReturn{{At: at, Tokens: 1e6, Model: "claude-model", Hour: true}},
+					Gaps:     []store.GapReturn{{At: at, Gap: 600, Context: 1000, CacheRead: 900}},
+				},
+				{
+					Session:  Entry{Agent: "agy", Session: "s2", Parent: "s2"},
+					Known:    true,
+					Contexts: map[time.Time][]int64{hour: {HugeContext + 1}},
+					Returns:  []store.IdleReturn{{At: at, Tokens: 5e6, Model: "agy-model", Hour: true}},
+					Gaps:     []store.GapReturn{{At: at, Gap: 600, Context: 1000, CacheRead: 900}},
+				},
+			},
+		},
+		Readings: []store.Reading{
+			reading("claude", "", resets, 3.5, 51),
+			reading("agy", "", resets, 3.5, 10),
+		},
+		Handoffs: []store.Handoff{
+			{At: at, What: store.HandoffMoved, Agent: "claude"},
+			{At: at, What: store.HandoffMoved, Agent: "agy"},
+			{At: at, What: store.HandoffSkipped, Agent: "", Why: "kept warm for 1m"},
+		},
+		Prices: dashPrices, Now: dashNow, Period: 7 * 24 * time.Hour, Agent: "claude", Loc: time.UTC,
+		PlanName: func(a, _ string) string { return strings.ToUpper(a[:1]) + a[1:] },
+	}
+	d := BuildDashboard(input)
+
+	if d.USD != 100 || len(d.Spend) != 1 || d.Spend[0].Agent != "claude" {
+		t.Errorf("spend = $%v %+v; want $100 claude only", d.USD, d.Spend)
+	}
+	if len(d.Sessions) != 1 || d.Sessions[0].Agent != "claude" {
+		t.Errorf("sessions = %+v; want claude only", d.Sessions)
+	}
+	if !slices.Equal(d.Workflow.Idle.Agents, []string{"claude"}) || d.Workflow.Idle.Returns != 1 {
+		t.Errorf("idle = %+v; want 1 claude return", d.Workflow.Idle)
+	}
+	if len(d.CacheLife) != 1 || d.CacheLife[0].Agent != "claude" {
+		t.Errorf("cacheLife = %+v; want claude only", d.CacheLife)
+	}
+	if d.Workflow.Moves.Moved != 1 || d.Workflow.Moves.Skipped != 1 {
+		t.Errorf("moves = %+v; want 1 moved (claude) and 1 skipped (agent-less)", d.Workflow.Moves)
+	}
+	if len(d.Plans) != 1 || d.Plans[0].Agent != "claude" {
+		t.Errorf("plans = %+v; want claude only", d.Plans)
+	}
+	wantActs(t, d, BlockRunway, "Claude runs out ~Thu 08:42, 3h early: move its work to Agy")
+	if len(input.Data.Entries) != 2 || len(input.Data.Calls) != 2 || len(input.Handoffs) != 3 {
+		t.Errorf("caller input mutated: entries=%d calls=%d handoffs=%d", len(input.Data.Entries), len(input.Data.Calls), len(input.Handoffs))
+	}
+}

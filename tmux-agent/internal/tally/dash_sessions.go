@@ -106,19 +106,8 @@ func kilo(n int64) string { return fmt.Sprintf("%dk", n/1000) }
 
 // topSessions are the sessions that cost most, with their subagents and
 // runs; a share is of its agent's spend.
-func topSessions(in DashInput, since time.Time, keep func(string) bool, spend map[string]*AgentSpend) []SessionSpend {
-	data := Data{}
-	for _, e := range in.Data.Entries {
-		if keep(e.Agent) {
-			data.Entries = append(data.Entries, e)
-		}
-	}
-	for _, c := range in.Data.Calls {
-		if keep(c.Session.Agent) {
-			data.Calls = append(data.Calls, c)
-		}
-	}
-	r := Spenders(data, Options{Since: since, Loc: in.Loc}, in.Prices)
+func topSessions(in DashInput, since time.Time, spend map[string]*AgentSpend) []SessionSpend {
+	r := Spenders(in.Data, Options{Since: since, Loc: in.Loc}, in.Prices)
 	out := []SessionSpend{}
 	for _, s := range r.Rows {
 		if s.USD == 0 || len(out) == shownSessions {

@@ -87,23 +87,53 @@ func BuildDashboard(in DashInput) Dashboard {
 	}
 	since := in.Now.Add(-in.Period).Truncate(time.Hour)
 	d := Dashboard{At: in.Now, Since: since, Period: periodName(in.Period), Agent: in.Agent}
-	keep := func(agent string) bool { return in.Agent == "" || agent == in.Agent }
+	in = in.forAgent()
 
-	sums := d.spend(in, since, keep)
+	sums := d.spend(in, since)
 	d.Context = contextSlices(in, since, sums.sessions, sums.usd)
 	d.idle(in, since)
 	d.cacheLife(in, since)
 	d.moves(in, since)
-	d.Sessions = topSessions(in, since, keep, sums.agents)
+	d.Sessions = topSessions(in, since, sums.agents)
 	d.all = plans(in)
 	d.Plans = []Plan{}
 	for _, p := range d.all {
-		if keep(p.Agent) && p.used() {
+		if (in.Agent == "" || p.Agent == in.Agent) && p.used() {
 			d.Plans = append(d.Plans, p)
 		}
 	}
 	d.Acts = d.acts(in)
 	return d
+}
+
+// forAgent returns in with its entries, calls and handoffs narrowed to
+// in.Agent (all when empty). Readings and Live stay whole so runway acts
+// still see other agents' plans with room.
+func (in DashInput) forAgent() DashInput {
+	if in.Agent == "" {
+		return in
+	}
+	var entries []Entry
+	for _, e := range in.Data.Entries {
+		if e.Agent == in.Agent {
+			entries = append(entries, e)
+		}
+	}
+	var calls []Calls
+	for _, c := range in.Data.Calls {
+		if c.Session.Agent == in.Agent {
+			calls = append(calls, c)
+		}
+	}
+	var handoffs []store.Handoff
+	for _, h := range in.Handoffs {
+		if h.Agent == "" || h.Agent == in.Agent {
+			handoffs = append(handoffs, h)
+		}
+	}
+	in.Data = Data{Entries: entries, Calls: calls}
+	in.Handoffs = handoffs
+	return in
 }
 
 func periodName(p time.Duration) string {

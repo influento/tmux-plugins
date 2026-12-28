@@ -78,17 +78,16 @@ type flatSession struct {
 	usd   float64
 }
 
-// spend adds up the entries of the agents that keep keeps, for the spend's
-// blocks and the workflow's subagents, and returns the sums that the later
-// blocks count from.
-func (d *Dashboard) spend(in DashInput, since time.Time, keep func(string) bool) *spendSums {
+// spend adds up the entries for the spend's blocks and the workflow's
+// subagents, and returns the sums that the later blocks count from.
+func (d *Dashboard) spend(in DashInput, since time.Time) *spendSums {
 	s := &spendSums{
 		in: in, agents: map[string]*AgentSpend{}, repos: map[string]*RepoSpend{}, models: map[string]*ModelSpend{},
 		sessions: map[string]*flatSession{}, slots: map[time.Time]*Slot{},
 	}
 	before := since.Add(-in.Period)
 	for _, e := range in.Data.Entries {
-		if !keep(e.Agent) || e.At.Before(before) {
+		if e.At.Before(before) {
 			continue
 		}
 		c, priced := in.Prices.cost(e)
