@@ -20,8 +20,8 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
-// Main is the type of a main agent's calls, beside its subagents' types.
-const Main = "main"
+// mainType is the type of a main agent's calls, beside its subagents' types.
+const mainType = "main"
 
 // Entry is tokens spent at one time: a main agent's calls of one model at
 // one effort in one hour, or one subagent. Effort is "" when the agent
@@ -107,7 +107,7 @@ func Load(st *store.Store, agents []string, at Attribution) (Data, error) {
 				for model, efforts := range models {
 					for effort, tok := range efforts {
 						e := session
-						e.Model, e.Effort, e.Type, e.At, e.Tokens = model, effort, Main, t, tok
+						e.Model, e.Effort, e.Type, e.At, e.Tokens = model, effort, mainType, t, tok
 						e.Unsplit = !known
 						out = append(out, e)
 					}

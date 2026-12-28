@@ -28,7 +28,7 @@ func spent(agent, session, repo string, ago time.Duration, t store.Tokens) Entry
 	path := "/work/" + repo
 	return Entry{
 		Agent: agent, Session: session, Parent: session, Path: path, PPath: path,
-		Model: agent + "-model", Effort: "high", Type: Main, At: dashNow.Add(-ago).Truncate(time.Hour), Tokens: t,
+		Model: agent + "-model", Effort: "high", Type: mainType, At: dashNow.Add(-ago).Truncate(time.Hour), Tokens: t,
 	}
 }
 
