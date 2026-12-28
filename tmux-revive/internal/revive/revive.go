@@ -89,8 +89,9 @@ type Reviver struct {
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// Stopping reports whether the machine or the login session is shutting
-	// down; SystemdStopping when nil.
-	Stopping func(ctx context.Context) bool
+	// down; a non-nil error means the state is unknown. SystemdStopping
+	// when nil.
+	Stopping func(ctx context.Context) (bool, error)
 }
 
 func (r *Reviver) now() time.Time {
@@ -100,7 +101,7 @@ func (r *Reviver) now() time.Time {
 	return time.Now()
 }
 
-func (r *Reviver) stopping(ctx context.Context) bool {
+func (r *Reviver) stopping(ctx context.Context) (bool, error) {
 	if r.Stopping != nil {
 		return r.Stopping(ctx)
 	}
@@ -128,26 +129,74 @@ func RuntimeDir(getenv func(string) string) string {
 	return filepath.Join(os.TempDir(), "tmux-revive-"+strconv.Itoa(os.Getuid()))
 }
 
+// systemctlTimeout is the time each systemctl is-system-running call gets.
+const systemctlTimeout = time.Second
+
 // SystemdStopping reports whether systemd is stopping the machine or the
-// user's service manager (the last login session is ending). A save that
-// would lose panes then writes nothing: at shutdown, panes die after tmux
-// or in any order, and the snapshot must keep them. Without systemctl it
-// reports false.
-func SystemdStopping(ctx context.Context) bool {
+// user's service manager (the last login session is ending). A non-nil
+// error means the state could not be determined (a slow or unreachable
+// systemd, or "unknown"): a save that would lose panes treats that as
+// unsafe and writes nothing. Without systemctl, or when systemd is
+// offline, it reports (false, nil).
+func SystemdStopping(ctx context.Context) (bool, error) {
 	if _, err := exec.LookPath("systemctl"); err != nil {
-		return false
+		return false, nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	for _, args := range [][]string{{"is-system-running"}, {"--user", "is-system-running"}} {
-		// is-system-running exits non-zero for every state but running,
-		// so only its output counts.
-		out, _ := exec.CommandContext(ctx, "systemctl", args...).Output()
-		if strings.TrimSpace(string(out)) == "stopping" {
-			return true
+	var unknownErr error
+	for i, args := range [][]string{{"is-system-running"}, {"--user", "is-system-running"}} {
+		state, err := systemdState(ctx, args...)
+		if err != nil {
+			if unknownErr == nil {
+				unknownErr = err
+			}
+			continue
+		}
+		if state == "stopping" {
+			return true, nil
+		}
+		// A machine not booted with systemd has no user service manager either.
+		if i == 0 && state == "offline" {
+			return false, nil
 		}
 	}
-	return false
+	if unknownErr != nil {
+		return false, unknownErr
+	}
+	return false, nil
+}
+
+// systemdState runs one `systemctl ... is-system-running` call with its own
+// timeout budget. is-system-running exits non-zero for every state but
+// running, so a recognized state on stdout is valid even with an exit error.
+func systemdState(ctx context.Context, args ...string) (string, error) {
+	callCtx, cancel := context.WithTimeout(ctx, systemctlTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(callCtx, "systemctl", args...).Output()
+	if callCtx.Err() != nil {
+		return "", fmt.Errorf("systemctl %s: %w", strings.Join(args, " "), callCtx.Err())
+	}
+	state := strings.TrimSpace(string(out))
+	switch state {
+	case "initializing", "starting", "running", "degraded", "maintenance", "stopping", "offline":
+		return state, nil
+	case "":
+		if err == nil {
+			return "", nil
+		}
+		return "", fmt.Errorf("systemctl %s: %w", strings.Join(args, " "), commandError(err))
+	default:
+		if err != nil {
+			return "", fmt.Errorf("systemctl %s: %q: %w", strings.Join(args, " "), state, commandError(err))
+		}
+		return "", fmt.Errorf("systemctl %s: state %q", strings.Join(args, " "), state)
+	}
+}
+
+func commandError(err error) error {
+	if ee, ok := errors.AsType[*exec.ExitError](err); ok && len(ee.Stderr) > 0 {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(ee.Stderr)))
+	}
+	return err
 }
 
 // errNoServer is a tmux call that found no server: none started, or it

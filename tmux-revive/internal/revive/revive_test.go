@@ -355,6 +355,41 @@ func TestShutdownGuard(t *testing.T) {
 	e.waitSnapshot(t, "the closed pane dropped", func(s *snapshot.Snapshot) bool { return s.Panes() == 1 })
 }
 
+// When systemctl cannot be reached, a save that would lose panes writes
+// nothing rather than failing open; saves that lose nothing still proceed.
+func TestShutdownGuardUnknownState(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	state := filepath.Join(e.Home, "systemd-state")
+	e.Stub(t, "systemctl", "#!/bin/sh\nif [ -f \"$HOME/systemd-state\" ]; then cat \"$HOME/systemd-state\"; else echo 'Failed to connect to bus' >&2; exit 1; fi\n")
+	if err := os.WriteFile(state, []byte("running\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.start(t, "proj-a", e.Home)
+	e.mustTmux(t, "split-window", "-t", "=proj-a:0")
+	e.waitSnapshot(t, "two panes saved", func(s *snapshot.Snapshot) bool { return s.Panes() == 2 })
+
+	if err := os.Remove(state); err != nil {
+		t.Fatal(err)
+	}
+	e.mustTmux(t, "kill-pane", "-t", "=proj-a:0.1")
+	if got := e.saveNow(t); got != "shutdown unknown" {
+		t.Errorf("save with unreachable systemd = %q, want shutdown unknown", got)
+	}
+	if snap, _ := e.latest(t); snap.Panes() != 2 {
+		t.Errorf("snapshot has %d panes, want the 2 from before", snap.Panes())
+	}
+	if log, _ := os.ReadFile(filepath.Join(e.store.Dir, "log")); !strings.Contains(string(log), "save skipped: shutdown state unknown") {
+		t.Errorf("log does not record the skipped save:\n%s", log)
+	}
+
+	if err := os.WriteFile(state, []byte("running\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.saveNow(t)
+	e.waitSnapshot(t, "the closed pane dropped once systemd responds", func(s *snapshot.Snapshot) bool { return s.Panes() == 1 })
+}
+
 // A save while systemd is stopping that would drop a pane's command writes
 // nothing either: an agent can die before tmux does, and its pane would
 // come back without it.
@@ -962,7 +997,7 @@ func TestRestorePastItsDeadlineMarksReady(t *testing.T) {
 	e.writeSnapshot(t, []snapshot.Session{oneShell("proj-a", "1", e.Home, "claude --resume "+sessionUUID)})
 	snap, en := e.latest(t)
 	r := &revive.Reviver{Tmux: e.tmux, Store: e.store, LockDir: filepath.Join(e.RuntimeDir, "tmux-revive"),
-		Stopping: func(context.Context) bool { return false }}
+		Stopping: func(context.Context) (bool, error) { return false, nil }}
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	rep, _ := r.Restore(ctx, snap, en)

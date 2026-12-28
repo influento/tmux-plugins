@@ -142,7 +142,7 @@ func (a *app) checkLogout(ctx context.Context, b *backoff) bool {
 	if state != logind.UserClosing {
 		return false
 	}
-	if !revive.SystemdStopping(ctx) {
+	if stopping, _ := revive.SystemdStopping(ctx); !stopping {
 		a.store.Logf(time.Now(), "logout: saving the scrollback")
 		a.saveAndCapture(ctx, saveTime, "logout")
 		a.store.Logf(time.Now(), "logout: scrollback saved")

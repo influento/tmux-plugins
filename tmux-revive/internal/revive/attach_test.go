@@ -63,7 +63,7 @@ func TestAttachBehindARestoreDoesNotRestoreAgain(t *testing.T) {
 	}
 	r := &revive.Reviver{
 		Tmux: e.tmux, Store: e.store, LockDir: lockDir,
-		Stopping: func(context.Context) bool { return false },
+		Stopping: func(context.Context) (bool, error) { return false, nil },
 	}
 	done := make(chan error, 1)
 	go func() {

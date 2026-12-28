@@ -27,6 +27,9 @@ const (
 	// Stopping: the save would lose panes while the machine or the login
 	// session is shutting down; nothing is written.
 	Stopping
+	// ShutdownUnknown: the save would lose panes and the shutdown check
+	// failed or timed out; nothing is written.
+	ShutdownUnknown
 	// Written: a new snapshot was added.
 	Written
 	// Replaced: only details changed, and the newest snapshot was replaced.
@@ -45,6 +48,8 @@ func (s SaveResult) String() string {
 		return "unchanged"
 	case Stopping:
 		return "stopping"
+	case ShutdownUnknown:
+		return "shutdown unknown"
 	case Written:
 		return "written"
 	case Replaced:
@@ -145,11 +150,20 @@ func (r *Reviver) commit(ctx context.Context, snap *snapshot.Snapshot) (SaveResu
 			return Unchanged, nil
 		}
 		// At shutdown panes and their programs die before tmux does: a save
-		// then must not drop what a restore would bring back.
+		// then must not drop what a restore would bring back. Treat an
+		// unknown shutdown state the same way so a slow or unreachable
+		// systemd cannot let a save overwrite good state.
 		lost, cmds := snapshot.Lost(prev, snap), snapshot.LostCommands(prev, snap)
-		if len(lost)+len(cmds) > 0 && r.stopping(ctx) {
-			r.logf("save skipped: shutting down, and it would lose %d of %d panes and %d commands", len(lost), prev.Panes(), len(cmds))
-			return Stopping, nil
+		if len(lost)+len(cmds) > 0 {
+			stopping, err := r.stopping(ctx)
+			if stopping {
+				r.logf("save skipped: shutting down, and it would lose %d of %d panes and %d commands", len(lost), prev.Panes(), len(cmds))
+				return Stopping, nil
+			}
+			if err != nil {
+				r.logf("save skipped: shutdown state unknown (%v), and it would lose %d of %d panes and %d commands", err, len(lost), prev.Panes(), len(cmds))
+				return ShutdownUnknown, nil
+			}
 		}
 		if snapshot.SameShape(prev, snap) {
 			replace, res = e.Path, Replaced

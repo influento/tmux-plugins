@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -236,7 +237,7 @@ func TestCommitSkipsPruningOnOptionReadFailure(t *testing.T) {
 	r := &Reviver{
 		Tmux:     &tmux.Client{Socket: filepath.Join(t.TempDir(), "missing.sock")},
 		Store:    st,
-		Stopping: func(context.Context) bool { return false },
+		Stopping: func(context.Context) (bool, error) { return false, nil },
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -400,7 +401,7 @@ func TestReadyReturnsErrorOnReadFailure(t *testing.T) {
 			Tmux:     &tmux.Client{Socket: s.Socket, Env: s.Environ()},
 			Store:    st,
 			LockDir:  filepath.Join(s.RuntimeDir, "tmux-revive"),
-			Stopping: func(context.Context) bool { return false },
+			Stopping: func(context.Context) (bool, error) { return false, nil },
 		}
 
 		readyCtx, cancelReady := context.WithCancel(context.Background())
@@ -468,7 +469,7 @@ func TestReadyReturnsErrorOnReadFailure(t *testing.T) {
 			Tmux:     &tmux.Client{Socket: s.Socket, Env: s.Environ()},
 			Store:    st,
 			LockDir:  filepath.Join(s.RuntimeDir, "tmux-revive"),
-			Stopping: func(context.Context) bool { return false },
+			Stopping: func(context.Context) (bool, error) { return false, nil },
 		}
 
 		if target, err := r.Attach(attachCtx, ""); target != "" || !errors.Is(err, context.Canceled) {
@@ -518,7 +519,7 @@ func TestRestoreReturnsErrorWhenServerDiesBeforeMarkReady(t *testing.T) {
 		Tmux:     srv.Client,
 		Store:    st,
 		LockDir:  t.TempDir(),
-		Stopping: func(context.Context) bool { return false },
+		Stopping: func(context.Context) (bool, error) { return false, nil },
 	}
 	_, err := r.Restore(ctx, snap, snapshot.Entry{})
 	if !errors.Is(err, errNoServer) {
@@ -526,5 +527,181 @@ func TestRestoreReturnsErrorWhenServerDiesBeforeMarkReady(t *testing.T) {
 	}
 	if _, logErr := os.Stat(filepath.Join(st.Dir, "log")); !os.IsNotExist(logErr) {
 		t.Errorf("log stat err = %v, want not-exist (no restore logged)", logErr)
+	}
+}
+
+func TestSystemdStopping(t *testing.T) {
+	writeStub := func(t *testing.T, script string) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", dir)
+	}
+
+	t.Run("no systemctl", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		stopping, err := SystemdStopping(context.Background())
+		if stopping || err != nil {
+			t.Errorf("SystemdStopping = (%v, %v), want (false, nil)", stopping, err)
+		}
+	})
+
+	for _, tc := range []struct {
+		name         string
+		script       string
+		wantStopping bool
+		wantErr      bool
+	}{
+		{
+			name:         "running",
+			script:       "echo running\n",
+			wantStopping: false,
+		},
+		{
+			name:         "degraded exits non-zero",
+			script:       "echo degraded; exit 1\n",
+			wantStopping: false,
+		},
+		{
+			name:         "offline skips user bus",
+			script:       "case \"$1\" in --user) echo 'Failed to connect to bus' >&2; exit 1 ;; *) echo offline; exit 1 ;; esac\n",
+			wantStopping: false,
+		},
+		{
+			name:         "system stopping",
+			script:       "echo stopping; exit 1\n",
+			wantStopping: true,
+		},
+		{
+			name:         "user stopping",
+			script:       "case \"$1\" in --user) echo stopping; exit 1 ;; *) echo running ;; esac\n",
+			wantStopping: true,
+		},
+		{
+			name:         "system error but user stopping",
+			script:       "case \"$1\" in --user) echo stopping; exit 1 ;; *) echo 'Failed to connect to bus' >&2; exit 1 ;; esac\n",
+			wantStopping: true,
+		},
+		{
+			name:    "unknown state",
+			script:  "echo unknown; exit 1\n",
+			wantErr: true,
+		},
+		{
+			name:    "unreachable bus",
+			script:  "echo 'Failed to connect to bus' >&2; exit 1\n",
+			wantErr: true,
+		},
+		{
+			name:    "user bus unreachable",
+			script:  "case \"$1\" in --user) echo 'Failed to connect to bus' >&2; exit 1 ;; *) echo running ;; esac\n",
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeStub(t, tc.script)
+			stopping, err := SystemdStopping(context.Background())
+			if stopping != tc.wantStopping || (err != nil) != tc.wantErr {
+				t.Errorf("SystemdStopping = (%v, %v), want (%v, err=%v)", stopping, err, tc.wantStopping, tc.wantErr)
+			}
+		})
+	}
+
+	t.Run("timeout returns unknown error", func(t *testing.T) {
+		sleepPath, err := exec.LookPath("sleep")
+		if err != nil {
+			t.Skip("no sleep")
+		}
+		writeStub(t, "exec "+sleepPath+" 10\n")
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		stopping, err := SystemdStopping(ctx)
+		if stopping || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("SystemdStopping on timeout = (%v, %v), want (false, DeadlineExceeded)", stopping, err)
+		}
+	})
+}
+
+func TestCommitSkipsOnUnknownShutdownState(t *testing.T) {
+	t.Parallel()
+	st := &snapshot.Store{Dir: t.TempDir()}
+	base := time.Date(2026, 11, 3, 14, 0, 0, 0, time.UTC)
+	twoPanes := &snapshot.Snapshot{
+		Version: snapshot.Version,
+		Time:    base,
+		Sessions: []snapshot.Session{{
+			Name: "proj-a",
+			Windows: []snapshot.Window{{
+				ID: "w1",
+				Panes: []snapshot.Pane{
+					{ID: "p1", Cwd: "/a"},
+					{ID: "p2", Cwd: "/b"},
+				},
+			}},
+		}},
+	}
+	if _, err := st.Write(twoPanes, "", snapshot.DefaultKeep); err != nil {
+		t.Fatal(err)
+	}
+
+	r := &Reviver{
+		Tmux:  &tmux.Client{Socket: filepath.Join(t.TempDir(), "missing.sock")},
+		Store: st,
+		Now:   func() time.Time { return base.Add(time.Minute) },
+		Stopping: func(context.Context) (bool, error) {
+			return false, errors.New("systemctl --user is-system-running: bus unreachable")
+		},
+	}
+
+	onePane := &snapshot.Snapshot{
+		Version: snapshot.Version,
+		Time:    base.Add(time.Minute),
+		Sessions: []snapshot.Session{{
+			Name: "proj-a",
+			Windows: []snapshot.Window{{
+				ID:    "w1",
+				Panes: []snapshot.Pane{{ID: "p1", Cwd: "/a"}},
+			}},
+		}},
+	}
+	res, err := r.commit(context.Background(), onePane)
+	if err != nil {
+		t.Fatalf("commit losing pane: %v", err)
+	}
+	if res != ShutdownUnknown {
+		t.Fatalf("commit losing pane = %v, want ShutdownUnknown", res)
+	}
+	latest, _, ok, err := st.Latest()
+	if err != nil || !ok || latest.Panes() != 2 {
+		t.Fatalf("latest after skipped commit = (%v, %v, panes=%d), want 2 panes kept", ok, err, latest.Panes())
+	}
+	log, err := os.ReadFile(filepath.Join(st.Dir, "log"))
+	if err != nil || !strings.Contains(string(log), "shutdown state unknown") {
+		t.Errorf("log = %q, want shutdown state unknown entry", log)
+	}
+
+	threePanes := &snapshot.Snapshot{
+		Version: snapshot.Version,
+		Time:    base.Add(2 * time.Minute),
+		Sessions: []snapshot.Session{{
+			Name: "proj-a",
+			Windows: []snapshot.Window{{
+				ID: "w1",
+				Panes: []snapshot.Pane{
+					{ID: "p1", Cwd: "/a"},
+					{ID: "p2", Cwd: "/b"},
+					{ID: "p3", Cwd: "/c"},
+				},
+			}},
+		}},
+	}
+	res, err = r.commit(context.Background(), threePanes)
+	if err != nil {
+		t.Fatalf("commit adding pane: %v", err)
+	}
+	if res != Written {
+		t.Fatalf("commit adding pane = %v, want Written", res)
 	}
 }
