@@ -80,7 +80,7 @@ func sandboxApp(t *testing.T, stdout io.Writer) *app {
 func TestCommandArgumentCount(t *testing.T) {
 	t.Parallel()
 	a := sandboxApp(t, io.Discard)
-	a.exec = func(argv []string) error {
+	a.exec = func(_ string, argv []string) error {
 		t.Errorf("exec %q", argv)
 		return nil
 	}
