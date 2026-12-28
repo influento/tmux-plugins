@@ -14,7 +14,11 @@ import (
 	"github.com/influento/tmux-plugins/internal/tmux"
 )
 
-const inputTimeout = 10 * time.Second
+const (
+	inputTimeout = 10 * time.Second
+	// pollInterval is the wait between two reads of an option not yet set.
+	pollInterval = 10 * time.Millisecond
+)
 
 // Pane-scoped tmux user options used to pass command-prompt input into this
 // binary. Scoping to the pane isolates concurrent runs on the same server.
@@ -30,13 +34,17 @@ const (
 // until then the option is unset, so we keep polling. If done is non-nil and
 // closes before the option is seen (e.g. the user cancelled the prompt with
 // Esc), readOptionValue does one final read and returns ok=false if still
-// unset. ok is false on timeout or cancellation. Any other tmux failure, such
-// as a server that is gone, is an error at once.
+// unset. ok is false on timeout or cancellation: ctx bounds each read too, so
+// a server that does not answer cannot hold the wait past it. Any other tmux
+// failure, such as a server that is gone, is an error at once.
 func readOptionValue(ctx context.Context, paneID, name string, done <-chan struct{}) (string, bool, error) {
 	var c tmux.Client
 	readOnce := func() (string, bool, error) {
-		v, set, err := c.Option(context.Background(), "-p", paneID, name)
+		v, set, err := c.Option(ctx, "-p", paneID, name)
 		if err != nil {
+			if ctx.Err() != nil {
+				return "", false, nil
+			}
 			return "", false, err
 		}
 		if set {
@@ -51,7 +59,7 @@ func readOptionValue(ctx context.Context, paneID, name string, done <-chan struc
 		return v, ok, err
 	}
 
-	ticker := time.NewTicker(10 * time.Millisecond)
+	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
 	for {

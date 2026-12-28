@@ -83,6 +83,10 @@ func tmuxCmd(args ...string) (string, error) {
 	return c.Run(context.Background(), args...)
 }
 
+// firstLineNudge is how many cursor-right steps jumpArgs moves away from the
+// top-left before it goes back there, its workaround for an empty first line.
+const firstLineNudge = 200
+
 func jumpToPosition(ps *PaneState, content []string, targetX, targetY int) error {
 	debugLog("jumpToPosition: entering copy mode and navigating to %d,%d", targetX, targetY)
 
@@ -103,7 +107,7 @@ func jumpArgs(paneID string, scrollPos, down, right int) []string {
 		"send-keys", "-X", "-t", paneID, "start-of-line", ";",
 		"send-keys", "-X", "-t", paneID, "top-line", ";",
 		// Workaround for tmux quirk when first line is empty (from tmux-jump).
-		"send-keys", "-X", "-t", paneID, "-N", "200", "cursor-right", ";",
+		"send-keys", "-X", "-t", paneID, "-N", strconv.Itoa(firstLineNudge), "cursor-right", ";",
 		"send-keys", "-X", "-t", paneID, "start-of-line", ";",
 		"send-keys", "-X", "-t", paneID, "top-line",
 	}

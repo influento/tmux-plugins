@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -165,7 +166,7 @@ func captureContent(ps *PaneState) ([]string, error) {
 	start := -ps.ScrollPosition
 	end := start + ps.PaneHeight - 1
 	out, err := tmuxCmd("capture-pane", "-p", "-t", ps.PaneID,
-		"-S", fmt.Sprintf("%d", start), "-E", fmt.Sprintf("%d", end))
+		"-S", strconv.Itoa(start), "-E", strconv.Itoa(end))
 	if err != nil {
 		return nil, fmt.Errorf("capture-pane: %w", err)
 	}
