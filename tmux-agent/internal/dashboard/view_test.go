@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/tally"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/theme"
@@ -229,4 +230,60 @@ func TestCacheWideRepoCut(t *testing.T) {
 	if w, a := sessions.body[1], sessions.body[2]; w.Width() != a.Width() {
 		t.Errorf("sessions wide row width = %d, ascii row width = %d", w.Width(), a.Width())
 	}
+}
+
+// The huge-context KPI tile and block 5 select the >300k bucket by Above
+// rather than by slice index, so empty, short or reordered Context slices
+// render without panicking or mislabelling.
+func TestHugeContextSelection(t *testing.T) {
+	t.Parallel()
+	v := View{Width: 120, Height: 40, Palette: testPalette, Loc: time.UTC}
+
+	t.Run("empty and short context do not panic", func(t *testing.T) {
+		t.Parallel()
+		for _, ctx := range [][]tally.ContextSlice{
+			nil,
+			{},
+			{{Above: 0, Below: 100_000, Name: "<100k", USD: 100, Share: 1}},
+		} {
+			d := tally.Dashboard{USD: 100, Context: ctx}
+			lines, _ := Render(d, v)
+			if len(lines) == 0 {
+				t.Fatal("Render returned no lines")
+			}
+			tiles := dump(v.tiles(d, 120))
+			if !strings.Contains(tiles, "SPEND AT CONTEXT >300K") || !strings.Contains(tiles, "$0 of $100 priced") {
+				t.Errorf("unexpected tiles for %+v:\n%s", ctx, tiles)
+			}
+		}
+	})
+
+	t.Run("selected by Above regardless of index", func(t *testing.T) {
+		t.Parallel()
+		// Put >300k at index 4 (after an extra bucket) and another bucket at index 3.
+		d := tally.Dashboard{
+			USD: 100,
+			Context: []tally.ContextSlice{
+				{Above: 0, Below: 50_000, Name: "<50k", USD: 5, Share: 0.05},
+				{Above: 50_000, Below: 100_000, Name: "50k–100k", USD: 5, Share: 0.05},
+				{Above: 100_000, Below: 200_000, Name: "100k–200k", USD: 10, Share: 0.10},
+				{Above: 200_000, Below: tally.HugeContext, Name: "200k–300k", USD: 20, Share: 0.20},
+				{Above: tally.HugeContext, Below: 0, Name: ">300k", USD: 60, Share: 0.60},
+			},
+		}
+		tiles := dump(v.tiles(d, 120))
+		if !strings.Contains(tiles, "60%") || !strings.Contains(tiles, "$60 of $100 priced") {
+			t.Errorf("huge tile did not pick >300k bucket:\n%s", tiles)
+		}
+
+		blk := v.context(d, 80)
+		mid := row(t, blk.body, "200k–300k")
+		if sg := look(t, mid, "$20 · 20%"); sg.Fg != "text" || sg.Bold {
+			t.Errorf("200k–300k row at index 3 highlighted as huge: fg=%q bold=%v", sg.Fg, sg.Bold)
+		}
+		huge := row(t, blk.body, ">300k")
+		if sg := look(t, huge, "$60 · 60%"); sg.Fg != "red" || !sg.Bold {
+			t.Errorf(">300k row at index 4 not highlighted as huge: fg=%q bold=%v", sg.Fg, sg.Bold)
+		}
+	})
 }

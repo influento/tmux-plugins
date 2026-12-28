@@ -198,9 +198,15 @@ func (v View) tiles(d tally.Dashboard, W int) []line {
 		}
 		tiles = append(tiles, t)
 	}
-	huge := d.Context[3]
+	var huge tally.ContextSlice
+	for _, c := range d.Context {
+		if c.Above >= tally.HugeContext {
+			huge.USD += c.USD
+			huge.Share += c.Share
+		}
+	}
 	tiles = append(tiles, tile{
-		head: line{s("SPEND AT CONTEXT >300K", p.Overlay1)}, value: line{bold(fmt.Sprintf("%d%%", tally.Pct(huge.Share)), p.Text)},
+		head: line{s(fmt.Sprintf("SPEND AT CONTEXT >%dK", tally.HugeContext/1000), p.Overlay1)}, value: line{bold(fmt.Sprintf("%d%%", tally.Pct(huge.Share)), p.Text)},
 		note: line{bold(tally.Money(huge.USD), cond(huge.Share >= 0.5, p.Yellow, p.Text)), s(" of "+tally.Money(d.USD)+" priced", p.Subtext0)},
 	})
 	hit := "–"
@@ -567,11 +573,11 @@ func (v View) context(d tally.Dashboard, w int) block {
 	for _, c := range d.Context {
 		top = max(top, c.USD)
 	}
-	for i, c := range d.Context {
+	for _, c := range d.Context {
 		if c.Above < 0 && c.USD == 0 {
 			continue
 		}
-		huge := i == 3
+		huge := c.Above >= tally.HugeContext
 		bar := hbar([]part{{c.USD, cond(huge, p.Red, p.Overlay0)}}, float64(bw)/max(top, 1e-9), bw)
 		row := line{s(fmt.Sprintf("%9s ", c.Name), p.Subtext0)}
 		row = append(row, bar...)
@@ -739,7 +745,7 @@ func (v View) sessions(d tally.Dashboard, w, n int) block {
 	for _, r := range d.Sessions[:min(n, len(d.Sessions))] {
 		ctx, big := "?", false
 		if r.P90 != nil {
-			ctx, big = fmt.Sprintf("%dk", *r.P90/1000), *r.P90 > 300_000
+			ctx, big = fmt.Sprintf("%dk", *r.P90/1000), *r.P90 > tally.HugeContext
 		}
 		sess := draw.Cut(r.Key, key-1)
 		b.body = append(b.body, line{

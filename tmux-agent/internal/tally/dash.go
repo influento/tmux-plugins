@@ -243,7 +243,6 @@ const (
 	modelHitBelow  = 0.90
 	cacheMinUSD    = 20.0
 	missShare      = 0.50
-	hugeContext    = 300_000
 	hugeShare      = 0.50
 	idleShare      = 0.10
 	subagentShare  = 0.30
@@ -271,8 +270,12 @@ var (
 // more, or under 30% (Dec 2026).
 const KeptShare = 0.5
 
+// HugeContext is the p90 context token count above which a session's
+// context is huge.
+const HugeContext = 300_000
+
 // contextBounds are the ranges of block 5, by p90 context.
-var contextBounds = []int64{0, 100_000, 200_000, hugeContext}
+var contextBounds = []int64{0, 100_000, 200_000, HugeContext}
 
 // BuildDashboard adds up what the dashboard shows.
 func BuildDashboard(in DashInput) Dashboard {
@@ -868,7 +871,7 @@ func (d *Dashboard) acts(in DashInput) []Act {
 				advice = append(advice, in.PlanName(a, "")+": "+in.Advice[a])
 			}
 		}
-		text := fmt.Sprintf("%d%% of spend is in sessions whose p90 context is over %s", Pct(huge.Share), kilo(hugeContext))
+		text := fmt.Sprintf("%d%% of spend is in sessions whose p90 context is over %s", Pct(huge.Share), kilo(HugeContext))
 		if len(advice) > 0 {
 			text += "; " + strings.Join(advice, "; ")
 		}
