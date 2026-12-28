@@ -104,7 +104,17 @@ func readPast(a Agent, transcript string) (r pastRead, err error) {
 }
 
 // save keeps this list's reads, when they are others than the last one's.
-func (k *pastReads) save() {
+// A list that is not whole (its context ended) did not reach every
+// transcript: the last list's reads stay for those, or a list that takes
+// longer than its context would start from nothing each time.
+func (k *pastReads) save(whole bool) {
+	if !whole {
+		for transcript, r := range k.had {
+			if _, read := k.now[transcript]; !read {
+				k.now[transcript] = r
+			}
+		}
+	}
 	same := maps.EqualFunc(k.had, k.now, func(x, y pastRead) bool { return x.Size == y.Size && x.Mod == y.Mod })
 	if same {
 		return
