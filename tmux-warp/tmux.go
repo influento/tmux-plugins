@@ -29,7 +29,10 @@ func capturePaneState() (*PaneState, error) {
 	if err != nil {
 		return nil, fmt.Errorf("display-message: %w", err)
 	}
+	return parsePaneState(out)
+}
 
+func parsePaneState(out string) (*PaneState, error) {
 	parts := strings.Split(strings.TrimSpace(out), "|")
 	if len(parts) != 9 {
 		return nil, fmt.Errorf("unexpected display-message output: %q", out)
@@ -40,6 +43,7 @@ func capturePaneState() (*PaneState, error) {
 		TTYPath: parts[1],
 	}
 
+	var err error
 	ps.CursorX, err = strconv.Atoi(parts[2])
 	if err != nil {
 		return nil, fmt.Errorf("parse cursor_x: %w", err)
@@ -63,7 +67,11 @@ func capturePaneState() (*PaneState, error) {
 		return nil, fmt.Errorf("parse pane_height: %w", err)
 	}
 	ps.AlternateScreen = parts[7] == "1"
-	ps.InCopyMode = parts[8] == "1"
+	modes, err := strconv.Atoi(parts[8])
+	if err != nil {
+		return nil, fmt.Errorf("parse pane_in_mode: %w", err)
+	}
+	ps.InCopyMode = modes > 0
 
 	return ps, nil
 }

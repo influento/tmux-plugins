@@ -91,3 +91,36 @@ func TestJumpArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestParsePaneStateInMode(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		out     string
+		want    bool
+		wantErr bool
+	}{
+		{"not in mode", "%1|/dev/pts/1|3|4||80|24|0|0\n", false, false},
+		{"single mode", "%1|/dev/pts/1|3|4|5|80|24|0|1\n", true, false},
+		{"stacked modes", "%1|/dev/pts/1|3|4|5|80|24|0|2\n", true, false},
+		{"invalid mode count", "%1|/dev/pts/1|3|4||80|24|0|x\n", false, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ps, err := parsePaneState(tc.out)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("parsePaneState(%q) succeeded, want error", tc.out)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parsePaneState(%q) error = %v", tc.out, err)
+			}
+			if ps.InCopyMode != tc.want {
+				t.Errorf("InCopyMode = %v, want %v", ps.InCopyMode, tc.want)
+			}
+		})
+	}
+}
