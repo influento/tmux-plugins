@@ -54,7 +54,7 @@ func (d *goDriver) Saved(t *testing.T, sb *tmuxtest.Sandbox, sessions ...string)
 			}},
 		})
 	}
-	if _, err := d.store(sb).Write(snap, ""); err != nil {
+	if _, err := d.store(sb).Write(snap, "", 0); err != nil {
 		t.Fatal(err)
 	}
 }

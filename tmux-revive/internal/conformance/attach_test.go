@@ -220,7 +220,7 @@ func TestOpenRestoresOntoAServerNotYetRestored(t *testing.T) {
 			t.Fatal(err)
 		}
 		snap.Sessions[0].LastAttached = snap.Time.Unix()
-		if _, err := store.Write(snap, en.Path); err != nil {
+		if _, err := store.Write(snap, en.Path, 0); err != nil {
 			t.Fatal(err)
 		}
 		e.open(t)

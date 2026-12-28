@@ -16,7 +16,7 @@ import (
 	"github.com/influento/tmux-plugins/internal/applog"
 )
 
-// DefaultKeep is how many snapshots a Store keeps when Keep is zero.
+// DefaultKeep is how many snapshots Write keeps when keep is <= 0.
 const DefaultKeep = 20
 
 // logLimit is the size at which the log moves to log.old.
@@ -30,8 +30,7 @@ const nameLayout = "20060102T150405.000000000Z"
 // pane, and a log of restores and skipped saves. Scrollback can hold
 // tokens and keys, so the folder is 0700 and every file 0600.
 type Store struct {
-	Dir  string
-	Keep int
+	Dir string
 }
 
 // Entry is one snapshot file.
@@ -42,13 +41,6 @@ type Entry struct {
 
 func (s *Store) snapDir() string   { return filepath.Join(s.Dir, "snapshots") }
 func (s *Store) scrollDir() string { return filepath.Join(s.Dir, "scrollback") }
-
-func (s *Store) keep() int {
-	if s.Keep > 0 {
-		return s.Keep
-	}
-	return DefaultKeep
-}
 
 // Entries lists the snapshot files, oldest first.
 func (s *Store) Entries() ([]Entry, error) {
@@ -122,10 +114,11 @@ func (s *Store) newest(keep func(Entry) bool) (*Snapshot, Entry, bool, error) {
 }
 
 // Write saves snap as a new snapshot file, removes the file replace names
-// (if not ""), and keeps only the newest Keep files. The file appears
-// whole or not at all. Once it is there the snapshot is saved: a removal
-// that fails after that goes to the log, and the next Write tries again.
-func (s *Store) Write(snap *Snapshot, replace string) (Entry, error) {
+// (if not ""), and keeps only the newest keep files (DefaultKeep when
+// keep <= 0). The file appears whole or not at all. Once it is there the
+// snapshot is saved: a removal that fails after that goes to the log, and
+// the next Write tries again.
+func (s *Store) Write(snap *Snapshot, replace string, keep int) (Entry, error) {
 	dir := s.snapDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return Entry{}, err
@@ -149,7 +142,7 @@ func (s *Store) Write(snap *Snapshot, replace string) (Entry, error) {
 			errs = append(errs, err)
 		}
 	}
-	errs = append(errs, s.prune())
+	errs = append(errs, s.prune(keep))
 	if err := errors.Join(errs...); err != nil {
 		// errors.Join puts each error on a line of its own; the log has
 		// one line per entry.
@@ -158,13 +151,16 @@ func (s *Store) Write(snap *Snapshot, replace string) (Entry, error) {
 	return Entry{Path: path, Time: t}, nil
 }
 
-func (s *Store) prune() error {
+func (s *Store) prune(keep int) error {
+	if keep <= 0 {
+		keep = DefaultKeep
+	}
 	es, err := s.Entries()
 	if err != nil {
 		return err
 	}
 	errs := []error{removeStaleTemps(s.snapDir())}
-	for len(es) > s.keep() {
+	for len(es) > keep {
 		if err := os.Remove(es[0].Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}

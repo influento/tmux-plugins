@@ -88,13 +88,13 @@ func TestWithoutAndLastUsed(t *testing.T) {
 }
 
 func TestStoreKeepsTheNewest(t *testing.T) {
-	st := &Store{Dir: t.TempDir(), Keep: 3}
+	st := &Store{Dir: t.TempDir()}
 	base := time.Date(2026, 11, 3, 14, 0, 0, 0, time.UTC)
 	for i := range 5 {
 		s := snapOf(sess("proj-a", win("w1", pane("p1", "/a"))))
 		s.Time = base.Add(time.Duration(i) * time.Minute)
 		s.Sessions[0].LastAttached = int64(i)
-		if _, err := st.Write(s, ""); err != nil {
+		if _, err := st.Write(s, "", 3); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -121,13 +121,13 @@ func TestStoreKeepsTheNewest(t *testing.T) {
 func TestStoreReplace(t *testing.T) {
 	st := &Store{Dir: t.TempDir()}
 	s := snapOf(sess("proj-a"))
-	first, err := st.Write(s, "")
+	first, err := st.Write(s, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s2 := snapOf(sess("proj-a"))
 	s2.Time = s.Time.Add(time.Second)
-	second, err := st.Write(s2, first.Path)
+	second, err := st.Write(s2, first.Path, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestStoreReplace(t *testing.T) {
 		t.Errorf("entries = %v, want only %s", es, second.Path)
 	}
 	// Two snapshots in the same nanosecond still get two files.
-	if _, err := st.Write(s2, ""); err != nil {
+	if _, err := st.Write(s2, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if es, _ := st.Entries(); len(es) != 2 {
@@ -149,7 +149,7 @@ func TestStoreReplace(t *testing.T) {
 func TestLatestSkipsUnreadable(t *testing.T) {
 	st := &Store{Dir: t.TempDir()}
 	good := snapOf(sess("proj-a"))
-	if _, err := st.Write(good, ""); err != nil {
+	if _, err := st.Write(good, "", 0); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(st.Dir, "snapshots")
@@ -170,7 +170,7 @@ func TestLatestSkipsUnreadable(t *testing.T) {
 // Scrollback can hold secrets: the folders are 0700, the files 0600.
 func TestStoreModes(t *testing.T) {
 	st := &Store{Dir: filepath.Join(t.TempDir(), "tmux-revive")}
-	e, err := st.Write(snapOf(sess("proj-a", win("w1", pane("p1", "/a")))), "")
+	e, err := st.Write(snapOf(sess("proj-a", win("w1", pane("p1", "/a")))), "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestScrollbackFiles(t *testing.T) {
 		}
 	}
 	// p1 is in a snapshot, p2 is live; p3 and p4 are neither.
-	if _, err := st.Write(snapOf(sess("proj-a", win("w1", pane("p1", "/a")))), ""); err != nil {
+	if _, err := st.Write(snapOf(sess("proj-a", win("w1", pane("p1", "/a")))), "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.PruneScrollback(map[string]bool{"p2": true}); err != nil {
@@ -246,7 +246,7 @@ func TestLogMovesAsideWhenLarge(t *testing.T) {
 // Temporary files a crash left behind go; one being written now stays.
 func TestPruneRemovesStaleTemps(t *testing.T) {
 	st := &Store{Dir: t.TempDir()}
-	if _, err := st.Write(snapOf(sess("proj-a", win("w1", pane("p1", "/a")))), ""); err != nil {
+	if _, err := st.Write(snapOf(sess("proj-a", win("w1", pane("p1", "/a")))), "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.WriteScrollback("p1", []byte("a\n")); err != nil {
@@ -266,7 +266,7 @@ func TestPruneRemovesStaleTemps(t *testing.T) {
 		}
 		stale, fresh = append(stale, s), append(fresh, f)
 	}
-	if _, err := st.Write(snapOf(sess("proj-b", win("w2", pane("p2", "/b")))), ""); err != nil {
+	if _, err := st.Write(snapOf(sess("proj-b", win("w2", pane("p2", "/b")))), "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.PruneScrollback(nil); err != nil {
@@ -321,7 +321,7 @@ func TestWriteSucceedsWhenCleanupFails(t *testing.T) {
 			t.Parallel()
 			st := &Store{Dir: t.TempDir()}
 			replace, blocked := tt.block(t, st)
-			e, err := st.Write(snapOf(sess("proj-a", win("w1", pane("p1", "/a")))), replace)
+			e, err := st.Write(snapOf(sess("proj-a", win("w1", pane("p1", "/a")))), replace, 0)
 			if err != nil {
 				t.Fatalf("Write = %v, want nil: the snapshot is on disk", err)
 			}

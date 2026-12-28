@@ -620,7 +620,7 @@ func TestAttachFailsWhenServerDoesNotAnswer(t *testing.T) {
 func (e *env) writeSnapshot(t *testing.T, sessions []snapshot.Session) {
 	t.Helper()
 	snap := &snapshot.Snapshot{Version: snapshot.Version, Time: time.Now().Add(-time.Minute), Sessions: sessions}
-	if _, err := e.store.Write(snap, ""); err != nil {
+	if _, err := e.store.Write(snap, "", 0); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -919,7 +919,7 @@ func TestRestoreKeepsPaneIDsUnique(t *testing.T) {
 	e.mustTmux(t, "set-option", "-p", "-t", "=proj-a:0.0", "@revive_pane", "pdup")
 	snap := &snapshot.Snapshot{Version: snapshot.Version, Time: time.Now().Add(-time.Hour),
 		Sessions: []snapshot.Session{oneShell("proj-b", "dup", e.Home, "")}}
-	en, err := e.store.Write(snap, "")
+	en, err := e.store.Write(snap, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -998,6 +998,43 @@ func TestSnapshotsOption(t *testing.T) {
 	}
 	if es, err := e.store.Entries(); err != nil || len(es) != 3 {
 		t.Errorf("snapshots kept = %d, %v; want 3", len(es), err)
+	}
+}
+
+// Forget on a server that is not ready respects @revive_snapshots instead of
+// pruning to DefaultKeep.
+func TestForgetNotReadyRespectsSnapshotsOption(t *testing.T) {
+	t.Parallel()
+	const keep = snapshot.DefaultKeep + 5
+	e := newEnv(t, fmt.Sprintf("set -g @revive_snapshots %d\n", keep))
+	base := time.Now().Add(-time.Hour)
+	for i := range snapshot.DefaultKeep + 2 {
+		snap := &snapshot.Snapshot{
+			Version: snapshot.Version,
+			Time:    base.Add(time.Duration(i) * time.Minute),
+			Sessions: []snapshot.Session{
+				oneShell("proj-a", "a", e.Home, ""),
+				oneShell("proj-b", "b", e.Home, ""),
+			},
+		}
+		if _, err := e.store.Write(snap, "", keep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Not ready: server started without restore, so Forget edits the latest
+	// snapshot directly.
+	e.mustTmux(t, "new-session", "-d", "-s", "proj-a", "-c", e.Home, "-x", "120", "-y", "40")
+	e.revive(t, "forget-session", "proj-a")
+	es, err := e.store.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := snapshot.DefaultKeep + 3; len(es) != want {
+		t.Errorf("snapshots kept = %d, want %d", len(es), want)
+	}
+	snap, _ := e.latest(t)
+	if len(snap.Sessions) != 1 || snap.Sessions[0].Name != "proj-b" {
+		t.Errorf("latest sessions = %+v, want only proj-b", snap.Sessions)
 	}
 }
 

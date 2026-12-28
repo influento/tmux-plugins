@@ -168,11 +168,14 @@ func (r *Reviver) commit(ctx context.Context, snap *snapshot.Snapshot) (SaveResu
 			replace, res = e.Path, Replaced
 		}
 	}
-	r.Store.Keep = r.intOption(ctx, OptSnapshots, snapshot.DefaultKeep)
-	if _, err := r.Store.Write(snap, replace); err != nil {
+	if _, err := r.Store.Write(snap, replace, r.keep(ctx)); err != nil {
 		return 0, err
 	}
 	return res, nil
+}
+
+func (r *Reviver) keep(ctx context.Context) int {
+	return r.intOption(ctx, OptSnapshots, snapshot.DefaultKeep)
 }
 
 // Forget marks a session so that no save keeps it, then saves, so that the
@@ -202,6 +205,6 @@ func (r *Reviver) Forget(ctx context.Context, session string) error {
 		return nil
 	}
 	next.Time = r.now()
-	_, err = r.Store.Write(next, "")
+	_, err = r.Store.Write(next, "", r.keep(ctx))
 	return err
 }
