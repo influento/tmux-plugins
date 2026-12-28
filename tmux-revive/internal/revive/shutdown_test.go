@@ -199,6 +199,40 @@ fi
 	}
 }
 
+// A read of the user's state that fails runs again after the backoff's
+// delay, not only at the next session's end: the last session can have
+// ended already, and then no other signal comes before tmux dies.
+func TestLogoutSavesAfterAFailedStateRead(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	stubLogind(t, e)
+	e.Stub(t, "loginctl", "#!/bin/sh\n"+tmuxtest.RecordCall+`
+if rm "$HOME/still-active" 2>/dev/null; then
+  echo active
+elif rm "$HOME/no-answer" 2>/dev/null; then
+  echo "Failed to connect to bus" >&2
+  exit 1
+else
+  echo closing
+fi
+`)
+	e.signal(t, "still-active", "")
+	e.signal(t, "no-answer", "")
+	e.start(t, "proj-a", e.mkdir(t, "proj-a"))
+	e.waitWaits(t, "SessionRemoved", 1)
+	text := e.printAfterCapture(t, "proj-a")
+	scrollback := filepath.Join(e.StateHome, "tmux-revive", "scrollback")
+
+	e.signal(t, "session-removed", `us 1 "/org/freedesktop/login1/session/_31"`)
+	tmuxtest.WaitFor(t, 10*time.Second, "the save of a logout whose state read failed once", func() bool {
+		log, _ := os.ReadFile(filepath.Join(e.store.Dir, "log"))
+		return strings.Contains(string(log), "logout: scrollback saved")
+	})
+	if !scrollbackHas(t, scrollback, text) {
+		t.Fatal("the scrollback file lacks the last output")
+	}
+}
+
 // A logind that answers no question (a stuck bus) holds the guard for the
 // question's time, not without end: the logout watch waits for the next
 // session's end, and a new lock is taken once the old one went.

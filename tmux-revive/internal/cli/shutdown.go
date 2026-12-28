@@ -90,7 +90,8 @@ func (a *app) holdShutdownLock(ctx context.Context) {
 
 // watchLogout saves and captures when a login session ends and the user
 // has none left. At a shutdown the lock has done it already. When a
-// session ends and another is still open, or after a wait error, the next
+// session ends and another is still open, or after a step that failed (the
+// wait, or the read of the user's state) and the backoff's delay, the next
 // wait rechecks the user's state once busctl is listening so a final
 // removal in the gap between waits is not missed.
 func (a *app) watchLogout(ctx context.Context) {
@@ -99,18 +100,14 @@ func (a *app) watchLogout(ctx context.Context) {
 	for {
 		var err error
 		if recheck {
-			waited := make(chan error, 1)
-			go func() { waited <- logind.WaitSessionRemoved(ctx) }()
-			listening := time.NewTimer(listenTime)
-			select {
-			case err = <-waited:
-				listening.Stop()
-			case <-listening.C:
-				a.checkLogout(ctx, &b)
-				err = <-waited
-			}
+			err = a.waitAndRecheck(ctx)
 		} else {
 			err = logind.WaitSessionRemoved(ctx)
+		}
+		closing := false
+		if err == nil {
+			b.reset()
+			closing, err = a.checkLogout(ctx)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -120,34 +117,51 @@ func (a *app) watchLogout(ctx context.Context) {
 			if !sleepCtx(ctx, b.delay) {
 				return
 			}
-			recheck = true
-			continue
 		}
-		b.reset()
-		recheck = !a.checkLogout(ctx, &b)
+		recheck = !closing
 	}
+}
+
+// waitAndRecheck waits for a login session's end, and checks the user's
+// state once busctl is listening. A check that fails ends the wait: the
+// caller starts both again after its backoff's delay.
+func (a *app) waitAndRecheck(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	waited := make(chan error, 1)
+	go func() { waited <- logind.WaitSessionRemoved(ctx) }()
+	listening := time.NewTimer(listenTime)
+	defer listening.Stop()
+	select {
+	case err := <-waited:
+		return err
+	case <-listening.C:
+	}
+	if _, err := a.checkLogout(ctx); err != nil {
+		cancel()
+		<-waited
+		return err
+	}
+	return <-waited
 }
 
 // checkLogout saves and captures when the user has no login session left
 // and systemd is not already stopping. It reports whether the user was
 // closing.
-func (a *app) checkLogout(ctx context.Context, b *backoff) bool {
+func (a *app) checkLogout(ctx context.Context) (bool, error) {
 	state, err := logind.UserState(ctx, os.Getuid())
 	if err != nil {
-		if ctx.Err() == nil {
-			a.logFailure(b, "logout watch: %v", err)
-		}
-		return false
+		return false, err
 	}
 	if state != logind.UserClosing {
-		return false
+		return false, nil
 	}
 	if stopping, _ := revive.SystemdStopping(ctx); !stopping {
 		a.store.Logf(time.Now(), "logout: saving the scrollback")
 		a.saveAndCapture(ctx, saveTime, "logout")
 		a.store.Logf(time.Now(), "logout: scrollback saved")
 	}
-	return true
+	return true, nil
 }
 
 // shutdownWait runs under the guard's delay lock: it waits for logind to
