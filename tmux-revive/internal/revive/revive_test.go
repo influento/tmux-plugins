@@ -643,11 +643,20 @@ func TestTmuxHookDeathShowsNothing(t *testing.T) {
 	if err := os.Mkdir(realDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(filepath.Join(e.Bin, "tmux-revive"), filepath.Join(realDir, "tmux-revive")); err != nil {
+	// Link before atomic rename so tmux-revive is never absent while tmux-init
+	// hooks are still starting.
+	if err := os.Link(filepath.Join(e.Bin, "tmux-revive"), filepath.Join(realDir, "tmux-revive")); err != nil {
 		t.Fatal(err)
 	}
-	e.Stub(t, "tmux-revive", "#!/bin/sh\ncase \"$*\" in *save*) ;; *) exec "+realDir+"/tmux-revive \"$@\" ;; esac\n"+
-		"echo fatal error >&2\n: > "+ran+"\nexit 3\n")
+	stubTmp := filepath.Join(e.Bin, ".tmux-revive.stub")
+	stubBody := "#!/bin/sh\ncase \"$*\" in *save*) ;; *) exec " + realDir + "/tmux-revive \"$@\" ;; esac\n" +
+		"echo fatal error >&2\n: > " + ran + "\nexit 3\n"
+	if err := os.WriteFile(stubTmp, []byte(stubBody), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(stubTmp, filepath.Join(e.Bin, "tmux-revive")); err != nil {
+		t.Fatal(err)
+	}
 	e.mustTmux(t, "new-window", "-t", "=proj-a:") // its hooks save
 	tmuxtest.WaitFor(t, 10*time.Second, "the hook's job to run", func() bool {
 		_, err := os.Stat(ran)

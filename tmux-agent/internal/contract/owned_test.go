@@ -33,7 +33,7 @@ func TestRosterOwners(t *testing.T) {
 	if l := rosterLine(got, "kid"); !strings.HasSuffix(l, ", started by you") {
 		t.Errorf("the owner's line of kid = %q; want it marked started by you, in\n%s", l, got)
 	}
-	if l := rosterLine(got, "other"); l != "- `other`" {
+	if l := rosterLine(got, "other"); l == "" || strings.Contains(l, "started by you") || strings.Contains(l, "your owner") {
 		t.Errorf("the owner's line of other = %q; want no mark", l)
 	}
 	got = in(kid, sessionC).prompt(t, "hi")

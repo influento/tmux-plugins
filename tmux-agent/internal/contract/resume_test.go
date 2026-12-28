@@ -213,10 +213,17 @@ func TestResumeJSONOneAgentFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resume --json: %v, %s", err, stderr.String())
 	}
-	var rows []resumeRow
-	if err := json.Unmarshal(out, &rows); err != nil {
+	var got struct {
+		Version  int
+		Sessions []resumeRow
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
 		t.Fatalf("%v: %q", err, out)
 	}
+	if got.Version != 1 {
+		t.Errorf("resume --json: version %d; want 1: %q", got.Version, out)
+	}
+	rows := got.Sessions
 	if len(rows) != 1 || rows[0].Agent != "agy" || rows[0].Session != resumeAgyA {
 		t.Errorf("resume --json = %+v, want agy's session %s alone", rows, resumeAgyA)
 	}
