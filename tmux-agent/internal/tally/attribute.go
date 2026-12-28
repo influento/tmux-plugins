@@ -52,6 +52,9 @@ type resolver struct {
 }
 
 func newResolver(agent string, tallies []store.Usage, at Attribution) *resolver {
+	if at.Home != "" {
+		at.Home = filepath.Clean(at.Home)
+	}
 	r := &resolver{agent: agent, tallies: map[string]store.Usage{}, interactive: map[string]bool{}, pads: map[string]string{}, at: at}
 	for _, u := range tallies {
 		r.tallies[u.Session] = u

@@ -228,3 +228,29 @@ func TestRepoOf(t *testing.T) {
 		}
 	}
 }
+
+func TestHomeTrailingSlash(t *testing.T) {
+	t.Parallel()
+	tallies := []store.Usage{
+		{Session: "z0000000-0000-4000-8000-000000000000", Cwd: "/home/u"},
+		{Session: homeRun, Cwd: "/home/u/scratch-x", OneShot: true},
+	}
+	r := newResolver("fakeagent", tallies, Attribution{Home: "/home/u/"})
+	if got := r.path(homeRun); got != "/home/u/scratch-x" {
+		t.Errorf("path(%q) = %q, want /home/u/scratch-x", homeRun, got)
+	}
+	for in, want := range map[string]string{
+		"/home/u":        "~",
+		"/home/u/proj-a": "~/proj-a",
+		"/home/u2":       "/home/u2",
+	} {
+		if got := r.short(in); got != want {
+			t.Errorf("short(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	empty := newResolver("fakeagent", nil, Attribution{})
+	if got := empty.short("."); got != "." {
+		t.Errorf("empty Home: short(\".\") = %q, want \".\"", got)
+	}
+}
