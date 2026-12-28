@@ -143,3 +143,28 @@ func TestInheritRefusesAnotherFile(t *testing.T) {
 		t.Errorf("the refused file was closed: %v", err)
 	}
 }
+
+// release unlocks with LOCK_UN before closing, so a forked child that briefly
+// shares the open file description before execve cannot keep TryLock busy.
+func TestReleaseUnlocksDespiteDupFD(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "a.lock")
+	f, err := LockFile(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dupFD, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Close(dupFD) }()
+
+	release(f)
+
+	unlock, ok, err := TryLock(path)
+	if !ok || err != nil {
+		t.Fatalf("TryLock after release with dup fd still open: ok=%v err=%v; want true, nil", ok, err)
+	}
+	unlock()
+}

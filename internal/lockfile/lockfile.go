@@ -22,7 +22,7 @@ func Lock(ctx context.Context, path string) (unlock func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	return func() { _ = f.Close() }, nil
+	return func() { release(f) }, nil
 }
 
 // LockFile is Lock for a holder that hands the lock on to a process it
@@ -87,7 +87,7 @@ func Inherit(fd uintptr, path string) (unlock func(), err error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("lock %s: inherited file %d: %w", path, fd, err)
 	}
-	return func() { _ = f.Close() }, nil
+	return func() { release(f) }, nil
 }
 
 // TryLock takes the lock in the file at path if it is free. ok is false
@@ -105,7 +105,15 @@ func TryLock(path string) (unlock func(), ok bool, err error) {
 		}
 		return nil, false, err
 	}
-	return func() { _ = f.Close() }, true, nil
+	return func() { release(f) }, true, nil
+}
+
+// release drops the flock before closing f. Closing alone leaves the lock
+// held while another goroutine's forked child has not yet called execve and
+// still shares the open file description.
+func release(f *os.File) {
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	_ = f.Close()
 }
 
 // try takes the lock on f without waiting. ok is false when another
