@@ -128,6 +128,15 @@ func TestDashboardRunway(t *testing.T) {
 		t.Errorf("a reading 11 h in projects %v, out %v; want nothing", *w.Projected, w.RunsOut)
 	}
 	wantActs(t, d, "1")
+
+	for _, used := range []float64{99, 100, 105} {
+		input.Readings = []store.Reading{reading("claude", "", claudeResets, 4.5, used)}
+		d = BuildDashboard(input)
+		w := d.Plans[0].Week
+		if w.Full == nil || w.Projected != nil || w.RunsOut != nil {
+			t.Errorf("used %.0f%%: full=%v projected=%v runs_out=%v; want full set and no projection", used, w.Full, w.Projected, w.RunsOut)
+		}
+	}
 }
 
 func cond[T any](c bool, a, b T) T {
@@ -152,6 +161,10 @@ func TestDashboardRunwayRules(t *testing.T) {
 		want     []string
 	}{
 		{"past 100%", []store.Reading{reading("claude", "", resets, 3.5, 51), other}, []string{"Claude runs out ~Thu 08:42, 3h early: move its work to Agy"}},
+		{"already full at 100%", []store.Reading{reading("claude", "", resets, 3.5, 100), other}, []string{"Claude is full, resets Thu 12:00: move its work to Agy"}},
+		{"already full over 100%", []store.Reading{reading("claude", "", resets, 3.5, 105)}, []string{"Claude is full, resets Thu 12:00: no other plan has room"}},
+		{"already full at 99%", []store.Reading{reading("claude", "", resets, 3.5, 99), other}, []string{"Claude is full, resets Thu 12:00: move its work to Agy"}},
+		{"already full before 12 h", []store.Reading{reading("claude", "", resets, 0.25, 100), other}, []string{"Claude is full, resets Thu 12:00: move its work to Agy"}},
 		{"at 100%: no room left", []store.Reading{reading("claude", "", resets, 3.5, 50.01), reading("agy", "", resets, 3.5, 50.01)}, []string{
 			"Claude runs out ~Thu 11:57, 2m early: no other plan has room", "Agy runs out ~Thu 11:57, 2m early: no other plan has room",
 		}},

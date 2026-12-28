@@ -50,22 +50,25 @@ const (
 // on pace to come near it, and a 5-hour limit that is nearly used.
 func (d *Dashboard) runwayActs(in DashInput) []string {
 	var acts []string
+	moveAdvice := func(p Plan) string {
+		if to := d.roomFor(p); to != "" {
+			who := "its work"
+			if len(p.Live) > 0 {
+				who = strings.Join(p.Live, ", ")
+			}
+			return fmt.Sprintf(": move %s to %s", who, to)
+		}
+		return ": no other plan has room"
+	}
 	for _, p := range d.Plans {
 		w := p.Week
 		switch {
-		case w == nil || w.Projected == nil:
+		case w == nil:
+		case w.Full != nil:
+			acts = append(acts, fmt.Sprintf("%s is full, resets %s%s", p.Name, w.Resets.In(in.Loc).Format("Mon 15:04"), moveAdvice(p)))
+		case w.Projected == nil:
 		case w.RunsOut != nil:
-			text := fmt.Sprintf("%s runs out ~%s, %s early", p.Name, w.RunsOut.In(in.Loc).Format("Mon 15:04"), span(w.Resets.Sub(*w.RunsOut)))
-			if to := d.roomFor(p); to != "" {
-				who := "its work"
-				if len(p.Live) > 0 {
-					who = strings.Join(p.Live, ", ")
-				}
-				text += fmt.Sprintf(": move %s to %s", who, to)
-			} else {
-				text += ": no other plan has room"
-			}
-			acts = append(acts, text)
+			acts = append(acts, fmt.Sprintf("%s runs out ~%s, %s early%s", p.Name, w.RunsOut.In(in.Loc).Format("Mon 15:04"), span(w.Resets.Sub(*w.RunsOut)), moveAdvice(p)))
 		case *w.Projected >= paceSlow:
 			acts = append(acts, fmt.Sprintf("%s is on pace for %d%%: slow down", p.Name, int(*w.Projected)))
 		}

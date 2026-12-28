@@ -424,3 +424,45 @@ func TestRunwayLegend(t *testing.T) {
 		}
 	})
 }
+
+func TestFullPlanTileAndRunway(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	fullAt := start.Add(4 * 24 * time.Hour)
+	resets := start.Add(7 * 24 * time.Hour)
+	v := View{
+		Palette: testPalette,
+		Marks:   map[string][2]string{"claude": {"◆", "yellow"}},
+		Loc:     time.UTC,
+	}
+	d := tally.Dashboard{
+		Period: "7d",
+		Plans: []tally.Plan{{
+			Agent: "claude",
+			Name:  "Claude",
+			Week: &tally.Window{
+				Start:  start,
+				Resets: resets,
+				Points: [][2]float64{{96, 100}},
+				Used:   100,
+				Full:   &fullAt,
+			},
+		}},
+	}
+
+	tiles := dump(v.tiles(d, 140))
+	if !strings.Contains(tiles, "▲ full since Mon 12:00") {
+		t.Errorf("tiles missing full note:\n%s", tiles)
+	}
+	if strings.Contains(tiles, "runs out") || strings.Contains(tiles, "too early") {
+		t.Errorf("tiles should not show projection note for full plan:\n%s", tiles)
+	}
+
+	runway := dump(v.runway(d, 100).body)
+	if !strings.Contains(runway, "◆ full Mon 12:00") {
+		t.Errorf("runway missing full label:\n%s", runway)
+	}
+	if strings.Contains(runway, "out ~") {
+		t.Errorf("runway should not show runs-out projection for full plan:\n%s", runway)
+	}
+}

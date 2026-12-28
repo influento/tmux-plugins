@@ -29,8 +29,8 @@ type Window struct {
 	Points [][2]float64 `json:"points"`
 	Used   float64      `json:"used"` // the last reading's
 	// Projected is the use at the reset at the pace so far, once the last
-	// reading is projectWait into the window; RunsOut when that is past
-	// 100%.
+	// reading is projectWait into the window and the week is not Full;
+	// RunsOut when that is past 100%.
 	Projected *float64   `json:"projected,omitempty"`
 	RunsOut   *time.Time `json:"runs_out,omitempty"`
 	// Full is when a reading first said the week is used up (fullAt).
@@ -129,11 +129,12 @@ func weeks(rs []store.Reading) []Window {
 }
 
 // project sets the projection from the last reading, once it is
-// projectWait into the window: the pace so far, to the reset.
+// projectWait into the window and the week is not already full: the pace
+// so far, to the reset.
 func (w *Window) project() {
 	last := w.Points[len(w.Points)-1]
 	in := time.Duration(last[0] * float64(time.Hour))
-	if in < projectWait || last[1] <= 0 {
+	if w.Full != nil || in < projectWait || last[1] <= 0 || last[1] >= fullAt {
 		return
 	}
 	p := last[1] * float64(weekLength) / float64(in)
@@ -145,10 +146,13 @@ func (w *Window) project() {
 }
 
 // room reports whether the plan can take more work this week: not one
-// that is told to slow down.
+// that is full or told to slow down.
 func (p Plan) room() bool {
 	if p.Week == nil {
 		return true
+	}
+	if p.Week.Full != nil {
+		return false
 	}
 	if p.Week.Projected != nil {
 		return *p.Week.Projected < roomBelow

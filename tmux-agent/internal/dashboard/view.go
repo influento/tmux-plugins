@@ -172,6 +172,10 @@ func (v View) tiles(d tally.Dashboard, W int) []line {
 		case w == nil:
 			t.value = line{draw.Bold("–", p.Overlay1)}
 			t.note = line{draw.Text("no reading since its reset", p.Overlay1)}
+		case w.Full != nil:
+			t.alarm = true
+			t.value = line{draw.Bold(pctText(w.Used), p.Red)}
+			t.note = line{draw.Bold("▲ full since "+w.Full.In(v.Loc).Format("Mon 15:04"), p.Red)}
 		case w.RunsOut != nil:
 			t.alarm = true
 			t.value = line{draw.Bold(pctText(w.Used), p.Red)}
@@ -369,6 +373,10 @@ func (v View) runway(d tally.Dashboard, w int) block {
 			}
 		}
 		switch {
+		case wk.Full != nil:
+			at := wk.Full.Sub(wk.Start).Hours()
+			g.line(X(at), Y(100)+1, X(week), Y(100)+1, p.Red, 4, 0)
+			place(0, line{draw.Bold(v.mark(pl.Agent)+" full "+wk.Full.In(v.Loc).Format("Mon 15:04"), p.Red)})
 		case wk.RunsOut != nil:
 			at := wk.RunsOut.Sub(wk.Start).Hours()
 			g.line(X(last[0]), Y(last[1]), X(at), Y(100), colour, 5+i, 2)
