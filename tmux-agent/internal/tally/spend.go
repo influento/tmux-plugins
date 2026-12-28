@@ -244,20 +244,26 @@ func (s *Spender) calls(c Calls, since time.Time, prices Prices) {
 	if c.Session.IsRun() || !c.Known {
 		return
 	}
+	n, mean, p90 := c.context(since)
+	s.Calls, s.ContextMean, s.ContextP90 = &n, &mean, &p90
+}
+
+// context is the number of calls in the hours from since on, and the mean
+// and the p90 of their contexts: 0 for none.
+func (c Calls) context(since time.Time) (n int, mean, p90 int64) {
 	var all []int64
 	for hour, contexts := range c.Contexts {
 		if !hour.Before(since) {
 			all = append(all, contexts...)
 		}
 	}
-	n, mean, p90 := len(all), int64(0), quantile(all, 0.9)
+	if len(all) == 0 {
+		return 0, 0, 0
+	}
 	for _, x := range all {
 		mean += x
 	}
-	if n > 0 {
-		mean = int64(math.Round(float64(mean) / float64(n)))
-	}
-	s.Calls, s.ContextMean, s.ContextP90 = &n, &mean, &p90
+	return len(all), int64(math.Round(float64(mean) / float64(len(all)))), quantile(all, 0.9)
 }
 
 // hourOf is the start of the hour t is in. The tallies keep the tokens by

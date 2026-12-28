@@ -61,14 +61,11 @@ func contextSlices(in DashInput, since time.Time, sessions map[string]*flatSessi
 	out = append(out, ContextSlice{Above: -1, Name: unknownSessions, ByAgent: map[string]float64{}})
 	p90s := map[string]int64{}
 	for _, c := range in.Data.Calls {
-		var contexts []int64
-		for hour, cs := range c.Contexts {
-			if !hour.Before(since) {
-				contexts = append(contexts, cs...)
-			}
+		if !c.Known {
+			continue
 		}
-		if c.Known && len(contexts) > 0 {
-			p90s[c.Session.Agent+"/"+c.Session.Session] = quantile(contexts, 0.9)
+		if n, _, p90 := c.context(since); n > 0 {
+			p90s[c.Session.Agent+"/"+c.Session.Session] = p90
 		}
 	}
 	for id, s := range sessions {
