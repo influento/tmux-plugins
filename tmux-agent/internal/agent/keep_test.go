@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -342,6 +343,7 @@ func TestWarmForAgent(t *testing.T) {
 }
 
 type errWarmForTmux struct {
+	want string
 	err  error
 	runs int
 }
@@ -350,9 +352,14 @@ func (f *errWarmForTmux) Run(context.Context, ...string) (string, error) {
 	f.runs++
 	return "", nil
 }
-func (f *errWarmForTmux) Output(context.Context, ...string) (string, error) { return "", f.err }
+func (f *errWarmForTmux) Output(_ context.Context, args ...string) (string, error) {
+	if slices.Contains(args, f.want) {
+		return "", f.err
+	}
+	return "", nil
+}
 func (f *errWarmForTmux) Option(context.Context, string, string, string) (string, bool, error) {
-	return "", false, f.err
+	return "", false, nil
 }
 func (f *errWarmForTmux) LoadBuffer(context.Context, string, []byte) error {
 	f.runs++
@@ -365,8 +372,8 @@ func TestWarmForOptionError(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	wantErr := errors.New("tmux output failed")
-	ft := &errWarmForTmux{err: wantErr}
 	a := warmer{keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}}
+	ft := &errWarmForTmux{want: "#{" + optWarmFor + "_" + a.Name() + "}", err: wantErr}
 	e := &Env{
 		Tmux:  ft,
 		Pane:  "%1",
@@ -374,7 +381,7 @@ func TestWarmForOptionError(t *testing.T) {
 		Core:  &attention.Core{Tmux: ft},
 		Now:   func() time.Time { return now },
 	}
-	o := handoffOpts{on: true, lead: 2 * time.Minute, warmFor: 10 * time.Hour, warmForSet: true}
+	o := handoffOpts{on: true, full: 90, lead: 2 * time.Minute, warmFor: 10 * time.Hour, warmForSet: true}
 	if d, err := e.warmFor(context.Background(), a, a, o); !errors.Is(err, wantErr) || d != 0 {
 		t.Fatalf("warmFor = (%v, %v), want (0, %v)", d, err, wantErr)
 	}
