@@ -861,6 +861,37 @@ func TestRestoreGoesOnPastARefusedWindow(t *testing.T) {
 	}
 }
 
+// A window whose saved index is already taken by a live window gets a free
+// index without colliding with a later saved window's free saved index.
+func TestRestoreIndexCollisionKeepsLaterWindow(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, "")
+	e.start(t, "proj-a", e.Home)
+	e.mustTmux(t, "rename-window", "-t", "=proj-a:0", "live")
+	e.mustTmux(t, "set-option", "-w", "-t", "=proj-a:0", "@revive_id", "w-live")
+	snap := &snapshot.Snapshot{
+		Version: snapshot.Version,
+		Time:    time.Now().Add(-time.Hour),
+		Sessions: []snapshot.Session{{
+			Name: "proj-a",
+			Windows: []snapshot.Window{
+				{Index: 0, ID: "w-collide", Name: "saved-0", Width: 100, Height: 30, Panes: []snapshot.Pane{{Index: 0, ID: "p1", Cwd: e.Home, Active: true}}},
+				{Index: 1, ID: "w-free", Name: "saved-1", Width: 100, Height: 30, Panes: []snapshot.Pane{{Index: 0, ID: "p2", Cwd: e.Home, Active: true}}},
+			},
+		}},
+	}
+	en, err := e.store.Write(snap, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.revive(t, "restore", "--from", filepath.Base(en.Path))
+	got := e.mustTmux(t, "list-windows", "-t", "=proj-a", "-F", "#{window_index} #{@revive_id} #{window_name}")
+	want := "0 w-live live\n1 w-free saved-1\n2 w-collide saved-0"
+	if got != want {
+		t.Errorf("windows:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // A session tmux refuses is not reported as created: the summary names
 // only the sessions the server has.
 func TestRestoreReportsOnlyTheSessionsMade(t *testing.T) {

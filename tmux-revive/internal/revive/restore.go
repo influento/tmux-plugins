@@ -282,7 +282,11 @@ func (r *Reviver) restoreLocked(ctx context.Context, snap *snapshot.Snapshot) (R
 	}
 
 	// The other windows, each at its saved index when that is free, in the
-	// sessions that exist.
+	// sessions that exist. Windows whose saved index is taken run last,
+	// without an index, so tmux does not place one at a later window's
+	// free saved index.
+	var unindexedCmds [][]string
+	var unindexedMade []*restoreWindow
 	cmds, made = nil, nil
 	for _, rw := range wins {
 		used, ok := live.sessions[rw.session]
@@ -290,7 +294,8 @@ func (r *Reviver) restoreLocked(ctx context.Context, snap *snapshot.Snapshot) (R
 			continue
 		}
 		target := "=" + rw.session + ":"
-		if !used[rw.w.Index] {
+		free := !used[rw.w.Index]
+		if free {
 			target += strconv.Itoa(rw.w.Index)
 			used[rw.w.Index] = true
 		}
@@ -298,9 +303,17 @@ func (r *Reviver) restoreLocked(ctx context.Context, snap *snapshot.Snapshot) (R
 		cmd := []string{"new-window", "-d", "-t", target}
 		cmd = append(cmd, r.paneArgs(rw.w, p, true)...)
 		cmd = append(cmd, "-P", "-F", "#{pane_id}")
-		cmds = append(cmds, appendCommand(cmd, r.paneCommand(p)))
-		made = append(made, rw)
+		cmd = appendCommand(cmd, r.paneCommand(p))
+		if free {
+			cmds = append(cmds, cmd)
+			made = append(made, rw)
+		} else {
+			unindexedCmds = append(unindexedCmds, cmd)
+			unindexedMade = append(unindexedMade, rw)
+		}
 	}
+	cmds = append(cmds, unindexedCmds...)
+	made = append(made, unindexedMade...)
 	lines, err = r.create(ctx, cmds)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("create windows: %w", err))
