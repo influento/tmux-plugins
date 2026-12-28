@@ -234,3 +234,43 @@ func TestAltScreenComesBack(t *testing.T) {
 	}
 	t.Errorf("screen after warp:\n%q\nwant:\n%q", got, before)
 }
+
+// altBottomRowScript draws on the alternate screen including text on the
+// bottom row (row 19 of a 20-row window with a 1-row status bar), as
+// full-screen programs with a status line do.
+const altBottomRowScript = `printf '\033[?1049h\033[Hone foo\r\ntwo foo\r\nthree\033[19;1Hbottom status'; stty raw -echo -opost; exec sleep 3600`
+
+// Restoring an alternate screen whose bottom row has text must home the cursor
+// after clearing; otherwise savedScreen starts after the bottom row's text
+// instead of at (1,1) and shifts the first line right.
+func TestAltScreenBottomRowComesBack(t *testing.T) {
+	sh := buildWarp(t)
+	srv := tmuxtest.Start(t, tmuxtest.Options{Command: altBottomRowScript, Width: 80, Height: 20})
+	srv.WaitForContent(t, "main", "bottom status")
+	tmuxtest.WaitFor(t, 5*time.Second, "raw mode", func() bool {
+		return srv.Display(t, "main", "#{pane_current_command}") == "sleep"
+	})
+	srv.MustTmux(t, "bind-key", "s", "run-shell", sh)
+	c := srv.Attach(t, "main", 80, 20)
+	before := srv.MustTmux(t, "capture-pane", "-p", "-t", "main")
+
+	c.Type(t, "\x02s")
+	tmuxtest.WaitFor(t, 5*time.Second, "the query prompt", func() bool {
+		return strings.Contains(c.Output(), "warp:")
+	})
+	c.Type(t, "foo\r")
+	tmuxtest.WaitFor(t, 5*time.Second, "the label prompt", func() bool {
+		return strings.Contains(c.Output(), "label:")
+	})
+	c.Type(t, "x") // no label: two matches are labelled j and f
+
+	var got string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if got = srv.MustTmux(t, "capture-pane", "-p", "-t", "main"); got == before {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Errorf("screen after warp:\n%q\nwant:\n%q", got, before)
+}

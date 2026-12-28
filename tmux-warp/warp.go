@@ -81,7 +81,7 @@ func runOverlayLoop(renderer *Renderer, ps *PaneState, content []string, query s
 
 	cleanup := func() {
 		if ps.AlternateScreen {
-			renderer.write(colorRst + "\x1b[2J")
+			renderer.write(colorRst + "\x1b[2J\x1b[H")
 			// Raw-mode programs turn off output processing, so a bare \n
 			// would not return to column 0.
 			renderer.write(strings.ReplaceAll(savedScreen, "\n", "\r\n"))
