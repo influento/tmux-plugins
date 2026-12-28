@@ -359,7 +359,7 @@ func TestReadyReturnsErrorOnReadFailure(t *testing.T) {
 		}
 	})
 
-	t.Run("timeout on live ready server", func(t *testing.T) {
+	t.Run("canceled on live ready server", func(t *testing.T) {
 		t.Parallel()
 		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-x"})
 		s.MustTmux(t, "set-option", "-g", OptReady, "1")
@@ -384,8 +384,12 @@ func TestReadyReturnsErrorOnReadFailure(t *testing.T) {
 		defer releaseHold()
 		var hold atomic.Bool
 		hold.Store(true)
+		var onReady atomic.Pointer[context.CancelFunc]
 		s.Relay(t, func(c tmuxtest.Sent) bool {
 			if hold.Load() && slices.Equal(c.Args, []string{"show-options", "-v", "-g", OptReady}) {
+				if cancel := onReady.Load(); cancel != nil {
+					(*cancel)()
+				}
 				<-holdCtx.Done()
 				return false
 			}
@@ -393,27 +397,34 @@ func TestReadyReturnsErrorOnReadFailure(t *testing.T) {
 		})
 
 		r := &Reviver{
-			Tmux:     &tmux.Client{Socket: s.Socket, Env: s.Environ(), Timeout: 100 * time.Millisecond},
+			Tmux:     &tmux.Client{Socket: s.Socket, Env: s.Environ()},
 			Store:    st,
 			LockDir:  filepath.Join(s.RuntimeDir, "tmux-revive"),
 			Stopping: func(context.Context) bool { return false },
 		}
 
-		if ok, err := r.ready(context.Background()); ok || !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("ready(timeout) = (%v, %v), want (false, context.DeadlineExceeded)", ok, err)
+		readyCtx, cancelReady := context.WithCancel(context.Background())
+		defer cancelReady()
+		onReady.Store(&cancelReady)
+		if ok, err := r.ready(readyCtx); ok || !errors.Is(err, context.Canceled) {
+			t.Errorf("ready(canceled) = (%v, %v), want (false, context.Canceled)", ok, err)
 		}
-		if target, err := r.Attach(context.Background(), ""); target != "" || !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("Attach(timeout) = (%q, %v), want (\"\", context.DeadlineExceeded)", target, err)
+
+		attachCtx, cancelAttach := context.WithCancel(context.Background())
+		defer cancelAttach()
+		onReady.Store(&cancelAttach)
+		if target, err := r.Attach(attachCtx, ""); target != "" || !errors.Is(err, context.Canceled) {
+			t.Errorf("Attach(canceled) = (%q, %v), want (\"\", context.Canceled)", target, err)
 		}
 
 		hold.Store(false)
 		releaseHold()
 		if got := strings.Fields(s.MustTmux(t, "list-sessions", "-F", "#{session_name}")); !slices.Equal(got, []string{"proj-x"}) {
-			t.Errorf("sessions = %v, want [proj-x] (Attach must not restore on ready timeout)", got)
+			t.Errorf("sessions = %v, want [proj-x] (Attach must not restore on ready cancellation)", got)
 		}
 	})
 
-	t.Run("timeout under save lock does not mark ready", func(t *testing.T) {
+	t.Run("canceled under save lock does not mark ready", func(t *testing.T) {
 		t.Parallel()
 		s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-x"})
 
@@ -433,6 +444,8 @@ func TestReadyReturnsErrorOnReadFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		attachCtx, cancelAttach := context.WithCancel(context.Background())
+		defer cancelAttach()
 		holdCtx, releaseHold := context.WithCancel(t.Context())
 		defer releaseHold()
 		var hold atomic.Bool
@@ -443,6 +456,7 @@ func TestReadyReturnsErrorOnReadFailure(t *testing.T) {
 				// Let Attach's initial isReady check pass (returns unset),
 				// then hold the ready check under the save lock in restore.
 				if readyReads.Add(1) >= 2 {
+					cancelAttach()
 					<-holdCtx.Done()
 					return false
 				}
@@ -451,14 +465,14 @@ func TestReadyReturnsErrorOnReadFailure(t *testing.T) {
 		})
 
 		r := &Reviver{
-			Tmux:     &tmux.Client{Socket: s.Socket, Env: s.Environ(), Timeout: 100 * time.Millisecond},
+			Tmux:     &tmux.Client{Socket: s.Socket, Env: s.Environ()},
 			Store:    st,
 			LockDir:  filepath.Join(s.RuntimeDir, "tmux-revive"),
 			Stopping: func(context.Context) bool { return false },
 		}
 
-		if target, err := r.Attach(context.Background(), ""); target != "" || !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("Attach(timeout under save lock) = (%q, %v), want (\"\", context.DeadlineExceeded)", target, err)
+		if target, err := r.Attach(attachCtx, ""); target != "" || !errors.Is(err, context.Canceled) {
+			t.Errorf("Attach(canceled under save lock) = (%q, %v), want (\"\", context.Canceled)", target, err)
 		}
 
 		hold.Store(false)
