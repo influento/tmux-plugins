@@ -2,6 +2,7 @@ package tally
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -102,16 +103,22 @@ func (r *resolver) padOwner(cwd string) string {
 }
 
 // top is the session a session's tokens count for: the first one up its
-// parents that has none, itself when it has none.
+// parents that has none, itself when it has none. In a parent cycle, it
+// returns the cycle's lowest session id so every member shares one owner.
 func (r *resolver) top(session string) string {
-	seen := map[string]bool{session: true}
+	seen := map[string]int{session: 0}
+	path := []string{session}
 	s := session
 	for {
 		p := r.parentOf(s)
-		if p == "" || seen[p] {
+		if p == "" {
 			return s
 		}
-		seen[p] = true
+		if i, ok := seen[p]; ok {
+			return slices.Min(path[i:])
+		}
+		seen[p] = len(path)
+		path = append(path, p)
 		s = p
 	}
 }

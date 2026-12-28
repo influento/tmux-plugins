@@ -247,3 +247,69 @@ func TestHomeTrailingSlash(t *testing.T) {
 		t.Errorf("empty Home: short(\".\") = %q, want \".\"", got)
 	}
 }
+
+func TestTopCycle(t *testing.T) {
+	t.Parallel()
+	const (
+		tail = "a0000000-0000-4000-8000-000000000000"
+		cyc1 = "b0000000-0000-4000-8000-000000000000"
+		cyc2 = "c0000000-0000-4000-8000-000000000000"
+		cyc3 = "d0000000-0000-4000-8000-000000000000"
+		self = "e0000000-0000-4000-8000-000000000000"
+	)
+
+	// 2-cycle: both resolve to the lower member rather than swapping.
+	r2 := newResolver("fakeagent", []store.Usage{
+		{Session: cyc1, Parent: cyc2},
+		{Session: cyc2, Parent: cyc1},
+	}, Attribution{})
+	for _, s := range []string{cyc1, cyc2} {
+		if got := r2.top(s); got != cyc1 {
+			t.Errorf("2-cycle top(%q) = %q, want %q", s, got, cyc1)
+		}
+	}
+
+	// 3-cycle with a lower-id tail leading into it: all resolve to the
+	// lowest member of the cycle itself, not the tail.
+	r3 := newResolver("fakeagent", []store.Usage{
+		{Session: tail, Parent: cyc2},
+		{Session: cyc1, Parent: cyc2},
+		{Session: cyc2, Parent: cyc3},
+		{Session: cyc3, Parent: cyc1},
+		{Session: self, Parent: self},
+	}, Attribution{})
+	for _, s := range []string{tail, cyc1, cyc2, cyc3} {
+		if got := r3.top(s); got != cyc1 {
+			t.Errorf("3-cycle top(%q) = %q, want %q", s, got, cyc1)
+		}
+	}
+	if got := r3.top(self); got != self {
+		t.Errorf("self-cycle top(%q) = %q, want %q", self, got, self)
+	}
+
+	// Through Load and Group: cyc1 owns itself and cyc2 counts as its run.
+	st := &store.Store{Dir: t.TempDir()}
+	at := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
+	for i, u := range []store.Usage{
+		{Session: cyc1, Cwd: "/home/u/proj-a", Parent: cyc2},
+		{Session: cyc2, Cwd: "/home/u/proj-a", Parent: cyc1},
+	} {
+		u.Agent = "fakeagent"
+		u.Add(at, "model-a", "", store.Tokens{Output: int64(10 * (i + 1))})
+		if err := st.SaveUsage(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries := loadEntries(t, st, []string{"fakeagent"}, Attribution{Home: "/home/u"})
+	rep, err := Group(entries, Options{By: "session", Sort: "output", Loc: time.UTC})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Rows) != 1 {
+		t.Fatalf("rows = %d (%q), want 1", len(rep.Rows), keys(rep.Rows))
+	}
+	row := rep.Rows[0]
+	if row.Session != cyc1 || row.Output != 10 || row.Runs != 1 || row.WithRuns == nil || row.WithRuns.Output != 30 {
+		t.Errorf("row = %+v, with runs %+v", row, row.WithRuns)
+	}
+}
