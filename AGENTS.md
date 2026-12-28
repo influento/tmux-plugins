@@ -166,15 +166,17 @@ deadlocked in the foreground; that is gone since input moved to tmux options.)
   wrapper also clears it before the prompt to avoid a stale read
 - For label selection after overlay is shown, Go spawns `command-prompt -1`
   with `exec.CommandContext` bounded by the input timeout, storing the key
-  into pane-scoped `@warp_label` the same way. When the `command-prompt`
+  via `set-option -p @warp_label '%1'`. When the `command-prompt`
   process exits (e.g. Esc cancel), it signals the poller so one final option
   read runs and a cancelled prompt returns immediately; on return or timeout,
   the context is cancelled and the child is reaped
 - Multi-char labels: prompts iteratively, collecting one char at a time until
   an exact label match is found or no labels share the prefix
 - `command-prompt` must NOT use `-t paneID` — it takes a target-client, not a
-  pane; passing a pane ID silently breaks input. Omit `-t` entirely (matches
-  tmux-jump)
+  pane; passing a pane ID silently breaks input. Also omit `-t <paneID>`
+  inside the `command-prompt` template (`set-option -p`), because
+  `command-prompt` substitutes `%1` anywhere in the template and corrupts
+  pane IDs such as `%1` or `%10`
 
 ### How the jump moves the cursor
 

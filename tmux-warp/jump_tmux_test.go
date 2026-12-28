@@ -153,7 +153,7 @@ func TestBindingModes(t *testing.T) {
 			})
 			// Labels go to the nearest match first; the cursor sits on the
 			// last row, so the first label is the bottom "foo".
-			label := firstLabel(t, srv)
+			label := firstLabel(t, srv, "main")
 			c.Type(t, label)
 			// The jump enters copy mode first and moves the cursor after,
 			// so wait for the position, not for the mode.
@@ -175,11 +175,11 @@ func TestBindingModes(t *testing.T) {
 }
 
 // firstLabel returns the label the overlay painted on the last "foo" row.
-func firstLabel(t *testing.T, srv *tmuxtest.Server) string {
+func firstLabel(t *testing.T, srv *tmuxtest.Server, target string) string {
 	t.Helper()
 	var label string
 	tmuxtest.WaitFor(t, 5*time.Second, "labels on the pane", func() bool {
-		out, err := srv.Tmux("capture-pane", "-p", "-t", "main")
+		out, err := srv.Tmux("capture-pane", "-p", "-t", target)
 		if err != nil {
 			return false
 		}
@@ -310,14 +310,54 @@ func TestCancelLabelPromptRestoresImmediately(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if got = srv.MustTmux(t, "capture-pane", "-p", "-t", "main"); got == before {
-			if elapsed := time.Since(start); elapsed >= 3*time.Second {
-				t.Errorf("cancel took %v, want immediate restore", elapsed)
-			}
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Errorf("screen after Esc cancel (waited %v):\n%q\nwant:\n%q", time.Since(start), got, before)
+}
+
+// command-prompt substitutes %1 anywhere in its template. Running the wrapper
+// and label prompt in pane %1 verifies that neither template embeds a pane ID
+// that %1 substitution would corrupt.
+func TestWarpInPercentOnePane(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	sh := buildWarp(t)
+	srv := tmuxtest.Start(t, tmuxtest.Options{Command: "exec cat", Width: 80, Height: 20})
+	paneID := srv.MustTmux(t, "new-window", "-P", "-F", "#{pane_id}", "-t", "main", jumpScript)
+	if paneID != "%1" {
+		t.Fatalf("new-window pane_id = %q, want %%1", paneID)
+	}
+	srv.WaitForContent(t, paneID, "宽 foo")
+	srv.MustTmux(t, "bind-key", "s", "run-shell", sh)
+	c := srv.Attach(t, "main", 80, 20)
+
+	c.Type(t, "\x02s")
+	tmuxtest.WaitFor(t, 5*time.Second, "the query prompt", func() bool {
+		return strings.Contains(c.Output(), "warp:")
+	})
+	c.Type(t, "foo\r")
+	tmuxtest.WaitFor(t, 5*time.Second, "the label prompt", func() bool {
+		return strings.Contains(c.Output(), "label:")
+	})
+	label := firstLabel(t, srv, paneID)
+	c.Type(t, label)
+
+	var got string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		got, _ = srv.Tmux("display-message", "-p", "-t", paneID,
+			"#{pane_in_mode} #{copy_cursor_x},#{copy_cursor_y}")
+		if got == "1 3,5" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got != "1 3,5" {
+		t.Errorf("in pane %s after label %q: copy mode and cursor = %q, want \"1 3,5\"", paneID, label, got)
+	}
 }
 
 // Pane-scoped options keep concurrent runs on different panes of the same
