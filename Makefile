@@ -35,8 +35,15 @@ test: vet test-run
 
 ## test-run: the tests of PKGS with the race detector; the characterization
 ## tests run the scripts of $(DOTFILES) at $(DOTFILES_REF), extracted to a
-## temporary folder
+## temporary folder. When PKGS is ./..., heavy tmux-server packages in
+## SERIAL_PKGS run one by one at the end so they do not starve each other's
+## sandbox cleanup on multi-core machines.
 PKGS ?= ./...
+SERIAL_PKGS := \
+	./tmux-agent/internal/conformance \
+	./tmux-agent/internal/agent \
+	./tmux-agent/internal/cli \
+	./tmux-agent/internal/contract
 test-run:
 	@if git -C "$(DOTFILES)" cat-file -e "$(DOTFILES_REF)^{commit}" 2>/dev/null; then \
 	  scripts=$$(mktemp -d); trap 'rm -rf "$$scripts"' EXIT; \
@@ -45,7 +52,13 @@ test-run:
 	elif [[ -d "$(DOTFILES)" ]]; then \
 	  echo "$(DOTFILES) has no commit $(DOTFILES_REF), so the bash scripts are not tested: git -C $(DOTFILES) fetch" >&2; \
 	fi; \
-	go test -race $(PKGS)
+	if [[ "$(PKGS)" == "./..." ]]; then \
+	  serial=$$(go list $(SERIAL_PKGS)); \
+	  rest=$$(comm -23 <(go list ./... | sort) <(printf '%s\n' "$$serial" | sort)); \
+	  go test -race $$rest && go test -p 1 -race $(SERIAL_PKGS); \
+	else \
+	  go test -race $(PKGS); \
+	fi
 
 ## dist: release assets in dist/, all plugins for linux amd64 and arm64, the
 ## warp wrapper, and SHA256SUMS over all of them

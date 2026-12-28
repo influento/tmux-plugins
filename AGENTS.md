@@ -41,7 +41,8 @@ root `internal/`.
 - `make build`: the binaries in `bin/`. `make vet`: go vet, gofmt, and
   a check that every action in `.github/workflows` is pinned by commit SHA.
 - `make test`: vet, then `go test -race ./...` (`make test-run`: the tests
-  of `PKGS` alone). The characterization tests run the bash scripts of
+  of `PKGS` alone; for `./...`, heavy tmux-server packages in `SERIAL_PKGS`
+  run one by one at the end). The characterization tests run the bash scripts of
   the dotfiles checkout in `DOTFILES` (default `../dotfiles`) at the commit `DOTFILES_REF` in `ci.yml`, not at its HEAD:
   dotfiles deletes them at the cutover. The Makefile extracts them to a
   temporary folder, exported to the tests as `TMUX_PLUGINS_DOTFILES`; without
