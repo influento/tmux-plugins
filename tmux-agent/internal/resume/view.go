@@ -59,6 +59,9 @@ func (p *Popup) Render(v View) []string {
 // Click acts on a click at column x and line y, from 0: it moves the
 // cursor to a row, or picks the scope.
 func (p *Popup) Click(v View, x, y int) {
+	if x < 0 || y < 0 {
+		return
+	}
 	lines := p.lines(v)
 	if y >= len(lines) {
 		return

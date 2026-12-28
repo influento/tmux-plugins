@@ -75,3 +75,23 @@ func TestNewWithNoSessionsInRepo(t *testing.T) {
 		t.Errorf("Session = %v %v, all %v; want the newest of all", s.Session, ok, p.all)
 	}
 }
+
+func TestClickNegativeCoords(t *testing.T) {
+	t.Parallel()
+	p := New(sessions(2), "proj-a")
+	v := View{Width: 80, Height: 24, Now: now}
+
+	// Negative or out-of-range coordinates must not panic or move the cursor.
+	for _, pt := range [][2]int{{0, -1}, {-1, -1}, {-1, 5}, {0, v.Height}} {
+		p.Click(v, pt[0], pt[1])
+		if p.cursor != 0 || p.all {
+			t.Fatalf("Click(%d, %d): cursor = %d, all = %v; want 0, false", pt[0], pt[1], p.cursor, p.all)
+		}
+	}
+
+	// Confirm row 5 is a clickable row for session 1.
+	p.Click(v, 0, 5)
+	if p.cursor != 1 {
+		t.Fatalf("Click(0, 5): cursor = %d; want 1", p.cursor)
+	}
+}
