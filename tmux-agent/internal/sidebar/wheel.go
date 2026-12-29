@@ -54,10 +54,13 @@ func (s *Sidebar) wheelTo(ctx context.Context, clientName string, toward func(pa
 		return fmt.Errorf("sidebar: no client %q", clientName)
 	}
 	ids, _, at, err := s.windowsBeside(ctx, c)
-	if err != nil || len(ids) == 0 || n%len(ids) == 0 {
+	if err != nil {
 		return err
 	}
-	to := ids[((at+n)%len(ids)+len(ids))%len(ids)]
+	to := pickWheelTarget(ids, at, n)
+	if to == "" {
+		return nil
+	}
 	ps, err := s.panels(ctx)
 	if err != nil {
 		return err

@@ -83,44 +83,8 @@ func (s *Sidebar) tracef(format string, args ...any) {
 	}
 }
 
-const sep = "\x1f"
-
-// panel is one open panel.
-type panel struct {
-	pane, client, window, session string
-	active                        bool
-	went                          string // OptWent
-}
-
-// client is one tmux client.
-type client struct {
-	name, window, session string
-	pane                  string // the active pane of the window it shows
-	index                 string // its window's index
-	width, height         int
-}
-
-// window is what the sidebar reads of a window.
-type window struct {
-	id, session   string
-	active, last  string // its active pane; OptLast
-	layout        string
-	width, height int
-	zoomed        bool
-	main, size    string
-	mark          string
-}
-
-func (s *Sidebar) width() int {
-	if s.Width > 0 {
-		return s.Width
-	}
-	return DefaultWidth
-}
-
-// widthIn is the panel's width in a window w columns wide: at most half.
 func (s *Sidebar) widthIn(w int) int {
-	return max(1, min(s.width(), (w-1)/2))
+	return panelWidth(s.Width, w)
 }
 
 func (s *Sidebar) lock(ctx context.Context) (func(), error) {
@@ -151,75 +115,28 @@ func (s *Sidebar) labels(w string) []string {
 	return append(s.Labels(w), ";")
 }
 
-func split(line string, n int) []string {
-	f := strings.SplitN(line, sep, n)
-	for len(f) < n {
-		f = append(f, "")
-	}
-	return f
-}
-
-func lines(out string) []string {
-	if out == "" {
-		return nil
-	}
-	return strings.Split(out, "\n")
-}
-
 func (s *Sidebar) panels(ctx context.Context) ([]panel, error) {
-	out, err := s.Tmux.Output(ctx, "list-panes", "-a", "-F",
-		strings.Join([]string{"#{pane_id}", "#{" + OptClient + "}", "#{window_id}", "#{session_name}", "#{pane_active}", "#{" + OptWent + "}"}, sep))
+	out, err := s.Tmux.Output(ctx, "list-panes", "-a", "-F", panelsFormat)
 	if err != nil {
 		return nil, err
 	}
-	var ps []panel
-	seen := map[string]bool{}
-	for _, l := range lines(out) {
-		f := split(l, 6)
-		if f[1] == "" || seen[f[0]] { // a linked window lists its panes again
-			continue
-		}
-		seen[f[0]] = true
-		ps = append(ps, panel{pane: f[0], client: f[1], window: f[2], session: f[3], active: f[4] == "1", went: f[5]})
-	}
-	return ps, nil
+	return parsePanels(out), nil
 }
 
 func (s *Sidebar) clients(ctx context.Context) (map[string]client, error) {
-	out, err := s.Tmux.Output(ctx, "list-clients", "-F",
-		strings.Join([]string{
-			"#{client_name}", "#{window_id}", "#{session_name}", "#{client_width}", "#{client_height}",
-			"#{pane_id}", "#{window_index}",
-		}, sep))
+	out, err := s.Tmux.Output(ctx, "list-clients", "-F", clientsFormat)
 	if err != nil {
 		return nil, err
 	}
-	cs := map[string]client{}
-	for _, l := range lines(out) {
-		f := split(l, 7)
-		w, _ := strconv.Atoi(f[3])
-		h, _ := strconv.Atoi(f[4])
-		cs[f[0]] = client{name: f[0], window: f[1], session: f[2], width: w, height: h, pane: f[5], index: f[6]}
-	}
-	return cs, nil
+	return parseClients(out), nil
 }
 
 func (s *Sidebar) window(ctx context.Context, target string) (window, error) {
-	out, err := s.Tmux.Output(ctx, "display-message", "-p", "-t", target, strings.Join([]string{
-		"#{window_id}", "#{session_name}", "#{window_layout}", "#{window_width}", "#{window_height}",
-		"#{window_zoomed_flag}", "#{" + OptMain + "}", "#{" + OptSize + "}", "#{" + OptMark + "}",
-		"#{pane_id}", "#{" + OptLast + "}",
-	}, sep))
+	out, err := s.Tmux.Output(ctx, "display-message", "-p", "-t", target, windowFormat)
 	if err != nil {
 		return window{}, err
 	}
-	f := split(out, 11)
-	w, _ := strconv.Atoi(f[3])
-	h, _ := strconv.Atoi(f[4])
-	return window{
-		id: f[0], session: f[1], layout: f[2], width: w, height: h, zoomed: f[5] == "1",
-		main: f[6], size: f[7], mark: f[8], active: f[9], last: f[10],
-	}, nil
+	return parseWindow(out), nil
 }
 
 func (s *Sidebar) firstPane(ctx context.Context, w string) (string, error) {
@@ -254,16 +171,7 @@ func (s *Sidebar) statusLines(ctx context.Context, session string) int {
 	if err != nil {
 		return 1
 	}
-	switch v {
-	case "off":
-		return 0
-	case "on":
-		return 1
-	}
-	if n, err := strconv.Atoi(v); err == nil {
-		return n
-	}
-	return 1
+	return parseStatusLines(v)
 }
 
 // Toggle opens the client's panel, or closes it when it is open.
@@ -336,7 +244,7 @@ func (s *Sidebar) open(ctx context.Context, clientName, origin string, firstPane
 	args := []string{
 		"select-pane", "-t", pane, "-T", "panel", ";",
 		"set-option", "-w", "-t", w.id, OptMain, mainLayout, ";",
-		"set-option", "-w", "-t", w.id, OptSize, size(w.width, w.height), ";",
+		"set-option", "-w", "-t", w.id, OptSize, sizeStr(w.width, w.height), ";",
 		"set-option", "-w", "-t", w.id, OptLast, origin, ";",
 		"set-option", "-g", OptOpen, "1", ";",
 	}
@@ -394,14 +302,7 @@ func (s *Sidebar) Landing(ctx context.Context, pane string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	main, ok := mainSaved(w, pane)
-	if !ok {
-		return "", nil
-	}
-	if id := main.ActivePane(); id != "" {
-		return id, nil
-	}
-	return main.Panes()[0], nil
+	return landingPane(w, pane), nil
 }
 
 func (s *Sidebar) closeWhere(ctx context.Context, which func(panel) bool, focus string) error {
@@ -436,31 +337,14 @@ func (s *Sidebar) close(ctx context.Context, p panel, focus string) error {
 	if err != nil {
 		return err
 	}
-	var args []string
-	if !slices.ContainsFunc(open, func(o panel) bool { return o.pane != p.pane }) {
-		args = append(args, "set-option", "-gu", OptOpen, ";")
-	}
-	args = append(args, forget(w.id)...)
-	args = append(args, "kill-pane", "-t", p.pane)
-	if main, ok := mainSaved(w, p.pane); ok {
-		args = append(args, ";")
-		args = append(args, s.labels(w.id)...)
-		args = append(args, "select-layout", "-t", w.id, main.Scale(w.width, w.height).String())
-	}
-	if focus != "" {
-		args = append(args, ";", "select-pane", "-t", focus)
-	}
-	_, err = s.Tmux.Run(ctx, args...)
+	_, err = s.Tmux.Run(ctx, buildCloseArgs(closing{
+		w:      w,
+		pane:   p.pane,
+		last:   !slices.ContainsFunc(open, func(o panel) bool { return o.pane != p.pane }),
+		labels: s.labels(w.id),
+		focus:  focus,
+	})...)
 	return err
-}
-
-// forget is the commands that drop the sidebar's options of a window.
-func forget(w string) []string {
-	var args []string
-	for _, o := range []string{OptMain, OptSize, OptMark, OptLast} {
-		args = append(args, "set-option", "-wu", "-t", w, o, ";")
-	}
-	return args
 }
 
 // Go shows target (a window or a pane) on the client. The client's panel
@@ -658,38 +542,21 @@ func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take
 	if take {
 		session = to.session
 	}
-	w, h := c.width, c.height-s.statusLines(ctx, session)
-	if w < 3 || h < 1 { // no size known: the window's own
-		w, h = to.width, to.height
-	}
-	width := s.widthIn(w)
-	// Without -d, join-pane gives the panel its focus and also makes the
-	// window its session's current one. With take the client goes there
-	// anyway. Without, a follow that read the client's window just before
-	// the client's next switch would take it back: select-pane gives the
-	// focus, and no window.
-	args := append(s.labelsOff(to.id), "join-pane")
-	if !p.active || !take {
-		args = append(args, "-d")
-	}
-	args = append(args, "-h", "-b", "-f", "-l", strconv.Itoa(width), "-s", p.pane, "-t", first, ";")
-	if p.active && !take {
-		args = append(args, "select-pane", "-t", p.pane, ";")
-	}
-	if fromMain, ok := mainSaved(from, p.pane); ok {
-		args = append(args, forget(from.id)...)
-		args = append(args, s.labels(from.id)...)
-		args = append(args, "select-layout", "-t", from.id, fromMain.Scale(from.width, from.height).String(), ";")
-	}
-	if take {
-		args = append(args, "switch-client", "-c", c.name, "-t", to.id, ";")
-	}
-	args = append(args,
-		"set-option", "-w", "-t", to.id, OptMain, toMain.String(), ";",
-		"set-option", "-w", "-t", to.id, OptSize, size(w, h), ";",
-		"set-option", "-w", "-t", to.id, OptLast, to.active, ";",
-		"select-layout", "-t", to.id, craft(toMain, w, h, p.pane, width, p.active).String(), ";")
-	args = append(args, markNow(to.id)...) // in the list: the hooks run after it
+	w, h := movedSize(c, to, s.statusLines(ctx, session))
+	args := buildMoveArgs(moving{
+		client:    c,
+		panel:     p,
+		from:      from,
+		to:        to,
+		toMain:    toMain,
+		first:     first,
+		w:         w,
+		h:         h,
+		width:     s.widthIn(w),
+		take:      take,
+		labelsOff: s.labelsOff(to.id),
+		labels:    s.labels(from.id),
+	})
 	if _, err := s.Tmux.Run(ctx, args...); err != nil {
 		return false, err
 	}
@@ -704,17 +571,11 @@ func (s *Sidebar) moveTo(ctx context.Context, c client, p panel, to window, take
 // windowsBeside are the ids and the indexes of the windows of c's session,
 // and which of them c is on.
 func (s *Sidebar) windowsBeside(ctx context.Context, c client) (ids, indexes []string, at int, err error) {
-	out, err := s.Tmux.Output(ctx, "list-windows", "-t", c.window, "-F", "#{window_id}"+sep+"#{window_index}")
+	out, err := s.Tmux.Output(ctx, "list-windows", "-t", c.window, "-F", windowsBesideFormat)
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	for i, l := range lines(out) {
-		f := split(l, 2)
-		ids, indexes = append(ids, f[0]), append(indexes, f[1])
-		if f[0] == c.window {
-			at = i
-		}
-	}
+	ids, indexes, at = parseWindowsBeside(out, c.window)
 	return ids, indexes, at, nil
 }
 
@@ -735,19 +596,7 @@ func (s *Sidebar) Step(ctx context.Context, clientName, spec string, went func(p
 	if err != nil || len(ids) == 0 {
 		return err
 	}
-	target := ""
-	switch spec {
-	case "+":
-		target = ids[(at+1)%len(ids)]
-	case "-":
-		target = ids[(at+len(ids)-1)%len(ids)]
-	default:
-		for i, n := range indexes {
-			if n == spec {
-				target = ids[i]
-			}
-		}
-	}
+	target := pickStepTarget(ids, indexes, at, spec)
 	if target == "" {
 		_, err := s.Tmux.Run(ctx, "display-message", "-c", clientName, "no window "+spec)
 		return err
@@ -781,10 +630,11 @@ func (s *Sidebar) Follow(ctx context.Context) (place []string, err error) {
 		c, ok := cs[p.client]
 		// Each switch runs this, whoever made it: the trace's timeline.
 		s.tracef("follow: client %q on %s, panel %s in %s", p.client, c.window, p.pane, p.window)
-		switch {
-		case !ok:
+		switch planFollow(p, c, ok) {
+		case followStay:
+		case followClose:
 			errs = append(errs, s.close(ctx, p, ""))
-		case c.window != p.window:
+		case followMove:
 			// The client is there: a switch to a window read before
 			// its next switch would take it back.
 			closed, err := s.move(ctx, c, p, c.window, false, "follow")
@@ -793,53 +643,19 @@ func (s *Sidebar) Follow(ctx context.Context) (place []string, err error) {
 				place = append(place, p.client)
 			}
 			errs = append(errs, err)
-		case p.went != c.window:
+		case followPlace:
 			place = append(place, p.client)
 		}
 	}
 	return place, errors.Join(errs...)
 }
 
-// elsewhere is the window a panel goes to when its window goes: the last
-// window of the same session, else another of its windows, else the
-// current window of another session. Never the session avoid, nor one
-// the sidebar skips. "" when there is none.
 func (s *Sidebar) elsewhere(ctx context.Context, from, avoid string) (string, error) {
-	out, err := s.Tmux.Output(ctx, "list-windows", "-a", "-F",
-		strings.Join([]string{"#{window_id}", "#{session_name}", "#{window_active}", "#{window_last_flag}"}, sep))
+	out, err := s.Tmux.Output(ctx, "list-windows", "-a", "-F", windowRowsFormat)
 	if err != nil {
 		return "", err
 	}
-	type row struct{ id, session, active, last string }
-	var rows []row
-	session := ""
-	for _, l := range lines(out) {
-		f := split(l, 4)
-		r := row{f[0], f[1], f[2], f[3]}
-		rows = append(rows, r)
-		if r.id == from && session == "" {
-			session = r.session
-		}
-	}
-	ok := func(r row) bool { return r.id != from && r.session != avoid && !s.skip(r.session) }
-	if session != avoid {
-		for _, want := range []func(row) bool{
-			func(r row) bool { return r.last == "1" },
-			func(row) bool { return true },
-		} {
-			for _, r := range rows {
-				if r.session == session && ok(r) && want(r) {
-					return r.id, nil
-				}
-			}
-		}
-	}
-	for _, r := range rows {
-		if r.session != session && r.active == "1" && ok(r) {
-			return r.id, nil
-		}
-	}
-	return "", nil
+	return pickElsewhere(parseWindowRows(out), from, avoid, s.skip), nil
 }
 
 // Evacuate moves each panel out of what killing target (a session, a
@@ -852,38 +668,12 @@ func (s *Sidebar) Evacuate(ctx context.Context, target string) error {
 		return err
 	}
 	defer unlock()
-	session, rest, ok := strings.Cut(strings.TrimPrefix(target, "="), ":")
-	isSession := ok && rest == ""
-	var isPane bool
-	var wantWindow, wantPane string
-	switch {
-	case strings.HasPrefix(target, "%"):
-		isPane, wantPane = true, target
-	case strings.HasPrefix(target, "@"):
-		wantWindow = target
-	case ok && rest != "":
-		win, pane, hasDot := strings.Cut(rest, ".")
-		isPane = hasDot || strings.HasPrefix(rest, "%")
-		if strings.HasPrefix(win, "@") {
-			wantWindow = win
-		}
-		if hasDot && strings.HasPrefix(pane, "%") {
-			wantPane = pane
-		} else if !hasDot && strings.HasPrefix(rest, "%") {
-			wantPane = rest
-		}
-	}
-	out, err := s.Tmux.Output(ctx, "display-message", "-p", "-t", target,
-		"#{session_name}"+sep+"#{window_id}"+sep+"#{pane_id}"+sep+"#{window_panes}")
+	out, err := s.Tmux.Output(ctx, "display-message", "-p", "-t", target, evacPlaceFormat)
 	if err != nil {
 		return err
 	}
-	f := split(out, 4)
-	if isSession && f[0] != "" {
-		session = f[0]
-	}
-	wid, pid, panes := f[1], f[2], f[3]
-	if (wantWindow != "" && wid != wantWindow) || (wantPane != "" && pid != wantPane) {
+	t, at := parseEvacTarget(target), parseEvacPlace(out)
+	if !t.found(at) {
 		return nil
 	}
 	ps, err := s.panels(ctx)
@@ -895,15 +685,8 @@ func (s *Sidebar) Evacuate(ctx context.Context, target string) error {
 		return err
 	}
 	var errs []error
-	for _, p := range ps {
-		hit := p.window == wid && (!isPane || panes == "2")
-		avoid := ""
-		if isSession {
-			hit, avoid = p.session == session, session
-		}
-		if !hit {
-			continue
-		}
+	hit, avoid := planEvacuate(t, at, ps)
+	for _, p := range hit {
 		c, ok := cs[p.client]
 		to := ""
 		if ok {
@@ -925,19 +708,13 @@ func (s *Sidebar) Evacuate(ctx context.Context, target string) error {
 // panel on its socket. A panel not listening yet reads the windows, and
 // places its cursor, when it starts.
 func (s *Sidebar) Panels(ctx context.Context, send func(ctx context.Context, client, socket string) error) error {
-	out, err := s.Tmux.Output(ctx, "list-panes", "-a", "-F", "#{"+OptClient+"}"+sep+"#{"+OptListen+"}")
+	out, err := s.Tmux.Output(ctx, "list-panes", "-a", "-F", panelSocketsFormat)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	seen := map[string]bool{}
-	for _, l := range lines(out) {
-		f := split(l, 2)
-		if f[0] == "" || f[1] == "" || seen[f[1]] { // a linked window lists its panes again
-			continue
-		}
-		seen[f[1]] = true
-		errs = append(errs, send(ctx, f[0], f[1]))
+	for _, ps := range parsePanelSockets(out) {
+		errs = append(errs, send(ctx, ps.client, ps.socket))
 	}
 	return errors.Join(errs...)
 }

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/influento/tmux-plugins/internal/foreground"
 	"github.com/influento/tmux-plugins/internal/layout"
@@ -30,64 +29,10 @@ func (s *Sidebar) mark(ctx context.Context, w string) (string, error) {
 	return s.Tmux.Output(ctx, "display-message", "-p", "-t", w, markFormat)
 }
 
-// markNow is the command that notes the window's panes as the sidebar left
-// them.
-func markNow(w string) []string {
-	return []string{"set-option", "-w", "-F", "-t", w, OptMark, markFormat}
-}
-
 func (s *Sidebar) setMark(ctx context.Context, w string) error {
 	_, err := s.Tmux.Run(ctx, markNow(w)...)
 	return err
 }
-
-// mainNow is the window's layout without the panel ("" for none): its
-// main area as it is. ok is false when the panel is all there is.
-func mainNow(w window, pane string) (layout.Layout, bool) {
-	l, err := layout.Parse(w.layout)
-	if err != nil {
-		return layout.Layout{}, false
-	}
-	if pane == "" {
-		return l, true
-	}
-	return l.Without(pane)
-}
-
-// mainSaved is the main area to lay the window out from: the saved one
-// while it has the same panes, else the one there now (a pane was split
-// or closed).
-func mainSaved(w window, pane string) (layout.Layout, bool) {
-	now, ok := mainNow(w, pane)
-	if !ok {
-		return now, false
-	}
-	saved, err := layout.Parse(w.main)
-	if err != nil || strings.Join(saved.Panes(), " ") != strings.Join(now.Panes(), " ") {
-		return now, true
-	}
-	return saved, true
-}
-
-// craft is the whole window: the panel at the left, full height, active
-// when focus is true, and the main area scaled into the rest.
-func craft(main layout.Layout, w, h int, pane string, width int, focus bool) layout.Layout {
-	zero := 0
-	left := layout.Cell{Type: layout.Pane, W: width, H: h, Index: &zero, ID: pane, Active: focus}
-	if focus {
-		main = main.Inactive()
-	}
-	right := layout.ScaleCell(main.Root, width+1, 0, w-width-1, h)
-	root := layout.Cell{Type: layout.Horizontal, W: w, H: h, Cells: []layout.Cell{left, right}}
-	if right.Type == layout.Horizontal {
-		// One row of panes joins the root's children, as tmux lays it out.
-		root.Cells = append([]layout.Cell{left}, right.Cells...)
-	}
-	main.Root = root
-	return main.Numbered()
-}
-
-func size(w, h int) string { return strconv.Itoa(w) + " " + strconv.Itoa(h) }
 
 // Preset applies a preset layout (a name, next or previous) to the main
 // panes of the client's window: the panel steps out of the window, the
@@ -107,15 +52,7 @@ func (s *Sidebar) Preset(ctx context.Context, clientName, what string) error {
 	if !ok {
 		return fmt.Errorf("sidebar: no client %q", clientName)
 	}
-	var step []string
-	switch what {
-	case "next":
-		step = []string{"next-layout", "-t", c.window}
-	case "previous":
-		step = []string{"previous-layout", "-t", c.window}
-	default:
-		step = []string{"select-layout", "-t", c.window, what}
-	}
+	step := presetStepArgs(c.window, what)
 	ps, err := s.panels(ctx)
 	if err != nil {
 		return err
@@ -148,11 +85,7 @@ func (s *Sidebar) Preset(ctx context.Context, clientName, what string) error {
 	if err != nil {
 		return err
 	}
-	join := []string{"join-pane"}
-	if !p.active {
-		join = append(join, "-d")
-	}
-	join = append(join, "-h", "-b", "-f", "-l", strconv.Itoa(s.widthIn(w.width)), "-s", p.pane, "-t", main1)
+	join := joinArgs(p.pane, main1, s.widthIn(w.width), !p.active)
 	args := append([]string{"break-pane", "-d", "-s", p.pane, ";"}, step...)
 	args = append(append(args, ";"), join...)
 	_, err = s.Tmux.Run(ctx, args...)
@@ -228,32 +161,18 @@ func (s *Sidebar) keep(ctx context.Context, p panel) error {
 	if err != nil || m == w.mark {
 		return err
 	}
-	geo, err := s.Tmux.Output(ctx, "display-message", "-p", "-t", p.pane,
-		"#{pane_at_left}#{pane_at_top}#{pane_at_bottom}"+sep+"#{pane_width}")
+	out, err := s.Tmux.Output(ctx, "display-message", "-p", "-t", p.pane, placeFormat)
 	if err != nil {
 		return err
 	}
-	f := split(geo, 2)
-	inPlace := f[0] == "111"
 	width := s.widthIn(w.width)
-	var main layout.Layout
-	switch {
-	case w.size != size(w.width, w.height):
-		main, _ = mainSaved(w, p.pane)
-	case inPlace && f[1] == strconv.Itoa(width):
-		now, _ := mainNow(w, p.pane)
-		_, err := s.Tmux.Run(ctx, "set-option", "-w", "-t", w.id, OptMain, now.String(), ";",
+	main, saveOnly := decideKeep(w, p.pane, parsePlace(out), width)
+	if saveOnly {
+		_, err := s.Tmux.Run(ctx, "set-option", "-w", "-t", w.id, OptMain, main.String(), ";",
 			"set-option", "-w", "-t", w.id, OptMark, m)
 		return err
-	case inPlace:
-		main, _ = mainSaved(w, p.pane)
-	default:
-		main, _ = mainNow(w, p.pane)
 	}
-	if _, err := s.Tmux.Run(ctx,
-		"set-option", "-w", "-t", w.id, OptMain, main.String(), ";",
-		"set-option", "-w", "-t", w.id, OptSize, size(w.width, w.height), ";",
-		"select-layout", "-t", w.id, craft(main, w.width, w.height, p.pane, width, p.active).String()); err != nil {
+	if _, err := s.Tmux.Run(ctx, layOutArgs(w, main, p.pane, width, p.active)...); err != nil {
 		return err
 	}
 	return s.setMark(ctx, w.id)
@@ -270,71 +189,31 @@ func (s *Sidebar) adopt(ctx context.Context, w window, p panel) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	known := saved.Panes()
-	out, err := s.Tmux.Output(ctx, "list-panes", "-t", w.id, "-F",
-		strings.Join([]string{"#{pane_id}", "#{pane_left}", "#{pane_start_command}", "#{pane_current_path}", "#{pane_pid}"}, sep))
+	out, err := s.Tmux.Output(ctx, "list-panes", "-t", w.id, "-F", livePanesFormat)
 	if err != nil {
 		return false, err
 	}
-	type live struct {
-		id    string
-		left  int
-		start string
-		cwd   string
-		pid   int
-	}
-	var mains, fresh []live
-	for _, l := range lines(out) {
-		f := split(l, 5)
-		left, _ := strconv.Atoi(f[1])
-		pid, _ := strconv.Atoi(f[4])
-		pn := live{id: f[0], left: left, start: f[2], cwd: f[3], pid: pid}
-		switch {
-		case pn.id == p.pane:
-		case slices.Contains(known, pn.id):
-			mains = append(mains, pn)
-		case left < s.widthIn(w.width):
-			fresh = append(fresh, pn) // in the panel's column: split off it
-		}
-	}
-	if len(fresh) == 0 || len(mains) == 0 {
+	plan, ok := planAdopt(w, saved, p.pane, s.widthIn(w.width), parseLivePanes(out))
+	if !ok {
 		return false, nil
 	}
-	target := mains[0]
-	for _, want := range []string{w.last, saved.ActivePane()} {
-		if i := slices.IndexFunc(mains, func(m live) bool { return m.id == want }); want != "" && i >= 0 {
-			target = mains[i]
-			break
-		}
-	}
-	var args []string
 	var defaultShell string
 	var shellLoaded bool
 	freshCheck := s.isFresh
 	if freshCheck == nil {
 		freshCheck = func(pid int) bool { return isFreshPane("/proc", pid) }
 	}
-	for _, pn := range fresh {
-		dir := "-h" // beside the panel: a split side by side
-		if pn.left == 0 {
-			dir = "-v" // below it, at the same left edge: one above the other
+	for i, pn := range plan.fresh {
+		if !pn.respawn || freshCheck(pn.pid) {
+			continue
 		}
-		args = append(args, "move-pane", dir, "-l", "50%", "-s", pn.id, "-t", target.id, ";")
-		if pn.start == "" && target.cwd != "" && pn.cwd != target.cwd && pn.pid > 0 {
-			respawn := freshCheck(pn.pid)
-			if !respawn {
-				if !shellLoaded {
-					defaultShell, _ = s.Tmux.Output(ctx, "show-options", "-gv", "default-shell")
-					shellLoaded = true
-				}
-				respawn = foreground.IsShell("/proc", pn.pid, defaultShell) && !foreground.HasChildren("/proc", pn.pid)
-			}
-			if respawn {
-				args = append(args, "respawn-pane", "-k", "-t", pn.id, "-c", target.cwd, ";")
-			}
+		if !shellLoaded {
+			defaultShell, _ = s.Tmux.Output(ctx, "show-options", "-gv", "default-shell")
+			shellLoaded = true
 		}
+		plan.fresh[i].respawn = foreground.IsShell("/proc", pn.pid, defaultShell) && !foreground.HasChildren("/proc", pn.pid)
 	}
-	if _, err := s.Tmux.Run(ctx, args[:len(args)-1]...); err != nil {
+	if _, err := s.Tmux.Run(ctx, plan.args()...); err != nil {
 		return false, err
 	}
 	// tmux gave the room the new pane left to its neighbour before the
@@ -346,20 +225,9 @@ func (s *Sidebar) adopt(ctx context.Context, w window, p panel) (bool, error) {
 	if !ok {
 		return true, nil
 	}
-	for _, pn := range fresh {
-		main = main.Even(target.id, pn.id)
-	}
-	_, err = s.Tmux.Run(ctx,
-		"set-option", "-w", "-t", w.id, OptMain, main.String(), ";",
-		"set-option", "-w", "-t", w.id, OptSize, size(w.width, w.height), ";",
-		"select-layout", "-t", w.id, craft(main, w.width, w.height, p.pane, s.widthIn(w.width), w.active == p.pane).String())
+	_, err = s.Tmux.Run(ctx, layOutArgs(w, plan.even(main), p.pane, s.widthIn(w.width), w.active == p.pane)...)
 	return true, err
 }
-
-// adoptFreshAge is how recently a pane's process must have started to be
-// treated as a fresh split off the panel (respawned even while its shell's
-// startup script runs foreground external commands).
-const adoptFreshAge = 2 * time.Second
 
 // isFreshPane reports whether pid started within adoptFreshAge.
 func isFreshPane(procRoot string, pid int) bool {
@@ -383,11 +251,7 @@ func isFreshPane(procRoot string, pid int) bool {
 	if err != nil {
 		return false
 	}
-	age := uptime - float64(ticks)/foreground.ClockTicks
-	if age < 0 {
-		age = 0
-	}
-	return time.Duration(age*float64(time.Second)) <= adoptFreshAge
+	return isFreshAge(uptime, float64(ticks)/foreground.ClockTicks)
 }
 
 // alone moves a panel that is all its window has left to another window,
