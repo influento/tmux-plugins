@@ -506,6 +506,24 @@ func (a *app) closedLine(w window) {
 // closingWait is how long closing waits for the hook that started it.
 const closingWait = 5 * time.Second
 
+// closingCommand is what spawnClosing starts: closing, once the hook that
+// started it, if any, exited.
+func (a *app) closingCommand(ctx context.Context, args []string) error {
+	if len(args) != 1 && len(args) != 2 {
+		return errUsage
+	}
+	if len(args) == 2 {
+		pid, err := strconv.Atoi(args[1])
+		if err != nil {
+			return errUsage
+		}
+		wait, cancel := context.WithTimeout(ctx, closingWait)
+		agent.WaitExit(wait, pid)
+		cancel()
+	}
+	return a.closing(ctx, args[0])
+}
+
 // closing closes the window of a pane marked attention.OptClosing, which
 // spawnClosing starts once its turn ended. A pane that works again, its
 // mark not past the deadline, started a new turn meanwhile (while closing

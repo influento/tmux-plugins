@@ -499,7 +499,7 @@ func (a *app) listen(ctx context.Context, pane string) (string, error) {
 // the panel on the chosen pane, Esc goes back to origin first. Run on its
 // own, it switches the client to the choice, or back on Esc.
 func (a *app) pick(ctx context.Context, client, origin string) error {
-	if err := a.sweepAgents(ctx); err != nil {
+	if err := a.env.Sweep(ctx); err != nil {
 		a.logf("pick: %v", err) // the list opens all the same
 	}
 	state := ui.PanelState{View: attention.TreeView}

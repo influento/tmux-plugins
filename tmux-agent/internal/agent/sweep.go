@@ -15,6 +15,20 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
+// Sweep ends the sessions of agents gone without a word, clears the flags
+// of turns the user cut short, raises the alarm for moves nobody follows,
+// and counts the agents each agent started: no hook reports any of these.
+// One that fails stops none of the others.
+func (e *Env) Sweep(ctx context.Context) error {
+	return errors.Join(
+		e.SweepAgents(ctx),
+		e.SweepOwners(ctx),
+		e.SweepTurns(ctx),
+		e.SweepMoves(ctx),
+		e.SweepNested(ctx),
+	)
+}
+
 // SweepTitles keeps window titles tied to running agents. A window that
 // carries an agent's title but runs no agent gets its automatic name back:
 // a pane killed with the agent inside says nothing on its way out. The

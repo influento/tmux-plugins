@@ -48,21 +48,6 @@ const answerPoll = 100 * time.Millisecond
 // promptDeliverTimeout bounds a background prompt delivery (claim, type, receipt).
 const promptDeliverTimeout = 30 * time.Second
 
-// codeError is an error with the exit code it ends the command with.
-type codeError struct {
-	code int
-	msg  string
-	// taken tells that the agent took the prompt all the same: late, or
-	// joined with other text.
-	taken bool
-}
-
-func (e *codeError) Error() string { return e.msg }
-
-func exitWith(code int, format string, args ...any) error {
-	return &codeError{code: code, msg: fmt.Sprintf(format, args...)}
-}
-
 // userSend is the by of the event lines of a send of the user's.
 const userSend = "send-user"
 
@@ -100,23 +85,6 @@ type readJSON struct {
 	Pane         string       `json:"pane"`
 	AgentSession string       `json:"agent_session"`
 	Answers      []answerJSON `json:"answers"`
-}
-
-// runCode runs a command that ends with a codeError's code.
-func (a *app) runCode(cmd string, fn func() error) int {
-	err := fn()
-	if err == nil {
-		return 0
-	}
-	if errors.Is(err, errUsage) {
-		fmt.Fprint(a.stderr, usage)
-		return exitUsage
-	}
-	fmt.Fprintf(a.stderr, "tmux-agent %s: %v\n", cmd, err)
-	if ce, ok := errors.AsType[*codeError](err); ok {
-		return ce.code
-	}
-	return 1
 }
 
 // sendCommand types a prompt into an agent's pane, held while the agent is
@@ -671,7 +639,7 @@ func (a *app) readCommand(args []string) error {
 // first; a failed sweep is an error, as job, schedule and box take the
 // target without a look of their own at whether its agent still runs.
 func (a *app) agentTarget(ctx context.Context, target string) (agent.AgentPane, error) {
-	if err := a.sweepAgents(ctx); err != nil {
+	if err := a.env.Sweep(ctx); err != nil {
 		return agent.AgentPane{}, err
 	}
 	ps, err := a.env.AgentPanes(ctx)
