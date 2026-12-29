@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -394,7 +395,7 @@ func (e *Env) ScheduleGrace(ctx context.Context) (time.Duration, error) {
 		return 0, err
 	}
 	start := time.Unix(int64(atoi(out)), 0)
-	grace := duration(e.globalOpt(ctx, optScheduleGrace), defaultScheduleGrace)
+	grace := handoff.Duration(e.globalOpt(ctx, optScheduleGrace), defaultScheduleGrace)
 	return max(start.Add(grace).Sub(e.now()), 0), nil
 }
 

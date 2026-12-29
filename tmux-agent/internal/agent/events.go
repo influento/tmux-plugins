@@ -4,9 +4,7 @@ import (
 	"strings"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
-	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // EventFormat is what the core reads with a pane's flag for the line of
@@ -56,24 +54,4 @@ func startHow(ev spec.Event) string {
 		return "resume"
 	}
 	return "new"
-}
-
-// handoffEvent is the event of a handoff log's line: a move's, unless it
-// is of what keeps a context.
-func handoffEvent(what store.HandoffWhat) string {
-	switch what {
-	case keptWarm, warmStopped:
-		return events.WarmPing
-	case keptCompacted, compactFailed:
-		return events.Compaction
-	}
-	return events.MoveStep
-}
-
-// keepEvent is the event of a step of keep's record of kind.
-func keepEvent(kind string) string {
-	if kind == keepCompact {
-		return events.Compaction
-	}
-	return events.WarmPing
 }

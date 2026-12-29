@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 )
@@ -117,19 +117,19 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 	again := time.NewTimer(time.Hour)
 	again.Stop()
 	defer again.Stop()
-	handoff := time.NewTimer(time.Hour)
-	handoff.Stop()
-	defer handoff.Stop()
+	moveLook := time.NewTimer(time.Hour)
+	moveLook.Stop()
+	defer moveLook.Stop()
 	heldLook := time.NewTimer(time.Hour)
 	heldLook.Stop()
 	defer heldLook.Stop()
 	gitAgain := time.NewTimer(time.Hour)
 	gitAgain.Stop()
 	defer gitAgain.Stop()
-	w := &watchState{a: a, process: agentPid, processAt: time.Now(), files: files, exits: exits, start: startFolder(agentPid), again: again, handoff: handoff, heldLook: heldLook, gitAgain: gitAgain, prepared: make(chan *prepRun, 1)}
+	w := &watchState{WatchState: handoff.NewWatchState(), a: a, process: agentPid, processAt: time.Now(), files: files, exits: exits, start: startFolder(agentPid), again: again, moveLook: moveLook, heldLook: heldLook, gitAgain: gitAgain}
 	defer func() {
-		w.endPrep()
-		e.closedMove(ctx, w.record)
+		w.EndPrep()
+		e.handoffEnv().ClosedMove(ctx, w.record)
 	}()
 	if err := e.look(ctx, w, true, false); err != nil {
 		switch {
@@ -159,13 +159,13 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 				}
 			}
 		case <-again.C:
-		case <-handoff.C:
+		case <-moveLook.C:
 		case <-heldLook.C:
 		case <-gitAgain.C:
 			w.cwd = "" // follow reads the folder again
 			git = true
-		case p := <-w.prepared:
-			p.done = true
+		case p := <-w.Prepared():
+			p.Done()
 		case p := <-files.changes:
 			if w.gitDir != "" && p == w.gitDir {
 				git = true
@@ -201,6 +201,8 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 
 // watchState is what a watcher follows now.
 type watchState struct {
+	handoff.WatchState // of the pane's moves
+
 	a              Agent
 	process        int        // the agent's process, once known: its status file
 	processAt      time.Time  // when the watcher first knew it
@@ -212,21 +214,13 @@ type watchState struct {
 	gitDir         string
 	start          string        // the folder the agent process started in
 	again          *time.Timer   // a look asked for another
-	handoff        *time.Timer   // a move's next step is due
+	moveLook       *time.Timer   // a move's next step is due
 	heldLook       *time.Timer   // a prompt held behind a draft is due a look
 	gitAgain       *time.Timer   // a checkout git did not read in time is due another read
 	heldNext       time.Duration // when heldStep looks again; 0 for never
 	heldTyped      bool          // a typed --wait prompt stays in the hold file until consumed or typedKeep
 	noBoxSince     time.Time     // since when heldStep reads no input box; zero while it reads one
 	record         string        // of the pane's move, as the last look saw it
-	prep           *prepRun      // the run that prepares the session a move goes to
-	prepared       chan *prepRun
-	arrivedAt      time.Time // when a switch was seen to have happened, its hook not yet
-	idleAt         time.Time // when a handoff turn was seen over, its end not yet
-	wake           wakeState
-	goal           spec.GoalRead // the last read of the session's goal
-	given          []held        // given to the session; the box can still hold their text
-	next           time.Duration // when the look's steps are due again; 0 for never
 	approvalChecks int           // remaining delayed checks after PreToolUse or a file change for ApprovalReader
 	chatChecks     int           // remaining looks for an EmptyChatReader's new chat after a file changed
 	approvalWait   bool          // true while NeedsYou was set by ApprovalReader
@@ -237,7 +231,7 @@ type watchState struct {
 // close, whichever it sees first: an agent outside the launcher has no
 // launcher's end to do it.
 func (e *Env) watchEnded(ctx context.Context, w *watchState) error {
-	w.endPrep()
+	w.EndPrep()
 	if err := e.SweepAgents(ctx); err != nil && !isGone(err) {
 		return err
 	}
@@ -263,11 +257,11 @@ func (e *Env) heldLookStep(ctx context.Context, w *watchState, l live) (typed bo
 	return typed, err
 }
 
-// moveLookStep runs moveStep, and sets the timer of its next look.
+// moveLookStep runs handoff.Env's Step, and sets the timer of its next look.
 func (e *Env) moveLookStep(ctx context.Context, w *watchState, l live) error {
-	err := e.moveStep(ctx, w, l)
-	if w.next > 0 {
-		w.handoff.Reset(w.next)
+	err := e.handoffEnv().Step(ctx, e.handoffLook(w, l), l.forHandoff())
+	if next := w.NextLook(); next > 0 {
+		w.moveLook.Reset(next)
 	}
 	return err
 }
@@ -426,7 +420,7 @@ func (e *Env) lookSession(ctx context.Context, w *watchState, l live, label *att
 	if typed {
 		refresh()
 	}
-	warm, cerr := e.cacheStep(ctx, w, l)
+	warm, cerr := e.handoffEnv().CacheStep(ctx, e.handoffLook(w, l), l.forHandoff())
 	l.warm = warm
 	err = errors.Join(err, cerr, e.moveLookStep(ctx, w, l), e.reportGit(ctx, label))
 	return l, err
@@ -625,7 +619,7 @@ func (e *Env) clearEmptyChat(ctx context.Context, a Agent, l live) error {
 	if err := e.Core.Clear(ctx, e.Pane); err != nil {
 		return err
 	}
-	opts := clearOpts(sessionOpts, []string{attention.OptIdleAt, attention.OptWarm, attention.OptHandoffAt, OptArmed})
+	opts := clearOpts(sessionOpts, []string{attention.OptIdleAt, attention.OptWarm, attention.OptHandoffAt, handoff.OptArmed})
 	delete(opts, optAgent)
 	delete(opts, optCwd)
 	opts[optCleared] = or(l.session, l.cleared)

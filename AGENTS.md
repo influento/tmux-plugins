@@ -214,6 +214,13 @@ Packages in `tmux-agent/internal/`:
 - `agent/spec`: the leaf adapter SPI (interfaces, neutral events, session
   and job types, registry, transcript line reader). Imports only the
   standard library, `store` and `tally`.
+- `agent/handoff`: moves, pings and compactions of an idle session. It
+  knows the agent layer only through its `Host`, which `agent/handoff.go`
+  implements, and never imports `agent`. What it decides
+  (`handoff_plan.go`) and what it writes (`handoff_format.go`) are
+  functions of values, with no I/O.
+- `agent/internal/files`: writes small private files, for `agent` and
+  `agent/handoff`.
 - `agent/proc`: the process table (the agent processes of a pane and of a
   hook, nested runs) and the operations on agents' boxes (`BoxEnv`). Never
   imports `agent`. `proc/proctest`: process tables for tests.
@@ -1086,7 +1093,7 @@ Rules:
   (when its handoff turn ran), and names a session by its transcript's
   last `agent-name` line (its window's name; the tally's title is the
   first prompt until Claude Code writes one).
-- Keeping the context (`agent/keep.go`; `Compactor`, `Warmer` and
+- Keeping the context (`agent/handoff/keep.go`; `Compactor`, `Warmer` and
   `Rewinder` the adapter): unless `@agent_handoff off` (unset is on), at the times a move would fire (see
   Fire below), an agent that compacts its own context compacts a session
   that ended a turn full (Claude Code: `/compact` typed in), and one that
@@ -1101,7 +1108,7 @@ Rules:
   its last real turn or ping, and its cache counts as warm for an hour
   after it (`warmHorizon`). A ping (`Reply
   with only: ok`) is the agent's, not the user's: its hooks change nothing
-  of the pane (`warmTurn`), and once it is answered the watcher takes it
+  of the pane (`WarmTurn`), and once it is answered the watcher takes it
   back with the agent's rewind (`/rewind`, read from the screen a key at a
   time: `RewindKey`), then empties the input box (`InputClearer`). An agent
   with no rewind keeps the ping in its session; an agent without `Handoffer`
@@ -1138,9 +1145,9 @@ Rules:
   a compaction that does not end, and for every agent with
   `@agent_handoff move`. `tmux-agent compact [PANE]` is the same
   compaction at the user's word, which waits for its end.
-- Auto-handoff (`agent/handoff.go` the watcher's steps, `agent/move.go` the
-  record and the hook's side, `agent/moveheld.go` what is held,
-  `agent/movejobs.go` the jobs that go along, `agent/handoffcopy.go` the
+- Auto-handoff (in `agent/handoff`: `handoff.go` the watcher's steps, `move.go` the
+  record and the hook's side, `moveheld.go` what is held,
+  `movejobs.go` the jobs that go along, `handoffcopy.go` the
   copies of the files a handoff names; `Handoffer` the adapter): an
   idle session moves to a new one before its prompt cache goes cold, with
   `@agent_handoff move`, or on (unset) for an agent that neither compacts nor

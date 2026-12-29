@@ -1,21 +1,19 @@
-package agent
+package handoff
 
 import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/files"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -32,11 +30,11 @@ const (
 	OptArmed     = "@agent_handoff_armed" // "1": the pane's next move waits for its time
 	OptMove      = attention.OptMove      // the record of the move under way, or lost
 	OptMoved     = "@agent_moved"         // the record of the last move made, which undo takes back
-	optTurnEnded = "@agent_turn_ended"    // when the main agent's last turn ended, unix ms
-	// optRest tells that a move stopped and no prompt of another came since:
+	OptTurnEnded = "@agent_turn_ended"    // when the main agent's last turn ended, unix ms
+	// OptRest tells that a move stopped and no prompt of another came since:
 	// the end of the handoff turn, or of the turn that gets what was held,
 	// arms nothing.
-	optRest = "@agent_handoff_rest"
+	OptRest = "@agent_handoff_rest"
 )
 
 // moveVersion is the version of the record: one of another version is no
@@ -104,11 +102,23 @@ func (e *Env) logHandoff(h store.Handoff) {
 	if e.Store == nil {
 		return
 	}
-	h.At = e.logTime()
-	e.emit(events.Event{Kind: handoffEvent(h.What), Pane: h.Pane, Agent: h.Agent, Session: h.Old, Step: string(h.What), From: h.Old, To: h.New, Reason: h.Why})
+	h.At = e.Now().UTC().Truncate(time.Millisecond)
+	e.Emit(events.Event{Kind: handoffEvent(h.What), Pane: h.Pane, Agent: h.Agent, Session: h.Old, Step: string(h.What), From: h.Old, To: h.New, Reason: h.Why})
 	if err := e.Store.AddHandoff(h); err != nil {
-		e.logf("handoff log: %v", err)
+		e.Logf("handoff log: %v", err)
 	}
+}
+
+// handoffEvent is the event of a handoff log's line: a move's, unless it
+// is of what keeps a context.
+func handoffEvent(what store.HandoffWhat) string {
+	switch what {
+	case keptWarm, warmStopped:
+		return events.WarmPing
+	case keptCompacted, compactFailed:
+		return events.Compaction
+	}
+	return events.MoveStep
 }
 
 // logEnd adds the line of a move that ended, and why.
@@ -137,7 +147,7 @@ func handoffDir(getenv func(string) string, session string) string {
 	return filepath.Join(getenv("HOME"), ".local", "state", "handoff", session)
 }
 
-func (e *Env) dirOf(session string) string { return handoffDir(e.getenv, session) }
+func (e *Env) dirOf(session string) string { return handoffDir(e.Getenv, session) }
 
 func (e *Env) movePath(m move) string { return filepath.Join(e.dirOf(m.Old), moveFile) }
 
@@ -168,8 +178,8 @@ func (m move) processLives() bool {
 	return proc.Lives(m.Pid, m.Start)
 }
 
-// movingAt reports whether the record at path is of a move under way.
-func movingAt(path string, now time.Time) bool {
+// MovingAt reports whether the record at path is of a move under way.
+func MovingAt(path string, now time.Time) bool {
 	m, ok := readMove(path)
 	return ok && m.underWay(now)
 }
@@ -178,20 +188,8 @@ func movingAt(path string, now time.Time) bool {
 // the panel; "" when it is not under way.
 func (e *Env) MoveStep(path string) string {
 	m, ok := readMove(path)
-	switch {
-	case !ok || !m.underWay(e.now()):
-		return ""
-	case m.Step == moveTyped && m.Answered == 0:
-		return "writing"
-	case m.Step == moveSwitching:
-		return "switching"
-	}
-	return "checking"
+	return moveStepWord(m.Step, m.Answered != 0, ok && m.underWay(e.Now()))
 }
-
-// moving reports whether the pane's agent is on its way to a new session:
-// it then takes no prompt and no rename from tmux-agent.
-func (e *Env) moving(l live) bool { return movingAt(l.move, e.now()) }
 
 // saveMove writes the record.
 func (e *Env) saveMove(m move) error {
@@ -199,22 +197,14 @@ func (e *Env) saveMove(m move) error {
 	if err != nil {
 		return err
 	}
-	if err := privateDir(e.dirOf(m.Old)); err != nil {
+	if err := files.PrivateDir(e.dirOf(m.Old)); err != nil {
 		return err
 	}
-	if err := writeFile(e.movePath(m), data); err != nil {
+	if err := files.Write(e.movePath(m), data); err != nil {
 		return err
 	}
-	e.emit(events.Event{Kind: events.MoveStep, Pane: m.Pane, Agent: m.Agent, Session: m.Old, Step: m.Step, From: m.Old, To: m.New})
+	e.Emit(events.Event{Kind: events.MoveStep, Pane: m.Pane, Agent: m.Agent, Session: m.Old, Step: m.Step, From: m.Old, To: m.New})
 	return nil
-}
-
-// privateDir makes dir, for the user alone.
-func privateDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	return os.Chmod(dir, 0o700)
 }
 
 // dropPrepared deletes the transcript of the session the move made, which
@@ -236,16 +226,16 @@ func (e *Env) endMove(m move, why string) {
 	m.dropPrepared()
 	m.Step, m.Why = moveStopped, why
 	if err := e.saveMove(m); err != nil {
-		e.logf("handoff %s: record: %v", m.Pane, err)
+		e.Logf("handoff %s: record: %v", m.Pane, err)
 	}
-	e.logf("handoff %s: stopped: %s", m.Pane, why)
+	e.Logf("handoff %s: stopped: %s", m.Pane, why)
 }
 
 // stopMove ends a move with the pane in its old session, and says why. The
 // messages held go to that session. The caller holds the lock.
 func (e *Env) stopMove(ctx context.Context, m move, why string) error {
 	e.endMove(m, why)
-	opts := map[string]string{OptMove: "", OptArmed: "", attention.OptHandoffAt: "", attention.OptUnread: "", optRest: "1"}
+	opts := map[string]string{OptMove: "", OptArmed: "", attention.OptHandoffAt: "", attention.OptUnread: "", OptRest: "1"}
 	e.restoreUnread(ctx, e.Registry.Get(m.Agent), m.Old, opts)
 	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
@@ -253,42 +243,32 @@ func (e *Env) stopMove(ctx context.Context, m move, why string) error {
 	if err := e.Core.Report(ctx, e.Pane, e.stopLabel(why)); err != nil {
 		return err
 	}
-	e.changed(ctx)
-	e.wake(e.Pane, wakeLook) // its watcher hands the held messages on
+	e.Host.Changed(ctx)
+	e.Host.Wake(e.Pane) // its watcher hands the held messages on
 	return nil
 }
 
 func (e *Env) stopLabel(why string) attention.Label {
-	// The reason can be the agent's words; the log has it whole.
-	text := []rune("↻ stopped: " + strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || r == unicode.ReplacementChar {
-			return ' '
-		}
-		return r
-	}, why))
-	if len(text) > attention.MaxLabelText {
-		text = append(text[:attention.MaxLabelText-1], '…')
-	}
-	return attention.Label{Source: HandoffSource, Text: string(text), Until: e.now().Add(handoffLabelTTL).Unix()}
+	return attention.Label{Source: Source, Text: formatStopLabel(why, attention.MaxLabelText), Until: e.Now().Add(handoffLabelTTL).Unix()}
 }
 
 // loseMove is for a switch that was typed and not seen: the pane needs its
 // user. The record stays for a switch that comes after all.
-func (e *Env) loseMove(ctx context.Context, a Agent, m move, why string) error {
+func (e *Env) loseMove(ctx context.Context, a spec.Agent, m move, why string) error {
 	e.logEnd(m, store.HandoffLost, why)
 	m.Step, m.Why = moveLost, why
 	if err := e.saveMove(m); err != nil {
-		e.logf("handoff %s: record: %v", e.Pane, err)
+		e.Logf("handoff %s: record: %v", e.Pane, err)
 	}
 	return e.alarm(ctx, a, why)
 }
 
 // alarm flags the pane needs-you, with a label that says why. a is nil when
 // the pane no longer says its agent.
-func (e *Env) alarm(ctx context.Context, a Agent, why string) error {
+func (e *Env) alarm(ctx context.Context, a spec.Agent, why string) error {
 	f := attention.Flag{State: attention.NeedsYou, Reason: "handoff: " + why}
 	if a != nil {
-		f.Owner = CommandName(a)
+		f.Owner = spec.CommandName(a)
 	}
 	if _, _, err := e.Core.Set(ctx, e.Pane, f); err != nil {
 		return err
@@ -296,15 +276,15 @@ func (e *Env) alarm(ctx context.Context, a Agent, why string) error {
 	if err := e.Core.Report(ctx, e.Pane, e.stopLabel(why)); err != nil {
 		return err
 	}
-	e.logf("handoff %s: alarm: %s", e.Pane, why)
-	e.changed(ctx)
+	e.Logf("handoff %s: alarm: %s", e.Pane, why)
+	e.Host.Changed(ctx)
 	return nil
 }
 
-// dropMove lets go of pane's moves once its agent is gone. Messages held
+// DropMove lets go of pane's moves once its agent is gone. Messages held
 // stay in the file of their session, which hands them on when it is resumed.
-func (e *Env) dropMove(ctx context.Context, pane string) error {
-	out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+OptMove+"}\x1f#{"+OptMoved+"}\x1f#{"+OptArmed+"}\x1f#{"+optRest+"}\x1f#{"+OptKeep+"}\x1f#{"+attention.OptWarm+"}")
+func (e *Env) DropMove(ctx context.Context, pane string) error {
+	out, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", pane, "#{"+OptMove+"}\x1f#{"+OptMoved+"}\x1f#{"+OptArmed+"}\x1f#{"+OptRest+"}\x1f#{"+OptKeep+"}\x1f#{"+attention.OptWarm+"}")
 	if err != nil {
 		return err
 	}
@@ -312,14 +292,14 @@ func (e *Env) dropMove(ctx context.Context, pane string) error {
 		return nil
 	}
 	f := strings.SplitN(out, "\x1f", 2)
-	label := attention.Label{Source: HandoffSource}
+	label := attention.Label{Source: Source}
 	if m, ok := readMove(f[0]); ok && m.Step != moveStopped {
 		if m.Step == moveSwitching || m.Step == moveLost {
 			// The record stays as it is: the agent may have taken the switch.
 			if m.Step == moveSwitching {
 				e.logEnd(m, store.HandoffStopped, whyEnded)
 			}
-			e.logf("handoff %s: stopped: %s", pane, whyEnded)
+			e.Logf("handoff %s: stopped: %s", pane, whyEnded)
 		} else {
 			e.endMove(m, whyEnded)
 		}
@@ -332,19 +312,19 @@ func (e *Env) dropMove(ctx context.Context, pane string) error {
 	if err := e.Core.Report(ctx, pane, label); err != nil {
 		return err
 	}
-	return e.optsOf(ctx, pane, map[string]string{OptMove: "", OptMoved: "", OptArmed: "", optRest: "", attention.OptHandoffAt: "", attention.OptUnread: "", OptKeep: "", attention.OptWarm: ""})
+	return e.Host.SetOpts(ctx, pane, map[string]string{OptMove: "", OptMoved: "", OptArmed: "", OptRest: "", attention.OptHandoffAt: "", attention.OptUnread: "", OptKeep: "", attention.OptWarm: ""})
 }
 
-// closedMove ends the move of a pane that is gone and its agent with it,
+// ClosedMove ends the move of a pane that is gone and its agent with it,
 // which no option of the pane names any more.
-func (e *Env) closedMove(ctx context.Context, path string) {
+func (e *Env) ClosedMove(ctx context.Context, path string) {
 	if path == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 	defer cancel()
-	defer e.lock(ctx)()
-	if l, err := e.readLive(ctx); err == nil && l.panePid != 0 {
+	defer e.Host.Lock(ctx)()
+	if l, err := e.Host.Live(ctx, e.Pane); err == nil && l.PanePid != 0 {
 		return // the end of its agent ends it
 	}
 	m, ok := readMove(path)
@@ -362,47 +342,45 @@ const closeTimeout = 2 * time.Second
 
 // keepsContext reports whether a keeps its context between turns: by
 // handing off, by compacting itself when full, or by keeping it warm.
-func keepsContext(a Agent) bool {
-	_, hands := a.(spec.Handoffer)
-	_, compacts := a.(spec.Compactor)
-	_, warms := a.(spec.Warmer)
-	return hands || compacts || warms
+func keepsContext(a spec.Agent) bool {
+	c := capsOf(a)
+	return c.hands || c.compacts || c.warms
 }
 
 // arm arms the pane at the end of a real turn. The caller holds the lock.
-func (e *Env) arm(ctx context.Context, a Agent, l live) error {
-	if !e.arms(a, l) {
+func (e *Env) arm(ctx context.Context, a spec.Agent, l Live) error {
+	if !e.Arms(a, l) {
 		return nil
 	}
 	return e.paneOpts(ctx, map[string]string{OptArmed: "1"})
 }
 
-// arms reports whether the end of a real turn arms the pane l was read
+// Arms reports whether the end of a real turn arms the pane l was read
 // from.
-func (e *Env) arms(a Agent, l live) bool {
-	return keepsContext(a) && l.handoff.on && !l.armed && !l.rest && !e.moving(l)
+func (e *Env) Arms(a spec.Agent, l Live) bool {
+	return keepsContext(a) && l.Opts.On && !l.Armed && !l.Rest && !MovingAt(l.Move, e.Now())
 }
 
-// armResumed arms the pane for a session resumed while its cache is warm:
+// ArmResumed arms the pane for a session resumed while its cache is warm:
 // the end of the run its last turn ended in disarmed the pane. That turn's
 // end is the session record's; its last call stands for it in a record
 // without one (a ping's call is later). An undone move stays disarmed, as
 // it was before the move. was is the pane before the session's start. The
 // caller holds the lock.
-func (e *Env) armResumed(ctx context.Context, a Agent, ev spec.Event, was live) error {
+func (e *Env) ArmResumed(ctx context.Context, a spec.Agent, ev spec.Event, was Live) error {
 	h, ok := a.(spec.Handoffer)
 	if !ok || !ev.Resume || ev.Transcript == "" {
 		return nil
 	}
-	if done, ok := readMove(was.moved); ok && ev.SessionID == done.Old {
+	if done, ok := readMove(was.Moved); ok && ev.SessionID == done.Old {
 		return nil
 	}
 	last, expiry, _, ok := h.CacheExpiry(ev.Transcript)
-	if !ok || !e.now().Before(expiry) {
+	if !ok || !e.Now().Before(expiry) {
 		return nil
 	}
-	l, err := e.readLive(ctx) // as the session's start left it
-	if err != nil || !l.handoff.on || l.armed || e.moving(l) {
+	l, err := e.Host.Live(ctx, e.Pane) // as the session's start left it
+	if err != nil || !l.Opts.On || l.Armed || MovingAt(l.Move, e.Now()) {
 		return err
 	}
 	ended := last.UnixMilli()
@@ -411,7 +389,7 @@ func (e *Env) armResumed(ctx context.Context, a Agent, ev spec.Event, was live) 
 			ended = r.TurnEnded
 		}
 	}
-	if err := e.paneOpts(ctx, map[string]string{optTurnEnded: strconv.FormatInt(ended, 10)}); err != nil {
+	if err := e.paneOpts(ctx, map[string]string{OptTurnEnded: strconv.FormatInt(ended, 10)}); err != nil {
 		return err
 	}
 	return e.arm(ctx, a, l)
@@ -419,22 +397,22 @@ func (e *Env) armResumed(ctx context.Context, a Agent, ev spec.Event, was live) 
 
 // disarm ends the wait for the next move's time.
 func (e *Env) disarm(ctx context.Context) error {
-	defer e.changed(ctx)
+	defer e.Host.Changed(ctx)
 	return e.paneOpts(ctx, map[string]string{OptArmed: "", attention.OptHandoffAt: ""})
 }
 
-// moveTurn is what an event of a turn under way means for the pane's move:
+// MoveTurn is what an event of a turn under way means for the pane's move:
 // a decision asked, or a tool that changes what is handed on, stops it; a
 // prompt the agent took disarms the pane, and is the first of a new
 // session; the messages held for the session go with it. The caller holds
 // the lock.
-func (e *Env) moveTurn(ctx context.Context, a Agent, ev spec.Event, l live, session string) error {
+func (e *Env) MoveTurn(ctx context.Context, a spec.Agent, ev spec.Event, l Live, session string) error {
 	if !keepsContext(a) {
 		return nil
 	}
 	h, hands := a.(spec.Handoffer)
 	if hands {
-		if m, ok := readMove(l.move); ok && m.underWay(e.now()) && session == m.Old && m.Step != moveSwitching {
+		if m, ok := readMove(l.Move); ok && m.underWay(e.Now()) && session == m.Old && m.Step != moveSwitching {
 			switch {
 			case ev.Kind == spec.NeedsInput:
 				return e.stopMove(ctx, m, "the agent asked: "+ev.Reason)
@@ -446,25 +424,25 @@ func (e *Env) moveTurn(ctx context.Context, a Agent, ev spec.Event, l live, sess
 	if !ev.Submitted || ev.By != "" {
 		return nil
 	}
-	if hands && !e.moving(l) { // not with the handoff's own prompt
+	if hands && !MovingAt(l.Move, e.Now()) { // not with the handoff's own prompt
 		e.deliver(h, ev, session)
 	}
-	opts := map[string]string{optRest: ""}
+	opts := map[string]string{OptRest: ""}
 	if spec.PromptKey(ev.Prompt) == spec.PromptKey(wakeStopped) {
-		opts[optRest] = "1"
+		opts[OptRest] = "1"
 	}
-	if l.armed {
+	if l.Armed {
 		opts[OptArmed], opts[attention.OptHandoffAt] = "", ""
 	}
-	if l.warm != "" {
+	if l.Warm != "" {
 		opts[attention.OptWarm] = ""
 	}
-	if l.rest != (opts[optRest] != "") || l.armed || l.warm != "" {
+	if l.Rest != (opts[OptRest] != "") || l.Armed || l.Warm != "" {
 		if err := e.paneOpts(ctx, opts); err != nil {
 			return err
 		}
 	}
-	m, ok := readMove(l.moved)
+	m, ok := readMove(l.Moved)
 	if !ok || session != m.New {
 		return nil
 	}
@@ -474,17 +452,17 @@ func (e *Env) moveTurn(ctx context.Context, a Agent, ev spec.Event, l live, sess
 		switch key := spec.PromptKey(ev.Prompt); {
 		case key == spec.PromptKey(wakeMoved):
 			line.From = fromSelf
-		case key == l.promptSent && l.promptFrom != "": // an agent sent it
+		case key == l.PromptSent && l.PromptFrom != "": // an agent sent it
 			line.From = fromDelivered
 		default:
-			line.From = from(ev, m.Jobs)
+			line.From = classifyHeldFrom(ev, m.Jobs)
 		}
 		e.logHandoff(line)
 		m.Step = moveOver
 		if err := e.saveMove(m); err != nil {
 			return err
 		}
-		return e.Core.Report(ctx, e.Pane, attention.Label{Source: HandoffSource})
+		return e.Core.Report(ctx, e.Pane, attention.Label{Source: Source})
 	case moveOver:
 		// A turn that no look of the watcher saw ended, with no call that
 		// told a context.
@@ -496,13 +474,13 @@ func (e *Env) moveTurn(ctx context.Context, a Agent, ev spec.Event, l live, sess
 // firstTurnOver logs the end of the turn of the new session's first
 // prompt, once, with the context it left. Without last it waits for that
 // turn's last model call. The caller holds the lock.
-func (e *Env) firstTurnOver(a Agent, l live, m move, last bool) error {
-	if m.Step != moveOver || m.Told || l.session != m.New || l.inTurn() {
+func (e *Env) firstTurnOver(a spec.Agent, l Live, m move, last bool) error {
+	if m.Step != moveOver || m.Told || l.Session != m.New || l.InTurn {
 		return nil
 	}
 	if !last {
 		// Asked before the context is read, as in armed.
-		if h, ok := a.(spec.Handoffer); !ok || !h.LastCallWritten(l.transcript, l.turnEnded) {
+		if h, ok := a.(spec.Handoffer); !ok || !h.LastCallWritten(l.Transcript, l.TurnEnded) {
 			return nil // its write looks again
 		}
 	}
@@ -519,91 +497,61 @@ func (e *Env) firstTurnOver(a Agent, l live, m move, last bool) error {
 	return nil
 }
 
-// inTurn reports whether the pane's agent works on a turn or waits in one
-// on the user.
-func (l live) inTurn() bool { return l.flag == attention.Working || l.waits() }
-
-// tasksHeld reports whether the pane's turn is held only by background
-// tasks or subagents: the agent idles at its input box meanwhile.
-func (l live) tasksHeld() bool { return l.heldBy == heldTasks }
-
-// takesPrompt reports whether the pane, whose turn background tasks hold,
-// takes a prompt now: not while a prompt typed in waits for the agent to
-// take it (its turn has begun), nor while a send --wait waits on the
-// turn, whose channel a prompt's claim would take, and whose answer comes
-// when the tasks wake the agent.
-func (l live) takesPrompt() bool {
-	return l.tasksHeld() && l.promptSent == "" && l.promptWait == ""
-}
-
-// waits reports whether the pane's agent waits in a turn on the user. A
-// needs-you flag that tmux-agent set itself (an alarm, an orphan's) leaves
-// the agent's own state as it was; one of the turn's asks leaves its agent
-// idle.
-func (l live) waits() bool {
-	return l.flag == attention.NeedsYou && l.state == string(attention.NeedsYou) && l.asks == ""
-}
-
 // contextOf is the context of the pane's session in tokens; 0 when nothing
 // tells.
-func (e *Env) contextOf(a Agent, l live) int64 {
+func (e *Env) contextOf(a spec.Agent, l Live) int64 {
 	g, ok := a.(spec.ContextGauge)
 	if !ok {
 		return 0
 	}
-	used, _, ok := g.ContextUsed(l.transcript)
+	used, _, ok := g.ContextUsed(l.Transcript)
 	if !ok {
 		return 0
 	}
 	return used
 }
 
-// moveAnswer is a turn's end for the pane's moves. The handoff turn's end
+// MoveAnswer is a turn's end for the pane's moves. The handoff turn's end
 // tells its answer, and the newest end counts: a turn-end hook can take the
 // turn on. The end of another turn means that a message got past the hold.
-// A move it stops leaves l as stopMove leaves the pane. The caller holds
-// the lock.
-func (e *Env) moveAnswer(ctx context.Context, a Agent, ev spec.Event, l *live, session string) error {
+// stopped tells that it stopped the move. The caller holds the lock.
+func (e *Env) MoveAnswer(ctx context.Context, a spec.Agent, ev spec.Event, l Live, session string) (stopped bool, err error) {
 	if !keepsContext(a) || ev.By != "" {
-		return nil
+		return false, nil
 	}
-	ended := e.now().UnixMilli()
-	if err := e.paneOpts(ctx, map[string]string{optTurnEnded: strconv.FormatInt(ended, 10)}); err != nil {
-		return err
+	ended := e.Now().UnixMilli()
+	if err := e.paneOpts(ctx, map[string]string{OptTurnEnded: strconv.FormatInt(ended, 10)}); err != nil {
+		return false, err
 	}
-	e.remember(a, session, func(s *store.Session) { s.TurnEnded = ended }) // for a resume in another run
-	stop := func(m move, why string) error {
-		l.move, l.armed, l.rest = "", false, true
-		return e.stopMove(ctx, m, why)
-	}
-	if m, ok := readMove(l.move); ok && session == m.Old && m.underWay(e.now()) {
+	e.Host.Remember(a, session, func(s *store.Session) { s.TurnEnded = ended }) // for a resume in another run
+	if m, ok := readMove(l.Move); ok && session == m.Old && m.underWay(e.Now()) {
 		switch {
 		case m.PromptID == "":
-			return stop(m, "the handoff prompt's hook did not run")
+			return true, e.stopMove(ctx, m, "the handoff prompt's hook did not run")
 		case cmp.Or(ev.PromptID, noPromptID) != m.PromptID:
 			if m.Step == moveSwitching {
-				return nil // the switch waits behind it, and is seen or lost
+				return false, nil // the switch waits behind it, and is seen or lost
 			}
-			return stop(m, "a message got past the hold")
+			return true, e.stopMove(ctx, m, "a message got past the hold")
 		case m.Step == moveSwitching:
-			return nil
+			return false, nil
 		}
 		m.dropPrepared() // made from an earlier answer
 		m.Step, m.New, m.NewTranscript = moveTyped, "", ""
-		m.Answer, m.Answered, m.Jobs = ev.Answer, e.now().UnixMilli(), ev.Jobs
-		defer e.changed(ctx)
-		return e.saveMove(m)
+		m.Answer, m.Answered, m.Jobs = ev.Answer, e.Now().UnixMilli(), ev.Jobs
+		defer e.Host.Changed(ctx)
+		return false, e.saveMove(m)
 	}
-	return nil
+	return false, nil
 }
 
-// jobsCame looks, at a turn's end in the session of a move, whether the
+// JobsCame looks, at a turn's end in the session of a move, whether the
 // jobs came along. The caller holds the lock.
-func (e *Env) jobsCame(ctx context.Context, a Agent, ev spec.Event, l live, session string) error {
-	if m, ok := readMove(l.moved); ok && session == m.New && ev.JobsKnown {
+func (e *Env) JobsCame(ctx context.Context, a spec.Agent, ev spec.Event, l Live, session string) error {
+	if m, ok := readMove(l.Moved); ok && session == m.New && ev.JobsKnown {
 		lost := ""
 		if !m.JobsAfter {
-			lost = jobsMissing(m.Jobs, ev.Jobs, time.UnixMilli(m.Answered), e.now())
+			lost = jobsMissing(m.Jobs, ev.Jobs, time.UnixMilli(m.Answered), e.Now())
 		}
 		m.NewJobs, m.JobsAfter = ev.Jobs, true
 		if err := e.saveMove(m); err != nil {
@@ -616,24 +564,24 @@ func (e *Env) jobsCame(ctx context.Context, a Agent, ev spec.Event, l live, sess
 	return nil
 }
 
-// moveStart is a session's start, for the pane's moves: the start of the
+// MoveStart is a session's start, for the pane's moves: the start of the
 // session a move goes to is its arrival; any other start ends a move under
 // way. The messages held go to the session the pane is in. The caller
 // holds the lock.
-func (e *Env) moveStart(ctx context.Context, a Agent, ev spec.Event, l live) error {
+func (e *Env) MoveStart(ctx context.Context, a spec.Agent, ev spec.Event, l Live) error {
 	if !keepsContext(a) {
 		return nil
 	}
-	m, under := readMove(l.move)
+	m, under := readMove(l.Move)
 	under = under && m.Step != moveStopped
 	if under && ev.SessionID == m.New && m.New != "" {
 		return e.arrived(ctx, a, m)
 	}
-	done, moved := readMove(l.moved)
+	done, moved := readMove(l.Moved)
 	if moved && ev.SessionID == done.New {
 		return nil // the same session again (a compaction, a restart of it)
 	}
-	if !under && !moved && !l.armed && l.warm == "" && l.keep == "" {
+	if !under && !moved && !l.Armed && l.Warm == "" && l.Keep == "" {
 		return nil
 	}
 	opts := map[string]string{OptMove: "", OptArmed: "", attention.OptHandoffAt: "", attention.OptUnread: "", OptKeep: "", attention.OptWarm: ""}
@@ -645,54 +593,54 @@ func (e *Env) moveStart(ctx context.Context, a Agent, ev spec.Event, l live) err
 		if ev.SessionID == done.Old {
 			opts[OptMoved] = ""
 			opts[OptNameGiven] = "" // the agent took the name the session had
-			e.followSchedules(a, done.New, done.Old)
+			e.Host.FollowSchedules(a, done.New, done.Old)
 			e.logHandoff(done.handoff(store.HandoffUndone))
-			e.logf("handoff %s: undone: back in %s", e.Pane, done.Old)
+			e.Logf("handoff %s: undone: back in %s", e.Pane, done.Old)
 		}
 		e.takeHeld(done.New, ev.SessionID)
 	}
 	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
 	}
-	return e.Core.Report(ctx, e.Pane, attention.Label{Source: HandoffSource})
+	return e.Core.Report(ctx, e.Pane, attention.Label{Source: Source})
 }
 
 // restoreUnread gives the pane back the flag kept before the handoff
 // turn, and adds what the pane's live record then says to opts.
-func (e *Env) restoreUnread(ctx context.Context, a Agent, session string, opts map[string]string) {
-	state, reason, ok, err := e.Core.RestoreUnread(ctx, e.Pane, CommandName(a))
+func (e *Env) restoreUnread(ctx context.Context, a spec.Agent, session string, opts map[string]string) {
+	state, reason, ok, err := e.Core.RestoreUnread(ctx, e.Pane, spec.CommandName(a))
 	if err != nil {
-		e.logf("handoff %s: unread flag: %v", e.Pane, err)
+		e.Logf("handoff %s: unread flag: %v", e.Pane, err)
 	}
 	if !ok {
 		return
 	}
-	opts[optState], opts[optReason] = string(state), reason
+	opts[attention.OptAgentState], opts[OptReason] = string(state), reason
 	if state == attention.NeedsYou {
-		opts[optAsks] = reason
+		opts[attention.OptAsks] = reason
 	}
-	e.remember(a, session, func(s *store.Session) { s.State, s.Reason = string(state), reason })
+	e.Host.Remember(a, session, func(s *store.Session) { s.State, s.Reason = string(state), reason })
 }
 
 // arrived is the pane's agent seen in the session the move goes to, which
 // takes over the done flag nobody saw yet, or the needs-you of the turn's
 // asks nobody answered. The caller holds the lock.
-func (e *Env) arrived(ctx context.Context, a Agent, m move) error {
+func (e *Env) arrived(ctx context.Context, a spec.Agent, m move) error {
 	m.Step, m.Why = moveMoved, ""
 	if err := e.saveMove(m); err != nil {
 		return err
 	}
 	e.logHandoff(m.handoff(store.HandoffMoved))
 	e.takeHeld(m.Old, m.New)
-	e.followSchedules(a, m.Old, m.New)
+	e.Host.FollowSchedules(a, m.Old, m.New)
 	opts := map[string]string{OptMove: "", OptMoved: e.movePath(m)}
 	e.restoreUnread(ctx, a, m.New, opts)
 	if err := e.paneOpts(ctx, opts); err != nil {
 		return err
 	}
-	e.logf("handoff %s: moved: %s → %s", e.Pane, m.Old, m.New)
-	e.wake(e.Pane, wakeLook) // its watcher hands the held messages on
-	return e.Core.Report(ctx, e.Pane, attention.Label{Source: HandoffSource, Text: movedLabel})
+	e.Logf("handoff %s: moved: %s → %s", e.Pane, m.Old, m.New)
+	e.Host.Wake(e.Pane) // its watcher hands the held messages on
+	return e.Core.Report(ctx, e.Pane, attention.Label{Source: Source, Text: movedLabel})
 }
 
 // SweepMoves ends each move that is over with nobody who noticed: its
@@ -704,31 +652,31 @@ func (e *Env) SweepMoves(ctx context.Context) error {
 	}
 	over := func(path string) (move, bool) {
 		m, ok := readMove(path)
-		return m, ok && m.Step != moveLost && m.Step != moveStopped && !m.underWay(e.now())
+		return m, ok && m.Step != moveLost && m.Step != moveStopped && !m.underWay(e.Now())
 	}
 	var panes []string
 	for line := range strings.SplitSeq(out, "\n") {
 		pane, path, _ := strings.Cut(line, "\x1f")
-		if _, ok := over(path); ok && !e.wake(pane, wakeLook) {
+		if _, ok := over(path); ok && !e.Host.Wake(pane) {
 			panes = append(panes, pane)
 		}
 	}
 	if len(panes) == 0 {
 		return nil
 	}
-	defer e.lock(ctx)()
+	defer e.Host.Lock(ctx)()
 	for _, pane := range panes {
 		pe := *e
 		pe.Pane = pane
-		l, err := pe.readLive(ctx)
+		l, err := pe.Host.Live(ctx, pe.Pane)
 		if err != nil {
 			continue // gone
 		}
-		m, ok := over(l.move)
+		m, ok := over(l.Move)
 		if !ok {
 			continue // it went on meanwhile
 		}
-		if err := pe.endOver(ctx, m, l); err != nil && !isGone(err) {
+		if err := pe.endOver(ctx, m, l); err != nil && !attention.IsGone(err) {
 			return err
 		}
 	}
@@ -736,24 +684,16 @@ func (e *Env) SweepMoves(ctx context.Context) error {
 }
 
 // endOver ends a move whose deadline passed or whose process is gone.
-func (e *Env) endOver(ctx context.Context, m move, l live) error {
+func (e *Env) endOver(ctx context.Context, m move, l Live) error {
 	if !m.processLives() {
-		return e.dropMove(ctx, e.Pane)
+		return e.DropMove(ctx, e.Pane)
 	}
 	if m.Step == moveSwitching {
-		var a Agent
-		if l.agent != "" {
-			a = e.Registry.Get(l.agent)
+		var a spec.Agent
+		if l.Agent != "" {
+			a = e.Registry.Get(l.Agent)
 		}
 		return e.loseMove(ctx, a, m, "the switch was not seen")
 	}
 	return e.stopMove(ctx, m, "not done in time")
-}
-
-// removeFile removes path, which may be gone already.
-func removeFile(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
 }

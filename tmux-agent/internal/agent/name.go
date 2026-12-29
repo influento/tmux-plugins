@@ -11,9 +11,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
 	"github.com/influento/tmux-plugins/internal/tmux"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 )
@@ -245,10 +245,8 @@ func (e *Env) Renamed(ctx context.Context, window string) error {
 // is keys too. tmux keeps a client's last key in whole seconds.
 const (
 	keyPause   = 2 * time.Second // since the last key of a client that shows the pane
-	pauseRetry = time.Second     // when a look waits out the pause
-	// startTime is how long an agent mostly takes to draw its input box: no
-	// event tells of the box, so what waits for it looks again.
-	startTime = 10 * time.Second
+	pauseRetry = handoff.PauseRetry
+	startTime  = handoff.StartTime
 )
 
 // typeName types the pane's new name into its agent, once it takes text.
@@ -310,9 +308,9 @@ func (e *Env) syncSessionName(ctx context.Context, a Agent, ev spec.Event, l liv
 
 // Why the agent takes no text now (typeIn).
 const (
-	whyMode  = "the pane is in a mode"
-	whyReady = "the agent is not idle at an empty input box"
-	whyKeys  = "a key in the pane just now"
+	whyMode  = handoff.WhyMode
+	whyReady = handoff.WhyReady
+	whyKeys  = handoff.WhyKeys
 	// whyClosing: the agent asked to close its window, which closes once
 	// its turn ends; text typed in would start work no one sees.
 	whyClosing = "the window closes at the end of the turn"

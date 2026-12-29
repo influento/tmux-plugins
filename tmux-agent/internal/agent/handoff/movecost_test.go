@@ -1,4 +1,4 @@
-package agent
+package handoff
 
 import (
 	"encoding/json"
@@ -7,9 +7,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/scan/scantest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
+
+// usageAgent has the transcript of sessionA, with one call.
+type usageAgent struct {
+	spec.Generic
+	call spec.Call
+}
+
+func (usageAgent) Transcripts(func(string) string) ([]spec.SessionFiles, error) {
+	return []spec.SessionFiles{{Session: sessionA, Transcript: sessionA + ".jsonl"}}, nil
+}
+
+func (u usageAgent) ReadUsage(string, int64, []string) (spec.UsageRead, error) {
+	return spec.UsageRead{Calls: []spec.Call{u.call}}, nil
+}
+
+func (usageAgent) Title(string) (string, bool) { return "fix the build", false }
 
 func TestMoveDataIgnoresEmptyNewSession(t *testing.T) {
 	t.Parallel()
@@ -57,7 +73,7 @@ func TestMoveDataIgnoresEmptyNewSession(t *testing.T) {
 	if err := st.AddHandoff(store.Handoff{
 		At:    typed,
 		What:  store.HandoffStopped,
-		Agent: (&scantest.UsageAgent{}).Name(),
+		Agent: usageAgent{}.Name(),
 		Pane:  "%1",
 		Old:   sessionA,
 		New:   "",
@@ -65,10 +81,7 @@ func TestMoveDataIgnoresEmptyNewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a := &scantest.UsageAgent{Dir: t.TempDir()}
-	scantest.WriteLines(t, filepath.Join(a.Dir, sessionA+".jsonl"), false,
-		"2026-04-01T12:00:01Z m1 42",
-	)
+	a := usageAgent{call: spec.Call{At: typed.Add(time.Second), Model: "m1", Tokens: spec.Tokens{Output: 42}}}
 	e := &Env{Store: st, Getenv: getenv}
 
 	got, err := e.MoveData(a)

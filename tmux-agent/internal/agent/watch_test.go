@@ -894,7 +894,7 @@ func TestIdleAskedWithoutTheLock(t *testing.T) {
 			t.Cleanup(func() { tm.Stop() })
 			return tm
 		}
-		w := &watchState{a: a, process: os.Getpid(), files: files, again: timer(), handoff: timer(), heldLook: timer(), gitAgain: timer()}
+		w := &watchState{a: a, process: os.Getpid(), files: files, again: timer(), moveLook: timer(), heldLook: timer(), gitAgain: timer()}
 		return e.look(ctx, w, false, false)
 	}
 	sweep := func(ctx context.Context, _ *testing.T, e *Env, _ Agent) error {
@@ -1093,7 +1093,7 @@ func TestLookPaths(t *testing.T) {
 		files:    files,
 		exits:    exits,
 		again:    newTimer(),
-		handoff:  newTimer(),
+		moveLook: newTimer(),
 		heldLook: newTimer(),
 		gitAgain: newTimer(),
 	}
@@ -1203,7 +1203,7 @@ func TestLookReadsGitUnlocked(t *testing.T) {
 				return tm
 			}
 			a := fileAgent{}
-			w := &watchState{a: a, files: files, again: timer(), handoff: timer(), heldLook: timer(), gitAgain: timer()}
+			w := &watchState{a: a, files: files, again: timer(), moveLook: timer(), heldLook: timer(), gitAgain: timer()}
 			reads := 0
 			e := &Env{
 				Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: pane,

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
 )
 
 func TestTargetArg(t *testing.T) {
@@ -38,7 +39,7 @@ func TestTargetArg(t *testing.T) {
 func TestMapAgentErr(t *testing.T) {
 	t.Parallel()
 	other := errors.New("boom")
-	wrappedBusy := fmt.Errorf("%w: draft in box", agent.ErrAgentBusy)
+	wrappedBusy := fmt.Errorf("%w: draft in box", handoff.ErrAgentBusy)
 	for _, tc := range []struct {
 		name     string
 		err      error
@@ -49,9 +50,9 @@ func TestMapAgentErr(t *testing.T) {
 		{name: "nil", err: nil},
 		{name: "no agent runs", err: agent.ErrNoAgentRuns, wantCode: exitNoAgent, wantMsg: "no agent runs in win-a"},
 		{name: "closing", err: agent.ErrClosing, wantCode: exitNoAgent, wantMsg: "win-a: " + agent.ErrClosing.Error()},
-		{name: "busy", err: agent.ErrAgentBusy, wantCode: exitBusy, wantMsg: agent.ErrAgentBusy.Error()},
+		{name: "busy", err: handoff.ErrAgentBusy, wantCode: exitBusy, wantMsg: handoff.ErrAgentBusy.Error()},
 		{name: "wrapped busy", err: wrappedBusy, wantCode: exitBusy, wantMsg: wrappedBusy.Error()},
-		{name: "not compacted", err: agent.ErrNotCompacted, wantCode: exitNoTurn, wantMsg: agent.ErrNotCompacted.Error()},
+		{name: "not compacted", err: handoff.ErrNotCompacted, wantCode: exitNoTurn, wantMsg: handoff.ErrNotCompacted.Error()},
 		{name: "not cleared", err: agent.ErrNotCleared, wantCode: exitNoTurn, wantMsg: agent.ErrNotCleared.Error()},
 		{name: "other", err: other, wantSame: other},
 	} {

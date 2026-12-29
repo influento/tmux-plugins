@@ -13,9 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/files"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -89,7 +90,9 @@ const (
 )
 
 // heldReason: a prompt from "" is the user's.
-func heldReason(from, by string) string { return heldReasonPrefix + cmp.Or(from, fromUser) + by }
+func heldReason(from, by string) string {
+	return heldReasonPrefix + cmp.Or(from, handoff.FromUser) + by
+}
 
 func isHeldReason(reason string) bool {
 	return strings.HasPrefix(reason, heldReasonPrefix) &&
@@ -179,11 +182,11 @@ func (e *Env) loadHeldPrompts(path string) ([]heldPrompt, error) {
 func (e *Env) writeHeld(ctx context.Context, pane, path string, ps []heldPrompt) error {
 	var err error
 	if len(ps) == 0 {
-		err = removeFile(path)
-	} else if err = privateDir(filepath.Dir(path)); err == nil {
+		err = files.Remove(path)
+	} else if err = files.PrivateDir(filepath.Dir(path)); err == nil {
 		var b []byte
 		if b, err = json.Marshal(ps); err == nil {
-			err = writeFile(path, b)
+			err = files.Write(path, b)
 		}
 	}
 	if err != nil {
@@ -391,7 +394,7 @@ func (e *Env) heldStep(ctx context.Context, w *watchState, l live) (typed bool, 
 		return false, err
 	}
 	now := e.now()
-	hold := duration(e.globalOpt(ctx, optPromptHold), defaultPromptHold)
+	hold := handoff.Duration(e.globalOpt(ctx, optPromptHold), defaultPromptHold)
 	ps, between := e.pruneHeldPrompts(ctx, l, all, now, hold)
 	waiting := waitingOf(ps)
 	if len(waiting) == 0 {
@@ -639,11 +642,11 @@ func (e *Env) consumeTyped(ctx context.Context, path, id string) {
 	ps = keepTyped(ps, e.now())
 	ps = slices.DeleteFunc(ps, func(p heldPrompt) bool { return p.ID == id && p.Typed != 0 })
 	if len(ps) == 0 {
-		_ = removeFile(path)
+		_ = files.Remove(path)
 		return
 	}
 	if b, err := json.Marshal(ps); err == nil {
-		_ = writeFile(path, b)
+		_ = files.Write(path, b)
 	}
 }
 
@@ -681,7 +684,7 @@ func (e *Env) dropHeldFile(pane, path, why string) error {
 	for _, p := range waitingOf(ps) {
 		e.emit(events.Event{Kind: events.SendDropped, Pane: pane, From: p.From, Reason: why})
 	}
-	return removeFile(path)
+	return files.Remove(path)
 }
 
 // dropHeldPrompts drops the prompts held on pane when its agent's run
@@ -749,7 +752,7 @@ func (e *Env) pruneHeldFiles(ctx context.Context, server int, livePanes map[stri
 	for _, s := range todo {
 		switch {
 		case s.deadServer:
-			errs = append(errs, removeFile(s.path))
+			errs = append(errs, files.Remove(s.path))
 		case s.pruneTyped:
 			ps, err := e.loadHeldPrompts(s.path)
 			if err != nil {
@@ -761,11 +764,11 @@ func (e *Env) pruneHeldFiles(ctx context.Context, server int, livePanes map[stri
 				continue
 			}
 			if len(kept) == 0 {
-				errs = append(errs, removeFile(s.path))
+				errs = append(errs, files.Remove(s.path))
 			} else if b, err := json.Marshal(kept); err != nil {
 				errs = append(errs, err)
 			} else {
-				errs = append(errs, writeFile(s.path, b))
+				errs = append(errs, files.Write(s.path, b))
 			}
 		default:
 			errs = append(errs, e.dropHeldFile(s.pane, s.path, "the pane closed"))

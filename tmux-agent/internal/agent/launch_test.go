@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
@@ -191,7 +192,7 @@ func (f *finishBudgetTmux) Option(ctx context.Context, scope, target, name strin
 func (f *finishBudgetTmux) LoadBuffer(context.Context, string, []byte) error { return nil }
 
 func fakeLiveOut(fields map[string]string) string {
-	parts := make([]string, len(liveSpec)+handoffFields)
+	parts := make([]string, len(liveSpec)+handoff.OptsFields)
 	for i, col := range liveSpec {
 		parts[i] = fields[col.format]
 	}

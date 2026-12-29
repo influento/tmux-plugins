@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -335,9 +335,9 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev spec.Event, l live, sessi
 
 // What holds a turn that ended (optHeld).
 const (
-	heldRuns  = "1"     // agents the turn started run on
-	heldHooks = "hook"  // the agent's other turn-end hooks run on
-	heldTasks = "tasks" // background tasks or subagents run on, whose end wakes the agent
+	heldRuns  = "1"               // agents the turn started run on
+	heldHooks = "hook"            // the agent's other turn-end hooks run on
+	heldTasks = handoff.HeldTasks // background tasks or subagents run on, whose end wakes the agent
 )
 
 // JobsSource is the label source of the background jobs that run in a
@@ -460,8 +460,8 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev spec.Event, l live, s
 	}
 	// Before the flag, which wakes a prompt that waits: it reads them.
 	opts := map[string]string{optState: string(own), optReason: ownReason, optWait: "", optWaitBy: "", optAsks: l.asks}
-	if e.arms(a, l) {
-		opts[OptArmed] = "1"
+	if e.handoffEnv().Arms(a, l.forHandoff()) {
+		opts[handoff.OptArmed] = "1"
 	}
 	if err := e.paneOpts(ctx, opts); err != nil {
 		return err

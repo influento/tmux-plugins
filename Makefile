@@ -42,6 +42,7 @@ PKGS ?= ./...
 SERIAL_PKGS := \
 	./tmux-agent/internal/conformance \
 	./tmux-agent/internal/agent \
+	./tmux-agent/internal/agent/handoff \
 	./tmux-agent/internal/cli \
 	./tmux-agent/internal/contract
 test-run:

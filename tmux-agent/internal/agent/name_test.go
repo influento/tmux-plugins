@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 type fakeSendTmux struct {
@@ -98,7 +99,11 @@ func TestSendTextDeletesBufferOnError(t *testing.T) {
 }
 
 // echoNamer is a Namer whose rename is the name itself.
-type echoNamer struct{ keeper }
+type echoNamer struct{ spec.Generic }
+
+func (echoNamer) Named([]string) string                               { return "" }
+func (echoNamer) WithName(args []string, _ string) []string           { return args }
+func (echoNamer) Ready(int, string, string, func(string) string) bool { return true }
 
 func (echoNamer) RenameInput(name string) string { return name }
 

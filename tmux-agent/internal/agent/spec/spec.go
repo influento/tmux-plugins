@@ -391,7 +391,7 @@ const (
 )
 
 // Compactor is an agent that compacts its own context at a command typed
-// into its input box (keep.go). A full session compacts that way, not by a
+// into its input box (handoff/keep.go). A full session compacts that way, not by a
 // move.
 type Compactor interface {
 	CompactInput() string
@@ -400,7 +400,7 @@ type Compactor interface {
 	Compacted(transcript string, since time.Time) bool
 }
 
-// Warmer keeps an idle session's prompt cache warm (keep.go): a prompt
+// Warmer keeps an idle session's prompt cache warm (handoff/keep.go): a prompt
 // that reads the whole context, for up to WarmFor after the session's last
 // real turn. An idle session is kept warm, not moved.
 type Warmer interface {
@@ -413,7 +413,7 @@ type Warmer interface {
 // GoalReader is an agent whose session can hold a goal that every prompt
 // wakes: the agent's turn ends check it, and an unmet one takes the turn on.
 // A ping or a move types a prompt, so neither goes to a session whose goal
-// is open (keep.go).
+// is open (handoff/keep.go).
 type GoalReader interface {
 	// ReadGoal goes on from last, its previous answer (zero for none): the
 	// watcher asks again every few seconds, of transcripts of 100 MB and more.
@@ -530,7 +530,7 @@ type PromptHolder interface {
 }
 
 // Handoffer moves an idle session to a new one before its prompt cache goes
-// cold (handoff.go): a prompt that makes the agent write what the next
+// cold (handoff/handoff.go): a prompt that makes the agent write what the next
 // session needs, a new session prepared beside the old one that holds it,
 // then one switch to that session in the same process (ResumeInput). The
 // shared code asks it for results; how the agent gets there is its own. A

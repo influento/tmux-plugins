@@ -1,4 +1,4 @@
-package agent
+package handoff
 
 import (
 	"cmp"
@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -53,12 +51,12 @@ const (
 	// optHandoffMin.
 	optWarmMin     = "@agent_warm_min_tokens"
 	defaultWarmMin = 40_000
-	// HandoffMove, the value of OptHandoff, moves a session where the
+	// ModeMove, the value of OptHandoff, moves a session where the
 	// agent's own ways would keep it.
-	HandoffMove = "move"
-	// optionOff turns an option off. As the value of optWarmFor it keeps no
+	ModeMove = "move"
+	// OptionOff turns an option off. As the value of optWarmFor it keeps no
 	// session warm, as 0 does; any other value of OptHandoff is on.
-	optionOff = "off"
+	OptionOff = "off"
 )
 
 // What a record is of.
@@ -128,16 +126,12 @@ func (k keep) processLives() bool {
 	return proc.Lives(k.Pid, k.Start)
 }
 
-// keepingAt reports whether the record v is of a ping or compaction under
+// KeepingAt reports whether the record v is of a ping or compaction under
 // way.
-func keepingAt(v string, now time.Time) bool {
+func KeepingAt(v string, now time.Time) bool {
 	k, ok := readKeep(v)
 	return ok && k.underWay(now)
 }
-
-// busy reports whether tmux-agent changes the pane's session now: a move,
-// a ping or a compaction.
-func (e *Env) busy(l live) bool { return e.moving(l) || keepingAt(l.keep, e.now()) }
 
 // keepArgs are the tmux arguments that set the record.
 func (e *Env) keepArgs(k keep) ([]string, error) {
@@ -162,7 +156,15 @@ func (e *Env) saveKeep(ctx context.Context, k keep) error {
 
 // keptStep writes the event of the step k's record took.
 func (e *Env) keptStep(k keep) {
-	e.emit(events.Event{Kind: keepEvent(k.Kind), Agent: k.Agent, Session: k.Session, Step: k.Step})
+	e.Emit(events.Event{Kind: keepEvent(k.Kind), Pane: e.Pane, Agent: k.Agent, Session: k.Session, Step: k.Step})
+}
+
+// keepEvent is the event of a step of keep's record of kind.
+func keepEvent(kind string) string {
+	if kind == keepCompact {
+		return events.Compaction
+	}
+	return events.WarmPing
 }
 
 // logKeep adds the handoff log's line of k.
@@ -178,14 +180,14 @@ func (e *Env) logKeep(k keep, what store.HandoffWhat, why string) {
 // adapter's way, or moves it; warmFor is the pane's, for a ping. why is
 // why nothing started, and cold what the session shows for it once its
 // cache went cold.
-func (e *Env) keepOrMove(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, m move, warmFor time.Duration) (why, cold string, err error) {
-	o := l.handoff
-	g, goals := w.a.(spec.GoalReader)
+func (e *Env) keepOrMove(ctx context.Context, w *Look, h spec.HandoffTurner, l Live, m move, warmFor time.Duration) (why, cold string, err error) {
+	o := l.Opts
+	g, goals := w.Agent.(spec.GoalReader)
 	if goals {
-		w.goal = g.ReadGoal(l.transcript, w.goal)
+		w.goal = g.ReadGoal(l.Transcript, w.goal)
 	}
 	goalOpen := goals && w.goal.Open
-	if o.mode == HandoffMove {
+	if o.Mode == ModeMove {
 		if h == nil {
 			return "", "", e.disarm(ctx)
 		}
@@ -195,15 +197,15 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h spec.HandoffTurne
 		why, err = e.fire(ctx, w, h, l, o, m)
 		return why, coldOf(why), err
 	}
-	c, compacts := w.a.(spec.Compactor)
+	c, compacts := w.Agent.(spec.Compactor)
 	full := m.Trigger == store.TriggerFull
-	switch wr, warms := w.a.(spec.Warmer); {
+	switch wr, warms := w.Agent.(spec.Warmer); {
 	case full && compacts:
 		_, why, err = e.startKeep(ctx, w, l, keep{Kind: keepCompact, Before: m.Before}, c.CompactInput())
 	case goalOpen && (warms || h != nil):
 		return whyGoal, coldGoal, nil
 	case !full && warms:
-		if !l.turnEnded.IsZero() && !e.now().Before(l.turnEnded.Add(warmFor)) {
+		if !l.TurnEnded.IsZero() && !e.Now().Before(l.TurnEnded.Add(warmFor)) {
 			return "kept warm for " + warmFor.String(), warmForShown(warmFor) + " over", nil
 		}
 		_, why, err = e.startKeep(ctx, w, l, keep{Kind: keepWarm, Before: m.Before}, wr.WarmPrompt())
@@ -217,7 +219,7 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h spec.HandoffTurne
 
 // warmFor is how long after its last real turn the pane's idle session
 // is kept warm; 0 for not at all.
-func (e *Env) warmFor(ctx context.Context, a Agent, wr spec.Warmer, o handoffOpts) (time.Duration, error) {
+func (e *Env) warmFor(ctx context.Context, a spec.Agent, wr spec.Warmer, o Opts) (time.Duration, error) {
 	v, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+optWarmFor+"_"+a.Name()+"}")
 	if err != nil {
 		return 0, err
@@ -231,107 +233,38 @@ func (e *Env) warmFor(ctx context.Context, a Agent, wr spec.Warmer, o handoffOpt
 	return wr.WarmFor(), nil
 }
 
-// warmForOf reads a value of optWarmFor: off and 0 are 0; ok is false when
-// unset or unreadable.
-func warmForOf(v string) (d time.Duration, ok bool) {
-	if v == optionOff {
-		return 0, true
-	}
-	d, err := time.ParseDuration(v)
-	if err != nil || d < 0 {
-		return 0, false
-	}
-	return d, true
-}
-
-// warmBase is when the pane's idle session last read its cache: its last
-// real turn's end, or a ping since that stays in the session.
-func warmBase(l live) time.Time {
-	base := l.turnEnded
-	if k, ok := readKeep(l.keep); ok && k.Kind == keepWarm && k.Session == l.session {
-		if typed := time.UnixMilli(k.Typed); typed.After(base) {
-			base = typed
-		}
-	}
-	return base
-}
-
-// warmForShown is d as @agent_warm_for is written: 24h, not 24h0m0s or
-// 1d.
-func warmForShown(d time.Duration) string {
-	s := d.String()
-	if strings.HasSuffix(s, "m0s") {
-		s = s[:len(s)-2]
-	}
-	if strings.HasSuffix(s, "h0m") {
-		s = s[:len(s)-2]
-	}
-	return s
-}
-
-// What a session whose cache went cold shows for why, besides the
-// reasons that say it themselves.
-const (
-	coldOff      = "off"         // auto-handoff is off
-	coldShort    = "5m cache"    // the cache lasts 5 minutes
-	coldLate     = "late"        // no look came before the cache went cold
-	coldBusy     = "busy"        // the agent's runs, subagents or shell
-	coldLimit    = "5h limit"    // the 5-hour limit is near
-	coldPing     = "ping failed" // the ping was not taken back
-	coldNotTyped = "not typed"   // the ping, compaction or move was not typed in
-	coldGoal     = "goal open"   // a ping or a move would wake the session's goal
-)
-
-// whyGoal is why a session whose goal is open gets no ping and no move.
-const whyGoal = "a goal is open"
-
-// whyWarmOff is why a session whose agent's warm-for is off gets no ping.
-const whyWarmOff = "warming is off"
-
-// coldOf is what a session shows for why, a reason that typing in gave.
-func coldOf(why string) string {
-	switch why {
-	case "":
-		return ""
-	case whyReady:
-		return "draft"
-	case whyKeys:
-		return "typing"
-	case whyMode:
-		return "in a mode"
-	}
-	return coldNotTyped
-}
-
 // startKeep types text in for k, its record set first, and returns the saved record.
-func (e *Env) startKeep(ctx context.Context, w *watchState, l live, k keep, text string) (saved keep, why string, err error) {
-	p, err := proc.ReadProc(w.process)
+func (e *Env) startKeep(ctx context.Context, w *Look, l Live, k keep, text string) (saved keep, why string, err error) {
+	p, err := proc.ReadProc(w.Process)
 	if err != nil {
 		return keep{}, "the agent is gone", nil
 	}
-	now := e.now()
-	k.Step, k.Typed, k.Deadline = keepIsTyped, now.UnixMilli(), now.Add(l.handoff.timeout).UnixMilli()
-	k.Pid, k.Start, k.Session, k.Agent = w.process, p.Start, l.session, w.a.Name()
+	now := e.Now()
+	k.Step, k.Typed, k.Deadline = keepIsTyped, now.UnixMilli(), now.Add(l.Opts.timeout).UnixMilli()
+	k.Pid, k.Start, k.Session, k.Agent = w.Process, p.Start, l.Session, w.Agent.Name()
 	args, err := e.keepArgs(k)
 	if err != nil {
 		return keep{}, "", err
 	}
-	if why, err := e.typeIn(ctx, w.a, w.process, l, text, nil, args...); err != nil || why != "" {
+	if why, err := e.typeIn(ctx, w, l, text, nil, args...); err != nil || why != "" {
 		return keep{}, why, err
 	}
 	e.keptStep(k)
-	e.logf("keep %s: typed %q (session %s, context %s%%)", e.Pane, text, l.session, l.context)
-	e.changed(ctx)
-	w.in(l.handoff.timeout)
+	e.Logf("keep %s: typed %q (session %s, context %s%%)", e.Pane, text, l.Session, l.Context)
+	e.Host.Changed(ctx)
+	w.in(l.Opts.timeout)
 	return k, "", nil
 }
 
-// keepStep takes the record k under way on, at a look of the pane's
-// watcher, who holds the lock.
-func (e *Env) keepStep(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, k keep) error {
-	left := time.UnixMilli(k.Deadline).Sub(e.now())
+// keepStep takes the record k under way on (evalKeepStep), at a look of the
+// pane's watcher, who holds the lock.
+func (e *Env) keepStep(ctx context.Context, w *Look, h spec.HandoffTurner, l Live, k keep) error {
+	left := time.UnixMilli(k.Deadline).Sub(e.Now())
 	alive := k.processLives()
-	if !alive || k.ByCommand && left <= 0 {
+	switch act := evalKeepStep(capsOf(w.Agent), k, alive, left); act {
+	case keepNothing:
+		return nil
+	case keepDrops:
 		if err := e.paneOpts(ctx, map[string]string{OptKeep: ""}); err != nil {
 			return err
 		}
@@ -339,67 +272,61 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h spec.HandoffTurner,
 			w.in(time.Millisecond)
 		}
 		return nil // its agent, or its command, ended
-	}
-	if k.Kind == keepCompact {
+	case keepWaits:
+		w.in(left)
+		return nil
+	case keepCompacts:
 		return e.compactStep(ctx, w, h, l, k, left)
+	default:
+		return e.warmStep(ctx, w, h, l, k, act, left)
 	}
-	return e.warmStep(ctx, w, h, l, k, left)
 }
 
-// compactStep takes an in-flight compaction record k on.
-func (e *Env) compactStep(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, k keep, left time.Duration) error {
-	c, ok := w.a.(spec.Compactor)
+// compactStep looks whether the compaction k ended.
+func (e *Env) compactStep(ctx context.Context, w *Look, h spec.HandoffTurner, l Live, k keep, left time.Duration) error {
+	c, ok := w.Agent.(spec.Compactor)
 	switch {
 	case !ok:
 		return nil
-	case k.ByCommand:
-		w.in(left)
-		return nil // its command ends it
-	case c.Compacted(l.transcript, time.UnixMilli(k.Typed)):
+	case c.Compacted(l.Transcript, time.UnixMilli(k.Typed)):
 		if err := e.compacted(ctx, k); err != nil {
 			return err
 		}
 		w.in(time.Millisecond)
 		return nil
 	case left <= 0:
-		return e.compactFailed(ctx, w, h, l, k, "not done in "+l.handoff.timeout.String())
+		return e.compactFailed(ctx, w, h, l, k, "not done in "+l.Opts.timeout.String())
 	}
 	w.in(left)
 	return nil
 }
 
-// warmStep takes an in-flight warm ping or rewind record k on.
-func (e *Env) warmStep(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, k keep, left time.Duration) error {
-	wr, ok := w.a.(spec.Warmer)
+// warmStep does act for the warm ping or rewind record k.
+func (e *Env) warmStep(ctx context.Context, w *Look, h spec.HandoffTurner, l Live, k keep, act keepAct, left time.Duration) error {
+	wr, ok := w.Agent.(spec.Warmer)
 	if !ok {
 		return nil
 	}
-	rw, rewinds := w.a.(spec.Rewinder)
-	ping := wr.WarmPrompt()
-	if k.Kept && rewinds && (k.Step == keepIsRewinding || k.Step == keepIsLeaving) {
-		return e.leaveRewind(ctx, w, rw, ping, l, k)
-	}
-	if left <= 0 {
+	rw, rewinds := w.Agent.(spec.Rewinder)
+	switch act {
+	case keepLeavesRewind:
+		return e.leaveRewind(ctx, w, rw, wr.WarmPrompt(), l, k)
+	case keepStops:
 		if !rewinds {
-			return e.stopWarm(ctx, l, k, "not answered in "+l.handoff.timeout.String())
+			return e.stopWarm(ctx, l, k, "not answered in "+l.Opts.timeout.String())
 		}
-		return e.stopWarm(ctx, l, k, "not taken back in "+l.handoff.timeout.String())
+		return e.stopWarm(ctx, l, k, "not taken back in "+l.Opts.timeout.String())
 	}
 	w.in(left)
-	if k.Kept && (k.Step == keepIsTyped || k.Step == keepIsAnswered) {
+	switch act {
+	case keepAwaitsTurn:
+		return nil // the ping's turn end
+	case keepPingStays:
 		return e.pingStays(ctx, k)
-	}
-	if !rewinds {
-		if k.Step != keepIsAnswered {
-			return nil // the ping's turn end
-		}
+	case keepWarmed:
 		w.in(time.Millisecond) // the next ping's time
 		return e.warmed(ctx, k, true)
-	}
-	switch k.Step {
-	case keepIsTyped:
-		return nil // the ping's turn end
-	case keepIsAnswered:
+	case keepRewinds:
 		if !e.idle(ctx, w, l) {
 			return nil // its status file looks again
 		}
@@ -408,9 +335,15 @@ func (e *Env) warmStep(ctx context.Context, w *watchState, h spec.HandoffTurner,
 			return err
 		}
 		w.in(rewindLook)
-		return e.SendText(ctx, w.a, e.Pane, rw.RewindInput())
+		return e.Host.SendText(ctx, w.Agent, e.Pane, rw.RewindInput())
 	}
-	screen, err := e.screen(ctx, e.Pane)
+	return e.rewindStep(ctx, w, h, l, k, rw, wr.WarmPrompt())
+}
+
+// rewindStep takes the rewind of ping on by what the agent's screen shows:
+// its next key, then the input box it put the ping back in, emptied.
+func (e *Env) rewindStep(ctx context.Context, w *Look, h spec.HandoffTurner, l Live, k keep, rw spec.Rewinder, ping string) error {
+	screen, err := e.Host.Screen(ctx, e.Pane)
 	if err != nil {
 		return err
 	}
@@ -433,7 +366,7 @@ func (e *Env) warmStep(ctx context.Context, w *watchState, h spec.HandoffTurner,
 		_, err := e.Tmux.Run(ctx, args...)
 		return err
 	}
-	if !e.boxReady(w.a, w.process, l.session, screen) {
+	if !e.boxReady(w.Agent, w.Process, l.Session, screen) {
 		return nil
 	}
 	if h == nil {
@@ -444,7 +377,7 @@ func (e *Env) warmStep(ctx context.Context, w *watchState, h spec.HandoffTurner,
 
 // pingStays ends a ping that a prompt came after.
 func (e *Env) pingStays(ctx context.Context, k keep) error {
-	e.logf("keep %s: a prompt came after the ping, which stays", e.Pane)
+	e.Logf("keep %s: a prompt came after the ping, which stays", e.Pane)
 	e.logKeep(k, keptWarm, "a prompt came after the ping, which stays")
 	return e.paneOpts(ctx, map[string]string{OptKeep: ""})
 }
@@ -452,18 +385,18 @@ func (e *Env) pingStays(ctx context.Context, k keep) error {
 // leaveRewind closes the rewind of a ping that a prompt came after, once
 // the rewind was typed: the agent takes that prompt first, and opens the
 // rewind only after its turn, however long that is.
-func (e *Env) leaveRewind(ctx context.Context, w *watchState, rw spec.Rewinder, ping string, l live, k keep) error {
-	if l.inTurn() || !e.idle(ctx, w, l) {
-		k.Deadline = e.now().Add(l.handoff.timeout).UnixMilli()
-		w.in(l.handoff.timeout / 2) // before the record's time is over
+func (e *Env) leaveRewind(ctx context.Context, w *Look, rw spec.Rewinder, ping string, l Live, k keep) error {
+	if l.InTurn || !e.idle(ctx, w, l) {
+		k.Deadline = e.Now().Add(l.Opts.timeout).UnixMilli()
+		w.in(l.Opts.timeout / 2) // before the record's time is over
 		return e.saveKeep(ctx, k)
 	}
-	screen, err := e.screen(ctx, e.Pane)
+	screen, err := e.Host.Screen(ctx, e.Pane)
 	if err != nil {
 		return err
 	}
 	if rw.RewindKey(screen, ping) == "" {
-		if k.Step == keepIsLeaving || !k.underWay(e.now()) {
+		if k.Step == keepIsLeaving || !k.underWay(e.Now()) {
 			w.in(time.Millisecond)
 			return e.pingStays(ctx, k)
 		}
@@ -481,9 +414,9 @@ func (e *Env) leaveRewind(ctx context.Context, w *watchState, rw spec.Rewinder, 
 
 // boxReady reports whether the agent's input box on screen is visible and
 // empty: Namer.Ready for agents with a Namer, else DraftReader.Draft.
-func (e *Env) boxReady(a Agent, pid int, session, screen string) bool {
+func (e *Env) boxReady(a spec.Agent, pid int, session, screen string) bool {
 	if n, ok := a.(spec.Namer); ok {
-		return n.Ready(pid, session, screen, e.getenv)
+		return n.Ready(pid, session, screen, e.Getenv)
 	}
 	if dr, ok := a.(spec.DraftReader); ok {
 		draft, ok := dr.Draft(screen)
@@ -503,21 +436,21 @@ func (e *Env) warmed(ctx context.Context, k keep, stays bool) error {
 	} else if err := e.paneOpts(ctx, map[string]string{OptKeep: ""}); err != nil {
 		return err
 	}
-	e.logf("keep %s: warmed session %s", e.Pane, k.Session)
+	e.Logf("keep %s: warmed session %s", e.Pane, k.Session)
 	e.logKeep(k, keptWarm, "")
-	e.changed(ctx)
+	e.Host.Changed(ctx)
 	return nil
 }
 
 // stopWarm ends the warming of the session: the ping's turn did not end, or
 // the rewind did not take it back. The agent may still show the rewind.
-func (e *Env) stopWarm(ctx context.Context, l live, k keep, why string) error {
+func (e *Env) stopWarm(ctx context.Context, l Live, k keep, why string) error {
 	if k.Step == keepIsRewinding {
 		if _, err := e.Tmux.Run(ctx, "send-keys", "-t", e.Pane, "Escape"); err != nil {
-			e.logf("keep %s: %v", e.Pane, err)
+			e.Logf("keep %s: %v", e.Pane, err)
 		}
 	}
-	e.logf("keep %s: warming stopped: %s", e.Pane, why)
+	e.Logf("keep %s: warming stopped: %s", e.Pane, why)
 	e.logKeep(k, warmStopped, why)
 	err := errors.Join(e.paneOpts(ctx, map[string]string{OptKeep: ""}), e.disarm(ctx), e.coldWhy(ctx, l, coldPing))
 	return errors.Join(err, e.Core.Report(ctx, e.Pane, e.stopLabel(why)))
@@ -525,53 +458,53 @@ func (e *Env) stopWarm(ctx context.Context, l live, k keep, why string) error {
 
 // coldWhy notes why the idle session is not kept warm past its cache's
 // time: the panel shows it once the cache went cold.
-func (e *Env) coldWhy(ctx context.Context, l live, why string) error {
-	w, ok := attention.ParseWarm(l.warm)
+func (e *Env) coldWhy(ctx context.Context, l Live, why string) error {
+	w, ok := attention.ParseWarm(l.Warm)
 	if !ok || w.Why == why {
 		return nil
 	}
 	w.Why = why
-	defer e.changed(ctx)
+	defer e.Host.Changed(ctx)
 	return e.paneOpts(ctx, map[string]string{attention.OptWarm: w.String()})
 }
 
-// cacheStep keeps the pane's attention.Warm current while its session
+// CacheStep keeps the pane's attention.Warm current while its session
 // idles: since its last real turn's end, until its cache goes cold. It
 // returns the option's value now. The caller holds the lock.
-func (e *Env) cacheStep(ctx context.Context, w *watchState, l live) (string, error) {
-	h, hands := w.a.(spec.Handoffer)
-	_, warms := w.a.(spec.Warmer)
-	if !hands && !warms || l.inTurn() || (l.held && !l.tasksHeld()) || e.moving(l) {
-		return l.warm, nil
+func (e *Env) CacheStep(ctx context.Context, w *Look, l Live) (string, error) {
+	h, hands := w.Agent.(spec.Handoffer)
+	_, warms := w.Agent.(spec.Warmer)
+	if !hands && !warms || l.InTurn || (l.Held && !l.tasksHeld()) || MovingAt(l.Move, e.Now()) {
+		return l.Warm, nil
 	}
 	var last, until time.Time
 	if hands {
-		ok := h.LastCallWritten(l.transcript, l.turnEnded)
+		ok := h.LastCallWritten(l.Transcript, l.TurnEnded)
 		if ok {
-			last, until, _, ok = h.CacheExpiry(l.transcript)
+			last, until, _, ok = h.CacheExpiry(l.Transcript)
 		}
 		if !ok {
-			return l.warm, nil
+			return l.Warm, nil
 		}
 	} else {
 		if last = warmBase(l); last.IsZero() {
-			return l.warm, nil
+			return l.Warm, nil
 		}
 		until = last.Add(warmHorizon)
 	}
-	was, _ := attention.ParseWarm(l.warm)
-	now := attention.Warm{Since: cmp.Or(l.turnEnded, last).Unix(), Until: until.Unix(), Why: was.Why}
-	if !l.handoff.on && now.Why == "" {
+	was, _ := attention.ParseWarm(l.Warm)
+	now := attention.Warm{Since: cmp.Or(l.TurnEnded, last).Unix(), Until: until.Unix(), Why: was.Why}
+	if !l.Opts.On && now.Why == "" {
 		now.Why = coldOff
 	}
 	if now == was {
-		return l.warm, nil
+		return l.Warm, nil
 	}
 	v := now.String()
 	if err := e.paneOpts(ctx, map[string]string{attention.OptWarm: v}); err != nil {
-		return l.warm, err
+		return l.Warm, err
 	}
-	e.changed(ctx)
+	e.Host.Changed(ctx)
 	return v, nil
 }
 
@@ -581,36 +514,36 @@ func (e *Env) compacted(ctx context.Context, k keep) error {
 	if err := e.saveKeep(ctx, k); err != nil {
 		return err
 	}
-	e.logf("keep %s: compacted session %s", e.Pane, k.Session)
+	e.Logf("keep %s: compacted session %s", e.Pane, k.Session)
 	e.logKeep(k, keptCompacted, "")
-	e.changed(ctx)
+	e.Host.Changed(ctx)
 	return nil
 }
 
 // compactFailed ends a compaction that did not end, and moves the session
 // when the adapter hands off.
-func (e *Env) compactFailed(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, k keep, why string) error {
+func (e *Env) compactFailed(ctx context.Context, w *Look, h spec.HandoffTurner, l Live, k keep, why string) error {
 	if err := e.paneOpts(ctx, map[string]string{OptKeep: ""}); err != nil {
 		return err
 	}
-	e.logf("keep %s: compaction failed: %s", e.Pane, why)
+	e.Logf("keep %s: compaction failed: %s", e.Pane, why)
 	e.logKeep(k, compactFailed, why)
 	if h == nil {
 		return e.disarm(ctx)
 	}
-	m := move{Version: moveVersion, Agent: w.a.Name(), Pane: e.Pane, Old: l.session, Trigger: store.TriggerFull, Before: k.Before}
-	why, err := e.fire(ctx, w, h, l, l.handoff, m)
+	m := move{Version: moveVersion, Agent: w.Agent.Name(), Pane: e.Pane, Old: l.Session, Trigger: store.TriggerFull, Before: k.Before}
+	why, err := e.fire(ctx, w, h, l, l.Opts, m)
 	if err != nil || why == "" {
 		return err
 	}
 	return e.skip(ctx, l, m, why, coldOf(why))
 }
 
-// warmTurn takes the events of the pane's ping: the agent's, not the
+// WarmTurn takes the events of the pane's ping: the agent's, not the
 // user's, which change nothing of the pane. kept is the pane's OptKeep.
 // ok is false for any other event; another prompt keeps the ping in the
 // session, and wrote says so. The caller holds the lock.
-func (e *Env) warmTurn(ctx context.Context, a Agent, ev spec.Event, kept string) (ok, wrote bool, err error) {
+func (e *Env) WarmTurn(ctx context.Context, a spec.Agent, ev spec.Event, kept string) (ok, wrote bool, err error) {
 	wr, warms := a.(spec.Warmer)
 	if !warms || ev.By != "" {
 		return false, false, nil
@@ -620,7 +553,7 @@ func (e *Env) warmTurn(ctx context.Context, a Agent, ev spec.Event, kept string)
 		return false, false, nil
 	}
 	k, has := readKeep(kept)
-	if !has || k.Kind != keepWarm || ev.SessionID != k.Session || !k.underWay(e.now()) {
+	if !has || k.Kind != keepWarm || ev.SessionID != k.Session || !k.underWay(e.Now()) {
 		return false, false, nil
 	}
 	if ev.Submitted && !ping {
@@ -670,7 +603,7 @@ func (e *Env) Compact(ctx context.Context, timeout time.Duration) error {
 	defer tick.Stop()
 	for {
 		if c.Compacted(transcript, time.UnixMilli(k.Typed)) {
-			unlock := e.lock(ctx)
+			unlock := e.Host.Lock(ctx)
 			defer unlock()
 			if v, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+OptKeep+"}"); err != nil {
 				return err
@@ -680,10 +613,10 @@ func (e *Env) Compact(ctx context.Context, timeout time.Duration) error {
 			if err := e.compacted(ctx, k); err != nil {
 				return err
 			}
-			e.wake(e.Pane, wakeLook)
+			e.Host.Wake(e.Pane)
 			return nil
 		}
-		if !e.now().Before(time.UnixMilli(k.Deadline)) {
+		if !e.Now().Before(time.UnixMilli(k.Deadline)) {
 			return errors.Join(ErrNotCompacted, e.clearKeep(ctx, k, "not done in "+timeout.String()))
 		}
 		select {
@@ -700,7 +633,7 @@ func (e *Env) Compact(ctx context.Context, timeout time.Duration) error {
 func (e *Env) clearKeep(ctx context.Context, k keep, why string) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 	defer cancel()
-	defer e.lock(ctx)()
+	defer e.Host.Lock(ctx)()
 	if why != "" {
 		e.logKeep(k, compactFailed, why)
 	}
@@ -714,38 +647,34 @@ func (e *Env) clearKeep(ctx context.Context, k keep, why string) error {
 	if err := e.paneOpts(ctx, map[string]string{OptKeep: ""}); err != nil {
 		return err
 	}
-	e.wake(e.Pane, wakeLook)
+	e.Host.Wake(e.Pane)
 	return nil
 }
 
 // startCompact types the compaction in, under the lock; c is nil when the
 // pane's agent moves instead.
 func (e *Env) startCompact(ctx context.Context, timeout time.Duration) (k keep, c spec.Compactor, transcript string, err error) {
-	defer e.lock(ctx)()
-	l, err := e.readLive(ctx)
+	defer e.Host.Lock(ctx)()
+	l, err := e.Host.Live(ctx, e.Pane)
 	if err != nil {
 		return keep{}, nil, "", err
 	}
-	tree := proc.ProcessTree()
-	pid := 0
-	if l.session != "" && tree != nil {
-		pid = proc.FirstAgentBelow(l.panePid, e.Registry.ProcessNames(), tree)
+	pid, err := e.Host.AgentPid(l)
+	if err != nil {
+		return keep{}, nil, "", err
 	}
-	if pid <= 0 {
-		return keep{}, nil, "", ErrNoAgentRuns
-	}
-	return e.compactNow(ctx, &watchState{a: e.Registry.Get(l.agent), process: pid}, l, timeout)
+	return e.compactNow(ctx, &Look{WatchState: &WatchState{}, Agent: e.Registry.Get(l.Agent), Process: pid}, l, timeout)
 }
 
 // compactNow types in the compaction of w's agent, or starts its move. The
 // caller holds the lock.
-func (e *Env) compactNow(ctx context.Context, w *watchState, l live, timeout time.Duration) (k keep, c spec.Compactor, transcript string, err error) {
-	a := w.a
-	if l.inTurn() || l.held || e.busy(l) {
+func (e *Env) compactNow(ctx context.Context, w *Look, l Live, timeout time.Duration) (k keep, c spec.Compactor, transcript string, err error) {
+	a := w.Agent
+	if l.InTurn || l.Held || (MovingAt(l.Move, e.Now()) || KeepingAt(l.Keep, e.Now())) {
 		return keep{}, nil, "", ErrAgentBusy
 	}
 	if c, ok := a.(spec.Compactor); ok {
-		l.handoff.timeout = timeout
+		l.Opts.timeout = timeout
 		var why string
 		k, why, err = e.startKeep(ctx, w, l, keep{Kind: keepCompact, ByCommand: true, Before: e.contextOf(a, l)}, c.CompactInput())
 		if err != nil {
@@ -754,20 +683,20 @@ func (e *Env) compactNow(ctx context.Context, w *watchState, l live, timeout tim
 		if why != "" {
 			return keep{}, nil, "", fmt.Errorf("%w: %s", ErrAgentBusy, why)
 		}
-		return k, c, l.transcript, nil
+		return k, c, l.Transcript, nil
 	}
 	h, ok := a.(spec.Handoffer)
 	if !ok {
 		return keep{}, nil, "", fmt.Errorf("%s keeps no context of its own and does not move", a.Name())
 	}
-	m := move{Version: moveVersion, Agent: a.Name(), Pane: e.Pane, Old: l.session, Trigger: store.TriggerFull, Before: e.contextOf(a, l)}
-	why, err := e.fire(ctx, w, h, l, l.handoff, m)
+	m := move{Version: moveVersion, Agent: a.Name(), Pane: e.Pane, Old: l.Session, Trigger: store.TriggerFull, Before: e.contextOf(a, l)}
+	why, err := e.fire(ctx, w, h, l, l.Opts, m)
 	if err != nil {
 		return keep{}, nil, "", err
 	}
 	if why != "" {
 		return keep{}, nil, "", fmt.Errorf("%w: %s", ErrAgentBusy, why)
 	}
-	e.wake(e.Pane, wakeLook) // its watcher takes the move on
+	e.Host.Wake(e.Pane) // its watcher takes the move on
 	return keep{}, nil, "", nil
 }

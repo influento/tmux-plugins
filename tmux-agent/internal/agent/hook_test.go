@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
-	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
@@ -422,7 +422,7 @@ func TestParseLive(t *testing.T) {
 			t.Errorf("liveFormat still queries unread option %q", dropped)
 		}
 	}
-	if got, want := len(strings.Split(liveFormat, "\x1f")), len(liveSpec)+handoffFields; got != want {
+	if got, want := len(strings.Split(liveFormat, "\x1f")), len(liveSpec)+handoff.OptsFields; got != want {
 		t.Fatalf("liveFormat has %d fields, want %d", got, want)
 	}
 
@@ -430,7 +430,7 @@ func TestParseLive(t *testing.T) {
 		t.Fatalf("parseLive empty = %v, want errPaneGone", err)
 	}
 
-	vals := make([]string, len(liveSpec)+handoffFields)
+	vals := make([]string, len(liveSpec)+handoff.OptsFields)
 	set := func(format, v string) {
 		for i, col := range liveSpec {
 			if col.format == format {
@@ -447,13 +447,13 @@ func TestParseLive(t *testing.T) {
 	set("#{"+attention.OptSubagents+"}", "a1 a2")
 	set("#{"+optHeld+"}", heldTasks)
 	set("#{pane_pid}", "4242")
-	set("#{"+optTurnEnded+"}", "1700000000123")
+	set("#{"+handoff.OptTurnEnded+"}", "1700000000123")
 	set("#{pane_id}", "%7")
 	set("#{window_id}", "@3")
 	set("#{@attention_failed}", "1")
 	set("#{"+optCleared+"}", "old-sess")
 	set("#{"+attention.OptWait+"}", "chan-w")
-	vals[len(liveSpec)] = optionOff // OptHandoff
+	vals[len(liveSpec)] = handoff.OptionOff // OptHandoff
 
 	got, err := parseLive("%7", strings.Join(vals, "\x1f"))
 	if err != nil {
@@ -474,8 +474,8 @@ func TestParseLive(t *testing.T) {
 	if got.pane != "%7" || got.windowID != "@3" || !got.flagFailed || got.cleared != "old-sess" || got.promptWait != "chan-w" {
 		t.Errorf("tail fields: pane=%q windowID=%q flagFailed=%v cleared=%q", got.pane, got.windowID, got.flagFailed, got.cleared)
 	}
-	if got.handoff.on || got.handoff.mode != optionOff {
-		t.Errorf("handoff = %+v, want on=false mode=%q", got.handoff, optionOff)
+	if got.handoff.On || got.handoff.Mode != handoff.OptionOff {
+		t.Errorf("handoff = %+v, want on=false mode=%q", got.handoff, handoff.OptionOff)
 	}
 }
 
@@ -689,7 +689,7 @@ func (f outputHookTmux) LoadBuffer(context.Context, string, []byte) error { retu
 func TestReadHookLiveFieldWithDelimiter(t *testing.T) {
 	t.Parallel()
 
-	vals := make([]string, len(liveSpec)+handoffFields)
+	vals := make([]string, len(liveSpec)+handoff.OptsFields)
 	set := func(format, v string) {
 		for i, col := range liveSpec {
 			if col.format == format {

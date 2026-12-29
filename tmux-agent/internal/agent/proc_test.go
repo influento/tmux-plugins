@@ -19,26 +19,6 @@ func fakeProcs(t *testing.T, procs map[int][]string) {
 	t.Cleanup(func() { proc.Root = old })
 }
 
-// A keep's or move's process lives while it runs under the start time the
-// record holds, and a zombie has ended.
-func TestRecordProcessLives(t *testing.T) {
-	fakeProcs(t, map[int][]string{
-		7: {"1", "S", "node", "node"},
-		8: {"1", "Z", "node", "node"},
-	})
-	proctest.SetStarts(t, proc.Root, 1700000000, map[int]int64{7: 250, 8: 260})
-	k := keep{Pid: 7, Start: "250"}
-	m := move{Pid: 7, Start: "250"}
-	if !k.processLives() || !m.processLives() {
-		t.Errorf("a live process: keep %v, move %v, want both true", k.processLives(), m.processLives())
-	}
-	k.Pid, m.Pid = 8, 8
-	k.Start, m.Start = "260", "260"
-	if k.processLives() || m.processLives() {
-		t.Errorf("a zombie: keep %v, move %v, want both false", k.processLives(), m.processLives())
-	}
-}
-
 func TestRenamedRecordsFreeNameInBox(t *testing.T) {
 	st := &store.Store{Dir: t.TempDir()}
 	if err := st.SaveBox(store.BoxMeta{Box: "agent-55.scope", WindowID: "@1", Window: "proj-a", Server: proctest.Server}); err != nil {

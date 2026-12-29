@@ -10,7 +10,6 @@ import (
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -117,24 +116,6 @@ func statusUsage(s spec.Status, held string) string {
 		return used + "@" + strconv.FormatInt(l.Resets.Unix(), 10)
 	}
 	return text(s.FiveHour, five) + " " + text(s.SevenDay, seven)
-}
-
-// fiveHour is the use of the 5-hour limit, in percent, in the pane's last
-// reading; ok is false for none, and for one whose window is over by now.
-func (l live) fiveHour(now time.Time) (used float64, ok bool) {
-	five, _, _ := strings.Cut(l.usage, " ")
-	text, resets, timed := strings.Cut(five, "@")
-	used, err := strconv.ParseFloat(text, 64)
-	if err != nil {
-		return 0, false // "-": not told
-	}
-	if timed {
-		at, err := strconv.ParseInt(resets, 10, 64)
-		if err != nil || !now.Before(time.Unix(at, 0)) {
-			return 0, false
-		}
-	}
-	return used, true
 }
 
 // keepUsage logs a reading that is news. The log comes first: a reading it

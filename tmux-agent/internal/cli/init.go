@@ -8,6 +8,7 @@ import (
 
 	"github.com/influento/tmux-plugins/internal/hookjob"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
 )
@@ -103,7 +104,7 @@ func (a *app) tmuxInit(ctx context.Context) error {
 			// whose handoff waits for the user to leave: armed, or ready to
 			// switch; or whose window closes once the user saw it.
 			cmd = fmt.Sprintf(`if-shell -F "#{||:#{||:#{&&:#{%s},#{!=:#{%s},#{%s}}},#{%s}},#{||:#{||:#{%s},#{%s}},#{%s}}}" '%s'`, agent.OptName, agent.OptName, agent.OptNameGiven,
-				agent.OptPromptHeld, agent.OptArmed, agent.OptMove, attention.OptClosing, cmd)
+				agent.OptPromptHeld, handoff.OptArmed, handoff.OptMove, attention.OptClosing, cmd)
 		}
 		if h.event == "after-select-pane" {
 			cmd += " ; " + sidebar.RecordLast

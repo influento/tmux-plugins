@@ -12,9 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -109,19 +108,12 @@ func TestPromptQueuedDoesNotFlagDraft(t *testing.T) {
 		t.Fatalf("holdPrompt: %v", err)
 	}
 
-	l, err := e.readLive(ctx)
-	if err != nil {
-		t.Fatalf("readLive: %v", err)
-	}
 	// A second prompt arriving while another is already queued must not be
 	// mistaken for a user draft in the input box.
 	if by, err := e.holdsPrompt(ctx, pane, a); err != nil {
 		t.Fatalf("holdsPrompt: %v", err)
 	} else if by != "" {
 		t.Fatalf("holdsPrompt = %q on empty box with queued prompt; want none (queueing is separate from user draft)", by)
-	}
-	if !e.idle(t.Context(), &watchState{a: a, process: os.Getpid()}, l) {
-		t.Errorf("idle = false for Idler with no StatusFile, want true")
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
@@ -94,12 +95,12 @@ func (e *Env) startClear(ctx context.Context) (a Agent, oldSession string, alrea
 		return nil, "", false, fmt.Errorf("%s does not support clearing its session", a.Name())
 	}
 	if l.inTurn() || l.held || e.busy(l) || l.promptsHeld > 0 {
-		return nil, "", false, ErrAgentBusy
+		return nil, "", false, handoff.ErrAgentBusy
 	}
 	if by, err := e.holdsPrompt(ctx, e.Pane, a); err != nil {
 		return nil, "", false, err
 	} else if by != "" {
-		return nil, "", false, fmt.Errorf("%w: %s", ErrAgentBusy, strings.TrimSpace(by))
+		return nil, "", false, fmt.Errorf("%w: %s", handoff.ErrAgentBusy, strings.TrimSpace(by))
 	}
 	if _, isEmptyChat := a.(spec.EmptyChatReader); isEmptyChat && l.session == "" {
 		return a, "", true, nil

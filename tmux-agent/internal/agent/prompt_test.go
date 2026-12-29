@@ -12,10 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/files"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
-	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
@@ -30,30 +31,16 @@ func TestAgentPaneMovingUsesEnvNow(t *testing.T) {
 	base := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC)
 	deadline := base.Add(time.Minute).UnixMilli()
 
-	movePath := filepath.Join(t.TempDir(), moveFile)
-	moveBytes, err := json.Marshal(move{
-		Version:  moveVersion,
-		Step:     moveTyped,
-		Deadline: deadline,
-		Pid:      os.Getpid(),
-		Start:    self.Start,
-		Old:      "s-1",
-	})
+	movePath := filepath.Join(t.TempDir(), "move.json")
+	moveBytes, err := json.Marshal(map[string]any{"version": 1, "step": "typed", "deadline": deadline, "pid": os.Getpid(), "start": self.Start, "old": "s-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeFile(movePath, moveBytes); err != nil {
+	if err := files.Write(movePath, moveBytes); err != nil {
 		t.Fatal(err)
 	}
 
-	keepBytes, err := json.Marshal(keep{
-		Kind:     keepWarm,
-		Step:     keepIsTyped,
-		Deadline: deadline,
-		Pid:      os.Getpid(),
-		Start:    self.Start,
-		Session:  "s-1",
-	})
+	keepBytes, err := json.Marshal(map[string]any{"kind": "warm", "step": "typed", "deadline": deadline, "pid": os.Getpid(), "start": self.Start, "session": "s-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,12 +58,12 @@ func TestAgentPaneMovingUsesEnvNow(t *testing.T) {
 		opt  string
 		val  string
 	}{
-		{"move", OptMove, movePath},
-		{"keep", OptKeep, string(keepBytes)},
+		{"move", handoff.OptMove, movePath},
+		{"keep", handoff.OptKeep, string(keepBytes)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s.MustTmux(t, "set-option", "-pu", "-t", pane, OptMove,
-				";", "set-option", "-pu", "-t", pane, OptKeep,
+			s.MustTmux(t, "set-option", "-pu", "-t", pane, handoff.OptMove,
+				";", "set-option", "-pu", "-t", pane, handoff.OptKeep,
 				";", "set-option", "-p", "-t", pane, tc.opt, tc.val)
 
 			now = base

@@ -1,11 +1,10 @@
-package agent
+package handoff
 
 import (
 	"path/filepath"
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
 	"github.com/influento/tmux-plugins/tmux-agent/internal/tally"
 )
 
@@ -13,7 +12,7 @@ import (
 // the handoff log, the model calls of each session it names, and each
 // move's handoff turn from its record. A session whose transcript is gone
 // has no calls.
-func (e *Env) MoveData(a Agent) (tally.MoveData, error) {
+func (e *Env) MoveData(a spec.Agent) (tally.MoveData, error) {
 	d := tally.MoveData{Calls: map[string][]tally.MoveCall{}, Turns: map[string]tally.MoveTurn{}, Names: map[string]string{}}
 	if e.Store == nil {
 		return d, nil
@@ -39,7 +38,7 @@ func (e *Env) MoveData(a Agent) (tally.MoveData, error) {
 			named[h.New] = true
 		}
 	}
-	files, err := ur.Transcripts(e.getenv)
+	files, err := ur.Transcripts(e.Getenv)
 	if err != nil {
 		return d, err
 	}
@@ -49,7 +48,7 @@ func (e *Env) MoveData(a Agent) (tally.MoveData, error) {
 		}
 		read, err := ur.ReadUsage(f.Transcript, 0, nil)
 		if err != nil {
-			e.logf("tokens moves: %s: %v", f.Session, err)
+			e.Logf("tokens moves: %s: %v", f.Session, err)
 			continue
 		}
 		if read.Name != "" {

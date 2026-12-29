@@ -9,10 +9,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
-	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
@@ -296,7 +295,7 @@ func (e *Env) applyLocked(ctx context.Context, a Agent, ev spec.Event, peer stri
 	}
 	h.head, h.procs = head, procs
 	if h.liveErr == nil {
-		ping, wrote, err := e.warmTurn(ctx, a, ev, h.live.keep)
+		ping, wrote, err := e.handoffEnv().WarmTurn(ctx, a, ev, h.live.keep)
 		if err != nil || ping {
 			return err // the agent's own: nothing of the pane changes
 		}
@@ -472,10 +471,10 @@ func (e *Env) sessionStart(ctx context.Context, a Agent, ev spec.Event, h hookRe
 	if err := e.start(ctx, a, ev, l, h.owners); err != nil {
 		return err
 	}
-	if err := e.moveStart(ctx, a, ev, l); err != nil {
+	if err := e.handoffEnv().MoveStart(ctx, a, ev, l.forHandoff()); err != nil {
 		return err
 	}
-	if err := e.armResumed(ctx, a, ev, l); err != nil {
+	if err := e.handoffEnv().ArmResumed(ctx, a, ev, l.forHandoff()); err != nil {
 		return err
 	}
 	// The pane as start left it.
@@ -487,7 +486,7 @@ func (e *Env) sessionStart(ctx context.Context, a Agent, ev spec.Event, h hookRe
 // subagents.
 func (e *Env) inSession(ctx context.Context, a Agent, ev spec.Event, h hookRead) error {
 	l := h.live
-	if ev.Submitted && ev.By == "" && e.hold(ctx, a, ev, l) {
+	if ev.Submitted && ev.By == "" && e.handoffEnv().Hold(ctx, a, ev, l.forHandoff()) {
 		return nil // the session never sees it
 	}
 	session := l.session
@@ -507,12 +506,16 @@ func (e *Env) inSession(ctx context.Context, a Agent, ev spec.Event, h hookRead)
 		if ev.By == "" {
 			e.limits(a)
 		}
-		// It changes l, for the refresh too.
-		if err = e.moveAnswer(ctx, a, ev, &l, session); err != nil {
+		var stopped bool
+		stopped, err = e.handoffEnv().MoveAnswer(ctx, a, ev, l.forHandoff(), session)
+		if err != nil {
 			return err
 		}
+		if stopped { // as the stop left the pane, for the refresh too
+			l.move, l.armed, l.rest = "", false, true
+		}
 		if err = e.turnEnd(ctx, a, ev, l, session, h.procs); err == nil {
-			err = e.jobsCame(ctx, a, ev, l, session)
+			err = e.handoffEnv().JobsCame(ctx, a, ev, l.forHandoff(), session)
 		}
 	case spec.SubagentStart:
 		err = e.subagentStart(ctx, a, ev, l, session)
@@ -533,7 +536,7 @@ func (e *Env) inTurn(ctx context.Context, a Agent, ev spec.Event, l live, sessio
 			return err
 		}
 	}
-	if err := e.moveTurn(ctx, a, ev, l, session); err != nil {
+	if err := e.handoffEnv().MoveTurn(ctx, a, ev, l.forHandoff(), session); err != nil {
 		return err
 	}
 	if ev.Kind == spec.NeedsInput {

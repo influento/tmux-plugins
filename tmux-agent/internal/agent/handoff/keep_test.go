@@ -1,4 +1,4 @@
-package agent
+package handoff
 
 import (
 	"context"
@@ -13,10 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
-	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -25,7 +24,7 @@ import (
 // a context of 200k tokens, that always idles at an empty box. What it types
 // in the test's pane is a shell's command line.
 type keeper struct {
-	Generic
+	spec.Generic
 	spec.Handoffer // nil: only what the steps ask is here
 	expiry         time.Time
 }
@@ -70,23 +69,18 @@ func keepPane(t *testing.T, now time.Time) (*tmuxtest.Server, *Env) {
 	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
 	s.MustTmux(t, "set-option", "-p", "-t", pane, OptHandoff, "on", ";", "set-option", "-p", "-t", pane, OptArmed, "1")
 	dir := t.TempDir()
-	return s, &Env{
-		Tmux: s.Client, Pane: pane, Store: &store.Store{Dir: filepath.Join(dir, "state")},
-		Core:   &attention.Core{Tmux: s.Client},
-		Now:    func() time.Time { return now },
-		Getenv: func(k string) string { return map[string]string{"HOME": dir}[k] },
-	}
+	return s, newEnv(s.Client, pane, dir, func() time.Time { return now })
 }
 
 // liveNow is the pane's live record, of session s-1, whose turn ended at
 // ended, at share percent of its context.
-func liveNow(t *testing.T, e *Env, a Agent, share string, ended time.Time) live {
+func liveNow(t *testing.T, e *Env, a spec.Agent, share string, ended time.Time) Live {
 	t.Helper()
-	l, err := e.readLive(context.Background())
+	l, err := e.Host.Live(context.Background(), e.Pane)
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.agent, l.session, l.context, l.turnEnded, l.transcript = a.Name(), "s-1", share, ended, "t.jsonl"
+	l.Agent, l.Session, l.Context, l.TurnEnded, l.Transcript = a.Name(), "s-1", share, ended, "t.jsonl"
 	return l
 }
 
@@ -144,8 +138,8 @@ func TestFullCompacts(t *testing.T) {
 			s, e := keepPane(t, now)
 			a := compacter{keeper: keeper{Generic: "fakeagent", expiry: now.Add(2 * time.Hour)}}
 			l := liveNow(t, e, a, tc.share, now)
-			l.subagents = tc.subagents
-			if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
+			l.Subagents = tc.subagents
+			if err := e.armed(context.Background(), lookAt(a, os.Getpid()), a, l); err != nil {
 				t.Fatal(err)
 			}
 			if !tc.typed {
@@ -178,7 +172,7 @@ func TestFullCompactFails(t *testing.T) {
 		Kind: keepCompact, Step: keepIsTyped, Typed: now.Add(-5 * time.Minute).UnixMilli(), Deadline: now.UnixMilli(),
 		Pid: os.Getpid(), Start: p.Start, Session: "s-1", Agent: a.Name(),
 	}
-	if err := e.keepStep(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l, k); err != nil {
+	if err := e.keepStep(context.Background(), lookAt(a, os.Getpid()), a, l, k); err != nil {
 		t.Fatal(err)
 	}
 	waitTyped(t, s, e.Pane, "handoff-now")
@@ -207,7 +201,7 @@ func TestCompactDoneSchedulesLook(t *testing.T) {
 		Kind: keepCompact, Step: keepIsTyped, Typed: now.Add(-10 * time.Second).UnixMilli(), Deadline: now.Add(time.Minute).UnixMilli(),
 		Pid: os.Getpid(), Start: p.Start, Session: "s-1", Agent: a.Name(),
 	}
-	w := &watchState{a: a, process: os.Getpid()}
+	w := lookAt(a, os.Getpid())
 	if err := e.keepStep(context.Background(), w, a, l, k); err != nil {
 		t.Fatal(err)
 	}
@@ -215,15 +209,15 @@ func TestCompactDoneSchedulesLook(t *testing.T) {
 		t.Fatalf("w.next = %v, want > 0 to re-arm handoff after compact", w.next)
 	}
 	l2 := liveNow(t, e, a, "92", now.Add(-time.Minute))
-	if got, ok := readKeep(l2.keep); !ok || got.Step != keepIsDone {
-		t.Fatalf("OptKeep = %q, want step %s", l2.keep, keepIsDone)
+	if got, ok := readKeep(l2.Keep); !ok || got.Step != keepIsDone {
+		t.Fatalf("OptKeep = %q, want step %s", l2.Keep, keepIsDone)
 	}
-	if err := e.moveStep(context.Background(), w, l2); err != nil {
+	if err := e.Step(context.Background(), w, l2); err != nil {
 		t.Fatal(err)
 	}
 	typedNone(t, s, e.Pane, "compact-now")
 	if want := time.Hour - defaultLead; w.next != want {
-		t.Errorf("w.next after moveStep = %v, want %v", w.next, want)
+		t.Errorf("w.next after Step = %v, want %v", w.next, want)
 	}
 }
 
@@ -240,8 +234,8 @@ func TestCompactedSinceTurnMoves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.keep = string(k)
-	if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
+	l.Keep = string(k)
+	if err := e.armed(context.Background(), lookAt(a, os.Getpid()), a, l); err != nil {
 		t.Fatal(err)
 	}
 	waitTyped(t, s, e.Pane, "handoff-now")
@@ -270,7 +264,7 @@ func TestWarmCap(t *testing.T) {
 			s, e := keepPane(t, now)
 			a := warmer{keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}}
 			l := liveNow(t, e, a, "40", now.Add(-tc.ended))
-			if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
+			if err := e.armed(context.Background(), lookAt(a, os.Getpid()), a, l); err != nil {
 				t.Fatal(err)
 			}
 			if tc.typed {
@@ -324,10 +318,10 @@ func TestWarmForAgent(t *testing.T) {
 			if len(tc.opts) > 0 {
 				s.MustTmux(t, append([]string{"set-option", "-g"}, tc.opts...)...)
 			}
-			a := warmerFor{warmer{keeper{Generic: Generic(tc.agent), expiry: now.Add(time.Minute)}}, tc.limit}
+			a := warmerFor{warmer{keeper{Generic: spec.Generic(tc.agent), expiry: now.Add(time.Minute)}}, tc.limit}
 			l := liveNow(t, e, a, "40", now.Add(-13*time.Hour))
-			l.warm = attention.Warm{Since: now.Add(-13 * time.Hour).Unix(), Until: now.Add(time.Minute).Unix()}.String() // cacheStep's, before the look
-			if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
+			l.Warm = attention.Warm{Since: now.Add(-13 * time.Hour).Unix(), Until: now.Add(time.Minute).Unix()}.String() // CacheStep's, before the look
+			if err := e.armed(context.Background(), lookAt(a, os.Getpid()), a, l); err != nil {
 				t.Fatal(err)
 			}
 			if tc.over == "" {
@@ -380,27 +374,21 @@ func TestWarmForOptionError(t *testing.T) {
 	wantErr := errors.New("tmux output failed")
 	a := warmer{keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}}
 	ft := &errWarmForTmux{want: "#{" + optWarmFor + "_" + a.Name() + "}", err: wantErr}
-	e := &Env{
-		Tmux:  ft,
-		Pane:  "%1",
-		Store: &store.Store{Dir: t.TempDir()},
-		Core:  &attention.Core{Tmux: ft},
-		Now:   func() time.Time { return now },
-	}
-	o := handoffOpts{on: true, full: 90, lead: 2 * time.Minute, warmFor: 10 * time.Hour, warmForSet: true}
+	e := newEnv(ft, "%1", t.TempDir(), func() time.Time { return now })
+	o := Opts{On: true, full: 90, lead: 2 * time.Minute, warmFor: 10 * time.Hour, warmForSet: true}
 	if d, err := e.warmFor(context.Background(), a, a, o); !errors.Is(err, wantErr) || d != 0 {
 		t.Fatalf("warmFor = (%v, %v), want (0, %v)", d, err, wantErr)
 	}
-	l := live{
-		agent: a.Name(), session: "s-1", context: "40", turnEnded: now.Add(-time.Hour),
-		transcript: "t.jsonl", handoff: o,
+	l := Live{
+		Agent: a.Name(), Session: "s-1", Context: "40", TurnEnded: now.Add(-time.Hour),
+		Transcript: "t.jsonl", Opts: o,
 	}
-	w := &watchState{a: a, process: os.Getpid()}
+	w := lookAt(a, os.Getpid())
 	if err := e.armed(context.Background(), w, a, l); !errors.Is(err, wantErr) {
 		t.Fatalf("armed = %v, want %v", err, wantErr)
 	}
 	if w.next <= 0 {
-		t.Errorf("watchState.next = %v, want > 0", w.next)
+		t.Errorf("w.next = %v, want > 0", w.next)
 	}
 	if ft.runs != 0 {
 		t.Errorf("tmux Run/LoadBuffer called %d times, want 0", ft.runs)
@@ -417,7 +405,7 @@ func TestCompactWithoutOwn(t *testing.T) {
 	s, e := keepPane(t, now)
 	a := keeper{Generic: "fakeagent", expiry: now.Add(2 * time.Hour)}
 	l := liveNow(t, e, a, "40", now)
-	if _, c, _, err := e.compactNow(context.Background(), &watchState{a: a, process: os.Getpid()}, l, time.Minute); err != nil || c != nil {
+	if _, c, _, err := e.compactNow(context.Background(), lookAt(a, os.Getpid()), l, time.Minute); err != nil || c != nil {
 		t.Fatalf("compactNow: %v, %v; want a move", c, err)
 	}
 	waitTyped(t, s, e.Pane, "handoff-now")
@@ -436,15 +424,15 @@ func TestCompactNowReturnsSavedKeep(t *testing.T) {
 	l := liveNow(t, e, a, "40", now)
 	timeout := 2 * time.Minute
 
-	got, c, transcript, err := e.compactNow(context.Background(), &watchState{a: a, process: os.Getpid()}, l, timeout)
+	got, c, transcript, err := e.compactNow(context.Background(), lookAt(a, os.Getpid()), l, timeout)
 	if err != nil {
 		t.Fatalf("compactNow: %v", err)
 	}
 	if c == nil {
 		t.Fatal("compactNow returned nil Compactor")
 	}
-	if transcript != l.transcript {
-		t.Errorf("transcript = %q, want %q", transcript, l.transcript)
+	if transcript != l.Transcript {
+		t.Errorf("transcript = %q, want %q", transcript, l.Transcript)
 	}
 	waitTyped(t, s, e.Pane, "compact-now")
 
@@ -468,7 +456,7 @@ func TestCompactNowReturnsSavedKeep(t *testing.T) {
 
 // compacterOnly compacts its own context without implementing Handoffer.
 type compacterOnly struct {
-	Generic
+	spec.Generic
 	done bool
 }
 
@@ -491,7 +479,7 @@ func TestCompactorOnlyAutoCompacts(t *testing.T) {
 		s, e := keepPane(t, now)
 		a := compacterOnly{Generic: "fakeagent"}
 		l := liveNow(t, e, a, "92", now)
-		if err := e.moveStep(context.Background(), &watchState{a: a, process: os.Getpid()}, l); err != nil {
+		if err := e.Step(context.Background(), lookAt(a, os.Getpid()), l); err != nil {
 			t.Fatal(err)
 		}
 		waitTyped(t, s, e.Pane, "compact-now")
@@ -508,7 +496,7 @@ func TestCompactorOnlyAutoCompacts(t *testing.T) {
 		s, e := keepPane(t, now)
 		a := compacterOnly{Generic: "fakeagent"}
 		l := liveNow(t, e, a, "85", now)
-		if err := e.moveStep(context.Background(), &watchState{a: a, process: os.Getpid()}, l); err != nil {
+		if err := e.Step(context.Background(), lookAt(a, os.Getpid()), l); err != nil {
 			t.Fatal(err)
 		}
 		typedNone(t, s, e.Pane, "compact-now")
@@ -530,7 +518,7 @@ func TestCompactorOnlyAutoCompacts(t *testing.T) {
 			Kind: keepCompact, Step: keepIsTyped, Typed: now.Add(-5 * time.Minute).UnixMilli(), Deadline: now.UnixMilli(),
 			Pid: os.Getpid(), Start: p.Start, Session: "s-1", Agent: a.Name(),
 		}
-		if err := e.keepStep(context.Background(), &watchState{a: a, process: os.Getpid()}, nil, l, k); err != nil {
+		if err := e.keepStep(context.Background(), lookAt(a, os.Getpid()), nil, l, k); err != nil {
 			t.Fatal(err)
 		}
 		if moveRecorded(e) {
@@ -561,7 +549,7 @@ func TestWarmForShown(t *testing.T) {
 	}
 }
 
-// A compaction keeps the session, so a background job (heldTasks or
+// A compaction keeps the session, so a background job (HeldTasks or
 // BackgroundWork) must not skip it, for either a Handoffer+Compactor or a
 // Compactor-only adapter.
 func TestCompactBesideJob(t *testing.T) {
@@ -573,8 +561,8 @@ func TestCompactBesideJob(t *testing.T) {
 		s, e := keepPane(t, now)
 		a := compacter{keeper: keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}}
 		l := liveNow(t, e, a, "92", now)
-		l.held, l.heldBy = true, heldTasks
-		if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
+		l.Held, l.HeldBy = true, HeldTasks
+		if err := e.armed(context.Background(), lookAt(a, os.Getpid()), a, l); err != nil {
 			t.Fatal(err)
 		}
 		waitTyped(t, s, e.Pane, "compact-now")
@@ -591,8 +579,8 @@ func TestCompactBesideJob(t *testing.T) {
 		s, e := keepPane(t, now)
 		a := compacterOnly{Generic: "fakeagent"}
 		l := liveNow(t, e, a, "92", now)
-		l.held, l.heldBy = true, heldTasks
-		if err := e.moveStep(context.Background(), &watchState{a: a, process: os.Getpid()}, l); err != nil {
+		l.Held, l.HeldBy = true, HeldTasks
+		if err := e.Step(context.Background(), lookAt(a, os.Getpid()), l); err != nil {
 			t.Fatal(err)
 		}
 		waitTyped(t, s, e.Pane, "compact-now")
@@ -619,22 +607,22 @@ func TestHeldTurnSkips(t *testing.T) {
 		heldBy string
 		why    string
 	}{
-		{name: "a move beside a job", a: mover, heldBy: heldTasks, why: "background jobs run"},
-		{name: "a move a warmer is set to, beside a job", a: pinger, mode: HandoffMove, heldBy: heldTasks, why: "background jobs run"},
+		{name: "a move beside a job", a: mover, heldBy: HeldTasks, why: "background jobs run"},
+		{name: "a move a warmer is set to, beside a job", a: pinger, mode: ModeMove, heldBy: HeldTasks, why: "background jobs run"},
 		{name: "a ping beside runs", a: pinger, heldBy: heldRuns, why: "nested runs run"},
 		{name: "a ping beside Stop hooks", a: pinger, heldBy: heldHooks, why: "nested runs run"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s, e := keepPane(t, now)
-			a := tc.a.(Agent)
+			a := tc.a.(spec.Agent)
 			l := liveNow(t, e, a, "40", now.Add(-time.Hour))
-			l.held, l.heldBy = true, tc.heldBy
-			l.warm = attention.Warm{Since: now.Add(-time.Hour).Unix(), Until: now.Add(time.Minute).Unix()}.String() // cacheStep's, before the look
+			l.Held, l.HeldBy = true, tc.heldBy
+			l.Warm = attention.Warm{Since: now.Add(-time.Hour).Unix(), Until: now.Add(time.Minute).Unix()}.String() // CacheStep's, before the look
 			if tc.mode != "" {
-				l.handoff.mode = tc.mode
+				l.Opts.Mode = tc.mode
 			}
-			if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, tc.a, l); err != nil {
+			if err := e.armed(context.Background(), lookAt(a, os.Getpid()), tc.a, l); err != nil {
 				t.Fatal(err)
 			}
 			got := handoffLog(t, e)
@@ -663,7 +651,7 @@ func TestCacheStateOfHeldTurn(t *testing.T) {
 		name, heldBy string
 		shown        bool
 	}{
-		{name: "a job", heldBy: heldTasks, shown: true},
+		{name: "a job", heldBy: HeldTasks, shown: true},
 		{name: "runs", heldBy: heldRuns},
 		{name: "Stop hooks", heldBy: heldHooks},
 	} {
@@ -672,8 +660,8 @@ func TestCacheStateOfHeldTurn(t *testing.T) {
 			s, e := keepPane(t, now)
 			a := warmer{keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}}
 			l := liveNow(t, e, a, "40", now.Add(-time.Hour))
-			l.held, l.heldBy = true, tc.heldBy
-			v, err := e.cacheStep(context.Background(), &watchState{a: a, process: os.Getpid()}, l)
+			l.Held, l.HeldBy = true, tc.heldBy
+			v, err := e.CacheStep(context.Background(), lookAt(a, os.Getpid()), l)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -686,14 +674,14 @@ func TestCacheStateOfHeldTurn(t *testing.T) {
 }
 
 // warmerOnly is a Warmer with no Rewinder or Handoffer.
-type warmerOnly struct{ Generic }
+type warmerOnly struct{ spec.Generic }
 
 func (warmerOnly) WarmPrompt() string     { return "warm-now" }
 func (warmerOnly) WarmFor() time.Duration { return 12 * time.Hour }
 
 // rewinderOnly is a Warmer + Rewinder + DraftReader with no Handoffer.
 type rewinderOnly struct {
-	Generic
+	spec.Generic
 	holds   bool
 	draft   bool
 	key     string
@@ -739,7 +727,7 @@ func TestWarmRewindWithoutHandoffer(t *testing.T) {
 		Kind: keepWarm, Step: keepIsAnswered, Typed: now.Add(-time.Second).UnixMilli(), Deadline: now.Add(time.Minute).UnixMilli(),
 		Pid: os.Getpid(), Start: p.Start, Session: "s-1", Agent: a.Name(),
 	}
-	w := &watchState{a: a, process: os.Getpid()}
+	w := lookAt(a, os.Getpid())
 
 	// Step 1: answered -> types RewindInput and moves to rewinding.
 	if err := e.keepStep(context.Background(), w, nil, l, k); err != nil {
@@ -773,7 +761,7 @@ func TestWarmRewindWithoutHandoffer(t *testing.T) {
 	if !ok || got.Step != keepIsDone {
 		t.Fatalf("after clear: OptKeep = %+v (ok=%v), want step %s", got, ok, keepIsDone)
 	}
-	l.keep = s.Display(t, e.Pane, "#{"+OptKeep+"}")
+	l.Keep = s.Display(t, e.Pane, "#{"+OptKeep+"}")
 	if base := warmBase(l); !base.Equal(time.UnixMilli(k.Typed)) {
 		t.Errorf("warmBase = %v, want %v", base, time.UnixMilli(k.Typed))
 	}
@@ -803,9 +791,9 @@ func (g goalMover) ReadGoal(string, spec.GoalRead) spec.GoalRead { return spec.G
 // Each try to keep a session warm reads its goal on from the last try's read.
 func TestGoalReadGoesOn(t *testing.T) {
 	t.Parallel()
-	w := &watchState{a: goalWarmer{open: true}}
+	w := lookAt(goalWarmer{open: true}, 0)
 	for range 2 {
-		if why, _, err := (&Env{}).keepOrMove(context.Background(), w, nil, live{transcript: "t.jsonl"}, move{}, time.Hour); err != nil || why != whyGoal {
+		if why, _, err := (&Env{}).keepOrMove(context.Background(), w, nil, Live{Transcript: "t.jsonl"}, move{}, time.Hour); err != nil || why != whyGoal {
 			t.Fatalf("keepOrMove = %q, %v; want %q", why, err, whyGoal)
 		}
 	}
@@ -826,8 +814,8 @@ func TestOpenGoalSkips(t *testing.T) {
 	}{
 		{name: "ping, goal open", mode: "on", typed: "warm-now", open: true},
 		{name: "ping, no goal", mode: "on", typed: "warm-now"},
-		{name: "move, goal open", mode: HandoffMove, typed: "handoff-now", open: true},
-		{name: "move, no goal", mode: HandoffMove, typed: "handoff-now"},
+		{name: "move, goal open", mode: ModeMove, typed: "handoff-now", open: true},
+		{name: "move, no goal", mode: ModeMove, typed: "handoff-now"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -836,14 +824,14 @@ func TestOpenGoalSkips(t *testing.T) {
 				"set-option", "-p", "-t", e.Pane, attention.OptWarm, fmt.Sprintf("%d %d", now.Add(-time.Hour).Unix(), now.Add(time.Minute).Unix()))
 			k := keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}
 			var a interface {
-				Agent
+				spec.Agent
 				spec.Handoffer
 			} = goalMover{k, tc.open}
 			if tc.typed == "warm-now" {
 				a = goalWarmer{warmer{k}, tc.open}
 			}
 			l := liveNow(t, e, a, "40", now.Add(-time.Hour))
-			if err := e.armed(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l); err != nil {
+			if err := e.armed(context.Background(), lookAt(a, os.Getpid()), a, l); err != nil {
 				t.Fatal(err)
 			}
 			if !tc.open {
@@ -888,10 +876,10 @@ func compactTestPane(t *testing.T, now *time.Time, onCheck func() bool) (*tmuxte
 		t.Fatal(err)
 	}
 	a := hookCompacter{
-		compacter: compacter{keeper: keeper{Generic: Generic(p.Comm), expiry: now.Add(2 * time.Hour)}},
+		compacter: compacter{keeper: keeper{Generic: spec.Generic(p.Comm), expiry: now.Add(2 * time.Hour)}},
 		onCheck:   onCheck,
 	}
-	e.Registry = NewRegistry(a)
+	e.Registry = spec.NewRegistry(a)
 	s.MustTmux(t, "set-option", "-p", "-t", e.Pane, optAgent, a.Name(), ";",
 		"set-option", "-p", "-t", e.Pane, optSession, "s-1")
 	return s, e
@@ -998,7 +986,7 @@ func TestKeepStepScheduling(t *testing.T) {
 		_, e := keepPane(t, now)
 		a := compacter{keeper: keeper{Generic: "fakeagent", expiry: now.Add(time.Hour)}}
 		l := liveNow(t, e, a, "92", now.Add(-time.Minute))
-		w := &watchState{a: a, process: os.Getpid()}
+		w := lookAt(a, os.Getpid())
 		left := 30 * time.Second
 		if err := e.keepStep(context.Background(), w, a, l, baseKeep(keepCompact, keepIsTyped, left)); err != nil {
 			t.Fatal(err)
@@ -1013,7 +1001,7 @@ func TestKeepStepScheduling(t *testing.T) {
 		_, e := keepPane(t, now)
 		a := &rewinderOnly{Generic: "fakeagent"}
 		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
-		w := &watchState{a: a, process: os.Getpid()}
+		w := lookAt(a, os.Getpid())
 		left := 45 * time.Second
 		if err := e.keepStep(context.Background(), w, nil, l, baseKeep(keepWarm, keepIsTyped, left)); err != nil {
 			t.Fatal(err)
@@ -1034,7 +1022,7 @@ func TestKeepStepScheduling(t *testing.T) {
 		if err := e.saveKeep(context.Background(), k); err != nil {
 			t.Fatal(err)
 		}
-		w := &watchState{a: a, process: os.Getpid()}
+		w := lookAt(a, os.Getpid())
 		if err := e.keepStep(context.Background(), w, nil, l, k); err != nil {
 			t.Fatal(err)
 		}
@@ -1055,7 +1043,7 @@ func TestKeepStepScheduling(t *testing.T) {
 		k := baseKeep(keepWarm, keepIsAnswered, left)
 		k.Kept = true
 		e.Pane = "%999"
-		w := &watchState{a: a, process: os.Getpid()}
+		w := lookAt(a, os.Getpid())
 		if err := e.keepStep(context.Background(), w, nil, l, k); err == nil {
 			t.Fatal("keepStep = nil, want error for missing pane")
 		}
@@ -1070,7 +1058,7 @@ func TestKeepStepScheduling(t *testing.T) {
 		a := warmerOnly{Generic: "fakeagent"}
 		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
 		e.Pane = "%999"
-		w := &watchState{a: a, process: os.Getpid()}
+		w := lookAt(a, os.Getpid())
 		if err := e.keepStep(context.Background(), w, nil, l, baseKeep(keepWarm, keepIsAnswered, time.Minute)); err == nil {
 			t.Fatal("keepStep = nil, want error for missing pane")
 		}
@@ -1088,7 +1076,7 @@ func TestKeepStepScheduling(t *testing.T) {
 			onHolds: func() { e.Pane = "%999" },
 		}
 		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
-		w := &watchState{a: a, process: os.Getpid()}
+		w := lookAt(a, os.Getpid())
 		if err := e.keepStep(context.Background(), w, nil, l, baseKeep(keepWarm, keepIsRewinding, time.Minute)); err == nil {
 			t.Fatal("keepStep = nil, want error for missing pane")
 		}
@@ -1115,7 +1103,7 @@ func TestKeepStepScheduling(t *testing.T) {
 					onDraft: func() { e.Pane = "%999" },
 				}
 				l := liveNow(t, e, a, "25", now.Add(-time.Hour))
-				w := &watchState{a: a, process: os.Getpid()}
+				w := lookAt(a, os.Getpid())
 				if err := e.keepStep(context.Background(), w, tc.h, l, baseKeep(keepWarm, keepIsClearing, time.Minute)); err == nil {
 					t.Fatal("keepStep = nil, want error for missing pane")
 				}
@@ -1131,7 +1119,7 @@ func TestKeepStepScheduling(t *testing.T) {
 		_, e := keepPane(t, now)
 		a := &rewinderOnly{Generic: "fakeagent"}
 		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
-		w := &watchState{a: a, process: os.Getpid()}
+		w := lookAt(a, os.Getpid())
 		short := 50 * time.Millisecond
 		if err := e.keepStep(context.Background(), w, nil, l, baseKeep(keepWarm, keepIsRewinding, short)); err != nil {
 			t.Fatal(err)
@@ -1146,7 +1134,7 @@ func TestKeepStepScheduling(t *testing.T) {
 		_, e := keepPane(t, now)
 		a := &rewinderOnly{Generic: "fakeagent"}
 		l := liveNow(t, e, a, "25", now.Add(-time.Hour))
-		w := &watchState{a: a, process: os.Getpid()}
+		w := lookAt(a, os.Getpid())
 		if err := e.keepStep(context.Background(), w, nil, l, baseKeep(keepWarm, keepIsClearing, time.Minute)); err != nil {
 			t.Fatal(err)
 		}

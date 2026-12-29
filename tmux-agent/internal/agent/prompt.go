@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -77,8 +78,8 @@ var agentPaneFormat = strings.Join([]string{
 	"#{pane_id}", "#{window_id}", "#{window_name}", "#{session_name}",
 	"#{" + optAgent + "}", "#{" + optSession + "}", "#{" + optTranscript + "}",
 	"#{@attention}", "#{@attention_reason}", "#{" + attention.OptWait + "}", "#{pane_pid}",
-	"#{" + optPromptGot + "}", "#{" + OptMove + "}", "#{" + optState + "}", "#{" + optReason + "}",
-	"#{" + OptKeep + "}", "#{" + optRun + "}", "#{" + optOneShot + "}",
+	"#{" + optPromptGot + "}", "#{" + handoff.OptMove + "}", "#{" + optState + "}", "#{" + optReason + "}",
+	"#{" + handoff.OptKeep + "}", "#{" + optRun + "}", "#{" + optOneShot + "}",
 	"#{" + optCleared + "}", "#{" + optSchedule + "}",
 }, "\x1f")
 
@@ -93,7 +94,7 @@ func parseAgentPane(line string, now time.Time) AgentPane {
 	p := AgentPane{
 		Pane: f[0], Window: f[1], WindowName: f[2], TmuxSession: f[3],
 		Agent: f[4], Session: f[5], Transcript: f[6],
-		Flag: attention.State(f[7]), Reason: f[8], Wait: f[9], Pid: pid, Moving: movingAt(f[12], now) || keepingAt(f[15], now),
+		Flag: attention.State(f[7]), Reason: f[8], Wait: f[9], Pid: pid, Moving: handoff.MovingAt(f[12], now) || handoff.KeepingAt(f[15], now),
 		State: f[13], StateReason: f[14],
 		Run: f[16], OneShot: f[17] == "1", Cleared: f[18], Schedule: f[19],
 	}

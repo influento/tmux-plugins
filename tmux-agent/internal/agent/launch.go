@@ -16,10 +16,10 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/influento/tmux-plugins/internal/agentbox"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
-	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
@@ -385,7 +385,7 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	if oneShot {
 		shot = "1"
 	}
-	if err := errors.Join(e.dropMove(ctx, e.Pane), e.Core.Report(ctx, e.Pane, attention.Label{Source: HandoffSource})); err != nil {
+	if err := errors.Join(e.dropMove(ctx, e.Pane), e.Core.Report(ctx, e.Pane, attention.Label{Source: handoff.Source})); err != nil {
 		e.logf("move: %v", err)
 	}
 	opts := clearOpts(sessionOpts, afterTurnOpts)

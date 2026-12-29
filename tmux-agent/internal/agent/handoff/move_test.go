@@ -1,4 +1,4 @@
-package agent
+package handoff
 
 import (
 	"encoding/json"
@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/files"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc/proctest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
@@ -129,19 +131,19 @@ func TestUnderWay(t *testing.T) {
 		tc.change(&m)
 		data, err := json.Marshal(m)
 		if err == nil {
-			err = writeFile(path, data)
+			err = files.Write(path, data)
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := movingAt(path, now); got != tc.want {
+		if got := MovingAt(path, now); got != tc.want {
 			t.Errorf("%s: under way %v, want %v", tc.name, got, tc.want)
 		}
-		if got := (&Env{}).MoveStep(path); got != tc.step {
+		if got := (&Env{Now: func() time.Time { return now }}).MoveStep(path); got != tc.step {
 			t.Errorf("%s: step %q, want %q", tc.name, got, tc.step)
 		}
 	}
-	if movingAt(filepath.Join(t.TempDir(), "gone"), now) || movingAt("", now) {
+	if MovingAt(filepath.Join(t.TempDir(), "gone"), now) || MovingAt("", now) {
 		t.Error("a record that is gone is under way")
 	}
 }
@@ -150,7 +152,7 @@ func TestUnderWay(t *testing.T) {
 func TestHeld(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "s")
 	for _, p := range []string{"one", "two\nlines"} {
-		if err := appendHeld(dir, held{At: 1, From: fromUser, Prompt: p}); err != nil {
+		if err := appendHeld(dir, held{At: 1, From: FromUser, Prompt: p}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -164,7 +166,7 @@ func TestHeld(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := appendHeld(dir, held{At: 3, From: fromUser, Prompt: "three"}); err != nil {
+	if err := appendHeld(dir, held{At: 3, From: FromUser, Prompt: "three"}); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
@@ -180,5 +182,27 @@ func TestHeld(t *testing.T) {
 	note := missed(readHeld(dir))
 	if !strings.HasPrefix(note, missedHead) || !strings.Contains(note, "### 2: from the user, ") || !strings.HasSuffix(note, "\n\nthree") {
 		t.Errorf("note = %q", note)
+	}
+}
+
+// A keep's or move's process lives while it runs under the start time the
+// record holds, and a zombie has ended. Serial: it changes proc.Root.
+func TestRecordProcessLives(t *testing.T) {
+	old := proc.Root
+	proc.Root = proctest.Table(t, map[int][]string{
+		7: {"1", "S", "node", "node"},
+		8: {"1", "Z", "node", "node"},
+	})
+	t.Cleanup(func() { proc.Root = old })
+	proctest.SetStarts(t, proc.Root, 1700000000, map[int]int64{7: 250, 8: 260})
+	k := keep{Pid: 7, Start: "250"}
+	m := move{Pid: 7, Start: "250"}
+	if !k.processLives() || !m.processLives() {
+		t.Errorf("a live process: keep %v, move %v, want both true", k.processLives(), m.processLives())
+	}
+	k.Pid, m.Pid = 8, 8
+	k.Start, m.Start = "260", "260"
+	if k.processLives() || m.processLives() {
+		t.Errorf("a zombie: keep %v, move %v, want both false", k.processLives(), m.processLives())
 	}
 }

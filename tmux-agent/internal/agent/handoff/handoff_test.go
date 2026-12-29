@@ -1,4 +1,4 @@
-package agent
+package handoff
 
 import (
 	"context"
@@ -9,9 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -19,7 +18,7 @@ import (
 // lateCall is an agent that writes its turn's last call right after the
 // first read of its transcript; the call before it is of two hours ago.
 type lateCall struct {
-	Generic
+	spec.Generic
 	spec.Handoffer
 	reads  *int
 	called time.Time // when the turn's last call was
@@ -59,15 +58,10 @@ func TestCallWrittenDuringALook(t *testing.T) {
 	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
 	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
 	called := time.Now().Truncate(time.Second)
-	newEnv := func(t *testing.T) (*Env, lateCall) {
+	lateEnv := func(t *testing.T) (*Env, lateCall) {
 		t.Helper()
 		dir := t.TempDir()
-		return &Env{
-			Tmux: s.Client, Pane: pane, Store: &store.Store{Dir: filepath.Join(dir, "state")},
-			Core:   &attention.Core{Tmux: s.Client},
-			Now:    func() time.Time { return called },
-			Getenv: func(k string) string { return map[string]string{"HOME": dir}[k] },
-		}, lateCall{Generic: "fakeagent", reads: new(int), called: called}
+		return newEnv(s.Client, pane, dir, func() time.Time { return called }), lateCall{Generic: "fakeagent", reads: new(int), called: called}
 	}
 	logged := func(t *testing.T, e *Env) []store.Handoff {
 		t.Helper()
@@ -79,16 +73,16 @@ func TestCallWrittenDuringALook(t *testing.T) {
 	}
 
 	t.Run("the time a move fires", func(t *testing.T) {
-		e, a := newEnv(t)
+		e, a := lateEnv(t)
 		s.MustTmux(t, "set-option", "-p", "-t", pane, OptHandoff, "on", ";", "set-option", "-p", "-t", pane, OptArmed, "1")
 		want := strconv.FormatInt(called.Add(time.Hour-defaultLead).Unix(), 10)
 		for range 2 { // the write of the call has the watcher look again
-			l, err := e.readLive(context.Background())
+			l, err := e.Host.Live(context.Background(), e.Pane)
 			if err != nil {
 				t.Fatal(err)
 			}
-			l.session = "s-1"
-			if err := e.armed(context.Background(), &watchState{a: a}, a, l); err != nil {
+			l.Session = "s-1"
+			if err := e.armed(context.Background(), lookAt(a, 0), a, l); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -101,10 +95,10 @@ func TestCallWrittenDuringALook(t *testing.T) {
 	})
 
 	t.Run("the context after a move", func(t *testing.T) {
-		e, a := newEnv(t)
+		e, a := lateEnv(t)
 		m := move{Version: moveVersion, Step: moveOver, Pane: pane, Old: "s-1", New: "s-2"}
 		for range 2 {
-			if err := e.firstTurnOver(a, live{session: "s-2"}, m, false); err != nil {
+			if err := e.firstTurnOver(a, Live{Session: "s-2"}, m, false); err != nil {
 				t.Fatal(err)
 			}
 			if len(logged(t, e)) > 0 {
@@ -119,17 +113,17 @@ func TestCallWrittenDuringALook(t *testing.T) {
 	// A look acts on the options of the moment it read the pane: a lead
 	// set after that read waits for the next look.
 	t.Run("options set during a look", func(t *testing.T) {
-		e, a := newEnv(t)
+		e, a := lateEnv(t)
 		s.MustTmux(t, "set-option", "-p", "-t", pane, OptHandoff, "on", ";", "set-option", "-p", "-t", pane, OptArmed, "1",
 			";", "set-option", "-p", "-t", pane, optHandoffLead, "1m")
-		l, err := e.readLive(context.Background())
+		l, err := e.Host.Live(context.Background(), e.Pane)
 		if err != nil {
 			t.Fatal(err)
 		}
-		l.session = "s-1"
+		l.Session = "s-1"
 		s.MustTmux(t, "set-option", "-p", "-t", pane, optHandoffLead, "1h") // a move fires at once
 		for range 2 {
-			if err := e.armed(context.Background(), &watchState{a: a}, a, l); err != nil {
+			if err := e.armed(context.Background(), lookAt(a, 0), a, l); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -146,7 +140,7 @@ func TestCallWrittenDuringALook(t *testing.T) {
 // coldAt is an agent whose last call was requested at called; its cache
 // lasts an hour.
 type coldAt struct {
-	Generic
+	spec.Generic
 	spec.Handoffer
 	called time.Time
 }
@@ -169,22 +163,17 @@ func TestIdleMoveDefaultLead(t *testing.T) {
 	called := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	s.MustTmux(t, "set-option", "-p", "-t", pane, OptHandoff, "on", ";", "set-option", "-p", "-t", pane, OptArmed, "1")
 	now := called
-	e := &Env{
-		Tmux: s.Client, Pane: pane, Store: &store.Store{Dir: filepath.Join(t.TempDir(), "state")},
-		Core:   &attention.Core{Tmux: s.Client},
-		Now:    func() time.Time { return now },
-		Getenv: func(string) string { return "" },
-	}
+	e := newEnv(s.Client, pane, t.TempDir(), func() time.Time { return now })
 	a := coldAt{Generic: "fakeagent", called: called}
 	look := func(t *testing.T, at time.Time) []store.Handoff {
 		t.Helper()
 		now = at
-		l, err := e.readLive(context.Background())
+		l, err := e.Host.Live(context.Background(), e.Pane)
 		if err != nil {
 			t.Fatal(err)
 		}
-		l.session = "s-1"
-		if err := e.armed(context.Background(), &watchState{a: a}, a, l); err != nil {
+		l.Session = "s-1"
+		if err := e.armed(context.Background(), lookAt(a, 0), a, l); err != nil {
 			t.Fatal(err)
 		}
 		rows, err := store.ReadRows[store.Handoff](filepath.Join(e.Store.Dir, "handoffs.jsonl"))
@@ -226,21 +215,16 @@ func TestIdleMoveLeadOfTheHour(t *testing.T) {
 			s.MustTmux(t, "set-option", "-p", "-t", pane, OptHandoff, "on", ";", "set-option", "-p", "-t", pane, OptArmed, "1",
 				";", "set-option", "-p", "-t", pane, optHandoffLead, tc.lead)
 			now := called
-			e := &Env{
-				Tmux: s.Client, Pane: pane, Store: &store.Store{Dir: filepath.Join(t.TempDir(), "state")},
-				Core:   &attention.Core{Tmux: s.Client},
-				Now:    func() time.Time { return now },
-				Getenv: func(string) string { return "" },
-			}
+			e := newEnv(s.Client, pane, t.TempDir(), func() time.Time { return now })
 			a := coldAt{Generic: "fakeagent", called: called}
 			for _, at := range []time.Time{called, called.Add(time.Second)} {
 				now = at
-				l, err := e.readLive(context.Background())
+				l, err := e.Host.Live(context.Background(), e.Pane)
 				if err != nil {
 					t.Fatal(err)
 				}
-				l.session = "s-1"
-				if err := e.armed(context.Background(), &watchState{a: a}, a, l); err != nil {
+				l.Session = "s-1"
+				if err := e.armed(context.Background(), lookAt(a, 0), a, l); err != nil {
 					t.Fatal(err)
 				}
 				rows, err := store.ReadRows[store.Handoff](filepath.Join(e.Store.Dir, "handoffs.jsonl"))
@@ -268,13 +252,13 @@ func TestHandoffOnUnlessOff(t *testing.T) {
 	}{
 		{"", true},
 		{"on", true},
-		{HandoffMove, true},
+		{ModeMove, true},
 		{"off", false},
 	} {
 		t.Run("value="+tc.value, func(t *testing.T) {
-			f := make([]string, handoffFields)
+			f := make([]string, OptsFields)
 			f[0] = tc.value
-			if got := parseHandoffOpts(f).on; got != tc.on {
+			if got := ParseHandoffOpts(f).On; got != tc.on {
 				t.Errorf("@agent_handoff %q: on = %v, want %v", tc.value, got, tc.on)
 			}
 		})
@@ -298,11 +282,12 @@ func TestArmedStartTimeUsesEnvNow(t *testing.T) {
 		processAt time.Time
 		wantNext  time.Duration
 	}{
-		{"within startTime", now.Add(-time.Second), pauseRetry},
-		{"past startTime", now.Add(-startTime), waitLookEvery},
+		{"within StartTime", now.Add(-time.Second), PauseRetry},
+		{"past StartTime", now.Add(-StartTime), waitLookEvery},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := &watchState{a: a, process: os.Getpid(), processAt: tc.processAt}
+			w := lookAt(a, os.Getpid())
+			w.ProcessAt = tc.processAt
 			if err := e.armed(context.Background(), w, a, l); err != nil {
 				t.Fatal(err)
 			}
@@ -325,7 +310,7 @@ func TestPlanArmed(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name    string
-		a       Agent
+		a       spec.Agent
 		mode    string
 		context string
 		keep    string
@@ -340,15 +325,15 @@ func TestPlanArmed(t *testing.T) {
 		{"compacts, full", compacter{}, "", "95", "", armedPlan{full: true, keeps: true}, store.TriggerFull},
 		{"compacts, full at the default share", compacter{}, "", strconv.Itoa(defaultFull), "", armedPlan{full: true, keeps: true}, store.TriggerFull},
 		{"compacts, compacted since the turn's end", compacter{}, "", "95", string(compacted), armedPlan{}, store.TriggerIdle},
-		{"warms, idle, move", warmer{}, HandoffMove, "40", "", armedPlan{}, store.TriggerIdle},
-		{"compacts, full, move", compacter{}, HandoffMove, "95", "", armedPlan{full: true}, store.TriggerFull},
+		{"warms, idle, move", warmer{}, ModeMove, "40", "", armedPlan{}, store.TriggerIdle},
+		{"compacts, full, move", compacter{}, ModeMove, "95", "", armedPlan{full: true}, store.TriggerFull},
 		{"no share read", warmer{}, "", "", "", armedPlan{pings: true, keeps: true}, store.TriggerIdle},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := make([]string, handoffFields)
+			f := make([]string, OptsFields)
 			f[0] = tc.mode
-			l := live{handoff: parseHandoffOpts(f), context: tc.context, keep: tc.keep, turnEnded: ended}
-			got := planArmed(tc.a, l)
+			l := Live{Opts: ParseHandoffOpts(f), Context: tc.context, Keep: tc.keep, TurnEnded: ended}
+			got := evalArmedPolicy(capsOf(tc.a), l)
 			if got != tc.want {
 				t.Errorf("plan = %+v, want %+v", got, tc.want)
 			}
@@ -365,16 +350,16 @@ func TestRetryIn(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2020, 1, 1, 12, 0, 0, 0, time.UTC)
 	e := &Env{}
-	w := &watchState{a: keeper{}}
+	w := lookAt(keeper{}, 0)
 	for _, tc := range []struct {
 		why   string
 		pings bool
 		want  time.Duration
 	}{
-		{whyKeys, false, pauseRetry},
-		{whyKeys, true, pauseRetry},
-		{whyMode, true, waitLookEvery},
-		{whyMode, false, 0},
+		{WhyKeys, false, PauseRetry},
+		{WhyKeys, true, PauseRetry},
+		{WhyMode, true, waitLookEvery},
+		{WhyMode, false, 0},
 		{"the agent is working", true, 0},
 	} {
 		got, err := e.retryIn(context.Background(), w, tc.why, tc.pings, now)
@@ -424,4 +409,21 @@ func errText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// An agent that tells of no status file counts as idle.
+func TestIdleWithNoStatusFile(t *testing.T) {
+	t.Parallel()
+	e := &Env{Getenv: func(string) string { return "" }}
+	if !e.idle(context.Background(), lookAt(statusless{}, os.Getpid()), Live{Session: "s-1"}) {
+		t.Error("idle = false, want true")
+	}
+}
+
+type statusless struct{ spec.Generic }
+
+func (statusless) StatusFile(int, func(string) string) string { return "" }
+
+func (statusless) IdleSince(context.Context, int, string, func(string) string) (time.Time, bool) {
+	return time.Time{}, false
 }

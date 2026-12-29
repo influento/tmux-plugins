@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
 )
 
 // handoffCommand runs `handoff undo [PANE]`.
@@ -91,9 +92,9 @@ func mapAgentErr(target string, err error) error {
 		return exitWith(exitNoAgent, "no agent runs in %s", target)
 	case errors.Is(err, agent.ErrClosing):
 		return exitWith(exitNoAgent, "%s: %v", target, err)
-	case errors.Is(err, agent.ErrAgentBusy):
+	case errors.Is(err, handoff.ErrAgentBusy):
 		return exitWith(exitBusy, "%v", err)
-	case errors.Is(err, agent.ErrNotCompacted), errors.Is(err, agent.ErrNotCleared):
+	case errors.Is(err, handoff.ErrNotCompacted), errors.Is(err, agent.ErrNotCleared):
 		return exitWith(exitNoTurn, "%v", err)
 	default:
 		return err

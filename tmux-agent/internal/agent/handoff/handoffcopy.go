@@ -1,4 +1,4 @@
-package agent
+package handoff
 
 import (
 	"errors"
@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/files"
 )
 
 // What a handoff may copy from the session's own folder.
@@ -109,5 +111,5 @@ func copyRegular(src, dst string, room int64) (int64, error) {
 	case int64(len(data)) > limit:
 		return 0, errors.New("grew while it was copied")
 	}
-	return int64(len(data)), writeFile(dst, data)
+	return int64(len(data)), files.Write(dst, data)
 }
