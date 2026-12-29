@@ -1,4 +1,4 @@
-package agent
+package scan
 
 import (
 	"bytes"
@@ -45,18 +45,18 @@ type pastFile struct {
 	Reads map[string]pastRead
 }
 
-func (e *Env) loadPast() *pastReads {
+func (c *Config) loadPast() *pastReads {
 	build := ""
 	if self, err := os.Executable(); err == nil {
 		if fi, err := os.Stat(self); err == nil {
 			build = fmt.Sprintf("%d %d", fi.Size(), fi.ModTime().UnixNano())
 		}
 	}
-	k := &pastReads{build: build, path: filepath.Join(store.RuntimeDir(e.getenv), "resume.gob"), logf: e.logf, now: map[string]pastRead{}}
+	k := &pastReads{build: build, path: filepath.Join(store.RuntimeDir(c.Getenv), "resume.gob"), logf: c.Logf, now: map[string]pastRead{}}
 	data, err := os.ReadFile(k.path)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			e.logf("resume: %v", err)
+			c.Logf("resume: %v", err)
 		}
 		return k
 	}
@@ -68,7 +68,7 @@ func (e *Env) loadPast() *pastReads {
 }
 
 // read is what the transcript of agent a, whose file is fi, tells.
-func (k *pastReads) read(a Agent, transcript string, fi fs.FileInfo) func() (pastRead, error) {
+func (k *pastReads) read(a spec.Agent, transcript string, fi fs.FileInfo) func() (pastRead, error) {
 	size, mod := fi.Size(), fi.ModTime().UnixNano()
 	return func() (pastRead, error) {
 		r, ok := k.had[transcript]
@@ -88,7 +88,7 @@ func (k *pastReads) read(a Agent, transcript string, fi fs.FileInfo) func() (pas
 
 // readPast reads the transcript itself. An agent whose sessions the list
 // does not show (no Recapper) has no first prompt.
-func readPast(a Agent, transcript string) (r pastRead, err error) {
+func readPast(a spec.Agent, transcript string) (r pastRead, err error) {
 	rc, ok := a.(spec.Recapper)
 	if !ok {
 		return r, nil
@@ -127,7 +127,7 @@ func (k *pastReads) save(whole bool) {
 		err = os.MkdirAll(filepath.Dir(k.path), 0o700)
 	}
 	if err == nil {
-		err = writeFile(k.path, out.Bytes())
+		err = store.ReplaceFile(k.path, out.Bytes())
 	}
 	if err != nil {
 		k.logf("resume: keep what was read: %v", err)

@@ -236,12 +236,12 @@ func (a *app) scanTokens(wait bool, fail func(error)) int {
 	}
 	for _, ag := range a.reg.Agents() {
 		if wait { // tmux-init starts a subagents scan beside this one
-			if _, err := a.env.ScanAllSubagents(ctx, ag, a.getenv); err != nil {
+			if _, err := a.env.Scan().ScanAllSubagents(ctx, ag); err != nil {
 				fail(fmt.Errorf("tokens: subagents of %s: %w", ag.Name(), err))
 				code = 1
 			}
 		}
-		n, err := a.env.ScanUsage(ctx, ag, a.getenv)
+		n, err := a.env.Scan().ScanUsage(ctx, ag)
 		if err != nil {
 			fail(fmt.Errorf("tokens scan %s: %w", ag.Name(), err))
 			code = 1

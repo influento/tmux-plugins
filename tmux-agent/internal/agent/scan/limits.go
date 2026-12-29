@@ -1,4 +1,4 @@
-package agent
+package scan
 
 import (
 	"context"
@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // limitsEvery is the least time between two asks of an agent's limits, on
@@ -18,53 +20,40 @@ const limitsEvery = 5 * time.Minute
 // limitsTimeout bounds one ask; one that fails or hangs writes nothing.
 const limitsTimeout = 30 * time.Second
 
-// limitsStamp is the file whose time is the last ask of agent a's limits,
-// and limitsLock the lock of one ask at a time.
-func (e *Env) limitsStamp(a Agent) string {
-	return filepath.Join(filepath.Dir(e.LockPath), "limits-"+a.Name()+".stamp")
+// limitsFile is a file of the asks of agent a's limits: with ".stamp" the one
+// whose time is the last ask, with ".lock" the lock of one ask at a time.
+func (c *Config) limitsFile(a spec.Agent, ext string) string {
+	return filepath.Join(store.RuntimeDir(c.Getenv), "limits-"+a.Name()+ext)
 }
 
-func (e *Env) limitsLock(a Agent) string {
-	return filepath.Join(filepath.Dir(e.LockPath), "limits-"+a.Name()+".lock")
-}
-
-// askedLately reports whether agent a's limits were asked less than
+// AskedLately reports whether agent a's limits were asked less than
 // limitsEvery ago.
-func (e *Env) askedLately(a Agent) bool {
-	fi, err := os.Stat(e.limitsStamp(a))
-	return err == nil && e.now().Sub(fi.ModTime()) < limitsEvery
-}
-
-// limits starts, at the end of a turn of an agent that is a LimitReader,
-// the background ask of its limits, unless it was asked lately.
-func (e *Env) limits(a Agent) {
-	if _, ok := a.(LimitReader); !ok || e.Limits == nil || e.LockPath == "" || e.askedLately(a) {
-		return
-	}
-	e.Limits(a)
+func (c *Config) AskedLately(a spec.Agent) bool {
+	fi, err := os.Stat(c.limitsFile(a, ".stamp"))
+	return err == nil && c.Now().Sub(fi.ModTime()) < limitsEvery
 }
 
 // KeepLimits asks agent a how much of its limits is used and logs each
 // reading that is news. One ask runs at a time, at most once each
 // limitsEvery: the stamp is set before the ask, so an ask that fails is
 // not tried again at once.
-func (e *Env) KeepLimits(ctx context.Context, a Agent) error {
-	lr, ok := a.(LimitReader)
-	if !ok || e.LockPath == "" || e.Store == nil {
+func (c *Config) KeepLimits(ctx context.Context, a spec.Agent) error {
+	lr, ok := a.(spec.LimitReader)
+	if !ok || c.Store == nil {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(e.LockPath), 0o700); err != nil {
+	if err := os.MkdirAll(store.RuntimeDir(c.Getenv), 0o700); err != nil {
 		return err
 	}
-	unlock, ok, err := lockfile.TryLock(e.limitsLock(a))
+	unlock, ok, err := lockfile.TryLock(c.limitsFile(a, ".lock"))
 	if err != nil || !ok {
 		return err // another ask runs
 	}
 	defer unlock()
-	if e.askedLately(a) {
+	if c.AskedLately(a) {
 		return nil
 	}
-	if err := touch(e.limitsStamp(a), e.now()); err != nil {
+	if err := touch(c.limitsFile(a, ".stamp"), c.Now()); err != nil {
 		return err
 	}
 	ask, cancel := context.WithTimeout(ctx, limitsTimeout)
@@ -73,11 +62,11 @@ func (e *Env) KeepLimits(ctx context.Context, a Agent) error {
 	if err != nil {
 		return err
 	}
-	defer e.lock(ctx)()
+	defer c.Lock(ctx)()
 	var errs []error
 	for _, r := range readings {
-		r.At, r.Agent = e.logTime(), a.Name()
-		errs = append(errs, e.Store.AddReading(r))
+		r.At, r.Agent = c.Now().UTC().Truncate(time.Millisecond), a.Name()
+		errs = append(errs, c.Store.AddReading(r))
 	}
 	return errors.Join(errs...)
 }

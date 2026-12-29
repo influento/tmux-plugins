@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"regexp"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
@@ -16,15 +15,11 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
-// uuidRe is the shape a session id must have before it goes into a
-// command another program types into a shell.
-var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-
 // ReviveCommand is what tmux-revive types into a restored pane's shell to
 // resume the session: `tmux-agent revive`. ok is false when the agent
 // cannot resume, or the id does not look like a UUID.
 func ReviveCommand(a Agent, session string) (cmd string, ok bool) {
-	if _, isResumer := a.(Resumer); !isResumer || !uuidRe.MatchString(session) {
+	if !spec.CanResume(a, session) {
 		return "", false
 	}
 	return shell.Join([]string{"tmux-agent", "revive", a.Name(), session}), true
@@ -37,7 +32,7 @@ func ReviveCommand(a Agent, session string) (cmd string, ok bool) {
 // its automatic name back, the pane its shell, and nothing is started.
 func (e *Env) Revive(a Agent, session string, self []string, stderr io.Writer) int {
 	r, ok := a.(Resumer)
-	if !ok || !uuidRe.MatchString(session) {
+	if !ok || !spec.CanResume(a, session) {
 		fmt.Fprintf(stderr, "tmux-agent: %s cannot resume session %q\n", a.Name(), session)
 		return 2
 	}

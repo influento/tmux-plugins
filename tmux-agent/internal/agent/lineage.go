@@ -119,6 +119,10 @@ func (e *Env) noteParent(ctx context.Context, a Agent, session, parent string) {
 	}
 }
 
+func (e *Env) loadUsage(a Agent, session string) (store.Usage, error) {
+	return e.Scan().LoadUsage(a, session)
+}
+
 // PruneNotes removes the notes of agent processes that no longer run.
 func PruneNotes(dir string) error {
 	des, err := os.ReadDir(dir)

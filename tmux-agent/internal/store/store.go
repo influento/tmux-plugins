@@ -239,3 +239,24 @@ func writeFile(p string, data []byte) error {
 	}
 	return nil
 }
+
+// ReplaceFile writes data to path, mode 0600, through a temp file and a
+// rename, with no fsync: for what may be lost in a crash. The temp file's name
+// starts with a dot, which no draft's copy does.
+func ReplaceFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name()) // the error to tell is err
+	}
+	return err
+}

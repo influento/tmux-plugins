@@ -76,7 +76,7 @@ func (a *app) resumeCommand(args []string, stdin io.Reader) error {
 	if err != nil {
 		return err
 	}
-	p := resume.New(sessions, a.env.RepoOf(ctx, from.dir))
+	p := resume.New(sessions, a.env.Scan().RepoOf(ctx, from.dir))
 	if left != nil {
 		p.Note = left.Error()
 	}
@@ -87,7 +87,7 @@ func (a *app) resumeCommand(args []string, stdin io.Reader) error {
 // among them (an agent whose transcripts cannot be listed), for the user to
 // read beside the others; a list with none, or one cut short, is the error.
 func (a *app) pastSessions(ctx context.Context) (sessions []agent.PastSession, left, err error) {
-	sessions, err = a.env.PastSessions(ctx, time.Now().Add(-resumeSpan), a.events)
+	sessions, err = a.env.Scan().PastSessions(ctx, time.Now().Add(-resumeSpan), a.events)
 	if err != nil && (len(sessions) == 0 || ctx.Err() != nil) {
 		return nil, nil, err
 	}

@@ -291,6 +291,9 @@ func Context(g ContextGauge, transcript, cwd, start string, window int64, getenv
 	return used, g.ContextLimit(model, cwd, start, window, getenv), true
 }
 
+// Share is used of limit in percent, at least 1.
+func Share(used, limit int64) int { return int(max((used*100+limit/2)/limit, 1)) }
+
 // ModelTeller reads the model the agent's last model call ran on, and its
 // effort, as the panel shows them; "" before the first call.
 type ModelTeller interface {

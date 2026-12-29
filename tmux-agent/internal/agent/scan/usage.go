@@ -1,4 +1,4 @@
-package agent
+package scan
 
 import (
 	"context"
@@ -61,12 +61,12 @@ func gapReturn(last *store.LastCall, c spec.Call) (store.GapReturn, bool) {
 
 // ScanUsage brings the tally of every session in the agent's files up to
 // date. It returns how many tallies changed.
-func (e *Env) ScanUsage(ctx context.Context, a Agent, getenv func(string) string) (int, error) {
+func (c *Config) ScanUsage(ctx context.Context, a spec.Agent) (int, error) {
 	ur, ok := a.(spec.UsageReader)
-	if !ok || e.Store == nil {
+	if !ok || c.Store == nil {
 		return 0, nil
 	}
-	sessions, err := ur.Transcripts(getenv)
+	sessions, err := ur.Transcripts(c.Getenv)
 	if err != nil {
 		return 0, err
 	}
@@ -76,7 +76,7 @@ func (e *Env) ScanUsage(ctx context.Context, a Agent, getenv func(string) string
 		if err := ctx.Err(); err != nil {
 			return changed, err
 		}
-		ok, err := e.scanUsageOf(ctx, a, ur, sf)
+		ok, err := c.scanUsageOf(ctx, a, ur, sf)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -91,7 +91,7 @@ func (e *Env) ScanUsage(ctx context.Context, a Agent, getenv func(string) string
 // last read. The read runs without the lock, since a first one can take
 // long; the tally is written under the lock, and only when no other pass
 // moved it meanwhile.
-func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur spec.UsageReader, sf SessionFiles) (bool, error) {
+func (c *Config) scanUsageOf(ctx context.Context, a spec.Agent, ur spec.UsageReader, sf spec.SessionFiles) (bool, error) {
 	if !store.ValidName(sf.Session) {
 		return false, nil
 	}
@@ -102,7 +102,7 @@ func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur spec.UsageReader, sf 
 	if err != nil {
 		return false, err
 	}
-	u, err := e.loadUsage(a, sf.Session)
+	u, err := c.LoadUsage(a, sf.Session)
 	if err != nil {
 		return false, err
 	}
@@ -131,9 +131,9 @@ func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur spec.UsageReader, sf 
 			title, sure = tt, s
 		}
 	}
-	unlock := e.lock(ctx)
+	unlock := c.Lock(ctx)
 	defer unlock()
-	now, err := e.loadUsage(a, sf.Session)
+	now, err := c.LoadUsage(a, sf.Session)
 	if err != nil {
 		return false, err
 	}
@@ -145,28 +145,28 @@ func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur spec.UsageReader, sf 
 		now.Scratchpads = nil
 	}
 	_, gaps := ur.(spec.CacheLifeUnknown)
-	for _, c := range read.Calls {
-		now.Add(c.At, c.Model, c.Effort, c.Tokens)
-		now.AddContext(c.At, c.Tokens.Context())
-		call := &store.LastCall{At: c.At, Context: c.Tokens.Context(), Model: c.Model}
-		if c.Warm {
+	for _, one := range read.Calls {
+		now.Add(one.At, one.Model, one.Effort, one.Tokens)
+		now.AddContext(one.At, one.Tokens.Context())
+		call := &store.LastCall{At: one.At, Context: one.Tokens.Context(), Model: one.Model}
+		if one.Warm {
 			// A ping's gap is from the call before it; the user's return
 			// after pings is still measured from the user's last call.
 			before := now.Last
 			if now.LastPing != nil {
 				before = now.LastPing
 			}
-			if g, ok := gapReturn(before, c); ok && gaps {
+			if g, ok := gapReturn(before, one); ok && gaps {
 				g.Ping = true
 				now.Gaps = append(now.Gaps, g)
 			}
 			now.LastPing = call
 			continue
 		}
-		if r, ok := idleReturn(now.Last, c); ok {
+		if r, ok := idleReturn(now.Last, one); ok {
 			now.Returns = append(now.Returns, r)
 		}
-		if g, ok := gapReturn(now.Last, c); ok && gaps {
+		if g, ok := gapReturn(now.Last, one); ok && gaps {
 			g.Warmed = now.LastPing != nil
 			now.Gaps = append(now.Gaps, g)
 		}
@@ -183,28 +183,28 @@ func (e *Env) scanUsageOf(ctx context.Context, a Agent, ur spec.UsageReader, sf 
 	if now.Cwd == "" || from == 0 {
 		now.Cwd, now.OneShot = read.Cwd, read.OneShot
 		if now.Cwd == "" {
-			now.Cwd = e.sessionCwd(a, sf.Session)
+			now.Cwd = c.sessionCwd(a, sf.Session)
 		}
 	}
 	if read.Interactive {
 		now.OneShot = false
 	}
-	return true, e.Store.SaveUsage(now)
+	return true, c.Store.SaveUsage(now)
 }
 
 // sessionCwd is the folder in a session's record, for a transcript that
 // names none (agy's); "" without one, or with a damaged one.
-func (e *Env) sessionCwd(a Agent, session string) string {
-	s, ok, err := e.Store.Load(a.Name(), session)
+func (c *Config) sessionCwd(a spec.Agent, session string) string {
+	s, ok, err := c.Store.Load(a.Name(), session)
 	if err != nil || !ok {
 		return ""
 	}
 	return s.Cwd
 }
 
-// loadUsage reads a session's tally; a damaged one starts again.
-func (e *Env) loadUsage(a Agent, session string) (store.Usage, error) {
-	u, _, err := e.Store.LoadUsage(a.Name(), session)
+// LoadUsage reads a session's tally; a damaged one starts again.
+func (c *Config) LoadUsage(a spec.Agent, session string) (store.Usage, error) {
+	u, _, err := c.Store.LoadUsage(a.Name(), session)
 	if store.IsDamagedJSON(err) {
 		u, err = store.Usage{}, nil
 	}

@@ -641,7 +641,7 @@ func (a *app) spawnLimits(ag agent.Agent) {
 	a.spawn(context.Background(), "limits", ag.Name(), strconv.Itoa(os.Getpid()))
 }
 
-// limits logs how much of an agent's limits is used (Env.KeepLimits),
+// limits logs how much of an agent's limits is used (scan.Config.KeepLimits),
 // once process pid, if any, exited.
 func (a *app) limits(args []string) error {
 	var pid int
@@ -661,7 +661,7 @@ func (a *app) limits(args []string) error {
 		agent.WaitExit(wait, pid)
 		cancel()
 	}
-	if err := a.env.KeepLimits(context.Background(), ag); err != nil {
+	if err := a.env.Scan().KeepLimits(context.Background(), ag); err != nil {
 		a.logf("limits %s: %v", ag.Name(), err)
 		return err
 	}
@@ -724,7 +724,7 @@ func (a *app) subagents(args []string) int {
 		defer cancel()
 		code := 0
 		for _, ag := range a.reg.Agents() {
-			n, err := a.env.ScanAllSubagents(ctx, ag, a.getenv)
+			n, err := a.env.Scan().ScanAllSubagents(ctx, ag)
 			if err != nil {
 				fmt.Fprintf(a.stderr, "tmux-agent subagents scan %s: %v\n", ag.Name(), err)
 				code = 1
@@ -741,7 +741,7 @@ func (a *app) subagents(args []string) int {
 		ctx, cancel := context.WithTimeout(context.Background(), fillWait+time.Minute)
 		defer cancel()
 		sf := agent.SessionFiles{Session: args[2], Transcript: args[3]}
-		if _, err := a.env.ScanSubagents(ctx, ag, sf, args[4:], fillWait); err != nil {
+		if _, err := a.env.Scan().ScanSubagents(ctx, ag, sf, args[4:], fillWait); err != nil {
 			fmt.Fprintf(a.stderr, "tmux-agent subagents fill: %v\n", err)
 			a.logf("subagents fill: %v", err)
 			return 1

@@ -217,6 +217,11 @@ Packages in `tmux-agent/internal/`:
 - `agent/proc`: the process table (the agent processes of a pane and of a
   hook, nested runs) and the operations on agents' boxes (`BoxEnv`). Never
   imports `agent`. `proc/proctest`: process tables for tests.
+- `agent/scan`: the background reads of the agents' own files: token tallies,
+  the records of ended subagents, limits, the sessions to resume. It has no
+  tmux: `Env.Scan` gives its `Config` what it needs of the panes. Never
+  imports `agent`, `agent/proc` or `attention`. `scan/scantest`: agents with
+  files to read, for tests.
 - `agent/claude`: the Claude Code adapter: hook mapping, one-shot and resume
   arguments, a move's adapter side (cache time, hold, prepare, jobs,
   `/resume ID`), the session's name (`--name`, `/rename`, its input box), the
@@ -254,7 +259,7 @@ Packages in `tmux-agent/internal/`:
 - `draw`: lines of coloured text by the cell (wide characters, cuts,
   wraps), for `dashboard`, `resume` and the panel.
 - `resume`: the resume popup's list, search and drawing, as text (the
-  sessions are `agent/resume.go`'s, the terminal and the keys `cli`'s).
+  sessions are `agent/scan/resume.go`'s, the terminal and the keys `cli`'s).
 - `dashboard`: draws `tmux-agent dashboard` as text (its numbers and acts
   are `tally/dash*.go`'s).
 - `sidebar`: the panel as a pane that follows its client (see below).
@@ -1017,7 +1022,7 @@ Rules:
   (`Pricer`); a tally holds no dollars. For that it keeps apart the cache
   writes that last an hour and the tokens of calls with a long context
   (`Tokens.Long`, its own price), each call's context by hour, and the idle
-  returns, found as it reads (`agent/usage.go`): a call's gap, and what it
+  returns, found as it reads (`agent/scan/usage.go`): a call's gap, and what it
   wrote again, need the call before. agy writes no cache: its idle return
   reads the context again as plain input, at the input price. A tally from before `store.UsageCalls`
   whose transcript is gone has no contexts (`?`) and counts its writes as an
@@ -1052,7 +1057,7 @@ Rules:
   agent's sessions of the last 7 days that can go on (`Env.PastSessions`),
   read from the agents' transcripts, so sessions tmux-agent never ran are
   there too. What each transcript told is kept for the next list
-  (`agent/pastread.go`: `resume.gob` in the runtime folder, as it holds
+  (`agent/scan/pastread.go`: `resume.gob` in the runtime folder, as it holds
   prompts) and read again only when the file's size or time, or the
   program, is another: the first list after a restart takes 0.13 s for a
   week of them, the next ones 0.05 s. The adapter reads

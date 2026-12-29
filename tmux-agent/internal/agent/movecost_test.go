@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/scan/scantest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -56,7 +57,7 @@ func TestMoveDataIgnoresEmptyNewSession(t *testing.T) {
 	if err := st.AddHandoff(store.Handoff{
 		At:    typed,
 		What:  store.HandoffStopped,
-		Agent: (&usageAgent{}).Name(),
+		Agent: (&scantest.UsageAgent{}).Name(),
 		Pane:  "%1",
 		Old:   sessionA,
 		New:   "",
@@ -64,8 +65,8 @@ func TestMoveDataIgnoresEmptyNewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	a := &usageAgent{dir: t.TempDir()}
-	writeLines(t, filepath.Join(a.dir, sessionA+".jsonl"), false,
+	a := &scantest.UsageAgent{Dir: t.TempDir()}
+	scantest.WriteLines(t, filepath.Join(a.Dir, sessionA+".jsonl"), false,
 		"2026-04-01T12:00:01Z m1 42",
 	)
 	e := &Env{Store: st, Getenv: getenv}

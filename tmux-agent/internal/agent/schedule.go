@@ -398,18 +398,7 @@ func (e *Env) ScheduleGrace(ctx context.Context) (time.Duration, error) {
 	return max(start.Add(grace).Sub(e.now()), 0), nil
 }
 
-// PastSession is one session that can go on, as PastSessions gives it.
-func (e *Env) PastSession(ctx context.Context, a Agent, session string, log events.Log) (p PastSession, ok bool, err error) {
-	if e.Store == nil {
-		return p, false, nil
-	}
-	rec, ok, err := e.Store.Load(a.Name(), session)
-	if err != nil || !ok {
-		return p, false, err
-	}
-	places := &places{byDir: map[string]func() place{}, limits: map[[3]string]func() int64{}, home: e.getenv("HOME")}
-	p, ok = e.pastSession(ctx, a, SessionFiles{Session: session, Transcript: rec.Transcript},
-		func() (pastRead, error) { return readPast(a, rec.Transcript) }, places,
-		func() map[string]string { return e.lastWindows(log) })
-	return p, ok, nil
+// PastSession is scan.Config's.
+func (e *Env) PastSession(ctx context.Context, a Agent, session string, log events.Log) (PastSession, bool, error) {
+	return e.Scan().PastSession(ctx, a, session, log)
 }

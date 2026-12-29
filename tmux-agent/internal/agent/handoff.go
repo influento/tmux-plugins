@@ -955,25 +955,7 @@ func jobsText(jobs []spec.Job) string {
 	return b.String()
 }
 
-// writeFile writes data to path, mode 0600, through a temp file whose name
-// no draft's copy has.
-func writeFile(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), path)
-	}
-	if err != nil {
-		_ = os.Remove(f.Name()) // the error to tell is err
-	}
-	return err
-}
+func writeFile(path string, data []byte) error { return store.ReplaceFile(path, data) }
 
 // LeftPane tells the watcher of pane that the user left it: a full context
 // that waits to be handed off, and a switch that waits for the keys to
