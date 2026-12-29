@@ -7,22 +7,22 @@ import (
 	"strings"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // Answers returns the last n turn-ending model responses (PLANNER_RESPONSE
 // lines with no tool_calls and non-empty text content), oldest first. A warm
 // ping's turn, from its USER_INPUT to its own answer, has none: a turn agy
 // starts by itself after it (a task's end) has no USER_INPUT.
-func (Agy) Answers(transcript string, n int) []agent.Answer {
+func (Agy) Answers(transcript string, n int) []spec.Answer {
 	return adapter.TailAnswers(transcript, n, answers)
 }
 
-func answers(r *bufio.Reader, n int) []agent.Answer {
-	var out []agent.Answer
+func answers(r *bufio.Reader, n int) []spec.Answer {
+	var out []spec.Answer
 	warm := false
-	_ = agent.EachLine(r, func(line []byte) {
+	_ = spec.EachLine(r, func(line []byte) {
 		input := bytes.Contains(line, userInputMark)
 		if !input && !bytes.Contains(line, plannerMark) {
 			return
@@ -58,7 +58,7 @@ func answers(r *bufio.Reader, n int) []agent.Answer {
 		if !at.IsZero() && at.Nanosecond() == 0 {
 			at = at.Add(999 * time.Millisecond)
 		}
-		out = append(out, agent.Answer{Text: e.Content, At: at})
+		out = append(out, spec.Answer{Text: e.Content, At: at})
 		if len(out) > n {
 			out = out[1:]
 		}

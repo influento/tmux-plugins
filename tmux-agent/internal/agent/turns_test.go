@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
@@ -90,10 +92,10 @@ func TestCanceledTurnEndClearsFlag(t *testing.T) {
 	a := fakeAgent{}
 	e := &Env{Tmux: s.Client, Core: core, Registry: NewRegistry(a), Pane: pane}
 
-	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: "sess-1"}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: "sess-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Apply(ctx, a, Event{Kind: TurnEnd, SessionID: "sess-1", Canceled: true}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.TurnEnd, SessionID: "sess-1", Canceled: true}); err != nil {
 		t.Fatal(err)
 	}
 	got, _, err := core.FlagOf(ctx, pane)
@@ -141,7 +143,7 @@ func TestApprovalCheckFlagsAndClears(t *testing.T) {
 	a := &fakeApprovalAgent{reason: "confirm edit", waiting: false}
 	e := &Env{Tmux: s.Client, Core: core, Registry: NewRegistry(a), Pane: pane}
 
-	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: "sess-1"}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: "sess-1"}); err != nil {
 		t.Fatal(err)
 	}
 	again := time.NewTimer(time.Hour)
@@ -222,14 +224,14 @@ func TestApprovalCheckKeepsAnotherNeedsYou(t *testing.T) {
 	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
 	cases := []struct {
 		name     string
-		next     Event // none for the zero Event
+		next     spec.Event // none for the zero Event
 		want     string
 		wantFlag attention.State
 	}{
-		{"no other flag", Event{}, "", attention.Working},
-		{"the turn's asks", Event{Kind: TurnEnd, Answer: "Ready.\n\n## 🔴 Needs you\n\n1. Merge?"}, "1 ask: Merge?", attention.NeedsYou},
-		{"asks in the prompt's words", Event{Kind: TurnEnd, Answer: approval}, approval, attention.NeedsYou},
-		{"a question of the agent's", Event{Kind: NeedsInput, Reason: "question: Deploy?"}, "question: Deploy?", attention.NeedsYou},
+		{"no other flag", spec.Event{}, "", attention.Working},
+		{"the turn's asks", spec.Event{Kind: spec.TurnEnd, Answer: "Ready.\n\n## 🔴 Needs you\n\n1. Merge?"}, "1 ask: Merge?", attention.NeedsYou},
+		{"asks in the prompt's words", spec.Event{Kind: spec.TurnEnd, Answer: approval}, approval, attention.NeedsYou},
+		{"a question of the agent's", spec.Event{Kind: spec.NeedsInput, Reason: "question: Deploy?"}, "question: Deploy?", attention.NeedsYou},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -253,7 +255,7 @@ func TestApprovalCheckKeepsAnotherNeedsYou(t *testing.T) {
 				}
 			}
 
-			if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: "sess-1"}); err != nil {
+			if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: "sess-1"}); err != nil {
 				t.Fatal(err)
 			}
 			check()

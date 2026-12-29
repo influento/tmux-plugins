@@ -3,6 +3,8 @@ package agent
 import (
 	"strings"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -46,7 +48,7 @@ func (e *Env) emitFor(l live, ev events.Event) {
 
 // startHow is how a session started, for its event: new, resumed, or
 // after a /clear.
-func startHow(ev Event) string {
+func startHow(ev spec.Event) string {
 	switch {
 	case ev.Clear:
 		return "clear"

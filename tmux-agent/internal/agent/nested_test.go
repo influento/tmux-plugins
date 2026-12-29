@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
@@ -18,7 +20,7 @@ func TestHeldTurn(t *testing.T) {
 	ctx := context.Background()
 	hold := func(t *testing.T, e *Env, a *subAgent) {
 		t.Helper()
-		if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+		if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: sessionA}); err != nil {
 			t.Fatal(err)
 		}
 		// As a turn end with runs below would leave it; the test has no
@@ -52,7 +54,7 @@ func TestHeldTurn(t *testing.T) {
 	t.Run("a new turn", func(t *testing.T) {
 		e, a, _, s := subEnv(t)
 		hold(t, e, a)
-		if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+		if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: sessionA}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.SweepNested(ctx); err != nil {
@@ -67,7 +69,7 @@ func TestHeldTurn(t *testing.T) {
 	})
 	t.Run("hooks end", func(t *testing.T) {
 		e, a, _, s := subEnv(t)
-		if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+		if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: sessionA}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.paneOpts(ctx, map[string]string{optHeld: heldHooks}); err != nil {
@@ -109,7 +111,7 @@ func TestSyncNested(t *testing.T) {
 	e, _, _, s := subEnv(t)
 	a := fileAgent{}
 	e.Registry = NewRegistry(a)
-	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: sessionA}); err != nil {
 		t.Fatal(err)
 	}
 	names := e.Registry.ProcessNames()
@@ -219,9 +221,9 @@ type answerAgent struct {
 func (answerAgent) ProcessNames() []string         { return []string{"fakeagent"} }
 func (a answerAgent) Answers(string, int) []Answer { return []Answer{a.answer} }
 
-// withRun is ev, a turn's end, with one run alive below the pane's agent:
+// runProcs returns a process tree with one run alive below the pane's agent:
 // the test's own process, under the agent's name.
-func withRun(t *testing.T, e *Env, ev Event) Event {
+func runProcs(t *testing.T, e *Env) func() map[int][]proc {
 	t.Helper()
 	l, err := e.readLive(context.Background())
 	if err != nil {
@@ -233,10 +235,16 @@ func withRun(t *testing.T, e *Env, ev Event) Event {
 	}
 	run.comm = "fakeagent"
 	const agentPid = -1 // in the tree alone
-	ev.procs = func() map[int][]proc {
+	return func() map[int][]proc {
 		return map[int][]proc{l.panePid: {{pid: agentPid, comm: "fakeagent"}}, agentPid: {run}}
 	}
-	return ev
+}
+
+func applyWithRun(t *testing.T, e *Env, a Agent, ev spec.Event) error {
+	t.Helper()
+	ctx := context.Background()
+	l, err := e.readLive(ctx)
+	return e.apply(ctx, a, ev, hookRead{live: l, liveErr: err, procs: runProcs(t, e)})
 }
 
 // A held turn that ended on a question in prose flags the pane needs-you
@@ -255,7 +263,7 @@ func TestHeldTurnKeepsItsQuestion(t *testing.T) {
 			e, sub, _, s := subEnv(t)
 			a := answerAgent{sub, Answer{Text: c.message, At: time.Now().Add(-time.Minute)}}
 			e.Registry = NewRegistry(a)
-			if err := e.Apply(ctx, a, withRun(t, e, Event{Kind: TurnEnd, SessionID: sessionA, Answer: c.message})); err != nil {
+			if err := applyWithRun(t, e, a, spec.Event{Kind: spec.TurnEnd, SessionID: sessionA, Answer: c.message}); err != nil {
 				t.Fatal(err)
 			}
 			if got := s.Display(t, e.Pane, "#{@attention}|#{"+optHeld+"}|#{"+optAsks+"}"); got != "working|"+heldRuns+"|"+c.asks {
@@ -274,9 +282,12 @@ func TestHeldTurnKeepsItsQuestion(t *testing.T) {
 
 // A turn the user cuts short is not held by the agent's nested runs.
 func TestCanceledTurnNotHeldByRuns(t *testing.T) {
-	e, sub, s, apply, _ := tasksEnv(t)
-	e.Registry = NewRegistry(answerAgent{subAgent: sub})
-	apply(withRun(t, e, Event{Kind: TurnEnd, Canceled: true}))
+	e, sub, s, _, _ := tasksEnv(t)
+	a := answerAgent{subAgent: sub}
+	e.Registry = NewRegistry(a)
+	if err := applyWithRun(t, e, a, spec.Event{Kind: spec.TurnEnd, SessionID: sessionA, Canceled: true}); err != nil {
+		t.Fatal(err)
+	}
 	wantFlag(t, e, "", "")
 	if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
 		t.Errorf("held = %q after a cancel, want gone", got)

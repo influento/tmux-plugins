@@ -3,7 +3,7 @@ package claude
 import (
 	"encoding/json"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // hookOutput is what a hook prints for Claude Code.
@@ -39,25 +39,25 @@ func (Claude) HoldReply(why string) ([]byte, error) {
 // Tells: a prompt's hook adds text to its turn, also for one that joins a
 // running turn; a tool call's, after its result (2.1.335); a session
 // start's, also a compaction's, to the new context.
-func (Claude) Tells(ev agent.Event) bool {
-	return ev.Submitted || ev.ToolEnd || ev.Kind == agent.SessionStart || ev.Kind == agent.Compacted
+func (Claude) Tells(ev spec.Event) bool {
+	return ev.Submitted || ev.ToolEnd || ev.Kind == spec.SessionStart || ev.Kind == spec.Compacted
 }
 
 // TellReply adds text beside the prompt, the tool call's result or the
 // session's start.
-func (Claude) TellReply(ev agent.Event, text string) ([]byte, error) {
+func (Claude) TellReply(ev spec.Event, text string) ([]byte, error) {
 	event := promptEvent
 	switch {
 	case ev.ToolEnd:
 		event = toolEndEvent
-	case ev.Kind == agent.SessionStart || ev.Kind == agent.Compacted:
+	case ev.Kind == spec.SessionStart || ev.Kind == spec.Compacted:
 		event = startEvent
 	}
 	return json.Marshal(hookOutput{Specific: hookSpecific{Event: event, Context: text}})
 }
 
 // RefuseReply: a tool call's hook that denies the call; the model gets why.
-func (Claude) RefuseReply(_ agent.Event, why string) ([]byte, error) {
+func (Claude) RefuseReply(_ spec.Event, why string) ([]byte, error) {
 	return json.Marshal(hookOutput{Specific: hookSpecific{Event: toolStartEvent, Decision: "deny", DecisionReason: why}})
 }
 

@@ -14,35 +14,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 )
-
-// PastSession is a session that can go on: what the resume popup shows
-// and searches. "" and 0 are unknown.
-type PastSession struct {
-	Agent   string `json:"agent"`
-	Session string `json:"session"`
-	Window  string `json:"window,omitempty"` // the name of the window it last ran in
-	// OwnName: Window is a name the user or a caller gave, which the launcher
-	// cannot know; one that a run gave is in the session's record.
-	OwnName bool `json:"-"`
-	// Repo is the repository of Dir, the folder it resumes in (a worktree's
-	// is its main checkout's name); outside git the folder itself, from ~.
-	Repo   string `json:"repo"`
-	Branch string `json:"branch,omitempty"`
-	Dir    string `json:"dir"`
-	Model  string `json:"model,omitempty"`
-	// ModelName is the model's short name, and Effort its effort's level.
-	ModelName string `json:"-"`
-	Effort    int    `json:"-"`
-	Context   int    `json:"context,omitempty"` // the share of its context used, in percent
-	// The first and the last prompt, and the last turn's answer.
-	First  string    `json:"first_prompt"`
-	Last   string    `json:"last_prompt"`
-	Answer string    `json:"last_answer,omitempty"`
-	At     time.Time `json:"at"` // of the last prompt or answer
-}
 
 // reviewerRoles matches the roles of the agents that review for a tool:
 // nobody goes on with a review that is over.
@@ -72,7 +47,7 @@ func (e *Env) PastSessions(ctx context.Context, since time.Time, log events.Log)
 	wg.Go(func() { windows() })
 	wg.Go(func() { _, _ = running() })
 	for i, a := range agents {
-		ur, ok := a.(UsageReader)
+		ur, ok := a.(spec.UsageReader)
 		if !ok {
 			continue
 		}
@@ -166,7 +141,7 @@ func (e *Env) pastSession(ctx context.Context, a Agent, sf SessionFiles, read fu
 		p.Model = r.Model
 		p.ModelName, p.Effort = e.Registry.ModelParts(a.Name(), p.Model)
 	}
-	if g, ok := a.(ContextGauge); ok && r.Used > 0 {
+	if g, ok := a.(spec.ContextGauge); ok && r.Used > 0 {
 		if limit := places.limit(g, a.Name(), r.UsedModel, dir, e.getenv); limit > 0 {
 			p.Context = shareOf(r.Used, limit)
 		}
@@ -218,7 +193,7 @@ type places struct {
 	limits map[[3]string]func() int64
 }
 
-func (ps *places) limit(g ContextGauge, agent, model, dir string, getenv func(string) string) int64 {
+func (ps *places) limit(g spec.ContextGauge, agent, model, dir string, getenv func(string) string) int64 {
 	key := [3]string{agent, model, dir}
 	ps.mu.Lock()
 	read, ok := ps.limits[key]

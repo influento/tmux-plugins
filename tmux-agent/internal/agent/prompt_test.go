@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
@@ -234,7 +236,7 @@ func TestTookPrompt(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := make([]string, agentPaneFields)
-			f[11] = "1000 " + PromptKey(c.got) // optPromptGot
+			f[11] = "1000 " + spec.PromptKey(c.got) // optPromptGot
 			p := parseAgentPane(strings.Join(f, "\x1f"), time.UnixMilli(2000))
 			if got := p.TookPrompt("run the tests"); got != c.want {
 				t.Errorf("TookPrompt = %v, want %v", got, c.want)

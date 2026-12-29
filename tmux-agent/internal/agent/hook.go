@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
@@ -214,8 +216,8 @@ func (e *Env) holdChanged() func(context.Context) {
 // an agent without hooks, or for a hook of an agent nested in another, it
 // does nothing.
 func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
-	var ev Event
-	er, replies := a.(EmptyReplyer)
+	var ev spec.Event
+	er, replies := a.(spec.EmptyReplyer)
 	replies = replies && e.Reply != nil
 	if replies {
 		defer func() {
@@ -226,7 +228,7 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 			}
 		}()
 	}
-	hr, has := a.(HookReader)
+	hr, has := a.(spec.HookReader)
 	if !has {
 		return nil
 	}
@@ -259,35 +261,38 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 		return nil
 	}
 	e.debugf("hook %s %s %s: %s session %s%s", e.Pane, a.Name(), ev.Name, ev.Kind, ev.SessionID, by(ev.By))
+	var head func() (git.Head, error)
 	if readsHead(ev) {
-		ev.head = e.readAhead(ctx, ev.Cwd)
-		defer func() { _, _ = ev.head() }() // no git runs on after the hook
+		head = e.readAhead(ctx, ev.Cwd)
+		defer func() { _, _ = head() }() // no git runs on after the hook
 	}
-	if ev.Kind == TurnEnd && !ev.Canceled {
-		ev.procs = sync.OnceValue(processTree)
+	var procs func() map[int][]proc
+	if ev.Kind == spec.TurnEnd && !ev.Canceled {
+		procs = sync.OnceValue(processTree)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			ev.procs()
+			procs()
 		}()
 		defer func() { <-done }() // no /proc scan runs on after the hook
 	}
 	peer := e.readPeer(ctx, a, ev)
 	changed := e.holdChanged()
-	err = e.applyLocked(ctx, a, ev, peer)
+	err = e.applyLocked(ctx, a, ev, peer, head, procs)
 	changed(ctx)
 	e.keepWatched(a, ev)
 	return err
 }
 
 // applyLocked applies ev under the lock; peer is what readPeer read for it.
-func (e *Env) applyLocked(ctx context.Context, a Agent, ev Event, peer string) error {
+func (e *Env) applyLocked(ctx context.Context, a Agent, ev spec.Event, peer string, head func() (git.Head, error), procs func() map[int][]proc) error {
 	defer e.lock(ctx)()
 	// Before the event: its receipt clears what send typed.
 	h, err := e.readHook(ctx, a, ev)
 	if err != nil {
 		return err
 	}
+	h.head, h.procs = head, procs
 	if h.liveErr == nil {
 		ping, wrote, err := e.warmTurn(ctx, a, ev, h.live.keep)
 		if err != nil || ping {
@@ -297,10 +302,10 @@ func (e *Env) applyLocked(ctx context.Context, a Agent, ev Event, peer string) e
 			h.live, h.liveErr = e.readLive(ctx)
 		}
 	}
-	if err := e.apply(ctx, a, ev, h.live, h.liveErr, h.owners); err != nil {
+	if err := e.apply(ctx, a, ev, h); err != nil {
 		return err
 	}
-	if _, renames := a.(SessionRenamer); renames && ev.Kind == SessionStart {
+	if _, renames := a.(spec.SessionRenamer); renames && ev.Kind == spec.SessionStart {
 		// The pane as the start left it: an undone move gives the name back.
 		h.live, h.liveErr = e.readLive(ctx)
 	}
@@ -325,16 +330,16 @@ func (e *Env) reply(out []byte) {
 // during a turn), or starts a watcher when the pane has none: an agent run
 // without the launcher, or one started before tmux-agent had watchers. A
 // one-turn run gets none.
-func (e *Env) keepWatched(a Agent, ev Event) {
+func (e *Env) keepWatched(a Agent, ev spec.Event) {
 	word := wakePing
 	switch ev.Kind {
-	case SessionEnd:
+	case spec.SessionEnd:
 		return
-	case SessionStart, SubagentStart, TurnEnd, Compacted:
+	case spec.SessionStart, spec.SubagentStart, spec.TurnEnd, spec.Compacted:
 		word = wakeScan
-	case Working:
+	case spec.Working:
 		if ev.Tool != "" && !ev.ToolEnd {
-			if _, ok := a.(ApprovalReader); ok {
+			if _, ok := a.(spec.ApprovalReader); ok {
 				word = wakeLook
 			}
 		}
@@ -359,6 +364,8 @@ type hookRead struct {
 	liveErr error
 	around  around
 	owners  map[string]ownedPane // nil when not read
+	head    func() (git.Head, error)
+	procs   func() map[int][]proc
 }
 
 // The kinds of hookRead's lines, their first field.
@@ -368,13 +375,13 @@ const (
 	readLive   = "L\x1f"
 )
 
-func (e *Env) readHook(ctx context.Context, a Agent, ev Event) (hookRead, error) {
+func (e *Env) readHook(ctx context.Context, a Agent, ev spec.Event) (hookRead, error) {
 	tells := e.tells(a, ev)
 	var args []string
 	if tells {
 		args = append(args, "list-panes", "-a", "-F", readAround+aroundFormat, ";")
 	}
-	if ev.Kind == SessionStart {
+	if ev.Kind == spec.SessionStart {
 		args = append(args, "list-panes", "-a", "-F", readOwner+ownerFormat, ";")
 	}
 	// Last: a field of the live line can hold a newline.
@@ -407,27 +414,27 @@ func (e *Env) readHook(ctx context.Context, a Agent, ev Event) (hookRead, error)
 	if tells {
 		h.around = e.aroundOf(around)
 	}
-	if ev.Kind == SessionStart {
+	if ev.Kind == spec.SessionStart {
 		h.owners, _ = parseOwners(owners)
 	}
 	return h, nil
 }
 
-// apply does what a neutral event means for the pane, read as l (or the
-// error of its read), with the panes' owners when read (nil when not). The
-// caller holds the lock.
-func (e *Env) apply(ctx context.Context, a Agent, ev Event, l live, err error, owners map[string]ownedPane) error {
+// apply does what a neutral event means for the pane, using what the hook
+// read ahead (h). The caller holds the lock.
+func (e *Env) apply(ctx context.Context, a Agent, ev spec.Event, h hookRead) error {
+	l, err := h.live, h.liveErr
 	if err != nil {
 		if isGone(err) {
 			// The pane closed before its agent's last word.
-			if ev.Kind == SessionEnd {
+			if ev.Kind == spec.SessionEnd {
 				e.markEnded(a, live{pane: e.Pane}, ev.SessionID, ev.End, "")
 			}
 			return nil
 		}
 		return err
 	}
-	if ev.Kind == SessionStart && l.starting != "" {
+	if ev.Kind == spec.SessionStart && l.starting != "" {
 		// The agent is ready: the start that waits on it reads the pane
 		// once this event is applied.
 		defer e.signalStart(ctx, l.starting)
@@ -435,7 +442,7 @@ func (e *Env) apply(ctx context.Context, a Agent, ev Event, l live, err error, o
 	if e.ownRun(l) && l.oneShot == "1" {
 		return e.oneShot(ctx, a, ev, l)
 	}
-	if l.cleared != "" && ev.By == "" && ev.SessionID != "" && ev.SessionID != l.cleared && ev.Kind != SessionEnd {
+	if l.cleared != "" && ev.By == "" && ev.SessionID != "" && ev.SessionID != l.cleared && ev.Kind != spec.SessionEnd {
 		e.followSchedules(a, l.cleared, ev.SessionID)
 		if err := e.paneOpts(ctx, map[string]string{optCleared: ""}); err != nil {
 			return err
@@ -445,21 +452,22 @@ func (e *Env) apply(ctx context.Context, a Agent, ev Event, l live, err error, o
 		e.scheduleTaken(ctx, a, l, ev.Prompt)
 	}
 	switch ev.Kind {
-	case SessionStart:
-		return e.sessionStart(ctx, a, ev, l, owners)
-	case SessionEnd:
+	case spec.SessionStart:
+		return e.sessionStart(ctx, a, ev, h)
+	case spec.SessionEnd:
 		return e.end(ctx, a, ev, l)
-	case Compacted:
+	case spec.Compacted:
 		e.emitFor(l, events.Event{Kind: events.Compaction, Agent: a.Name(), Step: "done"})
-		return e.refresh(ctx, a, ev, l, l.session)
+		return e.refresh(ctx, a, ev, l, l.session, h.head)
 	}
-	return e.inSession(ctx, a, ev, l)
+	return e.inSession(ctx, a, ev, h)
 }
 
 // sessionStart applies a session's start, and what follows it: a move's
 // next step, the keep of a resumed session, and the pane's labels.
-func (e *Env) sessionStart(ctx context.Context, a Agent, ev Event, l live, owners map[string]ownedPane) error {
-	if err := e.start(ctx, a, ev, l, owners); err != nil {
+func (e *Env) sessionStart(ctx context.Context, a Agent, ev spec.Event, h hookRead) error {
+	l := h.live
+	if err := e.start(ctx, a, ev, l, h.owners); err != nil {
 		return err
 	}
 	if err := e.moveStart(ctx, a, ev, l); err != nil {
@@ -470,12 +478,13 @@ func (e *Env) sessionStart(ctx context.Context, a Agent, ev Event, l live, owner
 	}
 	// The pane as start left it.
 	l.session, l.transcript, l.cwd = ev.SessionID, ev.Transcript, ev.Cwd
-	return e.refresh(ctx, a, ev, l, ev.SessionID)
+	return e.refresh(ctx, a, ev, l, ev.SessionID, h.head)
 }
 
 // inSession applies an event of a session under way: its turns, tools and
 // subagents.
-func (e *Env) inSession(ctx context.Context, a Agent, ev Event, l live) error {
+func (e *Env) inSession(ctx context.Context, a Agent, ev spec.Event, h hookRead) error {
+	l := h.live
 	if ev.Submitted && ev.By == "" && e.hold(ctx, a, ev, l) {
 		return nil // the session never sees it
 	}
@@ -490,9 +499,9 @@ func (e *Env) inSession(ctx context.Context, a Agent, ev Event, l live) error {
 	}
 	var err error
 	switch ev.Kind {
-	case Working, NeedsInput:
+	case spec.Working, spec.NeedsInput:
 		err = e.inTurn(ctx, a, ev, l, session)
-	case TurnEnd:
+	case spec.TurnEnd:
 		if ev.By == "" {
 			e.limits(a)
 		}
@@ -500,22 +509,22 @@ func (e *Env) inSession(ctx context.Context, a Agent, ev Event, l live) error {
 		if err = e.moveAnswer(ctx, a, ev, &l, session); err != nil {
 			return err
 		}
-		if err = e.turnEnd(ctx, a, ev, l, session); err == nil {
+		if err = e.turnEnd(ctx, a, ev, l, session, h.procs); err == nil {
 			err = e.jobsCame(ctx, a, ev, l, session)
 		}
-	case SubagentStart:
+	case spec.SubagentStart:
 		err = e.subagentStart(ctx, a, ev, l, session)
-	case SubagentEnd:
+	case spec.SubagentEnd:
 		err = e.subagentEnd(ctx, a, ev, l, session)
 	}
 	if err != nil {
 		return err
 	}
-	return e.refresh(ctx, a, ev, l, session)
+	return e.refresh(ctx, a, ev, l, session, h.head)
 }
 
 // inTurn applies an event of a turn that goes on or waits on the user.
-func (e *Env) inTurn(ctx context.Context, a Agent, ev Event, l live, session string) error {
+func (e *Env) inTurn(ctx context.Context, a Agent, ev spec.Event, l live, session string) error {
 	if l.held && ev.By == "" {
 		// The agent took a turn again: what holds it now is the turn.
 		if err := e.paneOpts(ctx, map[string]string{optHeld: ""}); err != nil {
@@ -525,7 +534,7 @@ func (e *Env) inTurn(ctx context.Context, a Agent, ev Event, l live, session str
 	if err := e.moveTurn(ctx, a, ev, l, session); err != nil {
 		return err
 	}
-	if ev.Kind == NeedsInput {
+	if ev.Kind == spec.NeedsInput {
 		return e.needsInput(ctx, a, ev, session)
 	}
 	return e.working(ctx, a, ev, l, session)

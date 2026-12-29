@@ -3,7 +3,6 @@ package agent
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -172,7 +172,7 @@ func (e *Env) moveStep(ctx context.Context, w *watchState, l live) error {
 	if !keepsContext(w.a) || w.process <= 0 {
 		return nil
 	}
-	h, hands := w.a.(Handoffer)
+	h, hands := w.a.(spec.Handoffer)
 	w.next = 0
 	if hands {
 		m, has := readMove(l.move)
@@ -252,8 +252,8 @@ func planArmed(a Agent, l live) armedPlan {
 	if k, ok := readKeep(l.keep); ok && k.Kind == keepCompact && k.Step == keepIsDone && k.Typed >= l.turnEnded.UnixMilli() {
 		p.full = false // compacted since the turn ended: the share read before it can be still the old one
 	}
-	_, warms := a.(Warmer)
-	_, compacts := a.(Compactor)
+	_, warms := a.(spec.Warmer)
+	_, compacts := a.(spec.Compactor)
 	p.pings = warms && !p.full && o.mode != HandoffMove
 	p.keeps = o.mode != HandoffMove && ((p.full && compacts) || (!p.full && warms))
 	return p
@@ -277,7 +277,7 @@ type armedDue struct {
 // the cache goes cold; at once for a context at or above full. One at once
 // waits until its time while a client shows the pane: the user reads the
 // turn's answer there.
-func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) error {
+func (e *Env) armed(ctx context.Context, w *watchState, h spec.Handoffer, l live) error {
 	o := l.handoff
 	if !o.on {
 		if h == nil {
@@ -308,7 +308,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 		return err
 	}
 	var warmFor time.Duration
-	if wr, ok := w.a.(Warmer); p.pings && ok {
+	if wr, ok := w.a.(spec.Warmer); p.pings && ok {
 		// Before the other skips: their reasons would hide that it is off.
 		warmFor, err = e.warmFor(ctx, w.a, wr, o)
 		if err != nil {
@@ -345,7 +345,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 	if p.pings {
 		floor = o.warmMin
 	}
-	if _, ok := w.a.(ContextGauge); ok && m.Before < max(floor, 1) {
+	if _, ok := w.a.(spec.ContextGauge); ok && m.Before < max(floor, 1) {
 		return skip(fmt.Sprintf("context %d under %d tokens", m.Before, floor), fmt.Sprintf("under %dk", floor/1000))
 	}
 	why, word, err := e.keepOrMove(ctx, w, h, l, m, warmFor)
@@ -368,7 +368,7 @@ func (e *Env) armed(ctx context.Context, w *watchState, h Handoffer, l live) err
 // shows the time to the move. ends tells that the look is over: the call is
 // not written yet, the cache is a short one (a skip), or the time has not
 // come.
-func (e *Env) cacheDue(ctx context.Context, w *watchState, h CacheReader, l live, p armedPlan, now time.Time, skip func(why, cold string) error) (due armedDue, ends bool, err error) {
+func (e *Env) cacheDue(ctx context.Context, w *watchState, h spec.CacheReader, l live, p armedPlan, now time.Time, skip func(why, cold string) error) (due armedDue, ends bool, err error) {
 	o := l.handoff
 	// Asked before what the call tells is read: it can be written meanwhile.
 	if !h.LastCallWritten(l.transcript, l.turnEnded) {
@@ -386,7 +386,7 @@ func (e *Env) cacheDue(ctx context.Context, w *watchState, h CacheReader, l live
 		return due, false, nil
 	}
 	at := strconv.FormatInt(due.fire.Unix(), 10)
-	if _, warms := w.a.(Warmer); warms && o.mode != HandoffMove {
+	if _, warms := w.a.(spec.Warmer); warms && o.mode != HandoffMove {
 		at = "" // the panel shows the time to a move, not to a ping
 	}
 	if at != o.at {
@@ -473,7 +473,7 @@ func (e *Env) skip(ctx context.Context, l live, m move, why, cold string) error 
 
 // fire starts the move m: its record is there before the prompt is, so that
 // the hook holds what comes from then on. why is why none started.
-func (e *Env) fire(ctx context.Context, w *watchState, h HandoffTurner, l live, o handoffOpts, m move) (why string, err error) {
+func (e *Env) fire(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, o handoffOpts, m move) (why string, err error) {
 	p, err := readProc(w.process)
 	if err != nil {
 		return "the agent is gone", nil
@@ -508,7 +508,7 @@ func (e *Env) fire(ctx context.Context, w *watchState, h HandoffTurner, l live, 
 // turn's end too early: a turn-end hook the agent started last is not there
 // yet when ours looks for it, and it can take the turn on.
 func (e *Env) idle(ctx context.Context, w *watchState, l live) bool {
-	id, ok := w.a.(Idler)
+	id, ok := w.a.(spec.Idler)
 	if !ok || id.StatusFile(w.process, e.getenv) == "" {
 		return true
 	}
@@ -520,7 +520,7 @@ func (e *Env) idle(ctx context.Context, w *watchState, l live) bool {
 // same at the start of a move and at its switch. passes tells what ends by
 // itself. A ping or compaction stays in the session, so the background jobs
 // that a move cannot take along keep neither off.
-func (e *Env) hindrance(w *watchState, h HandoffTurner, l live, stays bool) (why string, passes bool) {
+func (e *Env) hindrance(w *watchState, h spec.HandoffTurner, l live, stays bool) (why string, passes bool) {
 	switch {
 	case l.inTurn():
 		return "the agent is " + string(l.flag), true
@@ -556,7 +556,7 @@ func (e *Env) shown(ctx context.Context, window string) (bool, error) {
 
 // typedStep waits for the handoff turn's answer, then has the new session
 // prepared.
-func (e *Env) typedStep(ctx context.Context, w *watchState, h Handoffer, l live, m move) error {
+func (e *Env) typedStep(ctx context.Context, w *watchState, h spec.Handoffer, l live, m move) error {
 	if m.Answered == 0 {
 		return e.turnOver(ctx, w, h, l, m)
 	}
@@ -593,7 +593,7 @@ func (e *Env) typedStep(ctx context.Context, w *watchState, h Handoffer, l live,
 		e.logf("handoff %s: save: %v", e.Pane, err)
 		return e.stopMove(ctx, m, "the handoff could not be saved")
 	}
-	m.Step, m.New = movePreparing, NewUUID()
+	m.Step, m.New = movePreparing, spec.NewUUID()
 	m.NewTranscript = h.TranscriptOf(m.OldTranscript, m.New)
 	if err := e.saveMove(m); err != nil {
 		return err
@@ -602,7 +602,7 @@ func (e *Env) typedStep(ctx context.Context, w *watchState, h Handoffer, l live,
 	if err := privateDir(files); err != nil {
 		return err
 	}
-	w.runPrep(ctx, h, m, e.movePath(m), Preparation{
+	w.runPrep(ctx, h, m, e.movePath(m), spec.Preparation{
 		Session: m.New, Transcript: m.NewTranscript, Text: m.Text, Handoff: body, Name: l.nameGiven, Dir: dir, Files: files,
 		Env: slices.DeleteFunc(os.Environ(), func(kv string) bool {
 			name, _, _ := strings.Cut(kv, "=")
@@ -617,8 +617,8 @@ var paneEnv = []string{"TMUX", "TMUX_PANE", "TMUX_AGENT_RUN", StartEnv}
 
 // turnOver stops a move whose handoff turn is over with no end: the user
 // cut it short, or the usage limit did.
-func (e *Env) turnOver(ctx context.Context, w *watchState, h HandoffTurner, l live, m move) error {
-	id, ok := w.a.(Idler)
+func (e *Env) turnOver(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, m move) error {
+	id, ok := w.a.(spec.Idler)
 	if !ok || m.PromptID == "" {
 		return nil
 	}
@@ -652,7 +652,7 @@ type prepRun struct {
 	over                chan struct{}
 }
 
-func (w *watchState) runPrep(ctx context.Context, h SessionPreparer, m move, record string, p Preparation) {
+func (w *watchState) runPrep(ctx context.Context, h spec.SessionPreparer, m move, record string, p spec.Preparation) {
 	ctx, cancel := context.WithTimeout(ctx, prepareTimeout)
 	run := &prepRun{session: m.New, transcript: m.NewTranscript, record: record, cancel: cancel, over: make(chan struct{})}
 	w.prep = run
@@ -685,7 +685,7 @@ func (w *watchState) endPrep() {
 
 // preparingStep checks the session prepared and, once the old one's input
 // box is free, types the switch.
-func (e *Env) preparingStep(ctx context.Context, w *watchState, h Handoffer, l live, m move) error {
+func (e *Env) preparingStep(ctx context.Context, w *watchState, h spec.Handoffer, l live, m move) error {
 	switch {
 	case w.prep == nil || w.prep.session != m.New:
 		// The watcher that ran it is gone: again, under another id.
@@ -711,7 +711,7 @@ func (e *Env) preparingStep(ctx context.Context, w *watchState, h Handoffer, l l
 	if !e.idle(ctx, w, l) {
 		return nil // its status file looks again
 	}
-	if slices.ContainsFunc(m.Jobs, func(j Job) bool { return j.came(time.UnixMilli(m.Answered), e.now()) }) {
+	if slices.ContainsFunc(m.Jobs, func(j spec.Job) bool { return jobCame(j, time.UnixMilli(m.Answered), e.now()) }) {
 		return e.prepareAgain(w, m) // without it, once it came
 	}
 	if cleared, err := e.clearLeft(ctx, w, h, l, readHeld(e.dirOf(m.Old))); err != nil || cleared {
@@ -748,7 +748,7 @@ func (e *Env) prepareAgain(w *watchState, m move) error {
 
 // clearLeft empties the input box of a prompt of hs, all held, that the
 // agent put back there, and of nothing else: a session is given it.
-func (e *Env) clearLeft(ctx context.Context, w *watchState, h InputClearer, l live, hs []held) (cleared bool, err error) {
+func (e *Env) clearLeft(ctx context.Context, w *watchState, h spec.InputClearer, l live, hs []held) (cleared bool, err error) {
 	if len(hs) == 0 || l.inMode {
 		return false, nil
 	}
@@ -770,19 +770,11 @@ func (e *Env) clearLeft(ctx context.Context, w *watchState, h InputClearer, l li
 	return true, err
 }
 
-// NewUUID is a random (version 4) UUID.
-func NewUUID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:]) // never fails on Linux
-	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
-}
-
 // switchingStep follows a switch typed in by the session the agent's
 // process says it is in, which no hook has to tell: the new one, and the
 // watcher does what a start hook that failed did not; the old one, until
 // the wait is over; another one, and the user went there.
-func (e *Env) switchingStep(ctx context.Context, w *watchState, h SessionTeller, l live, m move) error {
+func (e *Env) switchingStep(ctx context.Context, w *watchState, h spec.SessionTeller, l live, m move) error {
 	now, ok := h.SessionOf(w.process, e.getenv)
 	left := time.UnixMilli(m.Deadline).Sub(e.now())
 	switch {
@@ -799,12 +791,12 @@ func (e *Env) switchingStep(ctx context.Context, w *watchState, h SessionTeller,
 		}
 		w.arrivedAt = time.Time{}
 		e.logf("handoff %s: no start hook of %s: the watcher starts it", e.Pane, m.New)
-		ev := Event{Kind: SessionStart, Resume: true, SessionID: m.New, Transcript: m.NewTranscript, Cwd: m.Cwd}
+		ev := spec.Event{Kind: spec.SessionStart, Resume: true, SessionID: m.New, Transcript: m.NewTranscript, Cwd: m.Cwd}
 		we := e.asAgent(w.process)
 		if err := we.start(ctx, w.a, ev, l, nil); err != nil {
 			return err
 		}
-		if err := we.refresh(ctx, w.a, ev, l, m.New); err != nil {
+		if err := we.refresh(ctx, w.a, ev, l, m.New, nil); err != nil {
 			return err
 		}
 		return e.arrived(ctx, w.a, m)
@@ -880,7 +872,7 @@ const (
 // rewritten to copies kept beside it, what was not kept, and the jobs that
 // move; it returns the text for the new session. The file starts with a header, one
 // "key: value" line each, and a blank line.
-func (e *Env) saveHandoff(h HandoffSaver, m move, body string) (text, shown string, err error) {
+func (e *Env) saveHandoff(h spec.HandoffSaver, m move, body string) (text, shown string, err error) {
 	dir := e.dirOf(m.Old)
 	if err := privateDir(dir); err != nil {
 		return "", "", err
@@ -946,7 +938,7 @@ func (e *Env) saveHandoff(h HandoffSaver, m move, body string) (text, shown stri
 
 // jobsText is the section about the jobs that move: the new session did
 // not make them, and else does not know of them.
-func jobsText(jobs []Job) string {
+func jobsText(jobs []spec.Job) string {
 	if len(jobs) == 0 {
 		return ""
 	}
@@ -1009,7 +1001,7 @@ func (e *Env) LeftAsking(ctx context.Context, pane string) error {
 // typed into the agent's input box while it idles there. The jobs go back
 // with it, as they are now.
 func (e *Env) HandoffUndo(ctx context.Context, a Agent) error {
-	h, ok := a.(Handoffer)
+	h, ok := a.(spec.Handoffer)
 	if !ok {
 		return fmt.Errorf("%s cannot go back to a session in its own process", a.Name())
 	}
@@ -1036,7 +1028,7 @@ func (e *Env) HandoffUndo(ctx context.Context, a Agent) error {
 		}
 		var ended []string
 		for _, j := range m.Jobs {
-			if !slices.ContainsFunc(jobs, func(now Job) bool { return now.ID == j.ID }) {
+			if !slices.ContainsFunc(jobs, func(now spec.Job) bool { return now.ID == j.ID }) {
 				ended = append(ended, j.ID)
 			}
 		}

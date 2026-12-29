@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -175,9 +177,9 @@ func TestListJobsOfLinkedWindow(t *testing.T) {
 	pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}", "-n", "win-a")
 	s.MustTmux(t, "new-session", "-d", "-s", "proj-b")
 	s.MustTmux(t, "link-window", "-s", "=proj-a:win-a", "-t", "=proj-b:")
-	s.MustTmux(t, "set-option", "-p", "-t", pane, optJobs, formatJobs([]ActiveJob{
-		{ID: "cron-1", Kind: "cron", Source: JobSourceNative},
-		{ID: "shell-1", Kind: "shell", Source: JobSourceNative},
+	s.MustTmux(t, "set-option", "-p", "-t", pane, optJobs, formatJobs([]spec.ActiveJob{
+		{ID: "cron-1", Kind: "cron", Source: spec.JobSourceNative},
+		{ID: "shell-1", Kind: "shell", Source: spec.JobSourceNative},
 	}))
 	st := &store.Store{Dir: t.TempDir()}
 	if err := st.SaveJob(store.ManagedJob{ID: "job-a", Pane: pane}); err != nil {

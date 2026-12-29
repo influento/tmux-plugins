@@ -5,8 +5,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // dim matches faint (SGR 2) or muted gray (SGR 90) placeholder text
@@ -129,7 +129,7 @@ func (Agy) InputHolds(screen, text string) bool {
 	}
 	first, _ := strings.CutPrefix(b.plain[b.up+1], promptMark)
 	box := append([]string{first}, b.plain[b.up+2:b.low]...)
-	return agent.PromptKey(strings.Join(box, "\n")) == agent.PromptKey(text)
+	return spec.PromptKey(strings.Join(box, "\n")) == spec.PromptKey(text)
 }
 
 // ClearInput empties agy's input box in Vim Normal, Vim Insert, and default

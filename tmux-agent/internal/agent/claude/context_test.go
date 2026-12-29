@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 func writeFile(t *testing.T, path, data string) {
@@ -66,7 +66,7 @@ func TestContextUsed(t *testing.T) {
 				writeFile(t, transcript, strings.Join(tc.lines, "\n")+"\n")
 			}
 			env := map[string]string{"HOME": dir}
-			used, limit, ok := agent.Context(Claude{}, transcript, dir, "", 0, func(k string) string { return env[k] })
+			used, limit, ok := spec.Context(Claude{}, transcript, dir, "", 0, func(k string) string { return env[k] })
 			if used != tc.want || ok != tc.ok {
 				t.Errorf("got %d, %v; want %d, %v", used, ok, tc.want, tc.ok)
 			}
@@ -89,7 +89,7 @@ func TestContextShareMatchesClaudeCode(t *testing.T) {
 	transcript := filepath.Join(home, "s.jsonl")
 	writeFile(t, transcript, `{"type":"assistant","isSidechain":false,"message":{"model":"claude-x","usage":{"input_tokens":1,"cache_creation_input_tokens":938,"cache_read_input_tokens":353999,"output_tokens":90}}}`+"\n")
 	env := map[string]string{"HOME": home}
-	used, limit, ok := agent.Context(Claude{}, transcript, filepath.Join(home, "src/proj-a"), "", 0, func(k string) string { return env[k] })
+	used, limit, ok := spec.Context(Claude{}, transcript, filepath.Join(home, "src/proj-a"), "", 0, func(k string) string { return env[k] })
 	if !ok {
 		t.Fatal("no context read")
 	}
@@ -158,7 +158,7 @@ func TestContextLimitClaudeCodeSettings(t *testing.T) {
 			transcript := filepath.Join(home, "s.jsonl")
 			writeFile(t, transcript, `{"type":"assistant","isSidechain":false,"message":{"model":"model-long","usage":{"input_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":1000,"output_tokens":9}}}`+"\n")
 			env := map[string]string{"HOME": home, "CLAUDE_CODE_AUTO_COMPACT_WINDOW": tc.env}
-			_, limit, ok := agent.Context(Claude{}, transcript, filepath.Join(home, "src/proj-a"), "", 0, func(k string) string { return env[k] })
+			_, limit, ok := spec.Context(Claude{}, transcript, filepath.Join(home, "src/proj-a"), "", 0, func(k string) string { return env[k] })
 			if !ok || limit != tc.want {
 				t.Errorf("limit %d (%v), want %d", limit, ok, tc.want)
 			}
@@ -176,7 +176,7 @@ func TestContextModelAfterCompaction(t *testing.T) {
 	transcript := filepath.Join(home, "s.jsonl")
 	writeFile(t, transcript, strings.Join([]string{callA, callShort, compact, toolResult}, "\n")+"\n")
 	env := map[string]string{"HOME": home}
-	used, limit, ok := agent.Context(Claude{}, transcript, home, "", 0, func(k string) string { return env[k] })
+	used, limit, ok := spec.Context(Claude{}, transcript, home, "", 0, func(k string) string { return env[k] })
 	if used != 29656 || limit != 167_000 || !ok {
 		t.Errorf("got %d of %d, %v; want 29656 of 167000, true", used, limit, ok)
 	}
@@ -316,20 +316,20 @@ func TestSettingsFilesWithoutHome(t *testing.T) {
 func TestReadStatus(t *testing.T) {
 	for _, tc := range []struct {
 		name, input string
-		want        agent.Status
+		want        spec.Status
 		ok          bool
 	}{
 		{
 			"a session's status", `{"session_id":"s-1","model":{"id":"model-a"},"workspace":{"current_dir":"/p/proj-a/sub","project_dir":"/p/proj-a"},"context_window":{"total_input_tokens":0,"context_window_size":200000,"current_usage":null,"used_percentage":null}}`,
-			agent.Status{Session: "s-1", Window: 200_000, Project: "/p/proj-a"},
+			spec.Status{Session: "s-1", Window: 200_000, Project: "/p/proj-a"},
 			true,
 		},
-		{"no workspace", `{"session_id":"s-1","context_window":{"context_window_size":1000000}}`, agent.Status{Session: "s-1", Window: 1_000_000}, true},
-		{"no session", `{"context_window":{"context_window_size":200000}}`, agent.Status{}, false},
-		{"no window", `{"session_id":"s-1","context_window":null}`, agent.Status{}, false},
-		{"a window of nothing", `{"session_id":"s-1","context_window":{"context_window_size":0}}`, agent.Status{}, false},
-		{"not JSON", `{"session_id":`, agent.Status{}, false},
-		{"empty", ``, agent.Status{}, false},
+		{"no workspace", `{"session_id":"s-1","context_window":{"context_window_size":1000000}}`, spec.Status{Session: "s-1", Window: 1_000_000}, true},
+		{"no session", `{"context_window":{"context_window_size":200000}}`, spec.Status{}, false},
+		{"no window", `{"session_id":"s-1","context_window":null}`, spec.Status{}, false},
+		{"a window of nothing", `{"session_id":"s-1","context_window":{"context_window_size":0}}`, spec.Status{}, false},
+		{"not JSON", `{"session_id":`, spec.Status{}, false},
+		{"empty", ``, spec.Status{}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, ok := (Claude{}).ReadStatus([]byte(tc.input)); got != tc.want || ok != tc.ok {
@@ -359,7 +359,7 @@ func TestContextWindowTold(t *testing.T) {
 		{"a shorter one than the setting", 300_000, 267_000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, limit, ok := agent.Context(Claude{}, transcript, home, "", tc.window, func(k string) string { return env[k] }); limit != tc.limit || !ok {
+			if _, limit, ok := spec.Context(Claude{}, transcript, home, "", tc.window, func(k string) string { return env[k] }); limit != tc.limit || !ok {
 				t.Errorf("limit %d, %v; want %d, true", limit, ok, tc.limit)
 			}
 		})

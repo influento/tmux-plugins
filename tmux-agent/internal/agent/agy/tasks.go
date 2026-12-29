@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 var (
@@ -104,7 +104,7 @@ func callOf(name string, args adapter.Fields) taskCall {
 // schedules that are no daemon, run on and wake it at each tick. Daemons
 // count as neither. Args are JSON values in transcript_full.jsonl and
 // strings in transcript.jsonl.
-func runningTasks(transcript string) (awaited, watchers int, jobs []agent.ActiveJob) {
+func runningTasks(transcript string) (awaited, watchers int, jobs []spec.ActiveJob) {
 	if transcript == "" {
 		return 0, 0, nil
 	}
@@ -119,7 +119,7 @@ func runningTasks(transcript string) (awaited, watchers int, jobs []agent.Active
 	var lastAt time.Time             // latest created_at seen on any parsed step
 	results := 0                     // the result steps since that answer
 	running := map[string]taskCall{} // by task id
-	_ = agent.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
+	_ = spec.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			return
 		}
@@ -194,24 +194,24 @@ func runningTasks(transcript string) (awaited, watchers int, jobs []agent.Active
 		switch c.kind {
 		case watcherTask:
 			watchers++
-			kind, isAwaited = agent.JobKindCron, false
+			kind, isAwaited = spec.JobKindCron, false
 		case timerTask:
 			awaited++
-			kind, isAwaited = agent.JobKindTimer, true
+			kind, isAwaited = spec.JobKindTimer, true
 		default:
 			awaited++
-			kind, isAwaited = agent.JobKindShell, true
+			kind, isAwaited = spec.JobKindShell, true
 		}
-		jobs = append(jobs, agent.ActiveJob{
+		jobs = append(jobs, spec.ActiveJob{
 			ID:       id,
 			Kind:     kind,
-			Source:   agent.JobSourceNative,
+			Source:   spec.JobSourceNative,
 			Summary:  c.summary,
 			Schedule: c.schedule,
 			Awaits:   isAwaited,
 		})
 	}
-	slices.SortFunc(jobs, func(a, b agent.ActiveJob) int {
+	slices.SortFunc(jobs, func(a, b spec.ActiveJob) int {
 		return strings.Compare(a.ID, b.ID)
 	})
 	return awaited, watchers, jobs

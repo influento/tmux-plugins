@@ -6,6 +6,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -24,8 +26,8 @@ func (e *Env) headOf(ctx context.Context, dir string) (git.Head, error) {
 
 // readsHead reports whether ev reads its folder's checkout whether or not
 // the folder changed: the agent may have switched branches.
-func readsHead(ev Event) bool {
-	return ev.Cwd != "" && ev.By == "" && (ev.Kind == SessionStart || ev.Kind == TurnEnd)
+func readsHead(ev spec.Event) bool {
+	return ev.Cwd != "" && ev.By == "" && (ev.Kind == spec.SessionStart || ev.Kind == spec.TurnEnd)
 }
 
 // readAhead starts to read the checkout of dir, for a caller that has yet
@@ -42,12 +44,11 @@ func (e *Env) readAhead(ctx context.Context, dir string) func() (git.Head, error
 // or, when git cannot read it, that of the folder the agent process runs in:
 // a shell of the agent's that leaves the checkout does not take it along.
 func (e *Env) checkout(ctx context.Context, cwd string, start func() string) (git.Head, error) {
-	return e.checkoutOf(ctx, Event{Cwd: cwd}, start)
+	return e.checkoutOf(ctx, cwd, nil, start)
 }
 
-// checkoutOf is checkout for an event's folder, which can be read ahead.
-func (e *Env) checkoutOf(ctx context.Context, ev Event, start func() string) (git.Head, error) {
-	cwd, read := ev.Cwd, ev.head
+// checkoutOf is checkout for a folder whose git head can be read ahead.
+func (e *Env) checkoutOf(ctx context.Context, cwd string, read func() (git.Head, error), start func() string) (git.Head, error) {
 	if read == nil {
 		read = func() (git.Head, error) { return e.headOf(ctx, cwd) }
 	}
@@ -81,11 +82,11 @@ func (e *Env) agentFolder(panePid int) string {
 // refresh keeps what the pane shows of its agent current, after the
 // event: the git label (place), then the context share (gauge). The caller
 // holds the lock.
-func (e *Env) refresh(ctx context.Context, a Agent, ev Event, l live, session string) error {
-	if err := e.place(ctx, a, ev, l, session); err != nil {
+func (e *Env) refresh(ctx context.Context, a Agent, ev spec.Event, l live, session string, head func() (git.Head, error)) error {
+	if err := e.place(ctx, a, ev, l, session, head); err != nil {
 		return err
 	}
-	if ev.Kind == TurnEnd && ev.By == "" && l.role == "" {
+	if ev.Kind == spec.TurnEnd && ev.By == "" && l.role == "" {
 		// An agent that started before tmux-agent read roles.
 		if role := e.roleOf(a); role != "" {
 			if err := e.paneOpts(ctx, map[string]string{attention.OptRole: role}); err != nil {
@@ -101,7 +102,7 @@ func (e *Env) refresh(ctx context.Context, a Agent, ev Event, l live, session st
 // switched branches) and whenever the folder changes; no checkout (or git
 // too slow) clears it. Only the agent's own events count. The caller holds
 // the lock.
-func (e *Env) place(ctx context.Context, a Agent, ev Event, l live, session string) error {
+func (e *Env) place(ctx context.Context, a Agent, ev spec.Event, l live, session string, head func() (git.Head, error)) error {
 	if ev.Cwd == "" || ev.By != "" {
 		// A subagent's folder is its own, such as a worktree it was given.
 		return nil
@@ -129,7 +130,7 @@ func (e *Env) place(ctx context.Context, a Agent, ev Event, l live, session stri
 		return nil
 	}
 	label := attention.Label{Source: GitSource}
-	if h, err := e.checkoutOf(ctx, ev, func() string { return e.agentFolder(l.panePid) }); err == nil {
+	if h, err := e.checkoutOf(ctx, ev.Cwd, head, func() string { return e.agentFolder(l.panePid) }); err == nil {
 		label = gitLabel(h)
 	}
 	if attention.HasLabel(l.labels, label, e.now().Unix()) {

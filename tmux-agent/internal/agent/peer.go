@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/shell"
 )
 
@@ -17,8 +19,8 @@ const refuseWhy = "`%s` is an agent in a tmux pane: use tmux-agent send %s inste
 // agent's own channel (peerWindow), "" for none: refusePeer refuses such a
 // call. It lists the panes and reads every process, so the caller does not
 // hold the lock.
-func (e *Env) readPeer(ctx context.Context, a Agent, ev Event) string {
-	if _, ok := a.(Peer); !ok || ev.PeerTo == "" || e.Reply == nil {
+func (e *Env) readPeer(ctx context.Context, a Agent, ev spec.Event) string {
+	if _, ok := a.(spec.Peer); !ok || ev.PeerTo == "" || e.Reply == nil {
 		return ""
 	}
 	window, err := e.peerWindow(ctx, ev.PeerTo)
@@ -31,8 +33,8 @@ func (e *Env) readPeer(ctx context.Context, a Agent, ev Event) string {
 // refusePeer refuses a tool call that sends, in the agent's own channel, to
 // the agent in window (readPeer): tmux-agent send reaches it. A message to
 // any other address goes through.
-func (e *Env) refusePeer(a Agent, ev Event, window string) error {
-	p, ok := a.(Peer)
+func (e *Env) refusePeer(a Agent, ev spec.Event, window string) error {
+	p, ok := a.(spec.Peer)
 	if !ok || window == "" || e.replied {
 		return nil
 	}
@@ -56,8 +58,8 @@ func (e *Env) peerWindow(ctx context.Context, to string) (string, error) {
 	var tree map[int][]proc
 	for _, p := range ps {
 		a := e.Registry.Get(p.Agent)
-		peer, isPeer := a.(Peer)
-		names, hasNames := a.(ProcessNamer)
+		peer, isPeer := a.(spec.Peer)
+		names, hasNames := a.(spec.ProcessNamer)
 		if p.Pane == e.Pane || !isPeer || !hasNames || p.Pid == 0 {
 			continue
 		}

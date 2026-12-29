@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -210,7 +212,7 @@ func waitingOf(ps []heldPrompt) []heldPrompt {
 // reads no box on the screen. An adapter with no DraftReader holds
 // nothing. The caller holds the lock.
 func (e *Env) holdsPrompt(ctx context.Context, pane string, a Agent) (string, error) {
-	if _, ok := a.(DraftReader); !ok {
+	if _, ok := a.(spec.DraftReader); !ok {
 		return "", nil
 	}
 	if by, err := e.boxHolds(ctx, pane, a); err != nil || by != "" {
@@ -226,7 +228,7 @@ func (e *Env) holdsPrompt(ctx context.Context, pane string, a Agent) (string, er
 // a, as its DraftReader reads it: a draft (heldByDraft) or no box
 // (heldByNoBox); "" for an empty box or an adapter with no DraftReader.
 func (e *Env) boxHolds(ctx context.Context, pane string, a Agent) (string, error) {
-	dr, ok := a.(DraftReader)
+	dr, ok := a.(spec.DraftReader)
 	if !ok {
 		return "", nil
 	}
@@ -340,7 +342,7 @@ func (e *Env) claimPrompt(ctx context.Context, pane string, a Agent, session str
 	if err := e.Core.Seen(ctx, pane); err != nil {
 		return err
 	}
-	opts := map[string]string{optPromptSent: PromptKey(text), optPromptFrom: from}
+	opts := map[string]string{optPromptSent: spec.PromptKey(text), optPromptFrom: from}
 	if wait != "" {
 		opts[attention.OptWait] = wait
 	}

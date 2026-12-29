@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // carryTask is a job as Claude Code keeps it in a transcript's
@@ -50,7 +50,7 @@ var cronFields = regexp.MustCompile(`^[\d*,/-]+( [\d*,/-]+){4}$`)
 // session whose jobs did not come shows at its first Stop). A Stop's list
 // has a long prompt's start only, and no times: the transcript of the
 // session that made the job has the rest. A wakeup is carried as a one-shot.
-func (Claude) CarryJobs(from, to string, jobs []agent.Job, ended []string) error {
+func (Claude) CarryJobs(from, to string, jobs []spec.Job, ended []string) error {
 	if len(jobs) == 0 && len(ended) == 0 {
 		return nil
 	}
@@ -106,7 +106,7 @@ func knownJobs(transcript string) (known map[string]carryTask, wakeups []string,
 		Prompt string `json:"prompt"`
 	}
 	calls := map[string]call{}
-	err = agent.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
+	err = spec.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
 		made := bytes.Contains(line, []byte(`"name":"CronCreate"`))
 		wake := bytes.Contains(line, []byte(`"name":"ScheduleWakeup"`))
 		row := bytes.Contains(line, []byte(`"`+carryType+`"`))

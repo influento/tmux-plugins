@@ -12,15 +12,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
 // Apply reads the pane and applies ev to it, as a hook does once it read
 // the pane.
-func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
+func (e *Env) Apply(ctx context.Context, a Agent, ev spec.Event) error {
 	l, err := e.readLive(ctx)
-	return e.apply(ctx, a, ev, l, err, nil)
+	return e.apply(ctx, a, ev, hookRead{live: l, liveErr: err})
 }
 
 // A decision pending on one tool stays when another tool, run beside it,
@@ -29,13 +31,13 @@ func (e *Env) Apply(ctx context.Context, a Agent, ev Event) error {
 func TestWorkingKeepsAPendingDecision(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		ev   Event
+		ev   spec.Event
 		want attention.State
 	}{
-		{"another tool finished", Event{Kind: Working, Tool: "k2", ToolEnd: true}, attention.NeedsYou},
-		{"its own tool finished", Event{Kind: Working, Tool: "k1", ToolEnd: true}, attention.Working},
-		{"a tool started", Event{Kind: Working, Tool: "k2"}, attention.Working},
-		{"a turn started", Event{Kind: Working}, attention.Working},
+		{"another tool finished", spec.Event{Kind: spec.Working, Tool: "k2", ToolEnd: true}, attention.NeedsYou},
+		{"its own tool finished", spec.Event{Kind: spec.Working, Tool: "k1", ToolEnd: true}, attention.Working},
+		{"a tool started", spec.Event{Kind: spec.Working, Tool: "k2"}, attention.Working},
+		{"a turn started", spec.Event{Kind: spec.Working}, attention.Working},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -52,7 +54,7 @@ func TestWorkingKeepsAPendingDecision(t *testing.T) {
 			}
 			ctx := context.Background()
 			a := Generic("fakeagent")
-			if err := e.Apply(ctx, a, Event{Kind: NeedsInput, Tool: "k1", Reason: "Bash(make)"}); err != nil {
+			if err := e.Apply(ctx, a, spec.Event{Kind: spec.NeedsInput, Tool: "k1", Reason: "Bash(make)"}); err != nil {
 				t.Fatal(err)
 			}
 			if err := e.Apply(ctx, a, c.ev); err != nil {
@@ -71,14 +73,14 @@ func TestWorkingKeepsAPendingDecision(t *testing.T) {
 
 type emptyReplyAgent struct {
 	Generic
-	ev Event
+	ev spec.Event
 	ok bool
 }
 
-func (a emptyReplyAgent) ReadHook(context.Context, []byte, func(string) string) (Event, bool, error) {
+func (a emptyReplyAgent) ReadHook(context.Context, []byte, func(string) string) (spec.Event, bool, error) {
 	return a.ev, a.ok, nil
 }
-func (emptyReplyAgent) EmptyReply(Event) []byte { return []byte("{}") }
+func (emptyReplyAgent) EmptyReply(spec.Event) []byte { return []byte("{}") }
 
 func TestEmptyReplyer(t *testing.T) {
 	t.Parallel()
@@ -101,11 +103,11 @@ type envHookAgent struct {
 	gotEnv string
 }
 
-func (a *envHookAgent) ReadHook(_ context.Context, _ []byte, getenv func(string) string) (Event, bool, error) {
+func (a *envHookAgent) ReadHook(_ context.Context, _ []byte, getenv func(string) string) (spec.Event, bool, error) {
 	if getenv != nil {
 		a.gotEnv = getenv("TEST_HOOK_ENV")
 	}
-	return Event{Kind: SessionStart, SessionID: "11111111-2222-4333-8444-555555555555"}, true, nil
+	return spec.Event{Kind: spec.SessionStart, SessionID: "11111111-2222-4333-8444-555555555555"}, true, nil
 }
 
 // A HookReader receives getenv in Env.Hook and is recognized as having hooks
@@ -143,11 +145,11 @@ func TestHookReaderEnvAndRegister(t *testing.T) {
 
 type apiRenamerAgent struct {
 	Generic
-	ev      Event
+	ev      spec.Event
 	renamed []string
 }
 
-func (a *apiRenamerAgent) ReadHook(context.Context, []byte, func(string) string) (Event, bool, error) {
+func (a *apiRenamerAgent) ReadHook(context.Context, []byte, func(string) string) (spec.Event, bool, error) {
 	return a.ev, true, nil
 }
 
@@ -168,7 +170,7 @@ func TestSessionRenamerSyncsOnHook(t *testing.T) {
 	}
 	a := &apiRenamerAgent{
 		Generic: "fakeagent",
-		ev:      Event{Kind: SessionStart, SessionID: "11111111-2222-4333-8444-555555555555"},
+		ev:      spec.Event{Kind: spec.SessionStart, SessionID: "11111111-2222-4333-8444-555555555555"},
 	}
 	e := &Env{
 		Tmux: s.Client, Core: &attention.Core{Tmux: s.Client}, Registry: NewRegistry(a), Pane: pane,
@@ -184,7 +186,7 @@ func TestSessionRenamerSyncsOnHook(t *testing.T) {
 		t.Fatalf("%s = %q, want %q", OptNameGiven, got, "proj-a-fake")
 	}
 	// A second hook with the same name does not rename again.
-	a.ev = Event{Kind: Working, SessionID: "11111111-2222-4333-8444-555555555555"}
+	a.ev = spec.Event{Kind: spec.Working, SessionID: "11111111-2222-4333-8444-555555555555"}
 	if err := e.Hook(context.Background(), a, []byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +207,7 @@ func TestSessionRenamerSyncsOnHook(t *testing.T) {
 
 // tasksEnv is a pane whose agent's turn started, with the states the core
 // notified.
-func tasksEnv(t *testing.T) (e *Env, a *subAgent, s *tmuxtest.Server, apply func(Event), notified func() []attention.State) {
+func tasksEnv(t *testing.T) (e *Env, a *subAgent, s *tmuxtest.Server, apply func(spec.Event), notified func() []attention.State) {
 	t.Helper()
 	e, a, _, s = subEnv(t)
 	var mu sync.Mutex
@@ -215,7 +217,7 @@ func tasksEnv(t *testing.T) (e *Env, a *subAgent, s *tmuxtest.Server, apply func
 		defer mu.Unlock()
 		states = append(states, st)
 	}
-	apply = func(ev Event) {
+	apply = func(ev spec.Event) {
 		t.Helper()
 		ev.SessionID = sessionA
 		if err := e.Apply(context.Background(), a, ev); err != nil {
@@ -227,7 +229,7 @@ func tasksEnv(t *testing.T) (e *Env, a *subAgent, s *tmuxtest.Server, apply func
 		defer mu.Unlock()
 		return append([]attention.State(nil), states...)
 	}
-	apply(Event{Kind: Working, Submitted: true, Prompt: "run the gate"})
+	apply(spec.Event{Kind: spec.Working, Submitted: true, Prompt: "run the gate"})
 	return e, a, s, apply, notified
 }
 
@@ -262,10 +264,10 @@ func TestTurnHeldByTasks(t *testing.T) {
 	}
 	t.Run("the next turn end", func(t *testing.T) {
 		e, _, s, apply, notified := tasksEnv(t)
-		apply(Event{Kind: TurnEnd, Awaits: 1, Answer: placeholder})
+		apply(spec.Event{Kind: spec.TurnEnd, Awaits: 1, Answer: placeholder})
 		held(t, e, s, notified())
-		apply(Event{Kind: Working, Submitted: true, Delivered: true, Prompt: "<task-notification>done</task-notification>"})
-		apply(Event{Kind: TurnEnd, Answer: "The gate passed."})
+		apply(spec.Event{Kind: spec.Working, Submitted: true, Delivered: true, Prompt: "<task-notification>done</task-notification>"})
+		apply(spec.Event{Kind: spec.TurnEnd, Answer: "The gate passed."})
 		wantFlag(t, e, attention.Done, "turn ended")
 		if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
 			t.Errorf("held = %q after the turn that awaits nothing, want gone", got)
@@ -273,8 +275,8 @@ func TestTurnHeldByTasks(t *testing.T) {
 	})
 	t.Run("a turn end with no wake between", func(t *testing.T) {
 		e, _, s, apply, _ := tasksEnv(t)
-		apply(Event{Kind: TurnEnd, Awaits: 1, Answer: placeholder})
-		apply(Event{Kind: TurnEnd, Answer: "The gate passed."})
+		apply(spec.Event{Kind: spec.TurnEnd, Awaits: 1, Answer: placeholder})
+		apply(spec.Event{Kind: spec.TurnEnd, Answer: "The gate passed."})
 		wantFlag(t, e, attention.Done, "turn ended")
 		if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
 			t.Errorf("held = %q, want gone", got)
@@ -282,36 +284,36 @@ func TestTurnHeldByTasks(t *testing.T) {
 	})
 	t.Run("a prompt of the user's", func(t *testing.T) {
 		e, _, s, apply, notified := tasksEnv(t)
-		apply(Event{Kind: TurnEnd, Awaits: 1, Answer: placeholder})
+		apply(spec.Event{Kind: spec.TurnEnd, Awaits: 1, Answer: placeholder})
 		held(t, e, s, notified())
-		apply(Event{Kind: Working, Submitted: true, Prompt: "and the docs"})
+		apply(spec.Event{Kind: spec.Working, Submitted: true, Prompt: "and the docs"})
 		wantFlag(t, e, attention.Working, "")
 		if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
 			t.Errorf("held = %q after the user's prompt, want gone", got)
 		}
 	})
-	for _, wake := range []Event{
-		{Kind: Working, Submitted: true, Delivered: true, Prompt: "<task-notification>done</task-notification>"},
-		{Kind: Working, Submitted: true, Delivered: true, Prompt: "run the gate"}, // agy: the prompt it took last
+	for _, wake := range []spec.Event{
+		{Kind: spec.Working, Submitted: true, Delivered: true, Prompt: "<task-notification>done</task-notification>"},
+		{Kind: spec.Working, Submitted: true, Delivered: true, Prompt: "run the gate"}, // agy: the prompt it took last
 	} {
 		t.Run("a wake is no receipt: "+wake.Prompt, func(t *testing.T) {
 			e, _, s, apply, _ := tasksEnv(t)
-			apply(Event{Kind: TurnEnd, Awaits: 1, Answer: placeholder})
+			apply(spec.Event{Kind: spec.TurnEnd, Awaits: 1, Answer: placeholder})
 			got := s.Display(t, e.Pane, "#{"+optPromptGot+"}")
-			if err := e.paneOpts(context.Background(), map[string]string{optPromptSent: PromptKey("status")}); err != nil {
+			if err := e.paneOpts(context.Background(), map[string]string{optPromptSent: spec.PromptKey("status")}); err != nil {
 				t.Fatal(err)
 			}
 			apply(wake)
-			if now := s.Display(t, e.Pane, "#{"+optPromptGot+"}|#{"+optPromptSent+"}"); now != got+"|"+PromptKey("status") {
-				t.Errorf("got|sent = %q after the wake, want %q: the typed prompt waits for its own receipt", now, got+"|"+PromptKey("status"))
+			if now := s.Display(t, e.Pane, "#{"+optPromptGot+"}|#{"+optPromptSent+"}"); now != got+"|"+spec.PromptKey("status") {
+				t.Errorf("got|sent = %q after the wake, want %q: the typed prompt waits for its own receipt", now, got+"|"+spec.PromptKey("status"))
 			}
 		})
 	}
 	t.Run("the session's end", func(t *testing.T) {
 		e, _, s, apply, notified := tasksEnv(t)
-		apply(Event{Kind: TurnEnd, Awaits: 1, Answer: placeholder})
+		apply(spec.Event{Kind: spec.TurnEnd, Awaits: 1, Answer: placeholder})
 		held(t, e, s, notified())
-		apply(Event{Kind: SessionEnd, End: EndExited})
+		apply(spec.Event{Kind: spec.SessionEnd, End: spec.EndExited})
 		if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
 			t.Errorf("held = %q after the session's end, want gone", got)
 		}
@@ -328,17 +330,17 @@ func TestHeldTurnEndWakesItsWaiter(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		seen  bool
-		after Event
+		after spec.Event
 	}{
-		{"a cancel", false, Event{Kind: TurnEnd, Canceled: true}},
-		{"the session's end", false, Event{Kind: SessionEnd, End: EndExited}},
-		{"a cancel after the user looked", true, Event{Kind: TurnEnd, Canceled: true}},
+		{"a cancel", false, spec.Event{Kind: spec.TurnEnd, Canceled: true}},
+		{"the session's end", false, spec.Event{Kind: spec.SessionEnd, End: spec.EndExited}},
+		{"a cancel after the user looked", true, spec.Event{Kind: spec.TurnEnd, Canceled: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			e, _, s, apply, _ := tasksEnv(t)
 			s.MustTmux(t, "set-option", "-p", "-t", e.Pane, attention.OptWait, channel)
-			apply(Event{Kind: TurnEnd, Awaits: 1, Answer: "Running the gate."})
+			apply(spec.Event{Kind: spec.TurnEnd, Awaits: 1, Answer: "Running the gate."})
 			if c.seen {
 				if err := e.Core.Seen(context.Background(), e.Pane); err != nil {
 					t.Fatal(err)
@@ -362,17 +364,17 @@ func TestHeldTurnEndWakesItsWaiter(t *testing.T) {
 func TestCanceledTurnNotHeldByTasks(t *testing.T) {
 	for _, c := range []struct {
 		name   string
-		before []Event
+		before []spec.Event
 	}{
 		{"a working turn", nil},
-		{"a held turn", []Event{{Kind: TurnEnd, Awaits: 1}}},
+		{"a held turn", []spec.Event{{Kind: spec.TurnEnd, Awaits: 1}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e, _, s, apply, _ := tasksEnv(t)
 			for _, ev := range c.before {
 				apply(ev)
 			}
-			apply(Event{Kind: TurnEnd, Awaits: 1, Canceled: true})
+			apply(spec.Event{Kind: spec.TurnEnd, Awaits: 1, Canceled: true})
 			wantFlag(t, e, "", "")
 			if got := s.Display(t, e.Pane, "#{"+optHeld+"}"); got != "" {
 				t.Errorf("held = %q after a cancel, want gone", got)
@@ -385,24 +387,24 @@ func TestCanceledTurnNotHeldByTasks(t *testing.T) {
 // their tools leave the flag, and a decision one waits on, asked before or
 // after that end, gives way to the turn's end again.
 func TestSubagentEventsAfterTurnEnd(t *testing.T) {
-	ask := Event{Kind: NeedsInput, By: "a1", Tool: "t1", Reason: "Bash(ls)"}
-	end := Event{Kind: TurnEnd, Subagents: []string{"a1"}}
-	granted := Event{Kind: Working, By: "a1", Tool: "t1", ToolEnd: true}
+	ask := spec.Event{Kind: spec.NeedsInput, By: "a1", Tool: "t1", Reason: "Bash(ls)"}
+	end := spec.Event{Kind: spec.TurnEnd, Subagents: []string{"a1"}}
+	granted := spec.Event{Kind: spec.Working, By: "a1", Tool: "t1", ToolEnd: true}
 	for _, c := range []struct {
 		name   string
-		events []Event
+		events []spec.Event
 		want   attention.State
 	}{
-		{"a tool", []Event{end, {Kind: Working, By: "a1", Tool: "t1"}}, attention.Done},
-		{"it asks", []Event{end, ask}, attention.NeedsYou},
-		{"it asked, and was answered", []Event{end, ask, granted}, attention.Done},
-		{"it asked before the turn's end", []Event{ask, end}, attention.NeedsYou},
-		{"it asked before the turn's end, and was answered", []Event{ask, end, granted}, attention.Done},
-		{"its report starts a turn", []Event{end, {Kind: Working, Submitted: true, Delivered: true, Prompt: "<task-notification>"}}, attention.Working},
+		{"a tool", []spec.Event{end, {Kind: spec.Working, By: "a1", Tool: "t1"}}, attention.Done},
+		{"it asks", []spec.Event{end, ask}, attention.NeedsYou},
+		{"it asked, and was answered", []spec.Event{end, ask, granted}, attention.Done},
+		{"it asked before the turn's end", []spec.Event{ask, end}, attention.NeedsYou},
+		{"it asked before the turn's end, and was answered", []spec.Event{ask, end, granted}, attention.Done},
+		{"its report starts a turn", []spec.Event{end, {Kind: spec.Working, Submitted: true, Delivered: true, Prompt: "<task-notification>"}}, attention.Working},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e, _, _, apply, _ := tasksEnv(t)
-			apply(Event{Kind: SubagentStart, By: "a1", Subagent: &Subagent{ID: "a1"}})
+			apply(spec.Event{Kind: spec.SubagentStart, By: "a1", Subagent: &spec.Subagent{ID: "a1"}})
 			for _, ev := range c.events {
 				apply(ev)
 			}
@@ -625,7 +627,7 @@ func TestHookTurnEndJoinsProcScan(t *testing.T) {
 
 	wantErr := errors.New("tmux unavailable")
 	ft := &errHookTmux{err: wantErr, called: make(chan struct{})}
-	a := emptyReplyAgent{Generic: "fakeagent", ev: Event{Kind: TurnEnd}, ok: true}
+	a := emptyReplyAgent{Generic: "fakeagent", ev: spec.Event{Kind: spec.TurnEnd}, ok: true}
 	e := &Env{
 		Tmux:     ft,
 		Core:     &attention.Core{Tmux: ft},
@@ -708,7 +710,7 @@ func TestReadHookLiveFieldWithDelimiter(t *testing.T) {
 	t.Run("live only", func(t *testing.T) {
 		t.Parallel()
 		e := &Env{Tmux: outputHookTmux{out: liveLine}, Pane: "%7"}
-		h, err := e.readHook(context.Background(), Generic("claude"), Event{Kind: Working})
+		h, err := e.readHook(context.Background(), Generic("claude"), spec.Event{Kind: spec.Working})
 		if err != nil {
 			t.Fatalf("readHook: %v", err)
 		}
@@ -724,7 +726,7 @@ func TestReadHookLiveFieldWithDelimiter(t *testing.T) {
 		t.Parallel()
 		ownerLine := readOwner + strings.Join([]string{"%7", "42", "proj-a", "claude", "", "", "", "s-1", ""}, "\x1f")
 		e := &Env{Tmux: outputHookTmux{out: ownerLine + "\n" + liveLine}, Pane: "%7"}
-		h, err := e.readHook(context.Background(), Generic("claude"), Event{Kind: SessionStart})
+		h, err := e.readHook(context.Background(), Generic("claude"), spec.Event{Kind: spec.SessionStart})
 		if err != nil {
 			t.Fatalf("readHook: %v", err)
 		}

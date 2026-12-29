@@ -8,8 +8,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 const maxTranscript = 16 << 20
@@ -27,7 +27,7 @@ func (Agy) Title(transcript string) (title string, sure bool) {
 	}
 	defer func() { _ = f.Close() }()
 	r := bufio.NewReader(io.LimitReader(f, maxTranscript))
-	_ = agent.EachLineUntil(r, func(line []byte) bool {
+	_ = spec.EachLineUntil(r, func(line []byte) bool {
 		if !bytes.Contains(line, userInputMark) {
 			return true
 		}

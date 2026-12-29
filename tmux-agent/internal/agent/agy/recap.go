@@ -8,20 +8,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // Recap reads the prompts, and the last answer, from the whole transcript:
 // agy's are small. It names no folder, branch, name or role.
-func (Agy) Recap(transcript string) (agent.Recap, error) {
-	var r agent.Recap
+func (Agy) Recap(transcript string) (spec.Recap, error) {
+	var r spec.Recap
 	f, err := os.Open(transcript)
 	if err != nil {
 		return r, err
 	}
 	defer func() { _ = f.Close() }()
 	warm := false
-	err = agent.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
+	err = spec.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) {
 		if !bytes.Contains(line, userInputMark) && !bytes.Contains(line, plannerMark) {
 			return
 		}

@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // FirstAnswerTail is how much of a transcript's end TailAnswers reads first,
@@ -77,7 +77,7 @@ func LastLineEnd(f *os.File, from int64) (int64, error) {
 // TailAnswers reads the last n answers from transcript by widening the tail
 // window until read returns n+1 answers (dropping the oldest, which may be
 // cut by the tail boundary), falling back to reading the whole file.
-func TailAnswers(transcript string, n int, read func(*bufio.Reader, int) []agent.Answer) []agent.Answer {
+func TailAnswers(transcript string, n int, read func(*bufio.Reader, int) []spec.Answer) []spec.Answer {
 	if transcript == "" || n < 1 {
 		return nil
 	}
@@ -96,7 +96,7 @@ func TailAnswers(transcript string, n int, read func(*bufio.Reader, int) []agent
 			break
 		}
 		r := bufio.NewReader(io.NewSectionReader(f, off, tail))
-		agent.DiscardLine(r) // the first line is cut
+		spec.DiscardLine(r) // the first line is cut
 		if as := read(r, n+1); len(as) == n+1 {
 			return as[1:]
 		}

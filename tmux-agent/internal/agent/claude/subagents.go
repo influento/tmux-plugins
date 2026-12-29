@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // Claude Code keeps each subagent of a session next to the session's
@@ -83,15 +83,15 @@ func (Claude) SubagentIDs(transcript string) ([]string, error) {
 
 // SubagentSessions lists the sessions with a subagents folder, in Claude
 // Code's projects folder ($CLAUDE_CONFIG_DIR, else ~/.claude).
-func (Claude) SubagentSessions(getenv func(string) string) ([]agent.SessionFiles, error) {
+func (Claude) SubagentSessions(getenv func(string) string) ([]spec.SessionFiles, error) {
 	dirs, err := filepath.Glob(filepath.Join(configDir(getenv), "projects", "*", "*", "subagents"))
 	if err != nil {
 		return nil, err
 	}
-	out := make([]agent.SessionFiles, 0, len(dirs))
+	out := make([]spec.SessionFiles, 0, len(dirs))
 	for _, d := range dirs {
 		session := filepath.Dir(d)
-		out = append(out, agent.SessionFiles{Session: filepath.Base(session), Transcript: session + ".jsonl"})
+		out = append(out, spec.SessionFiles{Session: filepath.Base(session), Transcript: session + ".jsonl"})
 	}
 	return out, nil
 }
@@ -118,7 +118,7 @@ func (Claude) WatchedFiles(transcript string) []string {
 }
 
 // SubagentEnded reads how a subagent ended from its meta file alone.
-func (Claude) SubagentEnded(transcript, id string) agent.Outcome {
+func (Claude) SubagentEnded(transcript, id string) spec.Outcome {
 	name, err := metaFile(transcript, id)
 	if err != nil {
 		return ""
@@ -133,9 +133,9 @@ func (Claude) SubagentEnded(transcript, id string) agent.Outcome {
 	}
 	switch {
 	case m.Finished:
-		return agent.OutcomeDone
+		return spec.OutcomeDone
 	case m.StoppedByUser:
-		return agent.OutcomeStopped
+		return spec.OutcomeStopped
 	}
 	return ""
 }
@@ -159,20 +159,20 @@ type meta struct {
 // histories of its id in the sessions of the project's folder, oldest
 // write first. Read from the first part, it is all of them; read from a
 // later one, it is only Elsewhere, the session of the first.
-func (c Claude) ReadSubagent(transcript, id string) (agent.Subagent, error) {
+func (c Claude) ReadSubagent(transcript, id string) (spec.Subagent, error) {
 	name, err := metaFile(transcript, id)
 	if err != nil {
-		return agent.Subagent{}, err
+		return spec.Subagent{}, err
 	}
 	data, err := os.ReadFile(name)
 	if err != nil {
-		return agent.Subagent{}, err
+		return spec.Subagent{}, err
 	}
 	var m meta
 	if err := json.Unmarshal(data, &m); err != nil {
-		return agent.Subagent{}, err
+		return spec.Subagent{}, err
 	}
-	sub := agent.Subagent{ID: id, Type: m.AgentType, Description: m.Description, Depth: m.SpawnDepth, Transcript: strings.TrimSuffix(name, ".meta.json") + ".jsonl"}
+	sub := spec.Subagent{ID: id, Type: m.AgentType, Description: m.Description, Depth: m.SpawnDepth, Transcript: strings.TrimSuffix(name, ".meta.json") + ".jsonl"}
 	parts, err := historyParts(transcript, id)
 	if err != nil {
 		return sub, err
@@ -193,9 +193,9 @@ func (c Claude) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 	}
 	switch {
 	case m.Finished:
-		sub.Outcome = agent.OutcomeDone
+		sub.Outcome = spec.OutcomeDone
 	case m.StoppedByUser:
-		sub.Outcome = agent.OutcomeStopped
+		sub.Outcome = spec.OutcomeStopped
 	default:
 		fi, err := os.Stat(last)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -204,7 +204,7 @@ func (c Claude) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 		if err == nil && time.Since(fi.ModTime()) < staleAfter {
 			return sub, nil // it still runs
 		}
-		sub.Outcome = agent.OutcomeUnknown
+		sub.Outcome = spec.OutcomeUnknown
 	}
 	if len(parts) == 0 {
 		return sub, nil // Claude Code deleted its history
@@ -312,7 +312,7 @@ func readHistoryFile(path string, seen map[string]bool) (history, error) {
 type history struct {
 	prompt, result, model, effort string
 	first, last                   time.Time
-	tokens                        agent.Tokens
+	tokens                        spec.Tokens
 }
 
 // add puts a later part of the history after h.
@@ -371,7 +371,7 @@ var (
 func readHistory(r io.Reader, seen map[string]bool) (history, error) {
 	var h history
 	lastText, parents := "", false
-	err := agent.EachLine(bufio.NewReaderSize(r, 64<<10), func(line []byte) {
+	err := spec.EachLine(bufio.NewReaderSize(r, 64<<10), func(line []byte) {
 		if t, ok := lineTime(line); ok {
 			if h.first.IsZero() {
 				h.first = t

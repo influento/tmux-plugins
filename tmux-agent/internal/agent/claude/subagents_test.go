@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // jsonLines writes v as one JSON line each.
@@ -70,7 +70,7 @@ func TestReadHistory(t *testing.T) {
 	if h.prompt != "Check the build in proj-a." || h.result != "The build passes." || h.model != "model-a" || h.effort != "medium" {
 		t.Errorf("prompt %q, result %q, model %q, effort %q", h.prompt, h.result, h.model, h.effort)
 	}
-	if want := (agent.Tokens{Input: 3, CacheWrite: 150, CacheRead: 3000, Output: 30}); h.tokens != want {
+	if want := (spec.Tokens{Input: 3, CacheWrite: 150, CacheRead: 3000, Output: 30}); h.tokens != want {
 		t.Errorf("tokens = %+v, want %+v (each message once)", h.tokens, want)
 	}
 	if got := h.last.Sub(h.first); got != 7098*time.Millisecond {
@@ -84,7 +84,7 @@ func TestHistoryAddToEmpty(t *testing.T) {
 		prompt: "Look.", result: "Found it.", model: "model-a", effort: "medium",
 		first:  time.Date(2026, 11, 12, 3, 15, 37, 0, time.UTC),
 		last:   time.Date(2026, 11, 12, 3, 15, 44, 0, time.UTC),
-		tokens: agent.Tokens{Input: 1, CacheWrite: 2, CacheRead: 3, Output: 4, CacheWrite1h: 5}.AsLong(),
+		tokens: spec.Tokens{Input: 1, CacheWrite: 2, CacheRead: 3, Output: 4, CacheWrite1h: 5}.AsLong(),
 	}
 	var h history
 	h.add(part)
@@ -157,14 +157,14 @@ func TestReadSubagentOutcomes(t *testing.T) {
 	}
 	for _, c := range []struct {
 		id      string
-		outcome agent.Outcome
+		outcome spec.Outcome
 		read    bool // the history was read
 	}{
-		{"a1", agent.OutcomeDone, true},
-		{"a2", agent.OutcomeStopped, true},
+		{"a1", spec.OutcomeDone, true},
+		{"a2", spec.OutcomeStopped, true},
 		{"a3", "", false}, // it runs
-		{"a4", agent.OutcomeUnknown, true},
-		{"a5", agent.OutcomeDone, false},
+		{"a4", spec.OutcomeUnknown, true},
+		{"a5", spec.OutcomeDone, false},
 	} {
 		t.Run(c.id, func(t *testing.T) {
 			sub, err := Claude{}.ReadSubagent(transcript, c.id)
@@ -211,8 +211,8 @@ func TestReadSubagentAcrossClear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantTokens := agent.Tokens{Input: 3, CacheWrite: 30, CacheRead: 300, Output: 12}
-	if sub.Outcome != agent.OutcomeDone || sub.Prompt != "Check the build in proj-a." || sub.Result != "The build passes." ||
+	wantTokens := spec.Tokens{Input: 3, CacheWrite: 30, CacheRead: 300, Output: 12}
+	if sub.Outcome != spec.OutcomeDone || sub.Prompt != "Check the build in proj-a." || sub.Result != "The build passes." ||
 		sub.Tokens == nil || *sub.Tokens != wantTokens || sub.Elsewhere != "" ||
 		!sub.Started.Equal(time.Date(2026, 11, 12, 3, 15, 37, 0, time.UTC)) || !sub.Ended.Equal(time.Date(2026, 11, 12, 3, 20, 1, 0, time.UTC)) {
 		t.Errorf("from the old session: %+v tokens %+v", sub, sub.Tokens)
@@ -220,7 +220,7 @@ func TestReadSubagentAcrossClear(t *testing.T) {
 	if sub, err := (Claude{}).ReadSubagent(newT, "a1"); err != nil || sub.Elsewhere != oldID || sub.Outcome != "" || sub.Tokens != nil {
 		t.Errorf("from the new session: %+v (%v), want elsewhere %s", sub, err, oldID)
 	}
-	if sub, err := (Claude{}).ReadSubagent(copyT, "a1"); err != nil || sub.Outcome != agent.OutcomeDone || sub.Tokens != nil || sub.Elsewhere != "" {
+	if sub, err := (Claude{}).ReadSubagent(copyT, "a1"); err != nil || sub.Outcome != spec.OutcomeDone || sub.Tokens != nil || sub.Elsewhere != "" {
 		t.Errorf("from the meta's copy: %+v (%v), want done with no history", sub, err)
 	}
 }
@@ -232,7 +232,7 @@ func TestSubagentSessions(t *testing.T) {
 	subagentFiles(t, transcript, "a1", map[string]any{"finished": true}, "")
 	env := map[string]string{"HOME": home}
 	got, err := Claude{}.SubagentSessions(func(k string) string { return env[k] })
-	if err != nil || len(got) != 1 || got[0] != (agent.SessionFiles{Session: sid, Transcript: transcript}) {
+	if err != nil || len(got) != 1 || got[0] != (spec.SessionFiles{Session: sid, Transcript: transcript}) {
 		t.Errorf("sessions = %+v (%v)", got, err)
 	}
 	env["CLAUDE_CONFIG_DIR"] = filepath.Join(home, "elsewhere")

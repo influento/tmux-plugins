@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // The rows have the shape Claude Code 2.1.352 writes: one goal_status row at
@@ -40,12 +40,12 @@ func TestReadGoal(t *testing.T) {
 			if err := os.WriteFile(p, []byte(strings.Join(tc.lines, "\n")+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if got := (Claude{}).ReadGoal(p, agent.GoalRead{}).Open; got != tc.open {
+			if got := (Claude{}).ReadGoal(p, spec.GoalRead{}).Open; got != tc.open {
 				t.Errorf("ReadGoal open = %v, want %v", got, tc.open)
 			}
 		})
 	}
-	if (Claude{}).ReadGoal(filepath.Join(t.TempDir(), "none.jsonl"), agent.GoalRead{}).Open {
+	if (Claude{}).ReadGoal(filepath.Join(t.TempDir(), "none.jsonl"), spec.GoalRead{}).Open {
 		t.Error("ReadGoal of no transcript: open, want not")
 	}
 }
@@ -60,19 +60,19 @@ func TestReadGoalGoesOn(t *testing.T) {
 		met = `{"type":"attachment","attachment":{"type":"goal_status","met":true}}` + "\n"
 	)
 	p := filepath.Join(t.TempDir(), "t.jsonl")
-	at := func(to int, open bool) agent.GoalRead {
-		return agent.GoalRead{Transcript: p, To: int64(to), Open: open}
+	at := func(to int, open bool) spec.GoalRead {
+		return spec.GoalRead{Transcript: p, To: int64(to), Open: open}
 	}
 	for _, tc := range []struct {
 		name, text string
-		last, want agent.GoalRead
+		last, want spec.GoalRead
 	}{
 		{"nothing new", set, at(len(set), true), at(len(set), true)},
 		{"what was read is not read again", set, at(len(set), false), at(len(set), false)},
 		{"a new row", set + met, at(len(set), true), at(len(set+met), false)},
 		{"a row half written", set + met[:len(met)-5], at(len(set), true), at(len(set), true)},
 		{"written anew", met, at(len(set+met), true), at(len(met), false)},
-		{"another transcript", set, agent.GoalRead{Transcript: "other.jsonl", To: int64(len(set))}, at(len(set), true)},
+		{"another transcript", set, spec.GoalRead{Transcript: "other.jsonl", To: int64(len(set))}, at(len(set), true)},
 	} {
 		if err := os.WriteFile(p, []byte(tc.text), 0o600); err != nil {
 			t.Fatal(err)

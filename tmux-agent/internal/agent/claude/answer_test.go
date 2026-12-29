@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // An answer is the text of a message that ends a turn, its blocks joined;
@@ -88,7 +88,7 @@ func answersAcross(t *testing.T, tail int) {
 
 func TestAnswersSkipsLongLines(t *testing.T) {
 	m1 := `{"type":"assistant","timestamp":"2026-01-02T10:00:01.000Z","message":{"id":"m1","stop_reason":"end_turn","content":[{"type":"text","text":"before"}]}}` + "\n"
-	long := strings.Repeat("x", agent.MaxLine+10) + "\n"
+	long := strings.Repeat("x", spec.MaxLine+10) + "\n"
 	m2 := `{"type":"assistant","timestamp":"2026-01-02T10:01:01.000Z","message":{"id":"m2","stop_reason":"end_turn","content":[{"type":"text","text":"after"}]}}` + "\n"
 	as := answers(bufio.NewReaderSize(strings.NewReader(m1+long+m2), 64<<10), 2)
 	var got []string

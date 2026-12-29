@@ -3,14 +3,13 @@ package agent
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -63,7 +62,7 @@ func (p AgentPane) IsFor(sc store.Schedule) bool {
 // TookPrompt reports whether the receipt of the last prompt the agent took
 // fits text. The receipt of an agent that did not tell the text fits any.
 func (p AgentPane) TookPrompt(text string) bool {
-	return p.promptGotKey == noPromptKey || p.promptGotKey == PromptKey(text)
+	return p.promptGotKey == noPromptKey || p.promptGotKey == spec.PromptKey(text)
 }
 
 // live reports whether the pane holds a live interactive agent: either a
@@ -204,17 +203,6 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane string, pr Prompt) (c Pro
 // noPromptKey is the PromptKey of a prompt with no text: in a receipt, the
 // agent did not tell the text.
 const noPromptKey = "-"
-
-// PromptKey names a prompt's text for its receipt: a hash of the text
-// without its white space, which an input box may change (noPromptKey for none).
-func PromptKey(text string) string {
-	text = strings.Join(strings.FieldsFunc(text, unicode.IsSpace), "")
-	if text == "" {
-		return noPromptKey
-	}
-	sum := sha256.Sum256([]byte(text))
-	return hex.EncodeToString(sum[:8])
-}
 
 // unclaimPrompt takes back what claimPrompt set on the pane, but its wait
 // channel. The caller holds the lock.

@@ -9,6 +9,8 @@ import (
 	"os"
 	"regexp"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/shell"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -82,7 +84,7 @@ func (e *Env) prepareRevive(a Agent, session string) (gone bool, err error) {
 					return true, err
 				}
 			}
-			e.markEnded(a, l, session, EndExited, "")
+			e.markEnded(a, l, session, spec.EndExited, "")
 			return true, e.paneOpts(ctx, map[string]string{OptRevive: ""})
 		}
 	}

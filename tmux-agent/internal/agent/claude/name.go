@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // Named is the name --name (or -n) gives the session; "" for none.
@@ -138,7 +138,7 @@ func (Claude) Draft(screen string) (draft, ok bool) {
 // count. A long paste it shows as a placeholder is not the text.
 func (Claude) InputHolds(screen, text string) bool {
 	raw, box, ok := inputBox(screen)
-	return ok && !inputEmpty(raw, box) && agent.PromptKey(strings.Join(box, "\n")) == agent.PromptKey(text)
+	return ok && !inputEmpty(raw, box) && spec.PromptKey(strings.Join(box, "\n")) == spec.PromptKey(text)
 }
 
 // ClearInput: Ctrl-C empties a box with text in it, all its lines.

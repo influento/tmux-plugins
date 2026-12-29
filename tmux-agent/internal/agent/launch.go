@@ -16,6 +16,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
@@ -82,13 +84,13 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 	}
 
 	oneShot := false
-	if o, ok := a.(OneShotter); ok {
+	if o, ok := a.(spec.OneShotter); ok {
 		oneShot = o.OneShot(args)
 	}
 	e.runBox, e.runFrom = e.box()
 	e.runStart = e.now()
 	if name := e.register(a, args, oneShot); name != "" {
-		if n, ok := a.(Namer); ok {
+		if n, ok := a.(spec.Namer); ok {
 			args = n.WithName(args, name)
 		}
 	}
@@ -393,7 +395,7 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 	opts[attention.OptBox] = e.runBox
 	opts[optStarted] = strconv.FormatInt(e.now().Unix(), 10)
 	opts[optCwd] = cwd
-	if r, ok := a.(Roler); ok {
+	if r, ok := a.(spec.Roler); ok {
 		opts[attention.OptRole] = r.Role(args)
 	}
 	transcript := ""
@@ -401,7 +403,7 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 		transcript = e.resumed(a, resume, opts)
 	}
 	channel := e.startChannel()
-	_, hooks := a.(HookReader)
+	_, hooks := a.(spec.HookReader)
 	switch {
 	case !hooks:
 		defer e.signalStart(ctx, channel) // no hook tells more than this
@@ -438,12 +440,12 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 		}
 	}
 	if !oneShot {
-		if n, ok := a.(Namer); ok {
+		if n, ok := a.(spec.Namer); ok {
 			var err error
 			if name, err = e.nameRun(ctx, a, n.Named(args), resume, projectName(cwd, head), true); err != nil {
 				e.logf("name run: %v", err)
 			}
-		} else if _, ok := a.(SessionRenamer); ok {
+		} else if _, ok := a.(spec.SessionRenamer); ok {
 			if _, err := e.nameRun(ctx, a, "", resume, projectName(cwd, head), false); err != nil {
 				e.logf("name run: %v", err)
 			}
@@ -599,11 +601,11 @@ func (e *Env) finish(a Agent, oneShot, killed bool, code int, desc string) {
 
 // runEnd is how a run's session ended: killed by a signal the launcher
 // passed on, else exited.
-func runEnd(killed bool) End {
+func runEnd(killed bool) spec.End {
 	if killed {
-		return EndKilled
+		return spec.EndKilled
 	}
-	return EndExited
+	return spec.EndExited
 }
 
 // boxTimeout bounds the move into the agent's box: past it the agent runs

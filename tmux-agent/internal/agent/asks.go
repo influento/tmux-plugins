@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
@@ -18,7 +20,7 @@ const asksReasonMax = 64
 // agent whose turn end carries none (agy's Stop), the last answer in its
 // transcript. An answer from before the turn's working flag is an earlier
 // turn's, and none.
-func (e *Env) turnMessage(ctx context.Context, a Agent, ev Event, l live) string {
+func (e *Env) turnMessage(ctx context.Context, a Agent, ev spec.Event, l live) string {
 	last := lastAnswer(a, ev, l)
 	if ev.Answer != "" || last.Text == "" {
 		return last.Text
@@ -38,7 +40,7 @@ func (e *Env) turnMessage(ctx context.Context, a Agent, ev Event, l live) string
 
 // lastAnswer is the message that ev carries, else the last answer in the
 // transcript, which can be an earlier turn's.
-func lastAnswer(a Agent, ev Event, l live) Answer {
+func lastAnswer(a Agent, ev spec.Event, l live) Answer {
 	if ev.Answer != "" {
 		return Answer{Text: ev.Answer}
 	}
@@ -55,7 +57,7 @@ func lastAnswer(a Agent, ev Event, l live) Answer {
 // asks were read, and the hold can have set the working flag after the
 // answer: the match with the asks, not the flag's time, tells that the
 // answer is the turn's.
-func asksInProse(a Agent, ev Event, l live) bool {
+func asksInProse(a Agent, ev spec.Event, l live) bool {
 	message := lastAnswer(a, ev, l).Text
 	return AsksReason(message) == "" && l.asks == QuestionReason(message)
 }
@@ -208,18 +210,18 @@ func cut(s string) string {
 // Needs you section of its last message, a tool call blocked and waiting
 // on the user to allow it, a last command that showed an item's summary,
 // else a question the message ends on; "" for a plain done.
-func (e *Env) asksOf(ctx context.Context, a Agent, ev Event, l live) string {
+func (e *Env) asksOf(ctx context.Context, a Agent, ev spec.Event, l live) string {
 	message := e.turnMessage(ctx, a, ev, l)
 	if r := AsksReason(message); r != "" {
 		return r
 	}
 	transcript := or(ev.Transcript, l.transcript)
-	if b, ok := a.(BlockedReader); ok {
+	if b, ok := a.(spec.BlockedReader); ok {
 		if r := b.Blocked(transcript); r != "" {
 			return cut(r)
 		}
 	}
-	if c, ok := a.(LastCommander); ok && summary.MatchString(c.LastCommand(transcript)) {
+	if c, ok := a.(spec.LastCommander); ok && summary.MatchString(c.LastCommand(transcript)) {
 		return summaryReason
 	}
 	return QuestionReason(message)

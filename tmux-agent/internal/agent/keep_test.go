@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -23,8 +25,8 @@ import (
 // in the test's pane is a shell's command line.
 type keeper struct {
 	Generic
-	Handoffer // nil: only what the steps ask is here
-	expiry    time.Time
+	spec.Handoffer // nil: only what the steps ask is here
+	expiry         time.Time
 }
 
 func (k keeper) CacheExpiry(string) (last, expiry time.Time, short, ok bool) {
@@ -611,7 +613,7 @@ func TestHeldTurnSkips(t *testing.T) {
 	pinger := warmer{mover}
 	for _, tc := range []struct {
 		name   string
-		a      Handoffer
+		a      spec.Handoffer
 		mode   string
 		heldBy string
 		why    string
@@ -785,8 +787,8 @@ type goalWarmer struct {
 	open bool
 }
 
-func (g goalWarmer) ReadGoal(transcript string, last GoalRead) GoalRead {
-	return GoalRead{Transcript: transcript, To: last.To + 1, Open: g.open}
+func (g goalWarmer) ReadGoal(transcript string, last spec.GoalRead) spec.GoalRead {
+	return spec.GoalRead{Transcript: transcript, To: last.To + 1, Open: g.open}
 }
 
 // goalMover moves a session whose goal is open or not.
@@ -795,7 +797,7 @@ type goalMover struct {
 	open bool
 }
 
-func (g goalMover) ReadGoal(string, GoalRead) GoalRead { return GoalRead{Open: g.open} }
+func (g goalMover) ReadGoal(string, spec.GoalRead) spec.GoalRead { return spec.GoalRead{Open: g.open} }
 
 // Each try to keep a session warm reads its goal on from the last try's read.
 func TestGoalReadGoesOn(t *testing.T) {
@@ -806,7 +808,7 @@ func TestGoalReadGoesOn(t *testing.T) {
 			t.Fatalf("keepOrMove = %q, %v; want %q", why, err, whyGoal)
 		}
 	}
-	if want := (GoalRead{Transcript: "t.jsonl", To: 2, Open: true}); w.goal != want {
+	if want := (spec.GoalRead{Transcript: "t.jsonl", To: 2, Open: true}); w.goal != want {
 		t.Errorf("goal read = %+v, want %+v", w.goal, want)
 	}
 }
@@ -834,7 +836,7 @@ func TestOpenGoalSkips(t *testing.T) {
 			k := keeper{Generic: "fakeagent", expiry: now.Add(time.Minute)}
 			var a interface {
 				Agent
-				Handoffer
+				spec.Handoffer
 			} = goalMover{k, tc.open}
 			if tc.typed == "warm-now" {
 				a = goalWarmer{warmer{k}, tc.open}
@@ -1098,7 +1100,7 @@ func TestKeepStepScheduling(t *testing.T) {
 		t.Parallel()
 		for _, tc := range []struct {
 			name string
-			h    HandoffTurner
+			h    spec.HandoffTurner
 			want time.Duration
 		}{
 			{name: "without handoffer", h: nil, want: time.Millisecond},

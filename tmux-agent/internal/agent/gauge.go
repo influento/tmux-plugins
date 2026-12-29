@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -28,8 +30,8 @@ func (e *Env) getenv(key string) string {
 // it while no watcher runs: a session start, a compaction and the main
 // agent's turn end. The caller holds the lock.
 // session is the pane's session after the event.
-func (e *Env) gauge(ctx context.Context, a Agent, ev Event, l live, session string) error {
-	if ev.By != "" || (ev.Kind != SessionStart && ev.Kind != TurnEnd && ev.Kind != Compacted) {
+func (e *Env) gauge(ctx context.Context, a Agent, ev spec.Event, l live, session string) error {
+	if ev.By != "" || (ev.Kind != spec.SessionStart && ev.Kind != spec.TurnEnd && ev.Kind != spec.Compacted) {
 		return nil
 	}
 	l.session = session
@@ -50,7 +52,7 @@ const optUsage = "@agent_usage"
 // window of a session, which that session's share counts against, and a
 // reading of the account's limits, which goes to the usage log.
 func (e *Env) Status(ctx context.Context, a Agent, input []byte) error {
-	sr, ok := a.(StatusReader)
+	sr, ok := a.(spec.StatusReader)
 	if !ok || e.Pane == "" {
 		return nil
 	}
@@ -83,25 +85,25 @@ func (e *Env) Status(ctx context.Context, a Agent, input []byte) error {
 // news says whether a status of agent a tells what the pane does not hold
 // yet. One of a pane that runs another agent, or is gone (tmux answers for
 // it with empty fields), is none.
-func (l live) news(a Agent, s Status) bool {
+func (l live) news(a Agent, s spec.Status) bool {
 	if l.agent != "" && l.agent != a.Name() || l.panePid == 0 {
 		return false
 	}
 	return l.newWindow(s) || l.newUsage(s)
 }
 
-func (l live) newWindow(s Status) bool { return s.Window > 0 && l.window != s.window() }
+func (l live) newWindow(s spec.Status) bool { return s.Window > 0 && l.window != statusWindow(s) }
 
-func (l live) newUsage(s Status) bool {
-	return (s.FiveHour != nil || s.SevenDay != nil) && l.usage != s.usage(l.usage)
+func (l live) newUsage(s spec.Status) bool {
+	return (s.FiveHour != nil || s.SevenDay != nil) && l.usage != statusUsage(s, l.usage)
 }
 
-// window is the status's window as optWindow holds it.
-func (s Status) window() string { return s.Session + " " + strconv.FormatInt(s.Window, 10) }
+// statusWindow is the status's window as optWindow holds it.
+func statusWindow(s spec.Status) string { return s.Session + " " + strconv.FormatInt(s.Window, 10) }
 
-// usage is the status's reading of the limits as optUsage, which holds held
+// statusUsage is the status's reading of the limits as optUsage, which holds held
 // now, holds it.
-func (s Status) usage(held string) string {
+func statusUsage(s spec.Status, held string) string {
 	five, seven, _ := strings.Cut(held, " ")
 	text := func(l *store.Limit, held string) string {
 		if l == nil {
@@ -136,7 +138,7 @@ func (l live) fiveHour(now time.Time) (used float64, ok bool) {
 
 // keepUsage logs a reading that is news. The log comes first: a reading it
 // did not take is news again. The caller holds the lock.
-func (e *Env) keepUsage(ctx context.Context, a Agent, s Status, l live) error {
+func (e *Env) keepUsage(ctx context.Context, a Agent, s spec.Status, l live) error {
 	if !l.newUsage(s) || e.Store == nil {
 		return nil
 	}
@@ -144,7 +146,7 @@ func (e *Env) keepUsage(ctx context.Context, a Agent, s Status, l live) error {
 	if err := e.Store.AddReading(r); err != nil {
 		return err
 	}
-	return e.paneOpts(ctx, map[string]string{optUsage: s.usage(l.usage)})
+	return e.paneOpts(ctx, map[string]string{optUsage: statusUsage(s, l.usage)})
 }
 
 // logTime is the time of a line of a log that the store keeps.
@@ -153,11 +155,11 @@ func (e *Env) logTime() time.Time { return e.now().UTC().Truncate(time.Milliseco
 // keepWindow keeps a window that is news. The agent runs the command
 // without waiting for its session-start hook, so a window of a session the
 // pane does not hold yet is kept for its start. The caller holds the lock.
-func (e *Env) keepWindow(ctx context.Context, a Agent, s Status, l live) error {
+func (e *Env) keepWindow(ctx context.Context, a Agent, s spec.Status, l live) error {
 	if !l.newWindow(s) {
 		return nil
 	}
-	told := s.window()
+	told := statusWindow(s)
 	if err := e.paneOpts(ctx, map[string]string{optWindow: told}); err != nil {
 		return err
 	}
@@ -190,9 +192,9 @@ func shareOf(used, limit int64) int { return int(max((used*100+limit/2)/limit, 1
 // change writes, and tells the panels. The caller holds the lock.
 func (e *Env) setShare(ctx context.Context, a Agent, transcript, cwd, start string, l live) error {
 	opts := map[string]string{}
-	if g, ok := a.(ContextGauge); ok {
+	if g, ok := a.(spec.ContextGauge); ok {
 		share, tokens := "", ""
-		if used, limit, ok := Context(g, transcript, cwd, start, l.toldWindow(), e.getenv); ok && limit > 0 {
+		if used, limit, ok := spec.Context(g, transcript, cwd, start, l.toldWindow(), e.getenv); ok && limit > 0 {
 			share = strconv.Itoa(shareOf(used, limit))
 			tokens = strconv.FormatInt(used, 10)
 		}
@@ -203,7 +205,7 @@ func (e *Env) setShare(ctx context.Context, a Agent, transcript, cwd, start stri
 			opts[attention.OptContextTokens] = tokens
 		}
 	}
-	if m, ok := a.(ModelTeller); ok {
+	if m, ok := a.(spec.ModelTeller); ok {
 		if model := m.Model(transcript); model != l.model {
 			opts[attention.OptModel] = model
 		}
@@ -280,13 +282,13 @@ func (e *Env) fillPane(ctx context.Context, a Agent, pane, transcript string) bo
 		return false
 	}
 	opts := map[string]string{}
-	if m, ok := a.(ModelTeller); ok && l.model == "" {
+	if m, ok := a.(spec.ModelTeller); ok && l.model == "" {
 		if model := m.Model(transcript); model != "" {
 			opts[attention.OptModel] = model
 		}
 	}
-	if g, ok := a.(ContextGauge); ok && l.contextTokens == "" {
-		if used, limit, ok := Context(g, transcript, l.cwd, "", l.toldWindow(), e.getenv); ok && limit > 0 {
+	if g, ok := a.(spec.ContextGauge); ok && l.contextTokens == "" {
+		if used, limit, ok := spec.Context(g, transcript, l.cwd, "", l.toldWindow(), e.getenv); ok && limit > 0 {
 			opts[attention.OptContextTokens] = strconv.FormatInt(used, 10)
 		}
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
@@ -12,8 +14,8 @@ import (
 
 type hookOnlyAgent struct{ Generic }
 
-func (hookOnlyAgent) ReadHook(context.Context, []byte, func(string) string) (Event, bool, error) {
-	return Event{}, false, nil
+func (hookOnlyAgent) ReadHook(context.Context, []byte, func(string) string) (spec.Event, bool, error) {
+	return spec.Event{}, false, nil
 }
 
 // A start waits for the session of an agent with hooks; one without hooks
@@ -48,7 +50,7 @@ func TestRegisterHoldsStartForHooks(t *testing.T) {
 			if got := starting(); got != c.want {
 				t.Fatalf("after the launch the pane holds the start %q, want %q", got, c.want)
 			}
-			if err := e.Apply(context.Background(), c.a, Event{Kind: SessionStart, SessionID: "s-1"}); err != nil {
+			if err := e.Apply(context.Background(), c.a, spec.Event{Kind: spec.SessionStart, SessionID: "s-1"}); err != nil {
 				t.Fatal(err)
 			}
 			if got := starting(); got != "" {
@@ -63,7 +65,7 @@ func TestRegisterHoldsStartForHooks(t *testing.T) {
 func TestRestoredRecord(t *testing.T) {
 	a := Generic("fakeagent")
 	st := &store.Store{Dir: t.TempDir()}
-	for id, end := range map[string]string{"s-1": "", "s-exited": string(EndExited)} {
+	for id, end := range map[string]string{"s-1": "", "s-exited": string(spec.EndExited)} {
 		if err := st.Update(a.Name(), id, func(s *store.Session) { s.Owner, s.End = "s-owner", end }); err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +85,7 @@ func TestRestoredRecord(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := &Env{Store: st}
-			rec := e.restoredRecord(a, Event{Kind: SessionStart, SessionID: c.session, Resume: c.resume}, live{resume: c.launched})
+			rec := e.restoredRecord(a, spec.Event{Kind: spec.SessionStart, SessionID: c.session, Resume: c.resume}, live{resume: c.launched})
 			if rec.Owner != c.want {
 				t.Errorf("owner %q, want %q", rec.Owner, c.want)
 			}

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -32,20 +34,20 @@ func (u *usageAgent) Transcripts(func(string) string) ([]SessionFiles, error) {
 	return []SessionFiles{{Session: sessionA, Transcript: filepath.Join(u.dir, sessionA+".jsonl")}}, nil
 }
 
-func (u *usageAgent) ReadUsage(transcript string, from int64, recent []string) (UsageRead, error) {
+func (u *usageAgent) ReadUsage(transcript string, from int64, recent []string) (spec.UsageRead, error) {
 	u.reads++
 	if u.during != nil {
 		u.during()
 	}
 	f, err := os.Open(transcript)
 	if err != nil {
-		return UsageRead{}, err
+		return spec.UsageRead{}, err
 	}
 	defer func() { _ = f.Close() }()
 	if _, err := f.Seek(from, 0); err != nil {
-		return UsageRead{}, err
+		return spec.UsageRead{}, err
 	}
-	read := UsageRead{To: from, Cwd: "/proj-a", OneShot: u.oneShot, Interactive: u.interactive}
+	read := spec.UsageRead{To: from, Cwd: "/proj-a", OneShot: u.oneShot, Interactive: u.interactive}
 	r := bufio.NewReader(f)
 	for {
 		line, err := r.ReadString('\n')
@@ -59,7 +61,7 @@ func (u *usageAgent) ReadUsage(transcript string, from int64, recent []string) (
 		fields := strings.Fields(line)
 		at, _ := time.Parse(time.RFC3339, fields[0])
 		n, _ := strconv.ParseInt(fields[2], 10, 64)
-		c := Call{At: at, Model: fields[1], Tokens: Tokens{Output: n}}
+		c := spec.Call{At: at, Model: fields[1], Tokens: spec.Tokens{Output: n}}
 		if len(fields) > 3 {
 			c.Effort = fields[3]
 		}

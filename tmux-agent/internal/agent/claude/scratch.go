@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // ScratchFiles are the paths in text that lie in a scratchpad Claude Code
@@ -33,7 +33,7 @@ func scratchpads(transcript string) []string {
 	}
 	defer func() { _ = f.Close() }() // read only
 	var pads []string
-	_ = agent.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) { // a pad read before an error still counts
+	_ = spec.EachLine(bufio.NewReaderSize(f, 64<<10), func(line []byte) { // a pad read before an error still counts
 		if pad := scratchpadIn(line); pad != "" && !slices.Contains(pads, pad) {
 			pads = append(pads, pad)
 		}

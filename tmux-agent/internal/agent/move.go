@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -71,17 +73,17 @@ type move struct {
 	PromptID string `json:"prompt_id,omitempty"`
 	// The turn's last message, when it came (unix ms), and the session's
 	// jobs then.
-	Answer   string `json:"answer,omitempty"`
-	Answered int64  `json:"answered,omitempty"`
-	Jobs     []Job  `json:"jobs,omitempty"`
+	Answer   string     `json:"answer,omitempty"`
+	Answered int64      `json:"answered,omitempty"`
+	Jobs     []spec.Job `json:"jobs,omitempty"`
 	// The new session, named before it is made, and what it holds.
 	New           string `json:"new,omitempty"`
 	NewTranscript string `json:"new_transcript,omitempty"`
 	Text          string `json:"text,omitempty"`
 	// What is known of the new session's jobs after the move.
-	NewJobs   []Job  `json:"new_jobs,omitempty"`
-	JobsAfter bool   `json:"jobs_after,omitempty"`
-	Why       string `json:"why,omitempty"` // of a stop
+	NewJobs   []spec.Job `json:"new_jobs,omitempty"`
+	JobsAfter bool       `json:"jobs_after,omitempty"`
+	Why       string     `json:"why,omitempty"` // of a stop
 	// For the handoff log: the agent, what fired the move, the context in
 	// tokens then, and whether the end of the new session's first turn is
 	// logged.
@@ -360,9 +362,9 @@ const closeTimeout = 2 * time.Second
 // keepsContext reports whether a keeps its context between turns: by
 // handing off, by compacting itself when full, or by keeping it warm.
 func keepsContext(a Agent) bool {
-	_, hands := a.(Handoffer)
-	_, compacts := a.(Compactor)
-	_, warms := a.(Warmer)
+	_, hands := a.(spec.Handoffer)
+	_, compacts := a.(spec.Compactor)
+	_, warms := a.(spec.Warmer)
 	return hands || compacts || warms
 }
 
@@ -386,8 +388,8 @@ func (e *Env) arms(a Agent, l live) bool {
 // without one (a ping's call is later). An undone move stays disarmed, as
 // it was before the move. was is the pane before the session's start. The
 // caller holds the lock.
-func (e *Env) armResumed(ctx context.Context, a Agent, ev Event, was live) error {
-	h, ok := a.(Handoffer)
+func (e *Env) armResumed(ctx context.Context, a Agent, ev spec.Event, was live) error {
+	h, ok := a.(spec.Handoffer)
 	if !ok || !ev.Resume || ev.Transcript == "" {
 		return nil
 	}
@@ -425,15 +427,15 @@ func (e *Env) disarm(ctx context.Context) error {
 // prompt the agent took disarms the pane, and is the first of a new
 // session; the messages held for the session go with it. The caller holds
 // the lock.
-func (e *Env) moveTurn(ctx context.Context, a Agent, ev Event, l live, session string) error {
+func (e *Env) moveTurn(ctx context.Context, a Agent, ev spec.Event, l live, session string) error {
 	if !keepsContext(a) {
 		return nil
 	}
-	h, hands := a.(Handoffer)
+	h, hands := a.(spec.Handoffer)
 	if hands {
 		if m, ok := readMove(l.move); ok && m.underWay(e.now()) && session == m.Old && m.Step != moveSwitching {
 			switch {
-			case ev.Kind == NeedsInput:
+			case ev.Kind == spec.NeedsInput:
 				return e.stopMove(ctx, m, "the agent asked: "+ev.Reason)
 			case ev.Alters != "":
 				return e.stopMove(ctx, m, "the handoff turn called "+ev.Alters)
@@ -447,7 +449,7 @@ func (e *Env) moveTurn(ctx context.Context, a Agent, ev Event, l live, session s
 		e.deliver(h, ev, session)
 	}
 	opts := map[string]string{optRest: ""}
-	if PromptKey(ev.Prompt) == PromptKey(wakeStopped) {
+	if spec.PromptKey(ev.Prompt) == spec.PromptKey(wakeStopped) {
 		opts[optRest] = "1"
 	}
 	if l.armed {
@@ -468,8 +470,8 @@ func (e *Env) moveTurn(ctx context.Context, a Agent, ev Event, l live, session s
 	switch m.Step {
 	case moveMoved:
 		line := m.handoff(store.HandoffPrompt)
-		switch key := PromptKey(ev.Prompt); {
-		case key == PromptKey(wakeMoved):
+		switch key := spec.PromptKey(ev.Prompt); {
+		case key == spec.PromptKey(wakeMoved):
 			line.From = fromSelf
 		case key == l.promptSent && l.promptFrom != "": // an agent sent it
 			line.From = fromDelivered
@@ -499,7 +501,7 @@ func (e *Env) firstTurnOver(a Agent, l live, m move, last bool) error {
 	}
 	if !last {
 		// Asked before the context is read, as in armed.
-		if h, ok := a.(Handoffer); !ok || !h.LastCallWritten(l.transcript, l.turnEnded) {
+		if h, ok := a.(spec.Handoffer); !ok || !h.LastCallWritten(l.transcript, l.turnEnded) {
 			return nil // its write looks again
 		}
 	}
@@ -544,7 +546,7 @@ func (l live) waits() bool {
 // contextOf is the context of the pane's session in tokens; 0 when nothing
 // tells.
 func (e *Env) contextOf(a Agent, l live) int64 {
-	g, ok := a.(ContextGauge)
+	g, ok := a.(spec.ContextGauge)
 	if !ok {
 		return 0
 	}
@@ -560,7 +562,7 @@ func (e *Env) contextOf(a Agent, l live) int64 {
 // turn on. The end of another turn means that a message got past the hold.
 // A move it stops leaves l as stopMove leaves the pane. The caller holds
 // the lock.
-func (e *Env) moveAnswer(ctx context.Context, a Agent, ev Event, l *live, session string) error {
+func (e *Env) moveAnswer(ctx context.Context, a Agent, ev spec.Event, l *live, session string) error {
 	if !keepsContext(a) || ev.By != "" {
 		return nil
 	}
@@ -596,7 +598,7 @@ func (e *Env) moveAnswer(ctx context.Context, a Agent, ev Event, l *live, sessio
 
 // jobsCame looks, at a turn's end in the session of a move, whether the
 // jobs came along. The caller holds the lock.
-func (e *Env) jobsCame(ctx context.Context, a Agent, ev Event, l live, session string) error {
+func (e *Env) jobsCame(ctx context.Context, a Agent, ev spec.Event, l live, session string) error {
 	if m, ok := readMove(l.moved); ok && session == m.New && ev.JobsKnown {
 		lost := ""
 		if !m.JobsAfter {
@@ -617,7 +619,7 @@ func (e *Env) jobsCame(ctx context.Context, a Agent, ev Event, l live, session s
 // session a move goes to is its arrival; any other start ends a move under
 // way. The messages held go to the session the pane is in. The caller
 // holds the lock.
-func (e *Env) moveStart(ctx context.Context, a Agent, ev Event, l live) error {
+func (e *Env) moveStart(ctx context.Context, a Agent, ev spec.Event, l live) error {
 	if !keepsContext(a) {
 		return nil
 	}

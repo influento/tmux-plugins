@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/internal/foreground"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
@@ -406,7 +408,7 @@ func nestedFrom(pid int, names []string, run, server int) bool {
 // OneShotHook reports whether the hook process runs under a one-turn run
 // of agent a, such as claude -p started without the launcher.
 func OneShotHook(a Agent, names []string, run, server int) bool {
-	o, ok := a.(OneShotter)
+	o, ok := a.(spec.OneShotter)
 	if !ok || len(names) == 0 {
 		return false
 	}

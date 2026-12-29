@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -18,7 +20,7 @@ import (
 // first read of its transcript; the call before it is of two hours ago.
 type lateCall struct {
 	Generic
-	Handoffer
+	spec.Handoffer
 	reads  *int
 	called time.Time // when the turn's last call was
 }
@@ -145,7 +147,7 @@ func TestCallWrittenDuringALook(t *testing.T) {
 // lasts an hour.
 type coldAt struct {
 	Generic
-	Handoffer
+	spec.Handoffer
 	called time.Time
 }
 

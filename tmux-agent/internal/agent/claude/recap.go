@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // recapTails are how much of a transcript's end Recap reads, the next one
@@ -47,15 +47,15 @@ var (
 // Recap reads the folder, the role and the first prompt from the
 // transcript's start, and the rest from its end. Claude Code finds a
 // session by the folder it started in.
-func (Claude) Recap(transcript string) (agent.Recap, error) {
-	var r agent.Recap
+func (Claude) Recap(transcript string) (spec.Recap, error) {
+	var r spec.Recap
 	f, err := os.Open(transcript)
 	if err != nil {
 		return r, err
 	}
 	defer func() { _ = f.Close() }()
 	in := bufio.NewReaderSize(io.LimitReader(f, maxTranscript), 64<<10)
-	_ = agent.EachLineUntil(in, func(line []byte) bool {
+	_ = spec.EachLineUntil(in, func(line []byte) bool {
 		var l recapLine
 		if bytes.HasPrefix(line, requestMark) || json.Unmarshal(line, &l) != nil {
 			return true
@@ -84,7 +84,7 @@ func (Claude) Recap(transcript string) (agent.Recap, error) {
 
 // recapEnd reads from a transcript's last lines, backwards to the last
 // prompt, which it reports whether they hold.
-func recapEnd(r *agent.Recap, lines [][]byte) bool {
+func recapEnd(r *spec.Recap, lines [][]byte) bool {
 	type answer struct {
 		id   string
 		text []string

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // syntheticModel is the model Claude Code puts on lines it writes itself
@@ -86,7 +86,7 @@ func closeBlocked(transcript string) error {
 		return nil
 	}
 	return appendRow(transcript, newRow{Type: "assistant", Message: &syntheticMessage{
-		ID: agent.NewUUID(), Type: "message", Role: "assistant", Model: syntheticModel, StopReason: "stop_sequence",
+		ID: spec.NewUUID(), Type: "message", Role: "assistant", Model: syntheticModel, StopReason: "stop_sequence",
 		Usage:   map[string]int{"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
 		Content: []textBlock{{Type: "text", Text: noResponse}},
 	}})
@@ -141,7 +141,7 @@ func appendRow(transcript string, r newRow) error {
 	if !ok {
 		return errors.New("the transcript has no row to follow")
 	}
-	row := map[string]any{"isSidechain": false, "uuid": agent.NewUUID(), "timestamp": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), "parentUuid": last["uuid"]}
+	row := map[string]any{"isSidechain": false, "uuid": spec.NewUUID(), "timestamp": time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), "parentUuid": last["uuid"]}
 	for _, k := range rowFields {
 		if v, ok := last[k]; ok {
 			row[k] = v

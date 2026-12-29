@@ -6,15 +6,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 var now = time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC) // a Friday
 
-func sessions(n int) []agent.PastSession {
-	var out []agent.PastSession
+func sessions(n int) []spec.PastSession {
+	var out []spec.PastSession
 	for i := range n {
-		out = append(out, agent.PastSession{
+		out = append(out, spec.PastSession{
 			Agent: "claude", Session: fmt.Sprint(i), Window: "世界-a-window-with-a-long-name-" + fmt.Sprint(i), Repo: "proj-a",
 			Branch: "a-branch-with-a-name-that-is-long-too", Model: "opus 5.5 high", ModelName: "opus", Context: 41,
 			First: strings.Repeat("fix the 🔴 kettle\n", 8), Last: "x\x1b[31m" + strings.Repeat("y", 300), Answer: strings.Repeat("done ", 400),

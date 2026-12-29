@@ -27,54 +27,54 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // Agy is the Antigravity CLI.
 type Agy struct{}
 
 var (
-	_ agent.Agent            = Agy{}
-	_ agent.HookReader       = Agy{}
-	_ agent.OneShotter       = Agy{}
-	_ agent.Resumer          = Agy{}
-	_ agent.ResumeInputer    = Agy{}
-	_ agent.Roler            = Agy{}
-	_ agent.ProcessNamer     = Agy{}
-	_ agent.Titler           = Agy{}
-	_ agent.SessionRenamer   = Agy{}
-	_ agent.DraftReader      = Agy{}
-	_ agent.ApprovalReader   = Agy{}
-	_ agent.InputCommander   = Agy{}
-	_ agent.SessionClearer   = Agy{}
-	_ agent.SessionCleaner   = Agy{}
-	_ agent.PrePasteKeyer    = Agy{}
-	_ agent.Teller           = Agy{}
-	_ agent.ToolNoter        = Agy{}
-	_ agent.EmptyReplyer     = Agy{}
-	_ agent.LazyStarter      = Agy{}
-	_ agent.EmptyChatReader  = Agy{}
-	_ agent.Idler            = Agy{}
-	_ agent.Answerer         = Agy{}
-	_ agent.Recapper         = Agy{}
-	_ agent.LastCommander    = Agy{}
-	_ agent.ContextGauge     = Agy{}
-	_ agent.ModelTeller      = Agy{}
-	_ agent.ModelSplitter    = Agy{}
-	_ agent.FileWatcher      = Agy{}
-	_ agent.SubagentReader   = Agy{}
-	_ agent.UsageReader      = Agy{}
-	_ agent.UsageVersioner   = Agy{}
-	_ agent.CacheLifeUnknown = Agy{}
-	_ agent.Pricer           = Agy{}
-	_ agent.Compactor        = Agy{}
-	_ agent.Warmer           = Agy{}
-	_ agent.InputClearer     = Agy{}
-	_ agent.Rewinder         = Agy{}
-	_ agent.Marker           = Agy{}
-	_ agent.LimitReader      = Agy{}
-	_ agent.ContextAdviser   = Agy{}
+	_ spec.Agent            = Agy{}
+	_ spec.HookReader       = Agy{}
+	_ spec.OneShotter       = Agy{}
+	_ spec.Resumer          = Agy{}
+	_ spec.ResumeInputer    = Agy{}
+	_ spec.Roler            = Agy{}
+	_ spec.ProcessNamer     = Agy{}
+	_ spec.Titler           = Agy{}
+	_ spec.SessionRenamer   = Agy{}
+	_ spec.DraftReader      = Agy{}
+	_ spec.ApprovalReader   = Agy{}
+	_ spec.InputCommander   = Agy{}
+	_ spec.SessionClearer   = Agy{}
+	_ spec.SessionCleaner   = Agy{}
+	_ spec.PrePasteKeyer    = Agy{}
+	_ spec.Teller           = Agy{}
+	_ spec.ToolNoter        = Agy{}
+	_ spec.EmptyReplyer     = Agy{}
+	_ spec.LazyStarter      = Agy{}
+	_ spec.EmptyChatReader  = Agy{}
+	_ spec.Idler            = Agy{}
+	_ spec.Answerer         = Agy{}
+	_ spec.Recapper         = Agy{}
+	_ spec.LastCommander    = Agy{}
+	_ spec.ContextGauge     = Agy{}
+	_ spec.ModelTeller      = Agy{}
+	_ spec.ModelSplitter    = Agy{}
+	_ spec.FileWatcher      = Agy{}
+	_ spec.SubagentReader   = Agy{}
+	_ spec.UsageReader      = Agy{}
+	_ spec.UsageVersioner   = Agy{}
+	_ spec.CacheLifeUnknown = Agy{}
+	_ spec.Pricer           = Agy{}
+	_ spec.Compactor        = Agy{}
+	_ spec.Warmer           = Agy{}
+	_ spec.InputClearer     = Agy{}
+	_ spec.Rewinder         = Agy{}
+	_ spec.Marker           = Agy{}
+	_ spec.LimitReader      = Agy{}
+	_ spec.ContextAdviser   = Agy{}
 )
 
 // Name is the registry name.
@@ -153,8 +153,8 @@ const hookContextMax = 10000
 
 // Tells: SessionStart and PreInvocation (when a user prompt starts a turn)
 // accept injectSteps system messages.
-func (Agy) Tells(ev agent.Event) bool {
-	return ev.Kind == agent.SessionStart || ev.Submitted
+func (Agy) Tells(ev spec.Event) bool {
+	return ev.Kind == spec.SessionStart || ev.Submitted
 }
 
 // toolNote: agy's sandbox shows tmux's socket folder with unsafe
@@ -182,7 +182,7 @@ type injectSystemMessage struct {
 
 // TellReply returns the protojson injectSteps payload for SessionStart or
 // PreInvocation.
-func (Agy) TellReply(_ agent.Event, text string) ([]byte, error) {
+func (Agy) TellReply(_ spec.Event, text string) ([]byte, error) {
 	return json.Marshal(injectReply{
 		InjectSteps: []injectStep{{SystemMessage: injectSystemMessage{SystemMessage: text}}},
 	})
@@ -193,12 +193,12 @@ func (Agy) TellReply(_ agent.Event, text string) ([]byte, error) {
 // (which prompts the user itself) and return nil for any other PreToolUse so
 // agy fails open without auto-allowing. A payload that could not be read (no
 // name) may be a PreToolUse, so it gets nil too. All other events take "{}".
-func (Agy) EmptyReply(ev agent.Event) []byte {
+func (Agy) EmptyReply(ev spec.Event) []byte {
 	if ev.Name == "" {
 		return nil
 	}
 	if strings.HasPrefix(ev.Name, "PreToolUse") {
-		if ev.Kind == agent.NeedsInput {
+		if ev.Kind == spec.NeedsInput {
 			return []byte(`{"decision":"allow"}`)
 		}
 		return nil
@@ -210,7 +210,7 @@ func (Agy) EmptyReply(ev agent.Event) []byte {
 // ConversationService (the transcript when a lookup fails) to route child
 // subagent hooks to their root session, and the service to populate
 // still-running subagents on non-idle Stops.
-func (a Agy) ReadHook(ctx context.Context, payload []byte, getenv func(string) string) (agent.Event, bool, error) {
+func (a Agy) ReadHook(ctx context.Context, payload []byte, getenv func(string) string) (spec.Event, bool, error) {
 	ev, stop, ok, err := a.readHook(payload)
 	if err != nil || !ok || ev.SessionID == "" || getenv == nil {
 		return ev, ok, err
@@ -225,12 +225,12 @@ func (a Agy) ReadHook(ctx context.Context, payload []byte, getenv func(string) s
 		ev.Prompt = ""
 		ev.Transcript = ""
 		switch ev.Kind {
-		case agent.SessionStart:
-			ev.Kind = agent.SubagentStart
-			ev.Subagent = &agent.Subagent{ID: childID, Transcript: childTranscript}
-		case agent.TurnEnd:
-			ev.Kind = agent.SubagentEnd
-			ev.Subagent = &agent.Subagent{ID: childID, Transcript: childTranscript}
+		case spec.SessionStart:
+			ev.Kind = spec.SubagentStart
+			ev.Subagent = &spec.Subagent{ID: childID, Transcript: childTranscript}
+		case spec.TurnEnd:
+			ev.Kind = spec.SubagentEnd
+			ev.Subagent = &spec.Subagent{ID: childID, Transcript: childTranscript}
 		}
 		return ev, true, nil
 	}
@@ -255,7 +255,7 @@ func (a Agy) ReadHook(ctx context.Context, payload []byte, getenv func(string) s
 // "" for a top-level session. A lookup that fails does not say that ev has no
 // parent: the transcript tells then, and the next hook asks again. An answer
 // is kept, so that the hooks of each tool call do not wait on the server.
-func rootConversation(ctx context.Context, ev agent.Event, getenv func(string) string) string {
+func rootConversation(ctx context.Context, ev spec.Event, getenv func(string) string) string {
 	if root, ok := loadRoot(ev.SessionID, getenv); ok {
 		return root
 	}
@@ -282,25 +282,25 @@ type stopState struct {
 }
 
 // readHook maps one agy hooks.json payload to a neutral event without API lookups.
-func (Agy) readHook(payload []byte) (agent.Event, stopState, bool, error) {
+func (Agy) readHook(payload []byte) (spec.Event, stopState, bool, error) {
 	var f adapter.Fields
 	if err := json.Unmarshal(payload, &f); err != nil {
-		return agent.Event{}, stopState{}, false, err
+		return spec.Event{}, stopState{}, false, err
 	}
 	name := f.Str("hookEventName")
-	ev := agent.Event{
+	ev := spec.Event{
 		Name:       eventName(name, f),
 		SessionID:  f.Str("conversationId"),
 		Transcript: f.Str("transcriptPath"),
 		Cwd:        f.Str("cwd"),
 	}
 	var stop stopState
-	dropped := agent.Event{Name: ev.Name}
+	dropped := spec.Event{Name: ev.Name}
 	switch name {
 	case "SessionStart":
-		ev.Kind = agent.SessionStart
+		ev.Kind = spec.SessionStart
 	case "PreInvocation":
-		ev.Kind = agent.Working
+		ev.Kind = spec.Working
 		if n, ok := f.Num("invocationNum"); (!ok || n == 0) && f.RawStr("lastUserInput") != "" {
 			ev.Submitted = true
 			ev.Prompt = f.RawStr("lastUserInput")
@@ -315,15 +315,15 @@ func (Agy) readHook(payload []byte) (agent.Event, stopState, bool, error) {
 		ev.Tool = toolKey(tc)
 		if tc.Str("name") == "ask_question" {
 			q := tc.Obj("args").Question()
-			ev.Kind, ev.Reason = agent.NeedsInput, "question: "+cmp.Or(q, "agy asks")
+			ev.Kind, ev.Reason = spec.NeedsInput, "question: "+cmp.Or(q, "agy asks")
 		} else {
-			ev.Kind = agent.Working
+			ev.Kind = spec.Working
 		}
 	case "PostToolUse":
 		tc := f.Obj("toolCall")
-		ev.Kind, ev.ToolEnd, ev.Tool = agent.Working, true, toolKey(tc)
+		ev.Kind, ev.ToolEnd, ev.Tool = spec.Working, true, toolKey(tc)
 	case "Stop":
-		ev.Kind = agent.TurnEnd
+		ev.Kind = spec.TurnEnd
 		ev.Canceled = f.Str("terminationReason") == "USER_CANCELED"
 		// fullyIdle is false while background tasks that are no daemons,
 		// or subagents, run: agy wakes the agent when they end. A recurring
@@ -337,10 +337,10 @@ func (Agy) readHook(payload []byte) (agent.Event, stopState, bool, error) {
 			if awaited == 0 && stop.busy && watchers == 0 {
 				stop.unknownTask = true
 				ev.Awaits = 1 // fullyIdle says one runs that the transcript does not tell
-				ev.ActiveJobs = append(ev.ActiveJobs, agent.ActiveJob{
+				ev.ActiveJobs = append(ev.ActiveJobs, spec.ActiveJob{
 					ID:     "task",
-					Kind:   agent.JobKindShell,
-					Source: agent.JobSourceNative,
+					Kind:   spec.JobKindShell,
+					Source: spec.JobSourceNative,
 					Awaits: true,
 				})
 			}

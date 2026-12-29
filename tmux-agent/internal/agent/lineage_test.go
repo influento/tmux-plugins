@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -17,8 +19,8 @@ type hookAgent struct{}
 
 func (hookAgent) Name() string    { return "fakeagent" }
 func (hookAgent) Command() string { return "fakeagent" }
-func (hookAgent) ReadHook(_ context.Context, payload []byte, _ func(string) string) (Event, bool, error) {
-	return Event{Kind: TurnEnd, SessionID: string(payload)}, true, nil
+func (hookAgent) ReadHook(_ context.Context, payload []byte, _ func(string) string) (spec.Event, bool, error) {
+	return spec.Event{Kind: spec.TurnEnd, SessionID: string(payload)}, true, nil
 }
 func (hookAgent) ProcessNames() []string { return []string{"fakeagent"} }
 

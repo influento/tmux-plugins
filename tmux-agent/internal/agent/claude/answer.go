@@ -7,22 +7,22 @@ import (
 	"strings"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // Answers are the texts of the last n messages that ended a turn: Claude
 // Code writes each content block of a message as a line of its own, all
 // with the message's id and stop reason. A message that ends a turn stops
 // for any reason but a tool call. A subagent's lines are left out.
-func (Claude) Answers(transcript string, n int) []agent.Answer {
+func (Claude) Answers(transcript string, n int) []spec.Answer {
 	return adapter.TailAnswers(transcript, n, answers)
 }
 
 // answers reads the last n answers from r.
-func answers(r *bufio.Reader, n int) []agent.Answer {
+func answers(r *bufio.Reader, n int) []spec.Answer {
 	var (
-		out  []agent.Answer
+		out  []spec.Answer
 		id   string
 		stop string
 		at   time.Time
@@ -30,7 +30,7 @@ func answers(r *bufio.Reader, n int) []agent.Answer {
 	)
 	flush := func() {
 		if id != "" && stop != "" && stop != "tool_use" && len(text) > 0 {
-			out = append(out, agent.Answer{Text: strings.Join(text, "\n\n"), At: at})
+			out = append(out, spec.Answer{Text: strings.Join(text, "\n\n"), At: at})
 			if len(out) > n {
 				out = out[1:]
 			}
@@ -38,7 +38,7 @@ func answers(r *bufio.Reader, n int) []agent.Answer {
 		id, stop, text = "", "", nil
 	}
 	ping := false // the answers to the warm prompt, which a rewind took back
-	_ = agent.EachLine(r, func(line []byte) {
+	_ = spec.EachLine(r, func(line []byte) {
 		if bytes.Contains(line, []byte(`"user"`)) {
 			var e transcriptRow
 			var prompt string

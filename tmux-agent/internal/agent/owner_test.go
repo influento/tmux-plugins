@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
@@ -109,7 +110,7 @@ func TestOrphanWaitsBehindAsks(t *testing.T) {
 	if got, want := s.Display(t, pane, "#{@attention}|#{"+attention.OptAfterTurn+"}"), "working|1 ask: Merge?"; got != want {
 		t.Errorf("after the owner's end, state|notice = %q, want %q", got, want)
 	}
-	if err := e.markTurnEnd(t.Context(), fileAgent{}, Event{}, live{}, ""); err != nil {
+	if err := e.markTurnEnd(t.Context(), fileAgent{}, spec.Event{}, live{}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	format := "#{@attention}|#{@attention_reason}|#{" + attention.OptOwner + "}|#{" + attention.OptAfterTurn + "}"

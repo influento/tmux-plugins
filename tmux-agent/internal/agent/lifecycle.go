@@ -7,13 +7,15 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // adopt makes the event's session the pane's.
-func (e *Env) adopt(ctx context.Context, a Agent, ev Event) error {
+func (e *Env) adopt(ctx context.Context, a Agent, ev spec.Event) error {
 	opts := map[string]string{optAgent: a.Name(), optSession: ev.SessionID}
 	if ev.Transcript != "" {
 		opts[optTranscript] = ev.Transcript
@@ -27,8 +29,8 @@ func (e *Env) adopt(ctx context.Context, a Agent, ev Event) error {
 // oneShot: a one-shot run is one turn from launch to exit, and the launcher
 // flags it, so its hooks only name the session. It never runs again, so it
 // leaves no resume command.
-func (e *Env) oneShot(ctx context.Context, a Agent, ev Event, l live) error {
-	if ev.Kind == SessionEnd {
+func (e *Env) oneShot(ctx context.Context, a Agent, ev spec.Event, l live) error {
+	if ev.Kind == spec.SessionEnd {
 		e.markEnded(a, l, or(ev.SessionID, l.session), ev.End, "")
 		return nil
 	}
@@ -58,7 +60,7 @@ func (e *Env) oneShot(ctx context.Context, a Agent, ev Event, l live) error {
 
 // start: a new session, or one resumed. The record keeps the name the
 // pane's agent gave its window, which a restore marks as such again.
-func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[string]ownedPane) error {
+func (e *Env) start(ctx context.Context, a Agent, ev spec.Event, l live, owners map[string]ownedPane) error {
 	rec := e.restoredRecord(a, ev, l)
 	state, reason, err := e.startFlag(ctx, a, l, rec)
 	if err != nil {
@@ -126,7 +128,7 @@ func (e *Env) start(ctx context.Context, a Agent, ev Event, l live, owners map[s
 // restoredRecord is the record of the session that a restore resumes (the
 // launcher's --resume names it), empty for any other start and for a
 // session that had exited.
-func (e *Env) restoredRecord(a Agent, ev Event, l live) store.Session {
+func (e *Env) restoredRecord(a Agent, ev spec.Event, l live) store.Session {
 	if !ev.Resume || l.resume != ev.SessionID || e.Store == nil || !store.ValidName(ev.SessionID) {
 		return store.Session{}
 	}
@@ -134,7 +136,7 @@ func (e *Env) restoredRecord(a Agent, ev Event, l live) store.Session {
 	if err != nil {
 		e.logf("record %s: %v", ev.SessionID, err)
 	}
-	if !ok || rec.End == string(EndExited) {
+	if !ok || rec.End == string(spec.EndExited) {
 		return store.Session{}
 	}
 	return rec
@@ -199,14 +201,14 @@ func (e *Env) ownedFollow(all map[string]ownedPane, session, ownerSession string
 
 // working: a turn or a tool started, or a tool finished. A pending decision
 // stays unless the event ends it.
-func (e *Env) working(ctx context.Context, a Agent, ev Event, l live, session string) error {
+func (e *Env) working(ctx context.Context, a Agent, ev spec.Event, l live, session string) error {
 	if ev.Submitted && ev.By == "" && !wakes(ev, l) {
-		if l.promptSent != "" && l.promptSent == PromptKey(ev.Prompt) {
+		if l.promptSent != "" && l.promptSent == spec.PromptKey(ev.Prompt) {
 			e.emitFor(l, events.Event{Kind: events.SendReceived, Agent: a.Name(), Session: session, From: l.promptFrom})
 		}
 		// The receipt that prompt waits for.
 		if err := e.paneOpts(ctx, map[string]string{
-			optPromptGot:  strconv.FormatInt(e.now().UnixMilli(), 10) + " " + PromptKey(ev.Prompt),
+			optPromptGot:  strconv.FormatInt(e.now().UnixMilli(), 10) + " " + spec.PromptKey(ev.Prompt),
 			optPromptSent: "",
 			optPromptFrom: "",
 		}); err != nil {
@@ -249,14 +251,14 @@ func (e *Env) turnEndAgain(ctx context.Context, a Agent, l live, session string)
 	}
 	l.waitBy = ""
 	l.asks = e.asksOf(ctx, a, end, l)
-	return e.markTurnEnd(ctx, a, end, l, session)
+	return e.markTurnEnd(ctx, a, end, l, session, nil)
 }
 
 // wakes reports whether ev is the prompt that wakes a turn held by
 // background tasks or subagents at their end, which no one typed (Delivered): Claude
 // Code's notice, or agy's turn again with the prompt it took last. It is
 // no receipt: a prompt send typed meanwhile waits for its own.
-func wakes(ev Event, l live) bool {
+func wakes(ev spec.Event, l live) bool {
 	return ev.Submitted && ev.Delivered && l.tasksHeld()
 }
 
@@ -264,7 +266,7 @@ func wakes(ev Event, l live) bool {
 // The agent and its subagents run side by side, so only the event of the
 // one that waits counts; and a tool's end counts only for the tool waited
 // on, not for another tool run beside it.
-func endsWait(ev Event, l live) bool {
+func endsWait(ev spec.Event, l live) bool {
 	if ev.By != l.waitBy {
 		return false
 	}
@@ -284,7 +286,7 @@ func (e *Env) markWorking(ctx context.Context, a Agent, session string) error {
 	return nil
 }
 
-func (e *Env) needsInput(ctx context.Context, a Agent, ev Event, session string) error {
+func (e *Env) needsInput(ctx context.Context, a Agent, ev spec.Event, session string) error {
 	// Before the flag, which wakes a prompt that waits: it reads them.
 	if err := e.paneOpts(ctx, map[string]string{optState: string(attention.NeedsYou), optReason: ev.Reason, optWait: ev.Tool, optWaitBy: ev.By, optAsks: ""}); err != nil {
 		return err
@@ -298,7 +300,7 @@ func (e *Env) needsInput(ctx context.Context, a Agent, ev Event, session string)
 
 // turnEnd flags done, or needs-you for the turn's asks. The pending decision
 // of a subagent that still runs stays.
-func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session string) error {
+func (e *Env) turnEnd(ctx context.Context, a Agent, ev spec.Event, l live, session string, procs func() map[int][]proc) error {
 	if err := e.syncSubagents(ctx, a, ev, l, session); err != nil {
 		return err
 	}
@@ -327,7 +329,7 @@ func (e *Env) turnEnd(ctx context.Context, a Agent, ev Event, l live, session st
 		}
 		return e.paneOpts(ctx, map[string]string{optHeld: heldHooks, optAsks: l.asks})
 	}
-	return e.markTurnEnd(ctx, a, ev, l, session)
+	return e.markTurnEnd(ctx, a, ev, l, session, procs)
 }
 
 // What holds a turn that ended (optHeld).
@@ -344,7 +346,7 @@ const JobsSource = "jobs"
 // heldEnd is the end of a turn that something held after the agent's turn
 // end: only native awaited jobs in @agent_jobs hold it (never managed jobs,
 // monitors, or recurring schedules counted in the panel label).
-func (l live) heldEnd() Event {
+func (l live) heldEnd() spec.Event {
 	if jobs := parseJobs(l.jobs); len(jobs) > 0 {
 		n := 0
 		for _, j := range jobs {
@@ -352,14 +354,14 @@ func (l live) heldEnd() Event {
 				n++
 			}
 		}
-		return Event{Kind: TurnEnd, Awaits: n, ActiveJobs: jobs, Subagents: l.subagents}
+		return spec.Event{Kind: spec.TurnEnd, Awaits: n, ActiveJobs: jobs, Subagents: l.subagents}
 	}
-	return Event{Kind: TurnEnd, Subagents: l.subagents}
+	return spec.Event{Kind: spec.TurnEnd, Subagents: l.subagents}
 }
 
 // subagentWaits reports whether the pane is needs-you for a decision of a
 // subagent that still runs at the turn end ev.
-func (l live) subagentWaits(ev Event) bool {
+func (l live) subagentWaits(ev spec.Event) bool {
 	return l.flag == attention.NeedsYou && l.waitBy != "" && slices.Contains(ev.Subagents, l.waitBy)
 }
 
@@ -381,7 +383,7 @@ func jobsLabel(n int) attention.Label {
 // still run beside it. Only an agent that tells when it went idle can
 // be held by them: nothing else would tell when they ended the turn.
 func (e *Env) otherHooks(a Agent) bool {
-	if id, ok := a.(Idler); !ok || id.StatusFile(0, e.getenv) == "" {
+	if id, ok := a.(spec.Idler); !ok || id.StatusFile(0, e.getenv) == "" {
 		return false
 	}
 	if e.OtherHooks != nil {
@@ -402,13 +404,13 @@ func (e *Env) dropKeptAsks(ctx context.Context) (dropped bool, err error) {
 }
 
 // markTurnEnd sets the flag a turn end leaves.
-func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, session string) error {
+func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev spec.Event, l live, session string, procs func() map[int][]proc) error {
 	if l.subagentWaits(ev) {
 		return e.paneOpts(ctx, map[string]string{optHeld: heldTasks})
 	}
 	var runs []proc
 	if !ev.Canceled {
-		runs = e.nestedRunsAt(l.panePid, ev)
+		runs = e.nestedRunsAt(l.panePid, procs)
 	}
 	if len(runs) > 0 {
 		if err := e.markWorking(ctx, a, session); err != nil {
@@ -481,7 +483,7 @@ func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 // down every session before the agent hears of it. A run the launcher
 // named keeps its name: its agent can go on to another session (/clear),
 // and the launcher gives the window back when the run ends.
-func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
+func (e *Env) end(ctx context.Context, a Agent, ev spec.Event, l live) error {
 	if err := e.dropAfterTurn(ctx, e.Pane); err != nil {
 		return err
 	}
@@ -489,7 +491,7 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 		return err
 	}
 	var opts map[string]string
-	if ev.End == EndExited {
+	if ev.End == spec.EndExited {
 		// Held prompts stay: they wait for the agent, which a /clear or
 		// a /resume keeps; the run's end and the sweep drop them.
 		opts = clearOpts(sessionOpts)
@@ -522,16 +524,16 @@ func (e *Env) end(ctx context.Context, a Agent, ev Event, l live) error {
 // markEnded records how a session ended, in the pane read as l. A later,
 // surer word wins: the launcher's killed or exited over a hook's unknown.
 // The event log has each word.
-func (e *Env) markEnded(a Agent, l live, session string, end End, exit string) {
+func (e *Env) markEnded(a Agent, l live, session string, end spec.End, exit string) {
 	if session != "" {
-		if c, ok := a.(SessionCleaner); ok {
+		if c, ok := a.(spec.SessionCleaner); ok {
 			c.CleanSession(session, e.getenv)
 		}
 	}
 	e.emitFor(l, events.Event{Kind: events.SessionEnd, Agent: a.Name(), Session: session, Reason: strings.TrimSpace(string(end) + " " + exit)})
 	now := e.now().Unix()
 	e.remember(a, session, func(s *store.Session) {
-		if end == EndUnknown && s.End != "" {
+		if end == spec.EndUnknown && s.End != "" {
 			return
 		}
 		s.End, s.Ended = string(end), now

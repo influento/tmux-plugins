@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -21,7 +23,7 @@ import (
 
 // roleOf is the role of the calling hook's agent process, or "".
 func (e *Env) roleOf(a Agent) string {
-	r, ok := a.(Roler)
+	r, ok := a.(spec.Roler)
 	if !ok {
 		return ""
 	}
@@ -117,7 +119,7 @@ func (e *Env) runsOf(procs []proc) (names []string, roles string) {
 		if !ok {
 			continue
 		}
-		if r, ok := a.(Roler); ok {
+		if r, ok := a.(spec.Roler); ok {
 			if role := r.Role(agentArgs(p, pnames)); role != "" {
 				rs = append(rs, role+"@"+strconv.FormatInt(startUnix(p), 10))
 			}

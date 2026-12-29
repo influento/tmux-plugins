@@ -208,10 +208,12 @@ Packages in `tmux-agent/internal/`:
 
 - `attention`: the core. Flags in the `@attention*` pane options, status
   counts, sweep, list, borders, jump, notifications. Knows no agent.
-- `agent`: the agent layer. Neutral events, the hook handler, the launcher,
-  the nested-agent rule, agent names, the title sweep, the git label, the
-  context share, the watcher.
-  Knows no particular agent.
+- `agent`: the agent layer. The hook handler, the launcher, the
+  nested-agent rule, agent names, the title sweep, the git label, the
+  context share, the watcher. Knows no particular agent.
+- `agent/spec`: the leaf adapter SPI (interfaces, neutral events, session
+  and job types, registry, transcript line reader). Imports only the
+  standard library, `store` and `tally`.
 - `agent/claude`: the Claude Code adapter: hook mapping, one-shot and resume
   arguments, a move's adapter side (cache time, hold, prepare, jobs,
   `/resume ID`), the session's name (`--name`, `/rename`, its input box), the

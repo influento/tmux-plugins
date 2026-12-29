@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -49,18 +51,18 @@ func TestGitLabelFollowsTheFolder(t *testing.T) {
 	a := Generic("fakeagent")
 	for _, step := range []struct {
 		name  string
-		ev    Event
+		ev    spec.Event
 		want  string
 		calls int
 	}{
-		{"start", Event{Kind: SessionStart, Cwd: "/src/proj-a"}, "⎇ main", 1},
-		{"a tool, same folder", Event{Kind: Working, Cwd: "/src/proj-a"}, "⎇ main", 1},
-		{"into a worktree", Event{Kind: Working, Cwd: "/src/proj-a/.wt/feat-a"}, "⎇ feat-a wt", 2},
-		{"turn end", Event{Kind: TurnEnd, Cwd: "/src/proj-a/.wt/feat-a"}, "⎇ feat-a wt", 3},
-		{"no folder", Event{Kind: Working}, "⎇ feat-a wt", 3},
-		{"outside git", Event{Kind: Working, Cwd: "/tmp/scratch"}, "", 4},
-		{"back", Event{Kind: TurnEnd, Cwd: "/src/proj-a"}, "⎇ main", 5},
-		{"end", Event{Kind: SessionEnd, End: EndExited}, "", 5},
+		{"start", spec.Event{Kind: spec.SessionStart, Cwd: "/src/proj-a"}, "⎇ main", 1},
+		{"a tool, same folder", spec.Event{Kind: spec.Working, Cwd: "/src/proj-a"}, "⎇ main", 1},
+		{"into a worktree", spec.Event{Kind: spec.Working, Cwd: "/src/proj-a/.wt/feat-a"}, "⎇ feat-a wt", 2},
+		{"turn end", spec.Event{Kind: spec.TurnEnd, Cwd: "/src/proj-a/.wt/feat-a"}, "⎇ feat-a wt", 3},
+		{"no folder", spec.Event{Kind: spec.Working}, "⎇ feat-a wt", 3},
+		{"outside git", spec.Event{Kind: spec.Working, Cwd: "/tmp/scratch"}, "", 4},
+		{"back", spec.Event{Kind: spec.TurnEnd, Cwd: "/src/proj-a"}, "⎇ main", 5},
+		{"end", spec.Event{Kind: spec.SessionEnd, End: spec.EndExited}, "", 5},
 	} {
 		if err := e.Apply(ctx, a, step.ev); err != nil {
 			t.Fatalf("%s: %v", step.name, err)
@@ -121,8 +123,8 @@ func TestPlaceSetsTranscriptAndFolderInOneCall(t *testing.T) {
 	}
 	a := Generic("fakeagent")
 	calls := callsNaming(t, s, "set-option", optTranscript, optCwd)
-	ev := Event{Kind: Working, Cwd: "/src/proj-a/.wt/feat-a", Transcript: "/t/new.jsonl"}
-	if err := e.place(context.Background(), a, ev, live{cwd: "/src/proj-a", transcript: "/t/old.jsonl"}, "sess-1"); err != nil {
+	ev := spec.Event{Kind: spec.Working, Cwd: "/src/proj-a/.wt/feat-a", Transcript: "/t/new.jsonl"}
+	if err := e.place(context.Background(), a, ev, live{cwd: "/src/proj-a", transcript: "/t/old.jsonl"}, "sess-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := calls(); len(got) != 1 {

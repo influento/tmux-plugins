@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // A window title is the title Claude Code gives the session (its ai-title
@@ -37,7 +37,7 @@ func (Claude) Title(transcript string) (title string, sure bool) {
 	defer func() { _ = f.Close() }()
 	r := bufio.NewReader(io.LimitReader(f, maxTranscript))
 	stand := ""
-	_ = agent.EachLineUntil(r, func(line []byte) bool {
+	_ = spec.EachLineUntil(r, func(line []byte) bool {
 		if t, ok := aiTitle(line); ok {
 			title, sure = t, true
 			return false

@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/tally"
 )
 
@@ -20,7 +22,7 @@ func (e *Env) MoveData(a Agent) (tally.MoveData, error) {
 	if err != nil {
 		return d, err
 	}
-	ur, ok := a.(UsageReader)
+	ur, ok := a.(spec.UsageReader)
 	if !ok {
 		return d, nil
 	}

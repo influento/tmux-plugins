@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -54,7 +56,7 @@ func TestTaskAfterRestart(t *testing.T) {
 	if err := e.BindTask(ctx, task, []string{first}); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.Apply(ctx, a, Event{Kind: SessionStart, SessionID: sessionA}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.SessionStart, SessionID: sessionA}); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.Display(t, first, "#{"+attention.OptRole+"}"); got != "role-w" {
@@ -72,7 +74,7 @@ func TestTaskAfterRestart(t *testing.T) {
 		if err := e.paneOpts(ctx, map[string]string{optResume: sessionA}); err != nil {
 			t.Fatal(err)
 		}
-		if err := e.Apply(ctx, a, Event{Kind: SessionStart, SessionID: sessionA, Resume: true}); err != nil {
+		if err := e.Apply(ctx, a, spec.Event{Kind: spec.SessionStart, SessionID: sessionA, Resume: true}); err != nil {
 			t.Fatal(err)
 		}
 		return pane

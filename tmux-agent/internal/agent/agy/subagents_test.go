@@ -13,8 +13,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 func TestReadHookEnvSubagents(t *testing.T) {
@@ -93,7 +93,7 @@ func TestReadHookEnvSubagents(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("ReadHookEnv = %+v, %v, %v", ev, ok, err)
 		}
-		if ev.Kind != agent.SubagentStart || ev.SessionID != rootID || ev.By != childA || ev.Transcript != "" {
+		if ev.Kind != spec.SubagentStart || ev.SessionID != rootID || ev.By != childA || ev.Transcript != "" {
 			t.Errorf("unexpected event: %+v", ev)
 		}
 		if ev.Subagent == nil || ev.Subagent.ID != childA || ev.Subagent.Transcript != "/brain/"+childA+"/transcript.jsonl" {
@@ -112,7 +112,7 @@ func TestReadHookEnvSubagents(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("ReadHookEnv = %+v, %v, %v", ev, ok, err)
 		}
-		if ev.Kind != agent.Working || ev.SessionID != rootID || ev.By != childA || ev.Submitted || ev.Prompt != "" {
+		if ev.Kind != spec.Working || ev.SessionID != rootID || ev.By != childA || ev.Submitted || ev.Prompt != "" {
 			t.Errorf("unexpected event: %+v", ev)
 		}
 	})
@@ -128,7 +128,7 @@ func TestReadHookEnvSubagents(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("ReadHookEnv = %+v, %v, %v", ev, ok, err)
 		}
-		if ev.Kind != agent.SubagentEnd || ev.SessionID != rootID || ev.By != childA || ev.Subagent == nil || ev.Subagent.ID != childA {
+		if ev.Kind != spec.SubagentEnd || ev.SessionID != rootID || ev.By != childA || ev.Subagent == nil || ev.Subagent.ID != childA {
 			t.Errorf("unexpected event: %+v", ev)
 		}
 	})
@@ -144,7 +144,7 @@ func TestReadHookEnvSubagents(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("ReadHookEnv = %+v, %v, %v", ev, ok, err)
 		}
-		if ev.Kind != agent.TurnEnd || !slices.Equal(ev.Subagents, []string{childA}) {
+		if ev.Kind != spec.TurnEnd || !slices.Equal(ev.Subagents, []string{childA}) {
 			t.Errorf("unexpected event: %+v (want Subagents=[%s])", ev, childA)
 		}
 		if ev.Awaits != 0 || len(ev.ActiveJobs) != 0 {
@@ -231,14 +231,14 @@ func TestReadHookFailedLookup(t *testing.T) {
 	}
 	hooks := []struct {
 		name, id, by string
-		kind         agent.Kind
+		kind         spec.Kind
 	}{
-		{"SessionStart", childID, childID, agent.SubagentStart},
-		{"PreInvocation", childID, childID, agent.Working},
-		{"Stop", childID, childID, agent.SubagentEnd},
-		{"Stop", grandchildID, grandchildID, agent.SubagentEnd},
-		{"SessionStart", rootID, "", agent.SessionStart},
-		{"Stop", rootID, "", agent.TurnEnd},
+		{"SessionStart", childID, childID, spec.SubagentStart},
+		{"PreInvocation", childID, childID, spec.Working},
+		{"Stop", childID, childID, spec.SubagentEnd},
+		{"Stop", grandchildID, grandchildID, spec.SubagentEnd},
+		{"SessionStart", rootID, "", spec.SessionStart},
+		{"Stop", rootID, "", spec.TurnEnd},
 	}
 	for name, handler := range servers {
 		t.Run(name, func(t *testing.T) {
@@ -323,7 +323,7 @@ func TestReadHookAsksParentOnce(t *testing.T) {
 				}
 				return ""
 			}
-			hook := func(name string) agent.Event {
+			hook := func(name string) spec.Event {
 				t.Helper()
 				ev, ok, err := agy.Agy{}.ReadHook(t.Context(),
 					[]byte(`{"hookEventName":"`+name+`","conversationId":"`+tt.id+`","fullyIdle":false}`), getenv)
@@ -436,8 +436,8 @@ func TestSubagentFilesAndReader(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := a.SubagentEnded(parentPath, childID); got != agent.OutcomeDone {
-		t.Fatalf("SubagentEnded(done) = %q, want %q", got, agent.OutcomeDone)
+	if got := a.SubagentEnded(parentPath, childID); got != spec.OutcomeDone {
+		t.Fatalf("SubagentEnded(done) = %q, want %q", got, spec.OutcomeDone)
 	}
 	size, err := a.SubagentSize(parentPath, childID)
 	if err != nil || size <= 0 {
@@ -450,7 +450,7 @@ func TestSubagentFilesAndReader(t *testing.T) {
 	}
 	if sub.ID != childID || sub.Type != "research" || sub.Description != "Subagent Probe" ||
 		sub.Prompt != "Reply with only the word: ok" || sub.Result != "ok" ||
-		sub.Model != "gemini-3.5-flash-lite" || sub.Outcome != agent.OutcomeDone || sub.Depth != 1 || sub.Size != size {
+		sub.Model != "gemini-3.5-flash-lite" || sub.Outcome != spec.OutcomeDone || sub.Depth != 1 || sub.Size != size {
 		t.Errorf("ReadSubagent metadata = %+v", sub)
 	}
 	if sub.Tokens == nil || sub.Tokens.Input != 14000 || sub.Tokens.CacheRead != 8142 || sub.Tokens.Output != 350 {
@@ -776,7 +776,7 @@ func TestReadSubagentLargeChildTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadSubagent(large): %v", err)
 	}
-	if sub.Outcome != agent.OutcomeDone || sub.Prompt != "early prompt" || sub.Result != "final answer" {
+	if sub.Outcome != spec.OutcomeDone || sub.Prompt != "early prompt" || sub.Result != "final answer" {
 		t.Errorf("sub = %+v", sub)
 	}
 	if sub.Tokens == nil || sub.Tokens.Input != 600 || sub.Tokens.Output != 55 {

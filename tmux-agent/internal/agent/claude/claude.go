@@ -46,53 +46,53 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // Claude is Claude Code.
 type Claude struct{}
 
 var (
-	_ agent.Agent          = Claude{}
-	_ agent.HookReader     = Claude{}
-	_ agent.OneShotter     = Claude{}
-	_ agent.Resumer        = Claude{}
-	_ agent.ResumeInputer  = Claude{}
-	_ agent.Roler          = Claude{}
-	_ agent.ProcessNamer   = Claude{}
-	_ agent.Titler         = Claude{}
-	_ agent.Namer          = Claude{}
-	_ agent.DraftReader    = Claude{}
-	_ agent.InputCommander = Claude{}
-	_ agent.SessionClearer = Claude{}
-	_ agent.Teller         = Claude{}
-	_ agent.Interrupter    = Claude{}
-	_ agent.Idler          = Claude{}
-	_ agent.SubagentWaiter = Claude{}
-	_ agent.Peer           = Claude{}
-	_ agent.Answerer       = Claude{}
-	_ agent.Recapper       = Claude{}
-	_ agent.LastCommander  = Claude{}
-	_ agent.BlockedReader  = Claude{}
-	_ agent.ContextGauge   = Claude{}
-	_ agent.ModelTeller    = Claude{}
-	_ agent.ModelSplitter  = Claude{}
-	_ agent.StatusReader   = Claude{}
-	_ agent.FileWatcher    = Claude{}
-	_ agent.SubagentReader = Claude{}
-	_ agent.UsageReader    = Claude{}
-	_ agent.UsageVersioner = Claude{}
-	_ agent.RunOwner       = Claude{}
-	_ agent.Pricer         = Claude{}
-	_ agent.Compactor      = Claude{}
-	_ agent.Warmer         = Claude{}
-	_ agent.GoalReader     = Claude{}
-	_ agent.InputClearer   = Claude{}
-	_ agent.Rewinder       = Claude{}
-	_ agent.Handoffer      = Claude{}
-	_ agent.Marker         = Claude{}
-	_ agent.ContextAdviser = Claude{}
+	_ spec.Agent          = Claude{}
+	_ spec.HookReader     = Claude{}
+	_ spec.OneShotter     = Claude{}
+	_ spec.Resumer        = Claude{}
+	_ spec.ResumeInputer  = Claude{}
+	_ spec.Roler          = Claude{}
+	_ spec.ProcessNamer   = Claude{}
+	_ spec.Titler         = Claude{}
+	_ spec.Namer          = Claude{}
+	_ spec.DraftReader    = Claude{}
+	_ spec.InputCommander = Claude{}
+	_ spec.SessionClearer = Claude{}
+	_ spec.Teller         = Claude{}
+	_ spec.Interrupter    = Claude{}
+	_ spec.Idler          = Claude{}
+	_ spec.SubagentWaiter = Claude{}
+	_ spec.Peer           = Claude{}
+	_ spec.Answerer       = Claude{}
+	_ spec.Recapper       = Claude{}
+	_ spec.LastCommander  = Claude{}
+	_ spec.BlockedReader  = Claude{}
+	_ spec.ContextGauge   = Claude{}
+	_ spec.ModelTeller    = Claude{}
+	_ spec.ModelSplitter  = Claude{}
+	_ spec.StatusReader   = Claude{}
+	_ spec.FileWatcher    = Claude{}
+	_ spec.SubagentReader = Claude{}
+	_ spec.UsageReader    = Claude{}
+	_ spec.UsageVersioner = Claude{}
+	_ spec.RunOwner       = Claude{}
+	_ spec.Pricer         = Claude{}
+	_ spec.Compactor      = Claude{}
+	_ spec.Warmer         = Claude{}
+	_ spec.GoalReader     = Claude{}
+	_ spec.InputClearer   = Claude{}
+	_ spec.Rewinder       = Claude{}
+	_ spec.Handoffer      = Claude{}
+	_ spec.Marker         = Claude{}
+	_ spec.ContextAdviser = Claude{}
 )
 
 // Name is the registry name.
@@ -177,32 +177,32 @@ func (Claude) ResumedSession(args []string) string {
 }
 
 // ReadHook maps one hook payload to a neutral event.
-func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string) (agent.Event, bool, error) {
+func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string) (spec.Event, bool, error) {
 	var f adapter.Fields
 	if err := json.Unmarshal(payload, &f); err != nil {
-		return agent.Event{}, false, err
+		return spec.Event{}, false, err
 	}
 	name := f.Str("hook_event_name")
-	ev := agent.Event{Name: eventName(name, f), SessionID: f.Str("session_id"), Transcript: f.Str("transcript_path"), Cwd: f.Str("cwd"), By: f.Str("agent_id")}
-	dropped := agent.Event{Name: ev.Name}
+	ev := spec.Event{Name: eventName(name, f), SessionID: f.Str("session_id"), Transcript: f.Str("transcript_path"), Cwd: f.Str("cwd"), By: f.Str("agent_id")}
+	dropped := spec.Event{Name: ev.Name}
 	switch name {
 	case "SessionStart":
 		source := f.Str("source")
 		if source == "compact" {
 			// Compaction restarts the session, mid-turn or at /compact:
 			// only the context changed.
-			ev.Kind = agent.Compacted
+			ev.Kind = spec.Compacted
 			break
 		}
-		ev.Kind, ev.Resume, ev.Clear = agent.SessionStart, source == "resume", source == "clear"
+		ev.Kind, ev.Resume, ev.Clear = spec.SessionStart, source == "resume", source == "clear"
 	case "SessionEnd":
 		reason := f.Str("reason")
-		ev.Kind, ev.End, ev.Clear = agent.SessionEnd, agent.EndExited, reason == "clear"
+		ev.Kind, ev.End, ev.Clear = spec.SessionEnd, spec.EndExited, reason == "clear"
 		if reason == "other" {
-			ev.End = agent.EndUnknown
+			ev.End = spec.EndUnknown
 		}
 	case "UserPromptSubmit":
-		ev.Kind, ev.Submitted, ev.Prompt = agent.Working, true, unpasted(f.Str("prompt"))
+		ev.Kind, ev.Submitted, ev.Prompt = spec.Working, true, unpasted(f.Str("prompt"))
 		ev.PromptID = f.Str("prompt_id")
 		ev.Delivered = slices.ContainsFunc(deliveredMarks, func(m string) bool { return strings.HasPrefix(ev.Prompt, m) })
 	case "PreToolUse":
@@ -210,9 +210,9 @@ func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string)
 		tool := f.Str("tool_name")
 		if tool == "AskUserQuestion" {
 			q := f.Obj("tool_input").Question()
-			ev.Kind, ev.Reason = agent.NeedsInput, "question: "+cmp.Or(q, "Claude asks")
+			ev.Kind, ev.Reason = spec.NeedsInput, "question: "+cmp.Or(q, "Claude asks")
 		} else {
-			ev.Kind = agent.Working
+			ev.Kind = spec.Working
 		}
 		if ev.By == "" && slices.Contains(stateTools, tool) {
 			ev.Alters = tool
@@ -221,20 +221,20 @@ func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string)
 			ev.PeerTo = peerTo(f.Obj("tool_input").Str("to"))
 		}
 	case "PostToolUse":
-		ev.Kind, ev.ToolEnd, ev.Tool = agent.Working, true, toolKey(f)
+		ev.Kind, ev.ToolEnd, ev.Tool = spec.Working, true, toolKey(f)
 		ev.Subagent = spawned(f)
 	case "PermissionRequest":
-		ev.Kind, ev.Tool = agent.NeedsInput, toolKey(f)
+		ev.Kind, ev.Tool = spec.NeedsInput, toolKey(f)
 		ev.Reason = label(cmp.Or(f.Str("tool_name"), "tool"), f.Obj("tool_input"))
 	case "Notification":
 		switch f.Str("notification_type") {
 		case "elicitation_dialog", "agent_needs_input":
-			ev.Kind, ev.Reason = agent.NeedsInput, adapter.TruncRunes(cmp.Or(f.Str("message"), "needs input"), 64)
+			ev.Kind, ev.Reason = spec.NeedsInput, adapter.TruncRunes(cmp.Or(f.Str("message"), "needs input"), 64)
 		default:
 			return dropped, false, nil
 		}
 	case "Stop":
-		ev.Kind = agent.TurnEnd
+		ev.Kind = spec.TurnEnd
 		ev.PromptID, ev.Answer = f.Str("prompt_id"), f.RawStr("last_assistant_message")
 		ev.Jobs, ev.JobsKnown = sessionJobs(f)
 		ev.Subagents, ev.Awaits, ev.ActiveJobs = backgroundTasks(f, ev.Jobs)
@@ -242,10 +242,10 @@ func (Claude) ReadHook(_ context.Context, payload []byte, _ func(string) string)
 		if f.Str("agent_type") == "" || ev.By == "" {
 			return dropped, false, nil
 		}
-		ev.Kind = agent.SubagentStart
-		ev.Subagent = &agent.Subagent{ID: ev.By, Type: f.Str("agent_type")}
+		ev.Kind = spec.SubagentStart
+		ev.Subagent = &spec.Subagent{ID: ev.By, Type: f.Str("agent_type")}
 		if name == "SubagentStop" {
-			ev.Kind, ev.Subagent.Transcript = agent.SubagentEnd, f.Str("agent_transcript_path")
+			ev.Kind, ev.Subagent.Transcript = spec.SubagentEnd, f.Str("agent_transcript_path")
 		}
 	default:
 		return dropped, false, nil
@@ -292,7 +292,7 @@ func eventName(name string, f adapter.Fields) string {
 // and the turn that started it ends while it works. A shell's end wakes
 // the agent, as a subagent's report does; a Monitor ("monitor") does not
 // count.
-func backgroundTasks(f adapter.Fields, crons []agent.Job) (subagents []string, awaits int, active []agent.ActiveJob) {
+func backgroundTasks(f adapter.Fields, crons []spec.Job) (subagents []string, awaits int, active []spec.ActiveJob) {
 	var tasks []adapter.Fields
 	if raw, ok := f["background_tasks"]; ok {
 		_ = json.Unmarshal(raw, &tasks) // not a list: none
@@ -306,20 +306,20 @@ func backgroundTasks(f adapter.Fields, crons []agent.Job) (subagents []string, a
 			subagents = append(subagents, t.Str("id"))
 		case "shell":
 			awaits++
-			active = append(active, activeTaskJob(t, agent.JobKindShell, true))
+			active = append(active, activeTaskJob(t, spec.JobKindShell, true))
 		case "monitor":
-			active = append(active, activeTaskJob(t, agent.JobKindMonitor, false))
+			active = append(active, activeTaskJob(t, spec.JobKindMonitor, false))
 		}
 	}
 	for _, c := range crons {
-		kind := agent.JobKindTimer
+		kind := spec.JobKindTimer
 		if c.Recurring {
-			kind = agent.JobKindCron
+			kind = spec.JobKindCron
 		}
-		active = append(active, agent.ActiveJob{
+		active = append(active, spec.ActiveJob{
 			ID:       c.ID,
 			Kind:     kind,
-			Source:   agent.JobSourceNative,
+			Source:   spec.JobSourceNative,
 			Summary:  adapter.TruncRunes(adapter.FirstLine(c.Prompt), 64),
 			Schedule: c.Schedule,
 		})
@@ -327,12 +327,12 @@ func backgroundTasks(f adapter.Fields, crons []agent.Job) (subagents []string, a
 	return subagents, awaits, active
 }
 
-func activeTaskJob(t adapter.Fields, kind string, awaits bool) agent.ActiveJob {
+func activeTaskJob(t adapter.Fields, kind string, awaits bool) spec.ActiveJob {
 	summary := adapter.TruncRunes(adapter.FirstLine(cmp.Or(t.RawStr("description"), t.RawStr("command"), t.RawStr("name"))), 64)
-	return agent.ActiveJob{
+	return spec.ActiveJob{
 		ID:      t.Str("id"),
 		Kind:    kind,
-		Source:  agent.JobSourceNative,
+		Source:  spec.JobSourceNative,
 		Summary: summary,
 		Awaits:  awaits,
 	}
@@ -343,7 +343,7 @@ var cutPrompt = regexp.MustCompile(`… \[\+\d+ chars\]$`)
 
 // sessionJobs are the session's crons and wakeups as a Stop's session_crons lists
 // them: what will wake this session, live, after fires, deletes, a /clear.
-func sessionJobs(f adapter.Fields) (jobs []agent.Job, ok bool) {
+func sessionJobs(f adapter.Fields) (jobs []spec.Job, ok bool) {
 	raw, ok := f["session_crons"]
 	if !ok {
 		return nil, false
@@ -354,7 +354,7 @@ func sessionJobs(f adapter.Fields) (jobs []agent.Job, ok bool) {
 	}
 	for _, c := range crons {
 		prompt := c.RawStr("prompt")
-		jobs = append(jobs, agent.Job{
+		jobs = append(jobs, spec.Job{
 			ID: c.Str("id"), Schedule: c.Str("schedule"), Recurring: c.Str("recurring") == "true",
 			Prompt: prompt, Cut: cutPrompt.MatchString(prompt),
 		})
@@ -364,7 +364,7 @@ func sessionJobs(f adapter.Fields) (jobs []agent.Job, ok bool) {
 
 // spawned is the subagent an Agent tool call started, from its
 // PostToolUse: the id it got, and what it was asked. nil for another tool.
-func spawned(f adapter.Fields) *agent.Subagent {
+func spawned(f adapter.Fields) *spec.Subagent {
 	if name := f.Str("tool_name"); name != "Agent" && name != "Task" {
 		return nil
 	}
@@ -373,7 +373,7 @@ func spawned(f adapter.Fields) *agent.Subagent {
 	if id == "" {
 		return nil
 	}
-	return &agent.Subagent{
+	return &spec.Subagent{
 		ID: id, Type: in.Str("subagent_type"), Description: cmp.Or(resp.Str("description"), in.Str("description")),
 		Prompt: cmp.Or(resp.RawStr("prompt"), in.RawStr("prompt")), Model: resp.Str("resolvedModel"),
 	}

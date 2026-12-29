@@ -14,6 +14,7 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/claude"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
@@ -46,8 +47,8 @@ func TestTurnEndNeedsYou(t *testing.T) {
 	// as its transcript and stop as its Stop hook's payload for it, and
 	// returns the pane's flag and reason.
 	turnOf := func(t *testing.T, a interface {
-		agent.Agent
-		agent.HookReader
+		spec.Agent
+		spec.HookReader
 	}, stop func(transcript string) map[string]any, lines ...string,
 	) (string, attention.State, string) {
 		t.Helper()

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // recapRow is a transcript line with the fields every line of a session
@@ -58,15 +58,15 @@ func TestRecap(t *testing.T) {
 		}
 		return d
 	}
-	base := agent.Recap{Dir: "/work/proj-a", Branch: "topic"}
-	with := func(first, last, answer, when string) agent.Recap {
+	base := spec.Recap{Dir: "/work/proj-a", Branch: "topic"}
+	with := func(first, last, answer, when string) spec.Recap {
 		r := base
 		r.First, r.Last, r.Answer, r.At = first, last, answer, at(when)
 		return r
 	}
 	for name, c := range map[string]struct {
 		rows []string
-		want agent.Recap
+		want spec.Recap
 	}{
 		"prompts and answer": {
 			[]string{user(at1, "fix it"), answer(at2, "done"), user(at3, "more"), answer(at4, "done too")},

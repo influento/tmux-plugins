@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 func payload(t *testing.T, m map[string]any) []byte {
@@ -35,112 +35,112 @@ func TestReadHook(t *testing.T) {
 		name string
 		in   map[string]any
 		ok   bool
-		want agent.Event
+		want spec.Event
 	}{
 		{
 			"start",
 			map[string]any{"hook_event_name": "SessionStart", "session_id": sid, "transcript_path": "/t", "cwd": "/src/proj-a", "source": "startup"},
 			true,
-			agent.Event{Kind: agent.SessionStart, SessionID: sid, Transcript: "/t", Cwd: "/src/proj-a"},
+			spec.Event{Kind: spec.SessionStart, SessionID: sid, Transcript: "/t", Cwd: "/src/proj-a"},
 		},
 		{
 			"resume",
 			map[string]any{"hook_event_name": "SessionStart", "session_id": sid, "source": "resume"},
 			true,
-			agent.Event{Kind: agent.SessionStart, SessionID: sid, Resume: true},
+			spec.Event{Kind: spec.SessionStart, SessionID: sid, Resume: true},
 		},
 		{
 			"compact",
 			map[string]any{"hook_event_name": "SessionStart", "session_id": sid, "transcript_path": "/t", "source": "compact"},
 			true,
-			agent.Event{Kind: agent.Compacted, SessionID: sid, Transcript: "/t"},
+			spec.Event{Kind: spec.Compacted, SessionID: sid, Transcript: "/t"},
 		},
 		{
 			"end other",
 			map[string]any{"hook_event_name": "SessionEnd", "reason": "other"},
 			true,
-			agent.Event{Kind: agent.SessionEnd, End: agent.EndUnknown},
+			spec.Event{Kind: spec.SessionEnd, End: spec.EndUnknown},
 		},
 		{
 			"end exit",
 			map[string]any{"hook_event_name": "SessionEnd", "reason": "prompt_input_exit"},
 			true,
-			agent.Event{Kind: agent.SessionEnd, End: agent.EndExited},
+			spec.Event{Kind: spec.SessionEnd, End: spec.EndExited},
 		},
 		{
 			"end clear",
 			map[string]any{"hook_event_name": "SessionEnd", "reason": "clear"},
 			true,
-			agent.Event{Kind: agent.SessionEnd, End: agent.EndExited, Clear: true},
+			spec.Event{Kind: spec.SessionEnd, End: spec.EndExited, Clear: true},
 		},
-		{"prompt", map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": "go"}, true, agent.Event{Kind: agent.Working, Submitted: true, Prompt: "go"}},
-		{"notification dropped", map[string]any{"hook_event_name": "Notification", "notification_type": "idle_prompt"}, false, agent.Event{}},
+		{"prompt", map[string]any{"hook_event_name": "UserPromptSubmit", "prompt": "go"}, true, spec.Event{Kind: spec.Working, Submitted: true, Prompt: "go"}},
+		{"notification dropped", map[string]any{"hook_event_name": "Notification", "notification_type": "idle_prompt"}, false, spec.Event{}},
 		{
 			"notification long",
 			map[string]any{"hook_event_name": "Notification", "notification_type": "agent_needs_input", "message": strings.Repeat("y", 80)},
 			true,
-			agent.Event{Kind: agent.NeedsInput, Reason: strings.Repeat("y", 64)},
+			spec.Event{Kind: spec.NeedsInput, Reason: strings.Repeat("y", 64)},
 		},
 		{
 			"notification empty",
 			map[string]any{"hook_event_name": "Notification", "notification_type": "elicitation_dialog"},
 			true,
-			agent.Event{Kind: agent.NeedsInput, Reason: "needs input"},
+			spec.Event{Kind: spec.NeedsInput, Reason: "needs input"},
 		},
-		{"stop", map[string]any{"hook_event_name": "Stop", "transcript_path": "/t"}, true, agent.Event{Kind: agent.TurnEnd, Transcript: "/t"}},
+		{"stop", map[string]any{"hook_event_name": "Stop", "transcript_path": "/t"}, true, spec.Event{Kind: spec.TurnEnd, Transcript: "/t"}},
 		{
 			"stop in a worktree",
 			map[string]any{"hook_event_name": "Stop", "cwd": "/src/proj-a/.claude/worktrees/wt-a"},
 			true,
-			agent.Event{Kind: agent.TurnEnd, Cwd: "/src/proj-a/.claude/worktrees/wt-a"},
+			spec.Event{Kind: spec.TurnEnd, Cwd: "/src/proj-a/.claude/worktrees/wt-a"},
 		},
 		{"stop with subagents", map[string]any{"hook_event_name": "Stop", "background_tasks": []any{
 			map[string]any{"id": "a1", "type": "subagent", "status": "running"},
 			map[string]any{"id": "b2", "type": "shell", "status": "running"},
 			map[string]any{"id": "a3", "type": "subagent", "status": "completed"},
 			map[string]any{"id": "a4", "type": "subagent", "status": "running"},
-		}}, true, agent.Event{Kind: agent.TurnEnd, Subagents: []string{"a1", "a4"}, Awaits: 1, ActiveJobs: []agent.ActiveJob{
-			{ID: "b2", Kind: agent.JobKindShell, Source: agent.JobSourceNative, Awaits: true},
+		}}, true, spec.Event{Kind: spec.TurnEnd, Subagents: []string{"a1", "a4"}, Awaits: 1, ActiveJobs: []spec.ActiveJob{
+			{ID: "b2", Kind: spec.JobKindShell, Source: spec.JobSourceNative, Awaits: true},
 		}}},
 		{
 			"stop with odd tasks",
 			map[string]any{"hook_event_name": "Stop", "background_tasks": "none"},
 			true,
-			agent.Event{Kind: agent.TurnEnd},
+			spec.Event{Kind: spec.TurnEnd},
 		},
 		{
 			"subagent tool",
 			map[string]any{"hook_event_name": "PostToolUse", "agent_id": "a1", "tool_name": "Bash"},
 			true,
-			agent.Event{Kind: agent.Working, ToolEnd: true, By: "a1", Tool: toolKey(adapter.Fields{"tool_name": json.RawMessage(`"Bash"`)})},
+			spec.Event{Kind: spec.Working, ToolEnd: true, By: "a1", Tool: toolKey(adapter.Fields{"tool_name": json.RawMessage(`"Bash"`)})},
 		},
 		{"stop with its turn", map[string]any{"hook_event_name": "Stop", "prompt_id": "p1", "last_assistant_message": "a\nb", "session_crons": []any{
 			map[string]any{"id": "c1", "schedule": "0 9 * * *", "recurring": true, "prompt": "go\non"},
 			map[string]any{"id": "c2", "schedule": "5 9 1 1 *", "recurring": false, "prompt": "yyy… [+500 chars]"},
-		}}, true, agent.Event{Kind: agent.TurnEnd, PromptID: "p1", Answer: "a\nb", JobsKnown: true, Jobs: []agent.Job{
+		}}, true, spec.Event{Kind: spec.TurnEnd, PromptID: "p1", Answer: "a\nb", JobsKnown: true, Jobs: []spec.Job{
 			{ID: "c1", Schedule: "0 9 * * *", Recurring: true, Prompt: "go\non"},
 			{ID: "c2", Schedule: "5 9 1 1 *", Prompt: "yyy… [+500 chars]", Cut: true},
-		}, ActiveJobs: []agent.ActiveJob{
-			{ID: "c1", Kind: agent.JobKindCron, Source: agent.JobSourceNative, Summary: "go", Schedule: "0 9 * * *"},
-			{ID: "c2", Kind: agent.JobKindTimer, Source: agent.JobSourceNative, Summary: "yyy… [+500 chars]", Schedule: "5 9 1 1 *"},
+		}, ActiveJobs: []spec.ActiveJob{
+			{ID: "c1", Kind: spec.JobKindCron, Source: spec.JobSourceNative, Summary: "go", Schedule: "0 9 * * *"},
+			{ID: "c2", Kind: spec.JobKindTimer, Source: spec.JobSourceNative, Summary: "yyy… [+500 chars]", Schedule: "5 9 1 1 *"},
 		}}},
-		{"unknown", map[string]any{"hook_event_name": "TeammateIdle"}, false, agent.Event{}},
+		{"unknown", map[string]any{"hook_event_name": "TeammateIdle"}, false, spec.Event{}},
 		{
 			"subagent start",
 			map[string]any{"hook_event_name": "SubagentStart", "agent_id": "a1", "agent_type": "general-purpose"},
 			true,
-			agent.Event{Kind: agent.SubagentStart, By: "a1", Subagent: &agent.Subagent{ID: "a1", Type: "general-purpose"}},
+			spec.Event{Kind: spec.SubagentStart, By: "a1", Subagent: &spec.Subagent{ID: "a1", Type: "general-purpose"}},
 		},
 		{
 			"subagent end",
 			map[string]any{"hook_event_name": "SubagentStop", "agent_id": "a1", "agent_type": "Explore", "agent_transcript_path": "/t/subagents/agent-a1.jsonl"},
 			true,
-			agent.Event{Kind: agent.SubagentEnd, By: "a1", Subagent: &agent.Subagent{ID: "a1", Type: "Explore", Transcript: "/t/subagents/agent-a1.jsonl"}},
+			spec.Event{Kind: spec.SubagentEnd, By: "a1", Subagent: &spec.Subagent{ID: "a1", Type: "Explore", Transcript: "/t/subagents/agent-a1.jsonl"}},
 		},
 		// Claude Code's hidden helpers (prompt suggestions) end with no
 		// type and never start.
-		{"hidden helper end", map[string]any{"hook_event_name": "SubagentStop", "agent_id": "a2", "agent_type": ""}, false, agent.Event{}},
-		{"subagent end without id", map[string]any{"hook_event_name": "SubagentStop", "agent_type": "Explore"}, false, agent.Event{}},
+		{"hidden helper end", map[string]any{"hook_event_name": "SubagentStop", "agent_id": "a2", "agent_type": ""}, false, spec.Event{}},
+		{"subagent end without id", map[string]any{"hook_event_name": "SubagentStop", "agent_type": "Explore"}, false, spec.Event{}},
 		{
 			"agent call",
 			map[string]any{
@@ -148,9 +148,9 @@ func TestReadHook(t *testing.T) {
 				"tool_response": map[string]any{"status": "async_launched", "agentId": "a3", "description": "probe", "resolvedModel": "model-a", "prompt": "look\nhere"},
 			},
 			true,
-			agent.Event{
-				Kind: agent.Working, ToolEnd: true, Tool: agentKey,
-				Subagent: &agent.Subagent{ID: "a3", Type: "Explore", Description: "probe", Prompt: "look\nhere", Model: "model-a"},
+			spec.Event{
+				Kind: spec.Working, ToolEnd: true, Tool: agentKey,
+				Subagent: &spec.Subagent{ID: "a3", Type: "Explore", Description: "probe", Prompt: "look\nhere", Model: "model-a"},
 			},
 		},
 	}
@@ -221,7 +221,7 @@ func TestReadHookTools(t *testing.T) {
 		"tool_input": map[string]any{"questions": []any{map[string]any{"question": "Which store?"}}},
 	})
 	ev, _, _ := Claude{}.ReadHook(t.Context(), ask, nil)
-	if ev.Kind != agent.NeedsInput || ev.Reason != "question: Which store?" || ev.Tool == "" {
+	if ev.Kind != spec.NeedsInput || ev.Reason != "question: Which store?" || ev.Tool == "" {
 		t.Errorf("question = %+v", ev)
 	}
 	bare, _, _ := Claude{}.ReadHook(t.Context(), payload(t, map[string]any{"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion"}), nil)
@@ -234,10 +234,10 @@ func TestReadHookTools(t *testing.T) {
 	perm, _, _ := Claude{}.ReadHook(t.Context(), []byte(`{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"make\ntest","timeout":1.50}}`), nil)
 	post, _, _ := Claude{}.ReadHook(t.Context(), []byte(`{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"timeout":1.50,"command":"make\ntest"},"tool_use_id":"x"}`), nil)
 	other, _, _ := Claude{}.ReadHook(t.Context(), []byte(`{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}`), nil)
-	if perm.Reason != "Bash(make test)" || perm.Kind != agent.NeedsInput {
+	if perm.Reason != "Bash(make test)" || perm.Kind != spec.NeedsInput {
 		t.Errorf("permission = %+v", perm)
 	}
-	if !post.ToolEnd || post.Kind != agent.Working || post.Tool != perm.Tool {
+	if !post.ToolEnd || post.Kind != spec.Working || post.Tool != perm.Tool {
 		t.Errorf("post %+v does not match permission key %q", post, perm.Tool)
 	}
 	if other.Tool == perm.Tool {
@@ -487,7 +487,7 @@ func TestPastedPrompt(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("ReadHook: %v, %v", ok, err)
 			}
-			if same := agent.PromptKey(ev.Prompt) == agent.PromptKey(sent); same != c.same {
+			if same := spec.PromptKey(ev.Prompt) == spec.PromptKey(sent); same != c.same {
 				t.Errorf("the prompt %q reads as the sent text: %v, want %v", ev.Prompt, same, c.same)
 			}
 		})
@@ -518,12 +518,12 @@ func TestStopActiveJobs(t *testing.T) {
 	if ev.Awaits != 2 {
 		t.Errorf("Awaits = %d, want 2", ev.Awaits)
 	}
-	want := []agent.ActiveJob{
-		{ID: "s1", Kind: agent.JobKindShell, Source: agent.JobSourceNative, Summary: "make test", Awaits: true},
-		{ID: "s2", Kind: agent.JobKindShell, Source: agent.JobSourceNative, Summary: "echo first", Awaits: true},
-		{ID: "m1", Kind: agent.JobKindMonitor, Source: agent.JobSourceNative, Summary: "watch logs"},
-		{ID: "c1", Kind: agent.JobKindCron, Source: agent.JobSourceNative, Summary: "check build", Schedule: "*/5 * * * *"},
-		{ID: "t1", Kind: agent.JobKindTimer, Source: agent.JobSourceNative, Summary: "remind me", Schedule: "0 12 1 1 *"},
+	want := []spec.ActiveJob{
+		{ID: "s1", Kind: spec.JobKindShell, Source: spec.JobSourceNative, Summary: "make test", Awaits: true},
+		{ID: "s2", Kind: spec.JobKindShell, Source: spec.JobSourceNative, Summary: "echo first", Awaits: true},
+		{ID: "m1", Kind: spec.JobKindMonitor, Source: spec.JobSourceNative, Summary: "watch logs"},
+		{ID: "c1", Kind: spec.JobKindCron, Source: spec.JobSourceNative, Summary: "check build", Schedule: "*/5 * * * *"},
+		{ID: "t1", Kind: spec.JobKindTimer, Source: spec.JobSourceNative, Summary: "remind me", Schedule: "0 12 1 1 *"},
 	}
 	if !reflect.DeepEqual(ev.ActiveJobs, want) {
 		t.Errorf("ActiveJobs = %+v, want %+v", ev.ActiveJobs, want)
@@ -559,7 +559,7 @@ func TestStopAwaitsShells(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("ReadHook = %v, %v", ok, err)
 			}
-			if ev.Kind != agent.TurnEnd || ev.Awaits != c.want {
+			if ev.Kind != spec.TurnEnd || ev.Awaits != c.want {
 				t.Errorf("Kind %v, Awaits %v; want a turn end, Awaits %v", ev.Kind, ev.Awaits, c.want)
 			}
 		})
@@ -593,10 +593,10 @@ func TestStopBackgroundTasks(t *testing.T) {
 	if ev.Awaits != 1 {
 		t.Errorf("Awaits = %d, want 1", ev.Awaits)
 	}
-	wantJobs := []agent.ActiveJob{
-		{ID: "s1", Kind: agent.JobKindShell, Source: agent.JobSourceNative, Summary: "make test", Awaits: true},
-		{ID: "m1", Kind: agent.JobKindMonitor, Source: agent.JobSourceNative, Summary: "log-watch"},
-		{ID: "c1", Kind: agent.JobKindCron, Source: agent.JobSourceNative, Summary: "hourly", Schedule: "0 * * * *"},
+	wantJobs := []spec.ActiveJob{
+		{ID: "s1", Kind: spec.JobKindShell, Source: spec.JobSourceNative, Summary: "make test", Awaits: true},
+		{ID: "m1", Kind: spec.JobKindMonitor, Source: spec.JobSourceNative, Summary: "log-watch"},
+		{ID: "c1", Kind: spec.JobKindCron, Source: spec.JobSourceNative, Summary: "hourly", Schedule: "0 * * * *"},
 	}
 	if !reflect.DeepEqual(ev.ActiveJobs, wantJobs) {
 		t.Errorf("ActiveJobs = %+v, want %+v", ev.ActiveJobs, wantJobs)

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -52,8 +54,8 @@ const holdWhy = "Held: this pane is moving to a new session, which gets it."
 // the handoff's own: the hook's answer drops it, with no model asked, and
 // it goes to the session the pane ends up in. A prompt that cannot be kept
 // goes through, and stops the move. The caller holds the lock.
-func (e *Env) hold(ctx context.Context, a Agent, ev Event, l live) bool {
-	h, ok := a.(Handoffer)
+func (e *Env) hold(ctx context.Context, a Agent, ev spec.Event, l live) bool {
+	h, ok := a.(spec.Handoffer)
 	if !ok || l.move == "" || e.Reply == nil {
 		return false
 	}
@@ -61,7 +63,7 @@ func (e *Env) hold(ctx context.Context, a Agent, ev Event, l live) bool {
 	if !ok || ev.SessionID != m.Old || !m.underWay(e.now()) {
 		return false
 	}
-	if m.Step == moveTyped && m.PromptID == "" && PromptKey(ev.Prompt) == PromptKey(m.Prompt) {
+	if m.Step == moveTyped && m.PromptID == "" && spec.PromptKey(ev.Prompt) == spec.PromptKey(m.Prompt) {
 		m.PromptID = cmp.Or(ev.PromptID, noPromptID)
 		if err := e.saveMove(m); err != nil {
 			e.logf("handoff %s: record: %v", e.Pane, err) // the turn's end stops the move
@@ -85,12 +87,12 @@ func (e *Env) hold(ctx context.Context, a Agent, ev Event, l live) bool {
 }
 
 // from tells who wrote a prompt.
-func from(ev Event, jobs []Job) string {
+func from(ev spec.Event, jobs []spec.Job) string {
 	if ev.Delivered {
 		return fromDelivered
 	}
 	for _, j := range jobs {
-		if PromptKey(j.Prompt) == PromptKey(ev.Prompt) {
+		if spec.PromptKey(j.Prompt) == spec.PromptKey(ev.Prompt) {
 			return fromSchedule
 		}
 	}
@@ -152,7 +154,7 @@ func readDelivering(dir string) (d delivering, ok bool) {
 // its session, as context; the watcher checks that they arrived. A held
 // prompt that the user sends again, as the agent left it in the input box,
 // is not given twice.
-func (e *Env) deliver(h PromptHolder, ev Event, session string) {
+func (e *Env) deliver(h spec.PromptHolder, ev spec.Event, session string) {
 	if e.Reply == nil || !store.ValidName(session) {
 		return
 	}
@@ -166,7 +168,7 @@ func (e *Env) deliver(h PromptHolder, ev Event, session string) {
 		d.Held = last.Held // not seen to arrive
 	}
 	for _, p := range waiting {
-		if p.From == fromUser && PromptKey(p.Prompt) == PromptKey(ev.Prompt) {
+		if p.From == fromUser && spec.PromptKey(p.Prompt) == spec.PromptKey(ev.Prompt) {
 			continue
 		}
 		d.Held = append(d.Held, p)
@@ -176,7 +178,7 @@ func (e *Env) deliver(h PromptHolder, ev Event, session string) {
 	}
 }
 
-func (e *Env) give(h PromptHolder, ev Event, dir string, d delivering) error {
+func (e *Env) give(h spec.PromptHolder, ev spec.Event, dir string, d delivering) error {
 	held := filepath.Join(dir, heldFile)
 	if len(d.Held) == 0 {
 		return removeFile(held)
@@ -248,7 +250,7 @@ const (
 // is under way: it types one prompt, whose hook gives them to the agent. It
 // checks that they arrived; those that did not wait again. waits tells
 // that some are not seen to have arrived. The caller holds the lock.
-func (e *Env) wakeStep(ctx context.Context, w *watchState, h Handoffer, l live) (waits bool, err error) {
+func (e *Env) wakeStep(ctx context.Context, w *watchState, h spec.Handoffer, l live) (waits bool, err error) {
 	if !store.ValidName(l.session) {
 		return false, nil
 	}

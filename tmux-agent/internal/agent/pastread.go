@@ -11,13 +11,15 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // pastRead is all that the resume list takes from a transcript. It changes
 // only with the file.
 type pastRead struct {
-	Recap
+	spec.Recap
 	Model     string // ModelTeller's
 	Used      int64  // ContextGauge's ContextUsed, with the model below
 	UsedModel string
@@ -87,17 +89,17 @@ func (k *pastReads) read(a Agent, transcript string, fi fs.FileInfo) func() (pas
 // readPast reads the transcript itself. An agent whose sessions the list
 // does not show (no Recapper) has no first prompt.
 func readPast(a Agent, transcript string) (r pastRead, err error) {
-	rc, ok := a.(Recapper)
+	rc, ok := a.(spec.Recapper)
 	if !ok {
 		return r, nil
 	}
 	if r.Recap, err = rc.Recap(transcript); err != nil {
 		return r, err
 	}
-	if m, ok := a.(ModelTeller); ok {
+	if m, ok := a.(spec.ModelTeller); ok {
 		r.Model = m.Model(transcript)
 	}
-	if g, ok := a.(ContextGauge); ok {
+	if g, ok := a.(spec.ContextGauge); ok {
 		r.Used, r.UsedModel, _ = g.ContextUsed(transcript)
 	}
 	return r, nil

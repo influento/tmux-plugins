@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -20,13 +22,13 @@ import (
 // result, its tokens and how it ended.
 
 // subagentStart: a subagent began beside the pane's agent.
-func (e *Env) subagentStart(ctx context.Context, a Agent, ev Event, l live, session string) error {
+func (e *Env) subagentStart(ctx context.Context, a Agent, ev spec.Event, l live, session string) error {
 	sub := ev.Subagent
 	if sub == nil || sub.ID == "" {
 		return nil
 	}
 	session, _ = e.subagentHome(a, session, "", sub.ID)
-	e.rememberSubagent(a, session, Subagent{ID: sub.ID, Type: sub.Type, Started: e.now()})
+	e.rememberSubagent(a, session, spec.Subagent{ID: sub.ID, Type: sub.Type, Started: e.now()})
 	if slices.Contains(l.subagents, sub.ID) {
 		return nil
 	}
@@ -35,13 +37,13 @@ func (e *Env) subagentStart(ctx context.Context, a Agent, ev Event, l live, sess
 
 // subagentEnd: a subagent finished. Its files say how only a moment later,
 // so their read starts in the background.
-func (e *Env) subagentEnd(ctx context.Context, a Agent, ev Event, l live, session string) error {
+func (e *Env) subagentEnd(ctx context.Context, a Agent, ev spec.Event, l live, session string) error {
 	sub := ev.Subagent
 	if sub == nil || sub.ID == "" {
 		return nil
 	}
 	home, transcript := e.subagentHome(a, session, or(ev.Transcript, l.transcript), sub.ID)
-	e.rememberSubagent(a, home, Subagent{ID: sub.ID, Type: sub.Type, Transcript: sub.Transcript, Ended: e.now()})
+	e.rememberSubagent(a, home, spec.Subagent{ID: sub.ID, Type: sub.Type, Transcript: sub.Transcript, Ended: e.now()})
 	e.fill(a, home, transcript, []string{sub.ID})
 	if !slices.Contains(l.subagents, sub.ID) {
 		return nil
@@ -51,7 +53,7 @@ func (e *Env) subagentEnd(ctx context.Context, a Agent, ev Event, l live, sessio
 
 // syncSubagents sets the pane's running subagents to those a turn end
 // lists. One gone from the list without an end of its own was stopped.
-func (e *Env) syncSubagents(ctx context.Context, a Agent, ev Event, l live, session string) error {
+func (e *Env) syncSubagents(ctx context.Context, a Agent, ev spec.Event, l live, session string) error {
 	var gone []string
 	for _, id := range l.subagents {
 		if !slices.Contains(ev.Subagents, id) {
@@ -71,7 +73,7 @@ func (e *Env) subagentsEnded(a Agent, session, transcript string, ids []string) 
 	byHome := map[[2]string][]string{}
 	for _, id := range ids {
 		home, t := e.subagentHome(a, session, transcript, id)
-		e.rememberSubagent(a, home, Subagent{ID: id, Ended: e.now()})
+		e.rememberSubagent(a, home, spec.Subagent{ID: id, Ended: e.now()})
 		byHome[[2]string{home, t}] = append(byHome[[2]string{home, t}], id)
 	}
 	for k, ids := range byHome {
@@ -116,7 +118,7 @@ func (e *Env) setRunning(ctx context.Context, ids []string) error {
 // fill starts the read of the agent's files for the subagents ids of the
 // session, when the agent has files to read.
 func (e *Env) fill(a Agent, session, transcript string, ids []string) {
-	if _, ok := a.(SubagentReader); !ok || e.Fill == nil || session == "" || transcript == "" {
+	if _, ok := a.(spec.SubagentReader); !ok || e.Fill == nil || session == "" || transcript == "" {
 		return
 	}
 	e.Fill(a, SessionFiles{Session: session, Transcript: transcript}, ids)
@@ -125,7 +127,7 @@ func (e *Env) fill(a Agent, session, transcript string, ids []string) {
 // rememberSubagent merges what an event tells about a subagent into its
 // record. A value an event does not give leaves the record's; a start
 // time already recorded stays, an end time already recorded too.
-func (e *Env) rememberSubagent(a Agent, session string, sub Subagent) {
+func (e *Env) rememberSubagent(a Agent, session string, sub spec.Subagent) {
 	if e.Store == nil || session == "" || !store.ValidName(session) || !store.ValidName(sub.ID) {
 		return
 	}
@@ -156,7 +158,7 @@ func setStr(dst *string, v string) {
 // fillFrom puts what the agent's files tell about a subagent into its
 // record. The files are surer than the hooks, so their values win; the
 // record is complete once the files say how the subagent ended.
-func fillFrom(r *store.Subagent, f Subagent) {
+func fillFrom(r *store.Subagent, f spec.Subagent) {
 	setStr(&r.Type, f.Type)
 	setStr(&r.Description, f.Description)
 	setStr(&r.Prompt, f.Prompt)
@@ -199,7 +201,7 @@ const SubagentVersion = 2
 // moment before the files say how it ended. It returns how many records
 // it completed.
 func (e *Env) ScanSubagents(ctx context.Context, a Agent, sf SessionFiles, ids []string, wait time.Duration) (int, error) {
-	sr, ok := a.(SubagentReader)
+	sr, ok := a.(spec.SubagentReader)
 	if !ok || e.Store == nil || !store.ValidName(sf.Session) {
 		return 0, nil
 	}
@@ -260,7 +262,7 @@ func (e *Env) ScanSubagents(ctx context.Context, a Agent, sf SessionFiles, ids [
 
 // grew reports whether a complete record's files hold more than it was
 // filled from. Files that are gone hold nothing more.
-func grew(sr SubagentReader, transcript string, rec store.Subagent) bool {
+func grew(sr spec.SubagentReader, transcript string, rec store.Subagent) bool {
 	n, err := sr.SubagentSize(transcript, rec.ID)
 	return err == nil && n != 0 && n != rec.Size
 }
@@ -271,7 +273,7 @@ const endedPoll = 200 * time.Millisecond
 
 // readEnded reads a subagent from the agent's files, again every so often
 // until they say it ended or the deadline passes.
-func readEnded(ctx context.Context, sr SubagentReader, transcript, id string, deadline time.Time, now func() time.Time) (Subagent, error) {
+func readEnded(ctx context.Context, sr spec.SubagentReader, transcript, id string, deadline time.Time, now func() time.Time) (spec.Subagent, error) {
 	for {
 		f, err := sr.ReadSubagent(transcript, id)
 		if err != nil || f.Outcome != "" || f.Elsewhere != "" || !now().Before(deadline) {
@@ -289,7 +291,7 @@ func readEnded(ctx context.Context, sr SubagentReader, transcript, id string, de
 // it fills the records of their ended subagents that are not complete,
 // those from before tmux-agent kept records among them.
 func (e *Env) ScanAllSubagents(ctx context.Context, a Agent, getenv func(string) string) (int, error) {
-	sr, ok := a.(SubagentReader)
+	sr, ok := a.(spec.SubagentReader)
 	if !ok {
 		return 0, nil
 	}

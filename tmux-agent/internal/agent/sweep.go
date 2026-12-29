@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -183,7 +185,7 @@ func (e *Env) pruneSessionFiles(server int, liveSessions map[string]bool) error 
 	now := e.now()
 	var errs []error
 	for _, a := range e.Registry.Agents() {
-		if c, ok := a.(SessionCleaner); ok {
+		if c, ok := a.(spec.SessionCleaner); ok {
 			if err := c.PruneSessions(server, liveSessions, now, e.getenv); err != nil {
 				errs = append(errs, err)
 			}
@@ -250,7 +252,7 @@ func (e *Env) sweepLocked(ctx context.Context, maybe, direct []sweepPane) (adopt
 		if err := e.dropSessionLabels(ctx, p.id); err != nil && !isGone(err) {
 			return adopted, err
 		}
-		e.markEnded(e.Registry.Get(p.agent), l, p.session, EndUnknown, "")
+		e.markEnded(e.Registry.Get(p.agent), l, p.session, spec.EndUnknown, "")
 		e.notifyLeftover(e.Registry.Get(p.agent), l, l.box)
 		e.notifySchedules(ctx, e.Registry.Get(p.agent), p.id, p.session, e.now())
 		if err := e.Core.CloseMarked(ctx, p.id); err != nil {
@@ -327,7 +329,7 @@ func (e *Env) wasKilled(agent, session string) bool {
 		return false
 	}
 	r, ok, err := e.Store.Load(agent, session)
-	return err == nil && ok && r.End == string(EndKilled)
+	return err == nil && ok && r.End == string(spec.EndKilled)
 }
 
 // SweepTurns clears the flag of each pane whose agent's last turn the user
@@ -357,7 +359,7 @@ func (e *Env) SweepTurns(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		ir, ok := e.Registry.Get(f[1]).(Interrupter)
+		ir, ok := e.Registry.Get(f[1]).(spec.Interrupter)
 		if !ok {
 			continue
 		}
@@ -381,7 +383,7 @@ func (e *Env) SweepTurns(ctx context.Context) error {
 // transcript says the user cut the turn short after the flag was set. The
 // caller holds the lock, so no hook moves the flag meanwhile.
 func (e *Env) cutShort(ctx context.Context, pane string, a Agent, session, transcript string) error {
-	ir, ok := a.(Interrupter)
+	ir, ok := a.(spec.Interrupter)
 	if !ok || transcript == "" {
 		return nil
 	}
@@ -450,7 +452,7 @@ func (e *Env) endHooksHeld(ctx context.Context, pane string, a Agent, l live, wh
 	}
 	pe := *e
 	pe.Pane = pane
-	if err := pe.markTurnEnd(ctx, a, l.heldEnd(), l, l.session); err != nil {
+	if err := pe.markTurnEnd(ctx, a, l.heldEnd(), l, l.session, nil); err != nil {
 		return false, err
 	}
 	return true, nil

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
@@ -215,9 +217,9 @@ type fakeTeller struct {
 	max int
 }
 
-func (fakeTeller) Tells(Event) bool                            { return true }
-func (fakeTeller) TellReply(_ Event, s string) ([]byte, error) { return []byte(s), nil }
-func (f fakeTeller) ContextMax() int                           { return f.max }
+func (fakeTeller) Tells(spec.Event) bool                            { return true }
+func (fakeTeller) TellReply(_ spec.Event, s string) ([]byte, error) { return []byte(s), nil }
+func (f fakeTeller) ContextMax() int                                { return f.max }
 
 func TestTellAroundOversizedRoster(t *testing.T) {
 	t.Parallel()
@@ -228,7 +230,7 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 	for i := range 20 {
 		peers = append(peers, peer{name: fmt.Sprintf("agent-%02d", i), repo: "proj-a"})
 	}
-	wantKey := PromptKey(rosterText(peers))
+	wantKey := spec.PromptKey(rosterText(peers))
 
 	newEnv := func(pane string, reply, logs *bytes.Buffer) *Env {
 		return &Env{
@@ -247,7 +249,7 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 		var reply, logs bytes.Buffer
 		e := newEnv(pane, &reply, &logs)
 		ar := around{ok: true, ownName: "own", peers: peers}
-		if err := e.tellAround(ctx, teller, Event{Submitted: true, Prompt: "hi"}, ar); err != nil {
+		if err := e.tellAround(ctx, teller, spec.Event{Submitted: true, Prompt: "hi"}, ar); err != nil {
 			t.Fatalf("first tellAround: %v", err)
 		}
 		if reply.Len() == 0 || reply.Len() > maxLen {
@@ -269,7 +271,7 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 		logs.Reset()
 		e2 := newEnv(pane, &reply, &logs)
 		ar.roster = gotKey
-		if err := e2.tellAround(ctx, teller, Event{ToolEnd: true}, ar); err != nil {
+		if err := e2.tellAround(ctx, teller, spec.Event{ToolEnd: true}, ar); err != nil {
 			t.Fatalf("second tellAround: %v", err)
 		}
 		if reply.Len() != 0 || logs.Len() != 0 {
@@ -284,7 +286,7 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 		var reply, logs bytes.Buffer
 		e := newEnv(pane, &reply, &logs)
 		ar := around{ok: true, ownName: "own", peers: peers}
-		if err := e.tellAround(ctx, teller, Event{Submitted: true, Prompt: "hi"}, ar); err != nil {
+		if err := e.tellAround(ctx, teller, spec.Event{Submitted: true, Prompt: "hi"}, ar); err != nil {
 			t.Fatalf("first tellAround: %v", err)
 		}
 		if reply.Len() != 0 {
@@ -303,7 +305,7 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 		logs.Reset()
 		e2 := newEnv(pane, &reply, &logs)
 		ar.roster = gotKey
-		if err := e2.tellAround(ctx, teller, Event{ToolEnd: true}, ar); err != nil {
+		if err := e2.tellAround(ctx, teller, spec.Event{ToolEnd: true}, ar); err != nil {
 			t.Fatalf("second tellAround: %v", err)
 		}
 		if reply.Len() != 0 || logs.Len() != 0 {
@@ -314,7 +316,7 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 	t.Run("many idle entries send roster and only fitting idle lines", func(t *testing.T) {
 		pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
 		shortPeers := peers[:3]
-		shortKey := PromptKey(rosterText(shortPeers))
+		shortKey := spec.PromptKey(rosterText(shortPeers))
 		var idle []idleOwned
 		for i := range 10 {
 			idle = append(idle, idleOwned{
@@ -333,7 +335,7 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 		var reply, logs bytes.Buffer
 		e := newEnv(pane, &reply, &logs)
 		ar := around{ok: true, ownName: "own", peers: shortPeers, idle: idle, now: now}
-		if err := e.tellAround(ctx, teller, Event{Submitted: true, Prompt: "hi"}, ar); err != nil {
+		if err := e.tellAround(ctx, teller, spec.Event{Submitted: true, Prompt: "hi"}, ar); err != nil {
 			t.Fatalf("first tellAround: %v", err)
 		}
 		if reply.Len() == 0 || reply.Len() > maxLen {
@@ -365,7 +367,7 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 			reply.Reset()
 			logs.Reset()
 			en := newEnv(pane, &reply, &logs)
-			if err := en.tellAround(ctx, teller, Event{ToolEnd: true}, ar); err != nil {
+			if err := en.tellAround(ctx, teller, spec.Event{ToolEnd: true}, ar); err != nil {
 				t.Fatalf("hook %d tellAround: %v", step+2, err)
 			}
 			if reply.Len() == 0 || reply.Len() > maxLen {
@@ -388,7 +390,7 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 		reply.Reset()
 		logs.Reset()
 		eLast := newEnv(pane, &reply, &logs)
-		if err := eLast.tellAround(ctx, teller, Event{ToolEnd: true}, ar); err != nil {
+		if err := eLast.tellAround(ctx, teller, spec.Event{ToolEnd: true}, ar); err != nil {
 			t.Fatalf("final tellAround: %v", err)
 		}
 		if reply.Len() != 0 || logs.Len() != 0 {
@@ -400,7 +402,7 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 		pane := s.MustTmux(t, "new-window", "-d", "-P", "-F", "#{pane_id}")
 		rosterPeers := append([]peer{{name: "boss", repo: "proj-a", mark: markOwner}}, peers[:9]...)
 		fullRoster := rosterText(rosterPeers)
-		fullKey := PromptKey(fullRoster)
+		fullKey := spec.PromptKey(fullRoster)
 		now := int64(2000)
 		idle := []idleOwned{
 			{name: "kid-00", pane: "%10", since: 1000},
@@ -419,7 +421,7 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 		var reply, logs bytes.Buffer
 		e := newEnv(pane, &reply, &logs)
 		ar := around{ok: true, ownName: "own", peers: rosterPeers, idle: idle, now: now}
-		if err := e.tellAround(ctx, teller, Event{Submitted: true, Prompt: "hi"}, ar); err != nil {
+		if err := e.tellAround(ctx, teller, spec.Event{Submitted: true, Prompt: "hi"}, ar); err != nil {
 			t.Fatalf("first tellAround: %v", err)
 		}
 		if logs.Len() != 0 {
@@ -443,7 +445,7 @@ func TestTellAroundOversizedRoster(t *testing.T) {
 		ar.roster = fullKey
 		ar.nudged = strings.Join(gotNudged, " ")
 		e2 := newEnv(pane, &reply, &logs)
-		if err := e2.tellAround(ctx, teller, Event{ToolEnd: true}, ar); err != nil {
+		if err := e2.tellAround(ctx, teller, spec.Event{ToolEnd: true}, ar); err != nil {
 			t.Fatalf("second tellAround: %v", err)
 		}
 		if logs.Len() != 0 {

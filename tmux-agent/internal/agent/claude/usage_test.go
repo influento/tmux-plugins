@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // call is an assistant line of model call id at minute, with input,
@@ -19,8 +19,8 @@ func call(id string, minute, n int, extra string) string {
 		extra, minute, id, n, 10*n, 100*n, 1000*n)
 }
 
-func sum(calls []agent.Call) agent.Tokens {
-	var t agent.Tokens
+func sum(calls []spec.Call) spec.Tokens {
+	var t spec.Tokens
 	for _, c := range calls {
 		t = t.Plus(c.Tokens)
 	}
@@ -44,7 +44,7 @@ func TestReadUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (agent.Tokens{Input: 4, CacheWrite: 40, CacheRead: 400, Output: 4000}); sum(read.Calls) != want {
+	if want := (spec.Tokens{Input: 4, CacheWrite: 40, CacheRead: 400, Output: 4000}); sum(read.Calls) != want {
 		t.Errorf("tokens = %+v, want %+v", sum(read.Calls), want)
 	}
 	if len(read.Calls) != 2 || read.Calls[0].Model != "model-a" || !read.Calls[1].At.Equal(time.Date(2026, 1, 5, 10, 4, 0, 0, time.UTC)) {

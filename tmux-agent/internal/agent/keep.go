@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -175,9 +177,9 @@ func (e *Env) logKeep(k keep, what store.HandoffWhat, why string) {
 // adapter's way, or moves it; warmFor is the pane's, for a ping. why is
 // why nothing started, and cold what the session shows for it once its
 // cache went cold.
-func (e *Env) keepOrMove(ctx context.Context, w *watchState, h HandoffTurner, l live, m move, warmFor time.Duration) (why, cold string, err error) {
+func (e *Env) keepOrMove(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, m move, warmFor time.Duration) (why, cold string, err error) {
 	o := l.handoff
-	g, goals := w.a.(GoalReader)
+	g, goals := w.a.(spec.GoalReader)
 	if goals {
 		w.goal = g.ReadGoal(l.transcript, w.goal)
 	}
@@ -192,9 +194,9 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h HandoffTurner, l 
 		why, err = e.fire(ctx, w, h, l, o, m)
 		return why, coldOf(why), err
 	}
-	c, compacts := w.a.(Compactor)
+	c, compacts := w.a.(spec.Compactor)
 	full := m.Trigger == store.TriggerFull
-	switch wr, warms := w.a.(Warmer); {
+	switch wr, warms := w.a.(spec.Warmer); {
 	case full && compacts:
 		_, why, err = e.startKeep(ctx, w, l, keep{Kind: keepCompact, Before: m.Before}, c.CompactInput())
 	case goalOpen && (warms || h != nil):
@@ -214,7 +216,7 @@ func (e *Env) keepOrMove(ctx context.Context, w *watchState, h HandoffTurner, l 
 
 // warmFor is how long after its last real turn the pane's idle session
 // is kept warm; 0 for not at all.
-func (e *Env) warmFor(ctx context.Context, a Agent, wr Warmer, o handoffOpts) (time.Duration, error) {
+func (e *Env) warmFor(ctx context.Context, a Agent, wr spec.Warmer, o handoffOpts) (time.Duration, error) {
 	v, err := e.Tmux.Output(ctx, "display-message", "-p", "-t", e.Pane, "#{"+optWarmFor+"_"+a.Name()+"}")
 	if err != nil {
 		return 0, err
@@ -325,7 +327,7 @@ func (e *Env) startKeep(ctx context.Context, w *watchState, l live, k keep, text
 
 // keepStep takes the record k under way on, at a look of the pane's
 // watcher, who holds the lock.
-func (e *Env) keepStep(ctx context.Context, w *watchState, h HandoffTurner, l live, k keep) error {
+func (e *Env) keepStep(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, k keep) error {
 	left := time.UnixMilli(k.Deadline).Sub(e.now())
 	alive := k.processLives()
 	if !alive || k.ByCommand && left <= 0 {
@@ -344,8 +346,8 @@ func (e *Env) keepStep(ctx context.Context, w *watchState, h HandoffTurner, l li
 }
 
 // compactStep takes an in-flight compaction record k on.
-func (e *Env) compactStep(ctx context.Context, w *watchState, h HandoffTurner, l live, k keep, left time.Duration) error {
-	c, ok := w.a.(Compactor)
+func (e *Env) compactStep(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, k keep, left time.Duration) error {
+	c, ok := w.a.(spec.Compactor)
 	switch {
 	case !ok:
 		return nil
@@ -366,12 +368,12 @@ func (e *Env) compactStep(ctx context.Context, w *watchState, h HandoffTurner, l
 }
 
 // warmStep takes an in-flight warm ping or rewind record k on.
-func (e *Env) warmStep(ctx context.Context, w *watchState, h HandoffTurner, l live, k keep, left time.Duration) error {
-	wr, ok := w.a.(Warmer)
+func (e *Env) warmStep(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, k keep, left time.Duration) error {
+	wr, ok := w.a.(spec.Warmer)
 	if !ok {
 		return nil
 	}
-	rw, rewinds := w.a.(Rewinder)
+	rw, rewinds := w.a.(spec.Rewinder)
 	ping := wr.WarmPrompt()
 	if k.Kept && rewinds && (k.Step == keepIsRewinding || k.Step == keepIsLeaving) {
 		return e.leaveRewind(ctx, w, rw, ping, l, k)
@@ -449,7 +451,7 @@ func (e *Env) pingStays(ctx context.Context, k keep) error {
 // leaveRewind closes the rewind of a ping that a prompt came after, once
 // the rewind was typed: the agent takes that prompt first, and opens the
 // rewind only after its turn, however long that is.
-func (e *Env) leaveRewind(ctx context.Context, w *watchState, rw Rewinder, ping string, l live, k keep) error {
+func (e *Env) leaveRewind(ctx context.Context, w *watchState, rw spec.Rewinder, ping string, l live, k keep) error {
 	if l.inTurn() || !e.idle(ctx, w, l) {
 		k.Deadline = e.now().Add(l.handoff.timeout).UnixMilli()
 		w.in(l.handoff.timeout / 2) // before the record's time is over
@@ -479,10 +481,10 @@ func (e *Env) leaveRewind(ctx context.Context, w *watchState, rw Rewinder, ping 
 // boxReady reports whether the agent's input box on screen is visible and
 // empty: Namer.Ready for agents with a Namer, else DraftReader.Draft.
 func (e *Env) boxReady(a Agent, pid int, session, screen string) bool {
-	if n, ok := a.(Namer); ok {
+	if n, ok := a.(spec.Namer); ok {
 		return n.Ready(pid, session, screen, e.getenv)
 	}
-	if dr, ok := a.(DraftReader); ok {
+	if dr, ok := a.(spec.DraftReader); ok {
 		draft, ok := dr.Draft(screen)
 		return ok && !draft
 	}
@@ -536,8 +538,8 @@ func (e *Env) coldWhy(ctx context.Context, l live, why string) error {
 // idles: since its last real turn's end, until its cache goes cold. It
 // returns the option's value now. The caller holds the lock.
 func (e *Env) cacheStep(ctx context.Context, w *watchState, l live) (string, error) {
-	h, hands := w.a.(Handoffer)
-	_, warms := w.a.(Warmer)
+	h, hands := w.a.(spec.Handoffer)
+	_, warms := w.a.(spec.Warmer)
 	if !hands && !warms || l.inTurn() || (l.held && !l.tasksHeld()) || e.moving(l) {
 		return l.warm, nil
 	}
@@ -586,7 +588,7 @@ func (e *Env) compacted(ctx context.Context, k keep) error {
 
 // compactFailed ends a compaction that did not end, and moves the session
 // when the adapter hands off.
-func (e *Env) compactFailed(ctx context.Context, w *watchState, h HandoffTurner, l live, k keep, why string) error {
+func (e *Env) compactFailed(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, k keep, why string) error {
 	if err := e.paneOpts(ctx, map[string]string{OptKeep: ""}); err != nil {
 		return err
 	}
@@ -607,13 +609,13 @@ func (e *Env) compactFailed(ctx context.Context, w *watchState, h HandoffTurner,
 // user's, which change nothing of the pane. kept is the pane's OptKeep.
 // ok is false for any other event; another prompt keeps the ping in the
 // session, and wrote says so. The caller holds the lock.
-func (e *Env) warmTurn(ctx context.Context, a Agent, ev Event, kept string) (ok, wrote bool, err error) {
-	wr, warms := a.(Warmer)
+func (e *Env) warmTurn(ctx context.Context, a Agent, ev spec.Event, kept string) (ok, wrote bool, err error) {
+	wr, warms := a.(spec.Warmer)
 	if !warms || ev.By != "" {
 		return false, false, nil
 	}
-	ping := ev.Submitted && PromptKey(ev.Prompt) == PromptKey(wr.WarmPrompt())
-	if !ev.Submitted && ev.Kind != TurnEnd {
+	ping := ev.Submitted && spec.PromptKey(ev.Prompt) == spec.PromptKey(wr.WarmPrompt())
+	if !ev.Submitted && ev.Kind != spec.TurnEnd {
 		return false, false, nil
 	}
 	k, has := readKeep(kept)
@@ -634,7 +636,7 @@ func (e *Env) warmTurn(ctx context.Context, a Agent, ev Event, kept string) (ok,
 	switch {
 	case ping && k.PromptID == "":
 		k.PromptID = id
-	case ev.Kind == TurnEnd && k.PromptID == id:
+	case ev.Kind == spec.TurnEnd && k.PromptID == id:
 		k.Step = keepIsAnswered
 	default:
 		return false, false, nil
@@ -717,7 +719,7 @@ func (e *Env) clearKeep(ctx context.Context, k keep, why string) error {
 
 // startCompact types the compaction in, under the lock; c is nil when the
 // pane's agent moves instead.
-func (e *Env) startCompact(ctx context.Context, timeout time.Duration) (k keep, c Compactor, transcript string, err error) {
+func (e *Env) startCompact(ctx context.Context, timeout time.Duration) (k keep, c spec.Compactor, transcript string, err error) {
 	defer e.lock(ctx)()
 	l, err := e.readLive(ctx)
 	if err != nil {
@@ -736,12 +738,12 @@ func (e *Env) startCompact(ctx context.Context, timeout time.Duration) (k keep, 
 
 // compactNow types in the compaction of w's agent, or starts its move. The
 // caller holds the lock.
-func (e *Env) compactNow(ctx context.Context, w *watchState, l live, timeout time.Duration) (k keep, c Compactor, transcript string, err error) {
+func (e *Env) compactNow(ctx context.Context, w *watchState, l live, timeout time.Duration) (k keep, c spec.Compactor, transcript string, err error) {
 	a := w.a
 	if l.inTurn() || l.held || e.busy(l) {
 		return keep{}, nil, "", ErrAgentBusy
 	}
-	if c, ok := a.(Compactor); ok {
+	if c, ok := a.(spec.Compactor); ok {
 		l.handoff.timeout = timeout
 		var why string
 		k, why, err = e.startKeep(ctx, w, l, keep{Kind: keepCompact, ByCommand: true, Before: e.contextOf(a, l)}, c.CompactInput())
@@ -753,7 +755,7 @@ func (e *Env) compactNow(ctx context.Context, w *watchState, l live, timeout tim
 		}
 		return k, c, l.transcript, nil
 	}
-	h, ok := a.(Handoffer)
+	h, ok := a.(spec.Handoffer)
 	if !ok {
 		return keep{}, nil, "", fmt.Errorf("%s keeps no context of its own and does not move", a.Name())
 	}

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
@@ -200,7 +202,7 @@ func TestHeldPromptTypedWhileTasksHeld(t *testing.T) {
 			if _, err := e.holdPrompt(ctx, pane, a, Prompt{Text: "hello from peer", From: "coordinator"}, ""); err != nil {
 				t.Fatalf("holdPrompt: %v", err)
 			}
-			if err := e.Apply(ctx, a, Event{Kind: TurnEnd, SessionID: "sess-1", Awaits: 1}); err != nil {
+			if err := e.Apply(ctx, a, spec.Event{Kind: spec.TurnEnd, SessionID: "sess-1", Awaits: 1}); err != nil {
 				t.Fatalf("Apply: %v", err)
 			}
 			l, err := e.readLive(ctx)
@@ -414,7 +416,7 @@ func TestHeldPromptTypingFails(t *testing.T) {
 			state := func() string {
 				return s.Display(t, pane, "#{@attention}|#{"+optPromptSent+"}|#{"+attention.OptWait+"}|#{"+OptPromptHeld+"}")
 			}
-			claimed := "working|" + PromptKey("hello") + "|" + c.wait + "|"
+			claimed := "working|" + spec.PromptKey("hello") + "|" + c.wait + "|"
 
 			failing := &failingTmux{Tmux: s.Client, at: c.at, ran: c.ran}
 			if c.cancel {

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
@@ -37,10 +39,10 @@ func (g gaugeAgent) ContextLimit(_, _, _ string, window int64, getenv func(strin
 }
 
 // ReadStatus reads a status line input of the form "SESSION WINDOW".
-func (gaugeAgent) ReadStatus(input []byte) (Status, bool) {
+func (gaugeAgent) ReadStatus(input []byte) (spec.Status, bool) {
 	session, window, ok := strings.Cut(string(input), " ")
 	n, err := strconv.ParseInt(window, 10, 64)
-	return Status{Session: session, Window: n}, ok && err == nil
+	return spec.Status{Session: session, Window: n}, ok && err == nil
 }
 
 // The context share is read at a session start, a compaction and the main
@@ -66,24 +68,24 @@ func TestContextShare(t *testing.T) {
 	ctx := context.Background()
 	for _, step := range []struct {
 		name        string
-		ev          Event
+		ev          spec.Event
 		used, limit int64
 		want        string
 		reads       int
 		reload      bool
 	}{
-		{"start", Event{Kind: SessionStart, SessionID: "s-1"}, 40_000, 400_000, "10", 1, true},
-		{"a tool", Event{Kind: Working, SessionID: "s-1"}, 90_000, 400_000, "10", 1, false},
-		{"turn end", Event{Kind: TurnEnd, SessionID: "s-1"}, 92_000, 400_000, "23", 2, true},
-		{"same reading", Event{Kind: TurnEnd, SessionID: "s-1"}, 92_000, 400_000, "23", 3, false},
-		{"a subagent's turn end", Event{Kind: TurnEnd, SessionID: "s-1", By: "sub-a"}, 300_000, 400_000, "23", 3, false},
-		{"resumed, same reading", Event{Kind: SessionStart, SessionID: "s-1", Resume: true}, 92_000, 400_000, "23", 4, false},
-		{"compaction", Event{Kind: Compacted, SessionID: "s-1"}, 30_000, 400_000, "8", 5, true},
-		{"the limit changed", Event{Kind: TurnEnd, SessionID: "s-1"}, 30_000, 200_000, "15", 6, true},
-		{"under half a percent", Event{Kind: TurnEnd, SessionID: "s-1"}, 100, 200_000, "1", 7, true},
-		{"no call yet", Event{Kind: TurnEnd, SessionID: "s-1"}, 0, 200_000, "", 8, true},
-		{"again", Event{Kind: TurnEnd, SessionID: "s-1"}, 190_000, 200_000, "95", 9, true},
-		{"end", Event{Kind: SessionEnd, SessionID: "s-1", End: EndExited}, 190_000, 200_000, "", 9, true},
+		{"start", spec.Event{Kind: spec.SessionStart, SessionID: "s-1"}, 40_000, 400_000, "10", 1, true},
+		{"a tool", spec.Event{Kind: spec.Working, SessionID: "s-1"}, 90_000, 400_000, "10", 1, false},
+		{"turn end", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1"}, 92_000, 400_000, "23", 2, true},
+		{"same reading", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1"}, 92_000, 400_000, "23", 3, false},
+		{"a subagent's turn end", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1", By: "sub-a"}, 300_000, 400_000, "23", 3, false},
+		{"resumed, same reading", spec.Event{Kind: spec.SessionStart, SessionID: "s-1", Resume: true}, 92_000, 400_000, "23", 4, false},
+		{"compaction", spec.Event{Kind: spec.Compacted, SessionID: "s-1"}, 30_000, 400_000, "8", 5, true},
+		{"the limit changed", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1"}, 30_000, 200_000, "15", 6, true},
+		{"under half a percent", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1"}, 100, 200_000, "1", 7, true},
+		{"no call yet", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1"}, 0, 200_000, "", 8, true},
+		{"again", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1"}, 190_000, 200_000, "95", 9, true},
+		{"end", spec.Event{Kind: spec.SessionEnd, SessionID: "s-1", End: spec.EndExited}, 190_000, 200_000, "", 9, true},
 	} {
 		used, limit, reloads = step.used, step.limit, 0
 		if err := e.Apply(ctx, a, step.ev); err != nil {
@@ -93,7 +95,7 @@ func TestContextShare(t *testing.T) {
 		if got != step.want || reads != step.reads {
 			t.Errorf("%s: share %q after %d reads, want %q after %d", step.name, got, reads, step.want, step.reads)
 		}
-		if step.reload && reloads == 0 || !step.reload && step.ev.Kind != SessionStart && step.ev.Kind != Working && reloads != 0 {
+		if step.reload && reloads == 0 || !step.reload && step.ev.Kind != spec.SessionStart && step.ev.Kind != spec.Working && reloads != 0 {
 			t.Errorf("%s: %d panel reloads, want reload %v", step.name, reloads, step.reload)
 		}
 	}
@@ -123,17 +125,17 @@ func TestShareTokens(t *testing.T) {
 	ctx := context.Background()
 	for _, step := range []struct {
 		name               string
-		ev                 Event
+		ev                 spec.Event
 		used               int64
 		wantShare, wantTok string
 		reload             bool
 	}{
-		{"start", Event{Kind: SessionStart, SessionID: "s-1"}, 142_000, "36", "142000", true},
-		{"same share, more tokens", Event{Kind: TurnEnd, SessionID: "s-1"}, 143_000, "36", "143000", true},
-		{"same tokens", Event{Kind: TurnEnd, SessionID: "s-1"}, 143_000, "36", "143000", false},
-		{"no model call", Event{Kind: TurnEnd, SessionID: "s-1"}, 0, "", "", true},
-		{"again", Event{Kind: TurnEnd, SessionID: "s-1"}, 142_000, "36", "142000", true},
-		{"end", Event{Kind: SessionEnd, SessionID: "s-1", End: EndExited}, 142_000, "", "", true},
+		{"start", spec.Event{Kind: spec.SessionStart, SessionID: "s-1"}, 142_000, "36", "142000", true},
+		{"same share, more tokens", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1"}, 143_000, "36", "143000", true},
+		{"same tokens", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1"}, 143_000, "36", "143000", false},
+		{"no model call", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1"}, 0, "", "", true},
+		{"again", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1"}, 142_000, "36", "142000", true},
+		{"end", spec.Event{Kind: spec.SessionEnd, SessionID: "s-1", End: spec.EndExited}, 142_000, "", "", true},
 	} {
 		used, limit, reloads = step.used, 400_000, 0
 		if err := e.Apply(ctx, a, step.ev); err != nil {
@@ -144,7 +146,7 @@ func TestShareTokens(t *testing.T) {
 		if share != step.wantShare || tokens != step.wantTok {
 			t.Errorf("%s: share %q, tokens %q; want %q, %q", step.name, share, tokens, step.wantShare, step.wantTok)
 		}
-		if step.ev.Kind == TurnEnd && (reloads > 0) != step.reload {
+		if step.ev.Kind == spec.TurnEnd && (reloads > 0) != step.reload {
 			t.Errorf("%s: %d panel reloads, want reload %v", step.name, reloads, step.reload)
 		}
 	}
@@ -174,19 +176,19 @@ func TestStatusWindow(t *testing.T) {
 	ctx := context.Background()
 	for _, step := range []struct {
 		name   string
-		status string // a status line input, or
-		ev     Event  // an event
-		want   int64  // the window the share's read is given; -1 for no read
-		held   bool   // the pane holds a window after it
+		status string     // a status line input, or
+		ev     spec.Event // an event
+		want   int64      // the window the share's read is given; -1 for no read
+		held   bool       // the pane holds a window after it
 	}{
-		{"told before the session's start", "s-1 200000", Event{}, -1, true},
-		{"the session's start", "", Event{Kind: SessionStart, SessionID: "s-1"}, 200_000, true},
-		{"told again, the same", "s-1 200000", Event{}, -1, true},
-		{"another window", "s-1 300000", Event{}, 300_000, true},
-		{"another session starts with none told", "", Event{Kind: SessionStart, SessionID: "s-2"}, 0, true},
-		{"its window", "s-2 500000", Event{}, 500_000, true},
-		{"an end the agent cannot explain", "", Event{Kind: SessionEnd, SessionID: "s-2", End: EndUnknown}, -1, true},
-		{"the session ends", "", Event{Kind: SessionEnd, SessionID: "s-2", End: EndExited}, -1, false},
+		{"told before the session's start", "s-1 200000", spec.Event{}, -1, true},
+		{"the session's start", "", spec.Event{Kind: spec.SessionStart, SessionID: "s-1"}, 200_000, true},
+		{"told again, the same", "s-1 200000", spec.Event{}, -1, true},
+		{"another window", "s-1 300000", spec.Event{}, 300_000, true},
+		{"another session starts with none told", "", spec.Event{Kind: spec.SessionStart, SessionID: "s-2"}, 0, true},
+		{"its window", "s-2 500000", spec.Event{}, 500_000, true},
+		{"an end the agent cannot explain", "", spec.Event{Kind: spec.SessionEnd, SessionID: "s-2", End: spec.EndUnknown}, -1, true},
+		{"the session ends", "", spec.Event{Kind: spec.SessionEnd, SessionID: "s-2", End: spec.EndExited}, -1, false},
 	} {
 		window = -1
 		var err error
@@ -249,16 +251,16 @@ func TestModelFollowsTurns(t *testing.T) {
 	ctx := context.Background()
 	for _, step := range []struct {
 		name, model string
-		ev          Event
+		ev          spec.Event
 		want        string
 		reload      bool
 	}{
-		{"start", "opus 5.5 high", Event{Kind: SessionStart, SessionID: "s-1"}, "opus 5.5 high", true},
-		{"a tool", "opus 5.5 low", Event{Kind: Working, SessionID: "s-1"}, "opus 5.5 high", false},
-		{"turn end", "opus 5.5 low", Event{Kind: TurnEnd, SessionID: "s-1"}, "opus 5.5 low", true},
-		{"same model", "opus 5.5 low", Event{Kind: TurnEnd, SessionID: "s-1"}, "opus 5.5 low", false},
-		{"a subagent's turn end", "haiku 5.5", Event{Kind: TurnEnd, SessionID: "s-1", By: "sub-a"}, "opus 5.5 low", false},
-		{"end", "opus 5.5 low", Event{Kind: SessionEnd, SessionID: "s-1", End: EndExited}, "", true},
+		{"start", "opus 5.5 high", spec.Event{Kind: spec.SessionStart, SessionID: "s-1"}, "opus 5.5 high", true},
+		{"a tool", "opus 5.5 low", spec.Event{Kind: spec.Working, SessionID: "s-1"}, "opus 5.5 high", false},
+		{"turn end", "opus 5.5 low", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1"}, "opus 5.5 low", true},
+		{"same model", "opus 5.5 low", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1"}, "opus 5.5 low", false},
+		{"a subagent's turn end", "haiku 5.5", spec.Event{Kind: spec.TurnEnd, SessionID: "s-1", By: "sub-a"}, "opus 5.5 low", false},
+		{"end", "opus 5.5 low", spec.Event{Kind: spec.SessionEnd, SessionID: "s-1", End: spec.EndExited}, "", true},
 	} {
 		model, reloads = step.model, 0
 		if err := e.Apply(ctx, a, step.ev); err != nil {
@@ -267,7 +269,7 @@ func TestModelFollowsTurns(t *testing.T) {
 		if got := s.Display(t, pane, "#{"+attention.OptModel+"}"); got != step.want {
 			t.Errorf("%s: model %q, want %q", step.name, got, step.want)
 		}
-		if step.ev.Kind != SessionStart && step.ev.Kind != Working && (reloads > 0) != step.reload {
+		if step.ev.Kind != spec.SessionStart && step.ev.Kind != spec.Working && (reloads > 0) != step.reload {
 			t.Errorf("%s: %d panel reloads, want reload %v", step.name, reloads, step.reload)
 		}
 	}
@@ -353,11 +355,11 @@ func TestStatusWindowOrders(t *testing.T) {
 	ctx := context.Background()
 	held := func() string { return s.Display(t, pane, "#{"+optWindow+"}") }
 	for _, step := range []func() error{
-		func() error { return e.Apply(ctx, a, Event{Kind: SessionStart, SessionID: "s-1"}) },
+		func() error { return e.Apply(ctx, a, spec.Event{Kind: spec.SessionStart, SessionID: "s-1"}) },
 		func() error { return e.Status(ctx, a, []byte("s-1 200000")) },
 		func() error { return e.Status(ctx, a, []byte("s-2 500000")) }, // the /clear's new session
 		func() error {
-			return e.Apply(ctx, a, Event{Kind: SessionEnd, SessionID: "s-1", End: EndExited, Clear: true})
+			return e.Apply(ctx, a, spec.Event{Kind: spec.SessionEnd, SessionID: "s-1", End: spec.EndExited, Clear: true})
 		},
 	} {
 		if err := step(); err != nil {
@@ -368,7 +370,7 @@ func TestStatusWindowOrders(t *testing.T) {
 		t.Errorf("after a /clear whose new session told first: the pane holds %q, want s-2 500000", got)
 	}
 	window = -1
-	if err := e.Apply(ctx, a, Event{Kind: SessionStart, SessionID: "s-2"}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.SessionStart, SessionID: "s-2"}); err != nil {
 		t.Fatal(err)
 	}
 	if window != 500_000 {
@@ -408,14 +410,14 @@ func (p *partsGauge) ContextLimit(model, _, _ string, _ int64, _ func(string) st
 func TestContextHelper(t *testing.T) {
 	t.Parallel()
 	g := &partsGauge{limit: 400_000}
-	if used, limit, ok := Context(g, "t", "", "", 0, nil); ok || used != 0 || limit != 0 {
+	if used, limit, ok := spec.Context(g, "t", "", "", 0, nil); ok || used != 0 || limit != 0 {
 		t.Fatalf("before first call: Context = (%d, %d, %v), want (0, 0, false)", used, limit, ok)
 	}
 	if g.limitCalls != 0 {
 		t.Fatalf("ContextLimit called %d times when ContextUsed returned false", g.limitCalls)
 	}
 	g.used, g.model, g.ok = 50_000, "model-a", true
-	used, limit, ok := Context(g, "t", "", "", 0, nil)
+	used, limit, ok := spec.Context(g, "t", "", "", 0, nil)
 	if !ok || used != 50_000 || limit != 400_000 || g.seenModel != "model-a" {
 		t.Fatalf("Context = (%d, %d, %v), seenModel=%q; want (50000, 400000, true), model-a", used, limit, ok, g.seenModel)
 	}

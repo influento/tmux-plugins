@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 func TestFields(t *testing.T) {
@@ -175,11 +175,11 @@ func TestTailAnswersWidens(t *testing.T) {
 	if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	read := func(r *bufio.Reader, n int) []agent.Answer {
-		var out []agent.Answer
-		_ = agent.EachLine(r, func(line []byte) {
+	read := func(r *bufio.Reader, n int) []spec.Answer {
+		var out []spec.Answer
+		_ = spec.EachLine(r, func(line []byte) {
 			if rest, ok := strings.CutPrefix(strings.TrimSuffix(string(line), "\n"), "A:"); ok {
-				out = append(out, agent.Answer{Text: rest})
+				out = append(out, spec.Answer{Text: rest})
 				if len(out) > n {
 					out = out[1:]
 				}

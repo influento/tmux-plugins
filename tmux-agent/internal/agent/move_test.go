@@ -8,18 +8,20 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 func TestJobsToMove(t *testing.T) {
 	now := time.Date(2026, 12, 31, 23, 50, 0, 0, time.UTC)
-	job := func(id, schedule string) Job { return Job{ID: id, Schedule: schedule} }
+	job := func(id, schedule string) spec.Job { return spec.Job{ID: id, Schedule: schedule} }
 	for _, tc := range []struct {
 		name string
-		job  Job
+		job  spec.Job
 		stay bool
 		wait time.Duration
 	}{
-		{"recurring", Job{ID: "a", Schedule: "50 23 31 12 *", Recurring: true}, true, 0},
+		{"recurring", spec.Job{ID: "a", Schedule: "50 23 31 12 *", Recurring: true}, true, 0},
 		{"in an hour, next year", job("a", "50 0 1 1 *"), true, 0},
 		{"in a minute", job("a", "51 23 31 12 *"), false, 3 * time.Minute},
 		{"a minute ago", job("a", "49 23 31 12 *"), false, time.Minute},
@@ -32,7 +34,7 @@ func TestJobsToMove(t *testing.T) {
 		{"a wakeup after midnight", job("a", "5 0 * * *"), true, 0},
 		{"no day, in 13 hours", job("a", "50 12 * * *"), true, 0},
 	} {
-		stay, wait := jobsToMove([]Job{tc.job}, now, now)
+		stay, wait := jobsToMove([]spec.Job{tc.job}, now, now)
 		if (len(stay) == 1) != tc.stay || wait != tc.wait {
 			t.Errorf("%s: stay %v, wait %v; want %v, %v", tc.name, len(stay) == 1, wait, tc.stay, tc.wait)
 		}
@@ -41,7 +43,7 @@ func TestJobsToMove(t *testing.T) {
 
 func TestJobsMissing(t *testing.T) {
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	want := []Job{
+	want := []spec.Job{
 		{ID: "kept", Schedule: "0 9 * * *", Recurring: true},
 		{ID: "lost", Schedule: "0 9 * * *", Recurring: true},
 		{ID: "came", Schedule: "59 11 1 6 *"},
@@ -58,7 +60,7 @@ func TestJobsMissing(t *testing.T) {
 func TestJobsMissingWakeup(t *testing.T) {
 	listed := time.Date(2026, 12, 4, 4, 41, 55, 0, time.UTC)
 	now := time.Date(2026, 12, 4, 4, 46, 1, 0, time.UTC)
-	want := []Job{
+	want := []spec.Job{
 		{ID: "fired", Schedule: "46 4 * * *"},
 		{ID: "due", Schedule: "56 4 * * *"},
 		{ID: "tomorrow", Schedule: "2 4 * * *"},
@@ -87,7 +89,7 @@ func TestJobDueMalformed(t *testing.T) {
 		{"month over 12", "0 12 1 13 *"},
 		{"negative month", "0 12 1 -100000 *"},
 	} {
-		if at, ok := (Job{ID: "bad", Schedule: tc.schedule}).due(now, now); ok {
+		if at, ok := jobDue(spec.Job{ID: "bad", Schedule: tc.schedule}, now, now); ok {
 			t.Errorf("%s (%q): due = %v, true; want false", tc.name, tc.schedule, at)
 		}
 	}

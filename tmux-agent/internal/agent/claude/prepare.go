@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/shell"
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // SessionHint: a first turn that a message starts lacks the list of
@@ -52,7 +52,7 @@ const saidMax = 500
 
 // Prepare runs claude -p with none of the user's settings, so that no hook
 // of theirs runs, and no MCP servers.
-func (c Claude) Prepare(ctx context.Context, p agent.Preparation) error {
+func (c Claude) Prepare(ctx context.Context, p spec.Preparation) error {
 	files := map[string]hookOutput{
 		contextFile: {Specific: hookSpecific{Event: startEvent, Context: p.Text}},
 		blockFile:   {Decision: "block", Reason: prepareHead + "\n\n" + p.Handoff, Specific: hookSpecific{Event: promptEvent, Suppress: true}},

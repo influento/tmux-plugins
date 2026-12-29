@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
 )
 
@@ -56,27 +56,27 @@ func brainDir(transcript string) (brain, session string) {
 // Transcripts lists every top-level conversation's transcript in agy's brain
 // folder, skipping child subagent conversations (whose usage is counted via
 // SubagentReader so tokens does not double-count them).
-func (Agy) Transcripts(getenv func(string) string) ([]agent.SessionFiles, error) {
+func (Agy) Transcripts(getenv func(string) string) ([]spec.SessionFiles, error) {
 	pattern := filepath.Join(configDir(getenv), "brain", "*", ".system_generated", "logs", "transcript.jsonl")
 	names, err := filepath.Glob(pattern)
 	if err != nil {
 		return nil, err
 	}
-	files := parallel.Map(names, func(n string) agent.SessionFiles {
+	files := parallel.Map(names, func(n string) spec.SessionFiles {
 		_, session := brainDir(n)
 		if session == "" || isSubagentTranscript(n) {
-			return agent.SessionFiles{}
+			return spec.SessionFiles{}
 		}
-		return agent.SessionFiles{Session: session, Transcript: n}
+		return spec.SessionFiles{Session: session, Transcript: n}
 	})
-	out := slices.DeleteFunc(files, func(f agent.SessionFiles) bool { return f.Session == "" })
+	out := slices.DeleteFunc(files, func(f spec.SessionFiles) bool { return f.Session == "" })
 	return out, nil
 }
 
 // UsageVersion is two past agent.UsageVersion: a tally of that version has
 // no folder and no title, one of the next no idle returns and no gap
 // returns, which a read again gives.
-func (Agy) UsageVersion() int { return agent.UsageVersion + 2 }
+func (Agy) UsageVersion() int { return spec.UsageVersion + 2 }
 
 // CacheLifeUnknown marks agy's cache as one whose lifetime the gap returns
 // measure.
@@ -99,8 +99,8 @@ var plannerMark = []byte(`"PLANNER_RESPONSE"`)
 // up to the transcript's last whole line. Each call counts once by step_index;
 // a call from the warm ping's USER_INPUT up to its answer (a call with no
 // tool calls) is Warm: a turn agy starts by itself has no USER_INPUT.
-func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.UsageRead, error) {
-	read := agent.UsageRead{To: from, Recent: recent}
+func (Agy) ReadUsage(transcript string, from int64, recent []string) (spec.UsageRead, error) {
+	read := spec.UsageRead{To: from, Recent: recent}
 	f, err := os.Open(transcript)
 	if err != nil {
 		return read, err
@@ -117,7 +117,7 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 	warm := slices.Contains(recent, inWarmTurn)
 	ids := slices.DeleteFunc(slices.Clone(recent), func(id string) bool { return id == inWarmTurn })
 	r := bufio.NewReaderSize(io.NewSectionReader(f, from, end-from), 64<<10)
-	err = agent.EachLine(r, func(line []byte) {
+	err = spec.EachLine(r, func(line []byte) {
 		if bytes.Contains(line, userInputMark) {
 			var u struct {
 				Type    string `json:"type"`
@@ -159,7 +159,7 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 			return
 		}
 		model, effort := splitModelEffort(l.Model)
-		tok := agent.Tokens{
+		tok := spec.Tokens{
 			Input:     l.InputTokens,
 			CacheRead: l.CacheReadTokens,
 			Output:    l.OutputTokens,
@@ -167,7 +167,7 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 		if longContext(model, tok.Context()) {
 			tok = tok.AsLong()
 		}
-		read.Calls = append(read.Calls, agent.Call{
+		read.Calls = append(read.Calls, spec.Call{
 			At:     at,
 			Model:  model,
 			Effort: effort,
@@ -176,7 +176,7 @@ func (Agy) ReadUsage(transcript string, from int64, recent []string) (agent.Usag
 		})
 	})
 	if err != nil {
-		return agent.UsageRead{To: from, Recent: recent}, err
+		return spec.UsageRead{To: from, Recent: recent}, err
 	}
 	if len(ids) > recentIDs {
 		ids = ids[len(ids)-recentIDs:]

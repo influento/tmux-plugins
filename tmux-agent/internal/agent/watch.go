@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 )
@@ -43,7 +45,7 @@ const startupPoll = 100 * time.Millisecond
 // checkStartup signals a waiting `tmux-agent start` once a LazyStarter's TUI
 // renders its input box. The caller holds the lock.
 func (e *Env) checkStartup(ctx context.Context, w *watchState, l live) error {
-	ls, ok := w.a.(LazyStarter)
+	ls, ok := w.a.(spec.LazyStarter)
 	if !ok || l.starting == "" {
 		return nil
 	}
@@ -151,7 +153,7 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 		case word := <-wakes:
 			scan = scan || word != wakeLook
 			if word == wakeLook {
-				if _, ok := w.a.(ApprovalReader); ok {
+				if _, ok := w.a.(spec.ApprovalReader); ok {
 					w.approvalChecks = approvalChecks
 				}
 			}
@@ -166,7 +168,7 @@ func (e *Env) watch(ctx context.Context, a Agent, agentPid int, started <-chan i
 		case p := <-files.changes:
 			if w.gitDir != "" && p == w.gitDir {
 				git = true
-			} else if _, ok := w.a.(ApprovalReader); ok {
+			} else if _, ok := w.a.(spec.ApprovalReader); ok {
 				w.approvalChecks = approvalChecks
 			}
 			w.chatChecks = chatChecks
@@ -221,7 +223,7 @@ type watchState struct {
 	arrivedAt      time.Time // when a switch was seen to have happened, its hook not yet
 	idleAt         time.Time // when a handoff turn was seen over, its end not yet
 	wake           wakeState
-	goal           GoalRead      // the last read of the session's goal
+	goal           spec.GoalRead // the last read of the session's goal
 	given          []held        // given to the session; the box can still hold their text
 	next           time.Duration // when the look's steps are due again; 0 for never
 	approvalChecks int           // remaining delayed checks after PreToolUse or a file change for ApprovalReader
@@ -442,7 +444,7 @@ func (w *watchState) follow(ctx context.Context, e *Env, transcript, cwd string)
 				h, cwdErr = e.headOf(ctx, cwd)
 				return h, cwdErr
 			}
-			h, err := e.checkoutOf(ctx, Event{Cwd: cwd, head: read}, func() string { return w.start })
+			h, err := e.checkoutOf(ctx, cwd, read, func() string { return w.start })
 			if err == nil {
 				w.gitDir = h.Dir
 			}
@@ -479,13 +481,13 @@ func (w *watchState) followFiles(e *Env, transcript string) {
 	}
 	if transcript != "" {
 		file(transcript)
-		if fw, ok := w.a.(FileWatcher); ok {
+		if fw, ok := w.a.(spec.FileWatcher); ok {
 			for _, p := range fw.WatchedFiles(transcript) {
 				paths[p] = nil
 			}
 		}
 	}
-	if id, ok := w.a.(Idler); ok && w.process > 0 {
+	if id, ok := w.a.(spec.Idler); ok && w.process > 0 {
 		if status := id.StatusFile(w.process, e.getenv); status != "" {
 			file(status)
 		}
@@ -502,7 +504,7 @@ func (w *watchState) followFiles(e *Env, transcript string) {
 // turn held by nested runs or background tasks stays, and so does a working
 // one while subagents run. The caller holds the lock.
 func (e *Env) wentIdle(ctx context.Context, w *watchState, l live) error {
-	id, ok := w.a.(Idler)
+	id, ok := w.a.(spec.Idler)
 	if !ok || w.process <= 0 || l.flag != attention.Working {
 		return nil
 	}
@@ -539,7 +541,7 @@ type idleAnswer struct {
 // waiting. An answer that a new turn makes old ends nothing, as it is from
 // before that turn's flag.
 func (e *Env) askIdle(ctx context.Context, a Agent, pid int, before live) idleAnswer {
-	id, ok := a.(Idler)
+	id, ok := a.(spec.Idler)
 	if !ok || pid <= 0 || before.flag != attention.Working || id.StatusFile(pid, e.getenv) != "" {
 		return idleAnswer{}
 	}
@@ -553,7 +555,7 @@ func (e *Env) askIdle(ctx context.Context, a Agent, pid int, before live) idleAn
 // idleSince is when agent a's process pid went idle in the pane's session,
 // also one that idles while its subagents run. asked is askIdle's answer,
 // which counts for an agent with no StatusFile. The caller holds the lock.
-func (e *Env) idleSince(ctx context.Context, a Agent, id Idler, pid int, l live, asked idleAnswer) (time.Time, bool) {
+func (e *Env) idleSince(ctx context.Context, a Agent, id spec.Idler, pid int, l live, asked idleAnswer) (time.Time, bool) {
 	if at, ok := awaitsSubagents(a, l); ok {
 		return at, true
 	}
@@ -566,7 +568,7 @@ func (e *Env) idleSince(ctx context.Context, a Agent, id Idler, pid int, l live,
 // awaitsSubagents reports since when the pane's agent idles at its prompt
 // while its subagents run, as its adapter tells (SubagentWaiter).
 func awaitsSubagents(a Agent, l live) (time.Time, bool) {
-	sw, ok := a.(SubagentWaiter)
+	sw, ok := a.(spec.SubagentWaiter)
 	if !ok || len(l.subagents) == 0 {
 		return time.Time{}, false
 	}
@@ -588,7 +590,7 @@ const (
 // not looked at. Held prompts stay, as at a SessionEnd. The caller holds
 // the lock.
 func (e *Env) newChat(ctx context.Context, w *watchState, l live) (bool, error) {
-	ec, ok := w.a.(EmptyChatReader)
+	ec, ok := w.a.(spec.EmptyChatReader)
 	if !ok || l.flag == attention.Working {
 		w.chatChecks = 0
 		return false, nil
@@ -638,7 +640,7 @@ func (e *Env) clearEmptyChat(ctx context.Context, a Agent, l live) error {
 	if err := e.Core.Report(ctx, e.Pane, jobsLabel(e.managedJobCount(e.Pane))); err != nil {
 		return err
 	}
-	e.markEnded(a, l, l.session, EndExited, "")
+	e.markEnded(a, l, l.session, spec.EndExited, "")
 	e.changed(ctx)
 	return nil
 }
@@ -666,7 +668,7 @@ func approvalDelay(left int) time.Duration {
 // if the prompt disappears before PostToolUse fires (for example, a slow
 // approved command). The caller holds the lock.
 func (e *Env) approvalCheck(ctx context.Context, w *watchState, l live) error {
-	ar, ok := w.a.(ApprovalReader)
+	ar, ok := w.a.(spec.ApprovalReader)
 	if !ok {
 		return nil
 	}
@@ -684,7 +686,7 @@ func (e *Env) approvalCheck(ctx context.Context, w *watchState, l live) error {
 			w.approvalChecks = 0
 			w.approvalWait, w.approvalReason = true, reason
 			w.again.Reset(approvalRecheck)
-			return e.needsInput(ctx, w.a, Event{Kind: NeedsInput, Reason: reason}, l.session)
+			return e.needsInput(ctx, w.a, spec.Event{Kind: spec.NeedsInput, Reason: reason}, l.session)
 		}
 		w.approvalChecks--
 		if w.approvalChecks > 0 {
@@ -714,7 +716,7 @@ func (e *Env) approvalCheck(ctx context.Context, w *watchState, l live) error {
 // files say they ended, as one the user stopped, and has their records
 // filled. The caller holds the lock.
 func (e *Env) endedSubagents(ctx context.Context, a Agent, l live) error {
-	sr, ok := a.(SubagentReader)
+	sr, ok := a.(spec.SubagentReader)
 	if !ok || len(l.subagents) == 0 {
 		return nil
 	}

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 // ErrNotCleared is a clear command typed into an agent that did not start
@@ -26,7 +28,7 @@ func (e *Env) ClearSession(ctx context.Context, timeout time.Duration) (string, 
 	if err != nil || alreadyClear {
 		return "", err
 	}
-	ec, isEmptyChat := a.(EmptyChatReader)
+	ec, isEmptyChat := a.(spec.EmptyChatReader)
 	deadline := e.now().Add(timeout)
 	tick := time.NewTicker(clearPoll)
 	defer tick.Stop()
@@ -86,7 +88,7 @@ func (e *Env) startClear(ctx context.Context) (a Agent, oldSession string, alrea
 		return nil, "", false, ErrClosing
 	}
 	a = e.Registry.Get(l.agent)
-	sc, ok := a.(SessionClearer)
+	sc, ok := a.(spec.SessionClearer)
 	if !ok {
 		return nil, "", false, fmt.Errorf("%s does not support clearing its session", a.Name())
 	}
@@ -98,7 +100,7 @@ func (e *Env) startClear(ctx context.Context) (a Agent, oldSession string, alrea
 	} else if by != "" {
 		return nil, "", false, fmt.Errorf("%w: %s", ErrAgentBusy, strings.TrimSpace(by))
 	}
-	if _, isEmptyChat := a.(EmptyChatReader); isEmptyChat && l.session == "" {
+	if _, isEmptyChat := a.(spec.EmptyChatReader); isEmptyChat && l.session == "" {
 		return a, "", true, nil
 	}
 	if err := e.SendText(ctx, a, e.Pane, sc.ClearSessionInput(), "copy-mode", "-q", "-t", e.Pane); err != nil {

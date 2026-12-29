@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
@@ -19,26 +19,26 @@ type Popup struct {
 	// nothing.
 	Note string
 
-	sessions []agent.PastSession // the newest first
-	repo     string              // the repository it was opened in
-	all      bool                // every repository's, not only repo's
+	sessions []spec.PastSession // the newest first
+	repo     string             // the repository it was opened in
+	all      bool               // every repository's, not only repo's
 	query    string
-	shown    []agent.PastSession // the sessions of the scope that match the query
-	scope    int                 // how many the scope has
-	cursor   int                 // in shown
-	top      int                 // the first line of the list on the screen
+	shown    []spec.PastSession // the sessions of the scope that match the query
+	scope    int                // how many the scope has
+	cursor   int                // in shown
+	top      int                // the first line of the list on the screen
 }
 
 // New is the popup of sessions, the newest first, opened in repo: on its
 // sessions, or on every repository's when it has none.
-func New(sessions []agent.PastSession, repo string) *Popup {
+func New(sessions []spec.PastSession, repo string) *Popup {
 	p := &Popup{sessions: sessions, repo: repo}
 	p.all = !slices.ContainsFunc(sessions, p.inRepo)
 	p.filter()
 	return p
 }
 
-func (p *Popup) inRepo(s agent.PastSession) bool { return s.Repo == p.repo }
+func (p *Popup) inRepo(s spec.PastSession) bool { return s.Repo == p.repo }
 
 // filter reads the sessions to show anew, the cursor on the first.
 func (p *Popup) filter() {
@@ -57,9 +57,9 @@ func (p *Popup) filter() {
 }
 
 // Session is the session under the cursor; ok is false for none.
-func (p *Popup) Session() (s agent.PastSession, ok bool) {
+func (p *Popup) Session() (s spec.PastSession, ok bool) {
 	if p.cursor >= len(p.shown) {
-		return agent.PastSession{}, false
+		return spec.PastSession{}, false
 	}
 	return p.shown[p.cursor], true
 }

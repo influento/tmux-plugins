@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
@@ -254,7 +256,7 @@ const (
 // that waits on the pause in the keys alone, or on an agent that starts, asks
 // for another. The caller holds the lock.
 func (e *Env) typeName(ctx context.Context, w *watchState, l live) error {
-	n, ok := w.a.(Namer)
+	n, ok := w.a.(spec.Namer)
 	if !ok || l.name == "" || l.name == l.nameGiven || w.process <= 0 || e.busy(l) {
 		return nil
 	}
@@ -278,9 +280,9 @@ func (e *Env) typeName(ctx context.Context, w *watchState, l live) error {
 // whenever it differs from @agent_name_given (initial SessionStart and any
 // later tmux window rename). l is the pane after the event; only a
 // session's start changes a name. The caller holds the lock.
-func (e *Env) syncSessionName(ctx context.Context, a Agent, ev Event, l live) {
-	sr, ok := a.(SessionRenamer)
-	if !ok || ev.By != "" || (ev.Kind != SessionStart && ev.Kind != Working && ev.Kind != TurnEnd) {
+func (e *Env) syncSessionName(ctx context.Context, a Agent, ev spec.Event, l live) {
+	sr, ok := a.(spec.SessionRenamer)
+	if !ok || ev.By != "" || (ev.Kind != spec.SessionStart && ev.Kind != spec.Working && ev.Kind != spec.TurnEnd) {
 		return
 	}
 	session := ev.SessionID
@@ -355,7 +357,7 @@ func (e *Env) readyFor(ctx context.Context, a Agent, pid int, l live) (why strin
 		return whyMode, nil
 	}
 	_, waits := awaitsSubagents(a, l)
-	if n, ok := a.(Namer); ok && !waits {
+	if n, ok := a.(spec.Namer); ok && !waits {
 		screen, err := e.screen(ctx, e.Pane)
 		if err != nil {
 			return "", err
@@ -364,12 +366,12 @@ func (e *Env) readyFor(ctx context.Context, a Agent, pid int, l live) (why strin
 			return whyReady, nil
 		}
 	} else {
-		if id, ok := a.(Idler); ok && !waits && id.StatusFile(pid, e.getenv) != "" {
+		if id, ok := a.(spec.Idler); ok && !waits && id.StatusFile(pid, e.getenv) != "" {
 			if _, idle := id.IdleSince(ctx, pid, l.session, e.getenv); !idle {
 				return whyReady, nil
 			}
 		}
-		if dr, ok := a.(DraftReader); ok {
+		if dr, ok := a.(spec.DraftReader); ok {
 			screen, err := e.screen(ctx, e.Pane)
 			if err != nil {
 				return "", err
@@ -404,7 +406,7 @@ func (e *Env) SendText(ctx context.Context, a Agent, pane, text string, first ..
 	if len(first) > 0 {
 		args = append(slices.Clone(first), ";")
 	}
-	if pk, ok := a.(PrePasteKeyer); ok {
+	if pk, ok := a.(spec.PrePasteKeyer); ok {
 		if keys := pk.PrePasteKeys(); len(keys) > 0 {
 			args = append(args, "send-keys", "-t", pane)
 			args = append(args, keys...)

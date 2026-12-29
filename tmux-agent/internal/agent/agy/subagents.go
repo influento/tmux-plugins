@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 const (
@@ -72,7 +72,7 @@ func subagentParent(path string) string {
 	r := bufio.NewReaderSize(f, 32<<10)
 	n := 0
 	parent := ""
-	_ = agent.EachLineUntil(r, func(line []byte) bool {
+	_ = spec.EachLineUntil(r, func(line []byte) bool {
 		n++
 		var e struct {
 			Type    string `json:"type"`
@@ -242,7 +242,7 @@ func parseParentSubagents(transcript string) (parentSubagents, error) {
 	byID := map[string]*subagentMeta{}
 
 	r := bufio.NewReaderSize(f, 64<<10)
-	err = agent.EachLine(r, func(line []byte) {
+	err = spec.EachLine(r, func(line []byte) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			return
 		}
@@ -392,12 +392,12 @@ func (Agy) SubagentIDs(transcript string) ([]string, error) {
 
 // SubagentSessions lists every top-level agy session whose transcript spawned
 // at least one subagent.
-func (a Agy) SubagentSessions(getenv func(string) string) ([]agent.SessionFiles, error) {
+func (a Agy) SubagentSessions(getenv func(string) string) ([]spec.SessionFiles, error) {
 	all, err := a.Transcripts(getenv)
 	if err != nil {
 		return nil, err
 	}
-	var out []agent.SessionFiles
+	var out []spec.SessionFiles
 	for _, sf := range all {
 		if fileContains(sf.Transcript, createdSubagentMark) {
 			out = append(out, sf)
@@ -417,7 +417,7 @@ func fileContains(path string, needle []byte) bool {
 
 func readerContains(r io.Reader, needle []byte) bool {
 	found := false
-	_ = agent.EachLineUntil(bufio.NewReaderSize(r, 64<<10), func(line []byte) bool {
+	_ = spec.EachLineUntil(bufio.NewReaderSize(r, 64<<10), func(line []byte) bool {
 		if bytes.Contains(line, needle) {
 			found = true
 			return false
@@ -427,8 +427,8 @@ func readerContains(r io.Reader, needle []byte) bool {
 	return found
 }
 
-func outcomeFromLines(lines [][]byte, modTime time.Time) agent.Outcome {
-	outcome := agent.Outcome("")
+func outcomeFromLines(lines [][]byte, modTime time.Time) spec.Outcome {
+	outcome := spec.Outcome("")
 	for _, line := range lines {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
@@ -444,27 +444,27 @@ func outcomeFromLines(lines [][]byte, modTime time.Time) agent.Outcome {
 		}
 		switch {
 		case e.Status == "CANCELED":
-			outcome = agent.OutcomeStopped
+			outcome = spec.OutcomeStopped
 		case e.Type == "SYSTEM_MESSAGE" && msgHeaderRe.MatchString(e.Content):
 			// A new prompt arrived from the parent; the subagent is running again.
 			outcome = ""
 		case e.Type == "PLANNER_RESPONSE":
 			if len(e.ToolCalls) == 0 {
-				outcome = agent.OutcomeDone
+				outcome = spec.OutcomeDone
 			} else {
 				outcome = ""
 			}
 		}
 	}
 	if outcome == "" && time.Since(modTime) >= subagentStaleAfter {
-		return agent.OutcomeUnknown
+		return spec.OutcomeUnknown
 	}
 	return outcome
 }
 
 // SubagentEnded reports how a child subagent ended from its transcript alone;
 // "" while it still runs.
-func (Agy) SubagentEnded(transcript, id string) agent.Outcome {
+func (Agy) SubagentEnded(transcript, id string) spec.Outcome {
 	childPath := childTranscriptPath(transcript, id)
 	if childPath == "" {
 		return ""
@@ -500,30 +500,30 @@ func (Agy) SubagentSize(transcript, id string) (int64, error) {
 // ReadSubagent reads a child subagent's outcome, metadata, prompt, result,
 // and token usage once it has ended. While it still runs, Outcome is "" and
 // the child history is left unread.
-func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
+func (a Agy) ReadSubagent(transcript, id string) (spec.Subagent, error) {
 	childPath := childTranscriptPath(transcript, id)
 	if childPath == "" {
-		return agent.Subagent{ID: id}, nil
+		return spec.Subagent{ID: id}, nil
 	}
 	f, err := os.Open(childPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return agent.Subagent{ID: id}, nil
+			return spec.Subagent{ID: id}, nil
 		}
-		return agent.Subagent{}, err
+		return spec.Subagent{}, err
 	}
 	defer func() { _ = f.Close() }()
 	st, err := f.Stat()
 	if err != nil {
-		return agent.Subagent{}, err
+		return spec.Subagent{}, err
 	}
 	tail := adapter.ReadTailLines(f, st.Size(), contextTail)
 	outcome := outcomeFromLines(tail, st.ModTime())
 	if outcome == "" {
-		return agent.Subagent{ID: id}, nil
+		return spec.Subagent{ID: id}, nil
 	}
 	starter, depth := subagentStarter(transcript, id)
-	sub := agent.Subagent{
+	sub := spec.Subagent{
 		ID:         id,
 		Transcript: childPath,
 		Depth:      depth,
@@ -542,7 +542,7 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 	}
 
 	seen := map[string]bool{}
-	var totals agent.Tokens
+	var totals spec.Tokens
 	var hasTokens bool
 	var lastMsg, lastAnswer string
 
@@ -594,7 +594,7 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 					}
 				}
 				if !dup {
-					call := agent.Tokens{
+					call := spec.Tokens{
 						Input:     e.InputTokens,
 						CacheRead: e.CacheReadTokens,
 						Output:    e.OutputTokens,
@@ -626,8 +626,8 @@ func (a Agy) ReadSubagent(transcript, id string) (agent.Subagent, error) {
 			}
 		}
 	} else {
-		if err := agent.EachLine(bufio.NewReaderSize(f, 64<<10), parseLine); err != nil {
-			return agent.Subagent{}, err
+		if err := spec.EachLine(bufio.NewReaderSize(f, 64<<10), parseLine); err != nil {
+			return spec.Subagent{}, err
 		}
 	}
 	if hasTokens {

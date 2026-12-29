@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -89,13 +91,13 @@ func (f fileAgent) IdleSince(_ context.Context, pid int, session string, getenv 
 }
 
 func (fileAgent) SubagentIDs(string) ([]string, error)                         { return nil, nil }
-func (fileAgent) ReadSubagent(string, string) (Subagent, error)                { return Subagent{}, nil }
+func (fileAgent) ReadSubagent(string, string) (spec.Subagent, error)           { return spec.Subagent{}, nil }
 func (fileAgent) SubagentSessions(func(string) string) ([]SessionFiles, error) { return nil, nil }
 func (fileAgent) SubagentSize(string, string) (int64, error)                   { return 0, nil }
 
-func (fileAgent) SubagentEnded(transcript, id string) Outcome {
+func (fileAgent) SubagentEnded(transcript, id string) spec.Outcome {
 	if _, err := os.Stat(filepath.Join(filepath.Dir(transcript), "subagents", id)); err == nil {
-		return OutcomeStopped
+		return spec.OutcomeStopped
 	}
 	return ""
 }
@@ -190,7 +192,7 @@ func TestWatch(t *testing.T) {
 			return git.Head{Branch: strings.TrimSpace(string(head)), Dir: gitDir}, err
 		},
 	}
-	if err := e.Apply(ctx, a, Event{Kind: SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: dir}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: dir}); err != nil {
 		t.Fatal(err)
 	}
 	show := func(format string) string { return s.Display(t, pane, format) }
@@ -214,7 +216,7 @@ func TestWatch(t *testing.T) {
 	state(st)
 	shows("the share after a model call", "#{"+attention.OptContext+"}", "25")
 
-	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: sessionA}); err != nil {
 		t.Fatal(err)
 	}
 	if got := show("#{@attention}"); got != "working" {
@@ -240,7 +242,7 @@ func TestWatch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: sessionA}); err != nil {
 		t.Fatal(err)
 	}
 	for i, idle := range []fileStatus{
@@ -263,11 +265,11 @@ func TestWatch(t *testing.T) {
 	// review that runs an agent of its own) stays working until the
 	// agent goes idle: a hook can take the turn on.
 	status(fileStatus{Session: sessionA})
-	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: sessionA}); err != nil {
 		t.Fatal(err)
 	}
 	hooksRun.Store(true)
-	if err := e.Apply(ctx, a, Event{Kind: TurnEnd, SessionID: sessionA}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.TurnEnd, SessionID: sessionA}); err != nil {
 		t.Fatal(err)
 	}
 	hooksRun.Store(false)
@@ -284,7 +286,7 @@ func TestWatch(t *testing.T) {
 	status(fileStatus{Session: sessionA, Idle: time.Now().Add(time.Second)})
 	shows("the turn held by the run once idle", "#{@attention} #{"+optHeld+"}", "working "+heldRuns)
 
-	if err := e.Apply(ctx, a, Event{Kind: SubagentStart, SessionID: sessionA, By: "sub-a", Subagent: &Subagent{ID: "sub-a"}}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.SubagentStart, SessionID: sessionA, By: "sub-a", Subagent: &spec.Subagent{ID: "sub-a"}}); err != nil {
 		t.Fatal(err)
 	}
 	shows("the subagent", "#{"+attention.OptSubagents+"}", "sub-a")
@@ -294,7 +296,7 @@ func TestWatch(t *testing.T) {
 	write(t, filepath.Join(gitDir, "HEAD"), "topic")
 	tmuxtest.WaitFor(t, 5*time.Second, "the new branch", func() bool { return strings.Contains(show("#{@labels}"), "topic") })
 
-	if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: sessionA}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.paneOpts(ctx, map[string]string{optHeld: "1"}); err != nil {
@@ -348,19 +350,19 @@ func TestKeepWatched(t *testing.T) {
 	}
 	defer release()
 	for _, tc := range []struct {
-		kind Kind
+		kind spec.Kind
 		want string
 	}{
-		{SessionStart, wakeScan},
-		{Working, wakePing},
-		{NeedsInput, wakePing},
-		{SubagentStart, wakeScan},
-		{SubagentEnd, wakePing},
-		{TurnEnd, wakeScan},
-		{Compacted, wakeScan},
-		{SessionEnd, ""},
+		{spec.SessionStart, wakeScan},
+		{spec.Working, wakePing},
+		{spec.NeedsInput, wakePing},
+		{spec.SubagentStart, wakeScan},
+		{spec.SubagentEnd, wakePing},
+		{spec.TurnEnd, wakeScan},
+		{spec.Compacted, wakeScan},
+		{spec.SessionEnd, ""},
 	} {
-		e.keepWatched(fileAgent{}, Event{Kind: tc.kind})
+		e.keepWatched(fileAgent{}, spec.Event{Kind: tc.kind})
 		buf := make([]byte, 16)
 		_ = conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 		n, _ := conn.Read(buf)
@@ -457,7 +459,7 @@ func TestWatchFollowsAfterAFailedLook(t *testing.T) {
 		Getenv: getenv,
 		Git:    func(context.Context, string) (git.Head, error) { return git.Head{}, git.ErrNotARepo },
 	}
-	if err := e.Apply(ctx, a, Event{Kind: SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: s.Dir}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: s.Dir}); err != nil {
 		t.Fatal(err)
 	}
 	show := func() string { return s.Display(t, pane, "#{"+attention.OptContext+"}") }
@@ -616,7 +618,7 @@ func TestWatchReadsASlowCheckoutAgain(t *testing.T) {
 		},
 		gitRetry: 50 * time.Millisecond,
 	}
-	if err := e.Apply(ctx, a, Event{Kind: SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: dir}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: dir}); err != nil {
 		t.Fatal(err)
 	}
 	reads.Store(0)
@@ -705,9 +707,9 @@ func TestWatchClearsEmptyChat(t *testing.T) {
 			return git.Head{Branch: "main", Repo: "proj-a"}, nil
 		},
 	}
-	for _, ev := range []Event{
-		{Kind: SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: dir},
-		{Kind: Working, SessionID: sessionA, Submitted: true},
+	for _, ev := range []spec.Event{
+		{Kind: spec.SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: dir},
+		{Kind: spec.Working, SessionID: sessionA, Submitted: true},
 	} {
 		if err := e.Apply(ctx, a, ev); err != nil {
 			t.Fatal(err)
@@ -752,7 +754,7 @@ func TestWatchClearsEmptyChat(t *testing.T) {
 
 	// Idle, with the conversation on the screen: the session stays.
 	screen("a-conversation")
-	if err := e.Apply(ctx, a, Event{Kind: TurnEnd, SessionID: sessionA}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.TurnEnd, SessionID: sessionA}); err != nil {
 		t.Fatal(err)
 	}
 	state(40_000)
@@ -789,7 +791,7 @@ func TestWatchClearsEmptyChat(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return ok && r.End == string(EndExited)
+		return ok && r.End == string(spec.EndExited)
 	})
 }
 
@@ -807,7 +809,7 @@ func TestWatchKeepsTasksHold(t *testing.T) {
 		Nested: func([]string, int) bool { return false },
 		Getenv: getenv,
 	}
-	apply := func(ev Event) {
+	apply := func(ev spec.Event) {
 		t.Helper()
 		ev.SessionID = sessionA
 		if err := e.Apply(ctx, a, ev); err != nil {
@@ -836,15 +838,15 @@ func TestWatchKeepsTasksHold(t *testing.T) {
 	}
 	flag := func() string { return s.Display(t, e.Pane, "#{@attention}") }
 
-	apply(Event{Kind: SessionStart})
-	apply(Event{Kind: Working, Submitted: true, Prompt: "run the gate"})
+	apply(spec.Event{Kind: spec.SessionStart})
+	apply(spec.Event{Kind: spec.Working, Submitted: true, Prompt: "run the gate"})
 	look()
 	if got := flag(); got != "" {
 		t.Fatalf("flag %q after an idle look at a working turn, want it gone", got)
 	}
 
-	apply(Event{Kind: Working, Submitted: true, Prompt: "run the gate"})
-	apply(Event{Kind: TurnEnd, Awaits: 1})
+	apply(spec.Event{Kind: spec.Working, Submitted: true, Prompt: "run the gate"})
+	apply(spec.Event{Kind: spec.TurnEnd, Awaits: 1})
 	look()
 	if got := flag(); got != "done" {
 		t.Errorf("flag %q after an idle look at a turn held by tasks, want done", got)
@@ -942,7 +944,7 @@ func TestIdleAskedWithoutTheLock(t *testing.T) {
 			e.Registry = NewRegistry(a)
 			transcript := filepath.Join(dir, sessionA+".jsonl")
 			write(t, transcript, "{}")
-			if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA, Transcript: transcript}); err != nil {
+			if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: sessionA, Transcript: transcript}); err != nil {
 				t.Fatal(err)
 			}
 			if err := e.paneOpts(ctx, map[string]string{optHeld: tc.held}); err != nil {
@@ -977,7 +979,7 @@ func TestWentIdleHeldHooks(t *testing.T) {
 			Nested: func([]string, int) bool { return false },
 			Getenv: getenv,
 		}
-		if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+		if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: sessionA}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.paneOpts(ctx, map[string]string{optHeld: heldHooks}); err != nil {
@@ -1013,7 +1015,7 @@ func TestWentIdleHeldHooks(t *testing.T) {
 			Nested: func([]string, int) bool { return false },
 			Getenv: getenv,
 		}
-		if err := e.Apply(ctx, a, Event{Kind: Working, SessionID: sessionA}); err != nil {
+		if err := e.Apply(ctx, a, spec.Event{Kind: spec.Working, SessionID: sessionA}); err != nil {
 			t.Fatal(err)
 		}
 		if err := e.paneOpts(ctx, map[string]string{optHeld: heldHooks}); err != nil {
@@ -1351,7 +1353,7 @@ func TestWatchAgentExitNotDropped(t *testing.T) {
 			return git.Head{Branch: strings.TrimSpace(string(head)), Dir: gitDir}, err
 		},
 	}
-	if err := e.Apply(ctx, a, Event{Kind: SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: dir}); err != nil {
+	if err := e.Apply(ctx, a, spec.Event{Kind: spec.SessionStart, SessionID: sessionA, Transcript: transcript, Cwd: dir}); err != nil {
 		t.Fatal(err)
 	}
 

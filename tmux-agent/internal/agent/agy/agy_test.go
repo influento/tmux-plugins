@@ -13,6 +13,7 @@ import (
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -111,7 +112,7 @@ func TestReadHook(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
 		}
-		if ev.Kind != agent.SessionStart || ev.SessionID != "11111111-2222-4333-8444-555555555555" ||
+		if ev.Kind != spec.SessionStart || ev.SessionID != "11111111-2222-4333-8444-555555555555" ||
 			ev.Transcript != "/work/proj-a/transcript.jsonl" || ev.Cwd != "/work/proj-a" {
 			t.Errorf("unexpected event: %+v", ev)
 		}
@@ -128,7 +129,7 @@ func TestReadHook(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
 		}
-		if ev.Kind != agent.Working || !ev.Submitted || ev.Prompt != "fix the build" {
+		if ev.Kind != spec.Working || !ev.Submitted || ev.Prompt != "fix the build" {
 			t.Errorf("unexpected event: %+v", ev)
 		}
 	})
@@ -144,7 +145,7 @@ func TestReadHook(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
 		}
-		if ev.Kind != agent.Working || ev.Submitted {
+		if ev.Kind != spec.Working || ev.Submitted {
 			t.Errorf("unexpected event: %+v", ev)
 		}
 	})
@@ -156,7 +157,7 @@ func TestReadHook(t *testing.T) {
 			"conversationId": "sess-1",
 			"toolCall": {"id": "toolu_01", "name": "run_command", "args": {"CommandLine": "go test ./..."}}
 		}`), nil)
-		if err != nil || !ok || pre.Kind != agent.Working || pre.Tool == "" {
+		if err != nil || !ok || pre.Kind != spec.Working || pre.Tool == "" {
 			t.Fatalf("PreToolUse = %+v, %v, %v", pre, ok, err)
 		}
 		post, ok, err := a.ReadHook(t.Context(), []byte(`{
@@ -164,7 +165,7 @@ func TestReadHook(t *testing.T) {
 			"conversationId": "sess-1",
 			"toolCall": {"id": "toolu_01", "name": "run_command", "args": {"CommandLine": "go test ./..."}}
 		}`), nil)
-		if err != nil || !ok || post.Kind != agent.Working || !post.ToolEnd || post.Tool != pre.Tool {
+		if err != nil || !ok || post.Kind != spec.Working || !post.ToolEnd || post.Tool != pre.Tool {
 			t.Fatalf("PostToolUse = %+v, %v, %v (pre.Tool=%q)", post, ok, err, pre.Tool)
 		}
 	})
@@ -183,7 +184,7 @@ func TestReadHook(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
 		}
-		if ev.Kind != agent.NeedsInput || ev.Reason != "question: Deploy to prod?" {
+		if ev.Kind != spec.NeedsInput || ev.Reason != "question: Deploy to prod?" {
 			t.Errorf("unexpected event: %+v", ev)
 		}
 	})
@@ -196,7 +197,7 @@ func TestReadHook(t *testing.T) {
 			"terminationReason": "NO_TOOL_CALL",
 			"fullyIdle": true
 		}`), nil)
-		if err != nil || !ok || ev.Kind != agent.TurnEnd || ev.Canceled || ev.Name != "Stop:NO_TOOL_CALL" {
+		if err != nil || !ok || ev.Kind != spec.TurnEnd || ev.Canceled || ev.Name != "Stop:NO_TOOL_CALL" {
 			t.Errorf("Stop = %+v, %v, %v", ev, ok, err)
 		}
 	})
@@ -209,7 +210,7 @@ func TestReadHook(t *testing.T) {
 			"terminationReason": "USER_CANCELED",
 			"fullyIdle": true
 		}`), nil)
-		if err != nil || !ok || ev.Kind != agent.TurnEnd || !ev.Canceled || ev.Name != "Stop:USER_CANCELED" {
+		if err != nil || !ok || ev.Kind != spec.TurnEnd || !ev.Canceled || ev.Name != "Stop:USER_CANCELED" {
 			t.Errorf("Stop USER_CANCELED = %+v, %v, %v", ev, ok, err)
 		}
 	})
@@ -227,17 +228,17 @@ func TestReplies(t *testing.T) {
 	t.Parallel()
 	var a agy.Agy
 
-	if !a.Tells(agent.Event{Kind: agent.SessionStart}) {
+	if !a.Tells(spec.Event{Kind: spec.SessionStart}) {
 		t.Errorf("expected Tells on SessionStart")
 	}
-	if !a.Tells(agent.Event{Kind: agent.Working, Submitted: true}) {
+	if !a.Tells(spec.Event{Kind: spec.Working, Submitted: true}) {
 		t.Errorf("expected Tells on Submitted")
 	}
-	if a.Tells(agent.Event{Kind: agent.Working}) {
+	if a.Tells(spec.Event{Kind: spec.Working}) {
 		t.Errorf("did not expect Tells on plain Working")
 	}
 
-	out, err := a.TellReply(agent.Event{Kind: agent.SessionStart}, "hello roster")
+	out, err := a.TellReply(spec.Event{Kind: spec.SessionStart}, "hello roster")
 	if err != nil {
 		t.Fatalf("TellReply: %v", err)
 	}
@@ -255,13 +256,13 @@ func TestReplies(t *testing.T) {
 		t.Fatalf("unexpected TellReply: %s", out)
 	}
 
-	if empty := string(a.EmptyReply(agent.Event{Name: "Stop:NO_TOOL_CALL", Kind: agent.TurnEnd})); empty != "{}" {
+	if empty := string(a.EmptyReply(spec.Event{Name: "Stop:NO_TOOL_CALL", Kind: spec.TurnEnd})); empty != "{}" {
 		t.Errorf("EmptyReply(Stop) = %q, want {}", empty)
 	}
-	if empty := string(a.EmptyReply(agent.Event{Name: "PreToolUse:ask_question", Kind: agent.NeedsInput})); empty != `{"decision":"allow"}` {
+	if empty := string(a.EmptyReply(spec.Event{Name: "PreToolUse:ask_question", Kind: spec.NeedsInput})); empty != `{"decision":"allow"}` {
 		t.Errorf("EmptyReply(ask_question) = %q, want allow", empty)
 	}
-	if empty := a.EmptyReply(agent.Event{Name: "PreToolUse:run_command", Kind: agent.Working}); empty != nil {
+	if empty := a.EmptyReply(spec.Event{Name: "PreToolUse:run_command", Kind: spec.Working}); empty != nil {
 		t.Errorf("EmptyReply(PreToolUse:run_command) = %q, want nil", empty)
 	}
 }
@@ -284,7 +285,7 @@ func TestEmptyReplyOutsideTmux(t *testing.T) {
 			t.Parallel()
 			var got string
 			e := &agent.Env{
-				Registry: agent.NewRegistry(agy.Agy{}),
+				Registry: spec.NewRegistry(agy.Agy{}),
 				Reply:    func(b []byte) { got += string(b) },
 			}
 			if err := e.Hook(context.Background(), agy.Agy{}, []byte(c.payload)); (err != nil) != c.wantErr {
@@ -305,7 +306,7 @@ func TestToolNote(t *testing.T) {
 	pane := s.Display(t, "proj-a:0.0", "#{pane_id}")
 	var replies []string
 	e := &agent.Env{
-		Tmux: s.Client, Registry: agent.NewRegistry(agy.Agy{}), Pane: pane,
+		Tmux: s.Client, Registry: spec.NewRegistry(agy.Agy{}), Pane: pane,
 		Core:   &attention.Core{Tmux: s.Client},
 		Nested: func([]string, int) bool { return false },
 		Git:    func(context.Context, string) (git.Head, error) { return git.Head{}, git.ErrNotARepo },
@@ -378,9 +379,9 @@ func TestStopActiveJobs(t *testing.T) {
 	if ev.Awaits != 1 {
 		t.Errorf("Awaits = %d, want 1", ev.Awaits)
 	}
-	want := []agent.ActiveJob{
-		{ID: "conv/task-1", Kind: agent.JobKindShell, Source: agent.JobSourceNative, Summary: "make gate", Awaits: true},
-		{ID: "conv/task-2", Kind: agent.JobKindCron, Source: agent.JobSourceNative, Summary: "check ci", Schedule: "*/5 * * * *"},
+	want := []spec.ActiveJob{
+		{ID: "conv/task-1", Kind: spec.JobKindShell, Source: spec.JobSourceNative, Summary: "make gate", Awaits: true},
+		{ID: "conv/task-2", Kind: spec.JobKindCron, Source: spec.JobSourceNative, Summary: "check ci", Schedule: "*/5 * * * *"},
 	}
 	if !slices.Equal(ev.ActiveJobs, want) {
 		t.Errorf("ActiveJobs = %+v, want %+v", ev.ActiveJobs, want)
@@ -418,10 +419,10 @@ func TestStopActiveJobsEncodedArgs(t *testing.T) {
 	if ev.Awaits != 2 {
 		t.Errorf("Awaits = %d, want 2", ev.Awaits)
 	}
-	want := []agent.ActiveJob{
-		{ID: "conv/task-1", Kind: agent.JobKindShell, Source: agent.JobSourceNative, Summary: "make gate", Awaits: true},
-		{ID: "conv/task-2", Kind: agent.JobKindCron, Source: agent.JobSourceNative, Summary: "check ci", Schedule: "*/5 * * * *"},
-		{ID: "conv/task-3", Kind: agent.JobKindTimer, Source: agent.JobSourceNative, Summary: "look again", Schedule: "60s", Awaits: true},
+	want := []spec.ActiveJob{
+		{ID: "conv/task-1", Kind: spec.JobKindShell, Source: spec.JobSourceNative, Summary: "make gate", Awaits: true},
+		{ID: "conv/task-2", Kind: spec.JobKindCron, Source: spec.JobSourceNative, Summary: "check ci", Schedule: "*/5 * * * *"},
+		{ID: "conv/task-3", Kind: spec.JobKindTimer, Source: spec.JobSourceNative, Summary: "look again", Schedule: "60s", Awaits: true},
 	}
 	if !slices.Equal(ev.ActiveJobs, want) {
 		t.Errorf("ActiveJobs = %+v, want %+v", ev.ActiveJobs, want)
@@ -495,7 +496,7 @@ func TestStopAwaitsTasks(t *testing.T) {
 			if err != nil || !ok {
 				t.Fatalf("ReadHook = %+v, %v, %v", ev, ok, err)
 			}
-			if ev.Kind != agent.TurnEnd || (ev.Awaits > 0) != c.want {
+			if ev.Kind != spec.TurnEnd || (ev.Awaits > 0) != c.want {
 				t.Errorf("Kind %v, Awaits %v; want a turn end, Awaits %v", ev.Kind, ev.Awaits, c.want)
 			}
 		})
@@ -539,8 +540,8 @@ func TestStopTasksPastTail(t *testing.T) {
 		if ev.Awaits != 0 {
 			t.Errorf("Awaits = %d, want 0 (jobs=%+v)", ev.Awaits, ev.ActiveJobs)
 		}
-		want := []agent.ActiveJob{
-			{ID: session + "/cron-1", Kind: agent.JobKindCron, Source: agent.JobSourceNative, Summary: "check ci", Schedule: "*/5 * * * *"},
+		want := []spec.ActiveJob{
+			{ID: session + "/cron-1", Kind: spec.JobKindCron, Source: spec.JobSourceNative, Summary: "check ci", Schedule: "*/5 * * * *"},
 		}
 		if !slices.Equal(ev.ActiveJobs, want) {
 			t.Errorf("ActiveJobs = %+v, want %+v", ev.ActiveJobs, want)
@@ -605,8 +606,8 @@ func TestStopTasksPastTail(t *testing.T) {
 		if ev.Awaits != 0 {
 			t.Errorf("Awaits = %d, want 0 (jobs=%+v)", ev.Awaits, ev.ActiveJobs)
 		}
-		want := []agent.ActiveJob{
-			{ID: session + "/cron-1", Kind: agent.JobKindCron, Source: agent.JobSourceNative, Summary: "check ci", Schedule: "*/5 * * * *"},
+		want := []spec.ActiveJob{
+			{ID: session + "/cron-1", Kind: spec.JobKindCron, Source: spec.JobSourceNative, Summary: "check ci", Schedule: "*/5 * * * *"},
 		}
 		if !slices.Equal(ev.ActiveJobs, want) {
 			t.Errorf("ActiveJobs = %+v, want %+v", ev.ActiveJobs, want)
@@ -707,7 +708,7 @@ func TestSweepOnOtherServerKeepsLiveEndpoint(t *testing.T) {
 	eA := &agent.Env{
 		Tmux:     srvA.Client,
 		Core:     &attention.Core{Tmux: srvA.Client},
-		Registry: agent.NewRegistry(agy.Agy{}),
+		Registry: spec.NewRegistry(agy.Agy{}),
 		Pane:     paneA,
 		LockPath: filepath.Join(srvA.RuntimeDir, "lock"),
 		Nested:   func([]string, int) bool { return false },
@@ -753,7 +754,7 @@ func TestSweepOnOtherServerKeepsLiveEndpoint(t *testing.T) {
 	eB := &agent.Env{
 		Tmux:     srvB.Client,
 		Core:     &attention.Core{Tmux: srvB.Client},
-		Registry: agent.NewRegistry(agy.Agy{}),
+		Registry: spec.NewRegistry(agy.Agy{}),
 		LockPath: filepath.Join(srvB.RuntimeDir, "lock"),
 		Getenv:   envB,
 	}

@@ -10,6 +10,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/shell"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -127,8 +129,8 @@ func (r aroundRow) live() bool {
 
 // tells reports whether the hook of ev can tell the agent text, and so
 // reads the live agents (aroundOf).
-func (e *Env) tells(a Agent, ev Event) bool {
-	t, ok := a.(Teller)
+func (e *Env) tells(a Agent, ev spec.Event) bool {
+	t, ok := a.(spec.Teller)
 	return ok && ev.By == "" && t.Tells(ev) && e.Reply != nil
 }
 
@@ -222,10 +224,10 @@ func idleSince(r aroundRow, now int64) (idleOwned, bool) {
 // the user's, what its names mean. Nothing when the event's hook told the
 // agent something already (a handoff's held prompts): one text per reply.
 // The caller holds the lock.
-func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) error {
-	t, ok := a.(Teller)
+func (e *Env) tellAround(ctx context.Context, a Agent, ev spec.Event, ar around) error {
+	t, ok := a.(spec.Teller)
 	tells := ok && ar.ok && !ar.oneShot && !e.replied
-	if ev.Kind == SessionStart || ev.Kind == Compacted {
+	if ev.Kind == spec.SessionStart || ev.Kind == spec.Compacted {
 		if err := e.paneOpts(ctx, map[string]string{optRoster: "", optNudged: ""}); err != nil || !tells || e.Tools == "" {
 			return err
 		}
@@ -235,7 +237,7 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 				text += "\n" + more
 			}
 		}
-		if n, ok := a.(ToolNoter); ok {
+		if n, ok := a.(spec.ToolNoter); ok {
 			text += "\n" + n.ToolNote()
 		}
 		return e.tell(t, ev, text, "tools")
@@ -246,12 +248,12 @@ func (e *Env) tellAround(ctx context.Context, a Agent, ev Event, ar around) erro
 	var parts []string
 	// A prompt the user sent through send names no sender, and is the
 	// user's as one they typed.
-	sent := ev.Submitted && PromptKey(ev.Prompt) == ar.sent && ar.from != ""
+	sent := ev.Submitted && spec.PromptKey(ev.Prompt) == ar.sent && ar.from != ""
 	if sent && !sentBySchedule(ar.from, ev.Prompt) { // a schedule's prompt says it itself
 		parts = append(parts, fromLine+ar.from)
 	}
 	list := rosterText(ar.peers)
-	key := PromptKey(list)
+	key := spec.PromptKey(list)
 	changed := key != ar.roster && (ar.roster != "" || len(ar.peers) > 0)
 	rosterIdx := -1
 	if changed {
@@ -343,7 +345,7 @@ func idleLine(o idleOwned, now int64) string {
 
 // tell gives the agent text beside the event; what, for the log, names
 // it. Text longer than the agent takes from a hook is not given.
-func (e *Env) tell(t Teller, ev Event, text, what string) error {
+func (e *Env) tell(t spec.Teller, ev spec.Event, text, what string) error {
 	if len(text) > t.ContextMax() {
 		e.logf("%s %s: %d bytes, more than the agent takes from a hook", what, e.Pane, len(text))
 		return nil

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -38,18 +40,20 @@ func (p *pastAgent) Transcripts(func(string) string) ([]SessionFiles, error) {
 	return p.files, p.failed
 }
 
-func (*pastAgent) ReadUsage(string, int64, []string) (UsageRead, error) { return UsageRead{}, nil }
+func (*pastAgent) ReadUsage(string, int64, []string) (spec.UsageRead, error) {
+	return spec.UsageRead{}, nil
+}
 
 func (*pastAgent) ResumeArgs(session string) []string { return []string{"--resume", session} }
 func (*pastAgent) ResumedSession([]string) string     { return "" }
 
-func (p *pastAgent) Recap(string) (Recap, error) {
+func (p *pastAgent) Recap(string) (spec.Recap, error) {
 	p.reads.Add(1)
 	if p.entered != nil {
 		p.entered <- struct{}{}
 		<-p.release
 	}
-	return Recap{Dir: p.dir, First: "fix the kettle", Last: "fix the kettle", At: time.Now()}, nil
+	return spec.Recap{Dir: p.dir, First: "fix the kettle", Last: "fix the kettle", At: time.Now()}, nil
 }
 
 // A list whose context ends reads no transcript more than those under way,

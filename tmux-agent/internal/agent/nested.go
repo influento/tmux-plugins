@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
@@ -23,13 +25,13 @@ func (e *Env) nestedRuns(pid int) []proc {
 	return e.nestedRunsIn(pid, processTree)
 }
 
-// nestedRunsAt is nestedRuns for ev, whose hook can have read the tree
-// ahead: a run that ended while the hook waited for the lock is none.
-func (e *Env) nestedRunsAt(pid int, ev Event) []proc {
-	if ev.procs == nil {
+// nestedRunsAt is nestedRuns for a hook that can have read the tree ahead:
+// a run that ended while the hook waited for the lock is none.
+func (e *Env) nestedRunsAt(pid int, procs func() map[int][]proc) []proc {
+	if procs == nil {
 		return e.nestedRuns(pid)
 	}
-	return slices.DeleteFunc(e.nestedRunsIn(pid, ev.procs), func(r proc) bool {
+	return slices.DeleteFunc(e.nestedRunsIn(pid, procs), func(r proc) bool {
 		now, err := readProc(r.pid)
 		return err != nil || now.start != r.start || now.state == 'Z'
 	})
@@ -101,7 +103,7 @@ func (e *Env) syncNested(ctx context.Context, pane string, panePid int, listed [
 	if l.heldBy == heldRuns && len(runs) == 0 {
 		pe := *e
 		pe.Pane = pane
-		if err := pe.markTurnEnd(ctx, e.Registry.Get(l.agent), l.heldEnd(), l, l.session); err != nil {
+		if err := pe.markTurnEnd(ctx, e.Registry.Get(l.agent), l.heldEnd(), l, l.session, nil); err != nil {
 			return nil, changed, false, err
 		}
 		ended = true
@@ -190,7 +192,7 @@ func (e *Env) endHooksHeldIdle(ctx context.Context, pane string, pid int) error 
 		return err
 	}
 	a := e.Registry.Get(l.agent)
-	id, ok := a.(Idler)
+	id, ok := a.(spec.Idler)
 	if !ok {
 		return nil
 	}

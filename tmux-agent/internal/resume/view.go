@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/draw"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/theme"
@@ -179,7 +179,7 @@ func (p *Popup) list(v View, width, rows int) []draw.Line {
 }
 
 // row is the two lines of session x, the i-th shown.
-func (p *Popup) row(v View, x agent.PastSession, i, width int, words []string) []draw.Line {
+func (p *Popup) row(v View, x spec.PastSession, i, width int, words []string) []draw.Line {
 	pal, col := v.Palette, attention.ColoursOf(v.Palette)
 	mark := v.Marks[x.Agent]
 	place := draw.Line{draw.Text("⎇ ", pal.Overlay1)}
@@ -325,7 +325,7 @@ func ruleLine(name string, w int, pal theme.Palette) draw.Line {
 }
 
 // age is the seconds since the session's last prompt or answer.
-func age(x agent.PastSession, now time.Time) int64 { return max(0, int64(now.Sub(x.At).Seconds())) }
+func age(x spec.PastSession, now time.Time) int64 { return max(0, int64(now.Sub(x.At).Seconds())) }
 
 // dayName names the day of at for a user at now: today, yesterday, a
 // weekday, and the same weekday as today's a week ago with last before it.

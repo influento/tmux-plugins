@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
 func handoffTranscript(t *testing.T, lines ...string) string {
@@ -205,11 +205,11 @@ func TestHookReplies(t *testing.T) {
 	if want := `{"decision":"block","reason":"held","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","suppressOriginalPrompt":true}}`; err != nil || string(hold) != want {
 		t.Errorf("HoldReply = %s, %v; want %s", hold, err, want)
 	}
-	tell, err := Claude{}.TellReply(agent.Event{Submitted: true}, "a\nb")
+	tell, err := Claude{}.TellReply(spec.Event{Submitted: true}, "a\nb")
 	if want := `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"a\nb"}}`; err != nil || string(tell) != want {
 		t.Errorf("TellReply = %s, %v; want %s", tell, err, want)
 	}
-	tell, err = Claude{}.TellReply(agent.Event{ToolEnd: true}, "a")
+	tell, err = Claude{}.TellReply(spec.Event{ToolEnd: true}, "a")
 	if want := `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"a"}}`; err != nil || string(tell) != want {
 		t.Errorf("TellReply after a tool = %s, %v; want %s", tell, err, want)
 	}
@@ -252,50 +252,50 @@ func TestCarryJobs(t *testing.T) {
 	sidechain := func(line string) string {
 		return strings.Replace(line, `{"type"`, `{"isSidechain":true,"type"`, 1)
 	}
-	job := func(id, cron, prompt string, recurring bool) agent.Job {
-		return agent.Job{ID: id, Schedule: cron, Prompt: prompt, Recurring: recurring, Cut: strings.HasSuffix(prompt, "chars]")}
+	job := func(id, cron, prompt string, recurring bool) spec.Job {
+		return spec.Job{ID: id, Schedule: cron, Prompt: prompt, Recurring: recurring, Cut: strings.HasSuffix(prompt, "chars]")}
 	}
 	for _, tc := range []struct {
 		name  string
 		from  []string
-		jobs  []agent.Job
+		jobs  []spec.Job
 		ended []string
 		want  string // the tasks; "" for an error
 	}{
 		{
 			"made here",
 			[]string{create, created},
-			[]agent.Job{job("aaa", "0 9 * * *", cut, true)},
+			[]spec.Job{job("aaa", "0 9 * * *", cut, true)},
 			nil,
 			`[{"id":"aaa","cron":"0 9 * * *","prompt":"` + long + `","createdAt":1767261600000,"recurring":true,"maxAgeMs":604800000}]`,
 		},
 		{
 			"taken over",
 			[]string{carried},
-			[]agent.Job{job("bbb", "1 1 * * *", "p", true), job("ccc", "2 2 * * *", "q", true)},
+			[]spec.Job{job("bbb", "1 1 * * *", "p", true), job("ccc", "2 2 * * *", "q", true)},
 			nil,
 			`[{"id":"bbb","cron":"1 1 * * *","prompt":"p","createdAt":7,"recurring":true,"maxAgeMs":9},{"id":"ccc","cron":"2 2 * * *","prompt":"q","createdAt":8,"recurring":true,"maxAgeMs":10}]`,
 		},
 		{
 			"unknown",
 			[]string{`{}`},
-			[]agent.Job{job("ddd", "*/5 1-3,7 * * *", "p", true)},
+			[]spec.Job{job("ddd", "*/5 1-3,7 * * *", "p", true)},
 			nil,
 			`[{"id":"ddd","cron":"*/5 1-3,7 * * *","prompt":"p","createdAt":0,"recurring":true,"maxAgeMs":` + strconv.Itoa(30*day) + `}]`,
 		},
 		{
 			"a wakeup",
 			[]string{wakeup},
-			[]agent.Job{job("eee", "5 10 1 1 *", cut, false)},
+			[]spec.Job{job("eee", "5 10 1 1 *", cut, false)},
 			nil,
 			`[{"id":"eee","cron":"5 10 1 1 *","prompt":"` + long + `","createdAt":0,"recurring":false}]`,
 		},
 		{"only ended", []string{`{}`}, nil, []string{"zzz"}, `[]`},
-		{"cut, made nowhere", []string{`{}`}, []agent.Job{job("aaa", "0 9 * * *", cut, true)}, nil, ""},
-		{"cut, made by a subagent", []string{sidechain(create), sidechain(created)}, []agent.Job{job("aaa", "0 9 * * *", cut, true)}, nil, ""},
-		{"cut, a call that failed", []string{create, failed}, []agent.Job{job("aaa", "0 9 * * *", cut, true)}, nil, ""},
-		{"no schedule", []string{`{}`}, []agent.Job{job("aaa", "@daily", "p", true)}, nil, ""},
-		{"no id", []string{`{}`}, []agent.Job{job("", "0 9 * * *", "p", true)}, nil, ""},
+		{"cut, made nowhere", []string{`{}`}, []spec.Job{job("aaa", "0 9 * * *", cut, true)}, nil, ""},
+		{"cut, made by a subagent", []string{sidechain(create), sidechain(created)}, []spec.Job{job("aaa", "0 9 * * *", cut, true)}, nil, ""},
+		{"cut, a call that failed", []string{create, failed}, []spec.Job{job("aaa", "0 9 * * *", cut, true)}, nil, ""},
+		{"no schedule", []string{`{}`}, []spec.Job{job("aaa", "@daily", "p", true)}, nil, ""},
+		{"no id", []string{`{}`}, []spec.Job{job("", "0 9 * * *", "p", true)}, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			to := handoffTranscript(t, `{"type":"attachment","uuid":"u1","sessionId":"s1","cwd":"/proj-a","version":"2.1.332","entrypoint":"sdk-cli","userType":"external","gitBranch":"main"}`,
@@ -490,7 +490,7 @@ func TestPrepareShowsHandoff(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	files := t.TempDir()
 	handoff := "## Doing\n\nproj-a: the fix of the parser.\n\n## Next\n\nRun the tests."
-	p := agent.Preparation{Session: "s-new", Text: "the context", Handoff: handoff, Dir: t.TempDir(), Files: files}
+	p := spec.Preparation{Session: "s-new", Text: "the context", Handoff: handoff, Dir: t.TempDir(), Files: files}
 	if err := (Claude{}).Prepare(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +531,7 @@ func TestPrepareStartHook(t *testing.T) {
 	path := bin + string(os.PathListSeparator) + os.Getenv("PATH")
 	t.Setenv("PATH", path)
 	file := filepath.Join(t.TempDir(), "settings")
-	p := agent.Preparation{
+	p := spec.Preparation{
 		Session: "s-new", Text: "the context", Dir: t.TempDir(), Files: t.TempDir(),
 		Env: []string{"PATH=" + path, "SETTINGS=" + file},
 	}
@@ -619,7 +619,7 @@ func TestPrepareKeepsLineOnChain(t *testing.T) {
 	}
 	rows := handoffTranscript(t, preparedRows...)
 	transcript := filepath.Join(t.TempDir(), "s-new.jsonl")
-	p := agent.Preparation{
+	p := spec.Preparation{
 		Session: "s-new", Text: "the context", Handoff: "## Next\n\nRun the tests.", Dir: t.TempDir(), Files: t.TempDir(), Transcript: transcript,
 		Env: []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "ROWS=" + rows, "TRANSCRIPT=" + transcript},
 	}
@@ -671,7 +671,7 @@ func TestPrepareNamesSession(t *testing.T) {
 	}
 	args := filepath.Join(t.TempDir(), "args")
 	transcript := filepath.Join(t.TempDir(), "s-new.jsonl")
-	p := agent.Preparation{
+	p := spec.Preparation{
 		Session: "s-new", Text: "the context", Handoff: "## Next\n\nRun the tests.", Name: "proj-a-claude",
 		Dir: t.TempDir(), Files: t.TempDir(), Transcript: transcript,
 		Env: []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "ARGS=" + args, "ROWS=" + handoffTranscript(t, preparedRows...), "TRANSCRIPT=" + transcript},
@@ -739,7 +739,7 @@ func TestPrepareCancelKillsChildren(t *testing.T) {
 
 	path := bin + string(os.PathListSeparator) + os.Getenv("PATH")
 	t.Setenv("PATH", path)
-	p := agent.Preparation{Session: "s-new", Dir: t.TempDir(), Files: t.TempDir(), Env: []string{"PATH=" + path, "HOLD=" + hold}}
+	p := spec.Preparation{Session: "s-new", Dir: t.TempDir(), Files: t.TempDir(), Env: []string{"PATH=" + path, "HOLD=" + hold}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)

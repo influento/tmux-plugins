@@ -6,57 +6,39 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
-// Job kinds and sources in the unified job view.
+// Job source and pane option for tmux-agent's job runner.
 const (
-	JobKindShell   = "shell"
-	JobKindMonitor = "monitor"
-	JobKindTimer   = "timer"
-	JobKindCron    = "cron"
-	JobKindWatch   = "watch"
-
-	JobSourceNative    = "native"
 	JobSourceTmuxAgent = "tmux-agent"
 
 	optJobs = "@agent_jobs" // JSON list of native ActiveJobs on a pane
 )
 
-// ActiveJob is one running or scheduled job of a pane, reported either by
-// the agent itself (native) or by tmux-agent's job runner.
-type ActiveJob struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Source   string `json:"source"`
-	Summary  string `json:"summary,omitempty"`
-	Schedule string `json:"schedule,omitempty"`
-	Awaits   bool   `json:"awaits,omitempty"`
-	Started  int64  `json:"started,omitempty"`
-}
-
 // JobView is one entry in `tmux-agent jobs [--json]`, tying an ActiveJob
 // to its pane and window.
 type JobView struct {
-	ActiveJob
+	spec.ActiveJob
 	Pane    string `json:"pane"`
 	Window  string `json:"window,omitempty"`
 	Session string `json:"session,omitempty"`
 	Agent   string `json:"agent,omitempty"`
 }
 
-func parseJobs(raw string) []ActiveJob {
+func parseJobs(raw string) []spec.ActiveJob {
 	if raw == "" {
 		return nil
 	}
-	var jobs []ActiveJob
+	var jobs []spec.ActiveJob
 	if json.Unmarshal([]byte(raw), &jobs) != nil {
 		return nil
 	}
 	return jobs
 }
 
-func formatJobs(jobs []ActiveJob) string {
+func formatJobs(jobs []spec.ActiveJob) string {
 	if len(jobs) == 0 {
 		return ""
 	}
@@ -67,7 +49,7 @@ func formatJobs(jobs []ActiveJob) string {
 	return string(b)
 }
 
-func managedToActive(m store.ManagedJob) ActiveJob {
+func managedToActive(m store.ManagedJob) spec.ActiveJob {
 	summary := m.Name
 	if summary == "" && len(m.Command) > 0 {
 		summary = strings.Join(m.Command, " ")
@@ -75,7 +57,7 @@ func managedToActive(m store.ManagedJob) ActiveJob {
 	if len([]rune(summary)) > 64 {
 		summary = string([]rune(summary)[:63]) + "…"
 	}
-	return ActiveJob{
+	return spec.ActiveJob{
 		ID:      m.ID,
 		Kind:    m.Kind,
 		Source:  JobSourceTmuxAgent,
@@ -86,7 +68,7 @@ func managedToActive(m store.ManagedJob) ActiveJob {
 
 // stampJobs preserves Started timestamps from prev for matching job IDs
 // and sets Started to now for newly seen jobs.
-func stampJobs(cur, prev []ActiveJob, now int64) []ActiveJob {
+func stampJobs(cur, prev []spec.ActiveJob, now int64) []spec.ActiveJob {
 	if len(cur) == 0 {
 		return nil
 	}
@@ -96,7 +78,7 @@ func stampJobs(cur, prev []ActiveJob, now int64) []ActiveJob {
 			prevStart[p.ID] = p.Started
 		}
 	}
-	out := make([]ActiveJob, len(cur))
+	out := make([]spec.ActiveJob, len(cur))
 	for i, j := range cur {
 		if j.Started == 0 {
 			if s := prevStart[j.ID]; s > 0 {

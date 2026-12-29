@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+
 	"github.com/influento/tmux-plugins/internal/lockfile"
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -15,14 +17,14 @@ import (
 // peerAgent is an agent with a channel of its own, whose hook is ev.
 type peerAgent struct {
 	Generic
-	ev        Event
+	ev        spec.Event
 	addresses func(session string) []string
 }
 
 // ProcessNames: agentWindow's process is a sleep, fakeagent in argv[0] alone.
 func (*peerAgent) ProcessNames() []string { return []string{"sleep"} }
 
-func (a *peerAgent) ReadHook(context.Context, []byte, func(string) string) (Event, bool, error) {
+func (a *peerAgent) ReadHook(context.Context, []byte, func(string) string) (spec.Event, bool, error) {
 	return a.ev, true, nil
 }
 
@@ -30,7 +32,7 @@ func (a *peerAgent) PeerAddresses(_ int, session string, _ func(string) string) 
 	return a.addresses(session)
 }
 
-func (*peerAgent) RefuseReply(_ Event, why string) ([]byte, error) { return []byte(why), nil }
+func (*peerAgent) RefuseReply(_ spec.Event, why string) ([]byte, error) { return []byte(why), nil }
 
 // The hook of a message to an agent in another pane looks for that agent
 // before it takes the lock, and refuses the message.
@@ -44,7 +46,7 @@ func TestPeerReadWithoutLock(t *testing.T) {
 	reads := 0
 	a := &peerAgent{
 		Generic: "fakeagent",
-		ev:      Event{Kind: Working, SessionID: sessionA, Tool: "SendMessage", PeerTo: "peer-b"},
+		ev:      spec.Event{Kind: spec.Working, SessionID: sessionA, Tool: "SendMessage", PeerTo: "peer-b"},
 		addresses: func(session string) []string {
 			reads++
 			// Not TryLock: see unlockedGitEnv.

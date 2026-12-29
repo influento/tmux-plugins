@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/adapter"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -69,7 +69,7 @@ func (Claude) ContextLimit(model, cwd, start string, window int64, getenv func(s
 // context_window_size is the window it counts the session's model with, an
 // opt-in to the long window and what it holds the account to included.
 // rate_limits is absent or null before the session's first answer (2.1.333).
-func (Claude) ReadStatus(input []byte) (agent.Status, bool) {
+func (Claude) ReadStatus(input []byte) (spec.Status, bool) {
 	var in struct {
 		Session string `json:"session_id"`
 		Context struct {
@@ -84,14 +84,14 @@ func (Claude) ReadStatus(input []byte) (agent.Status, bool) {
 		} `json:"rate_limits"`
 	}
 	if json.Unmarshal(input, &in) != nil {
-		return agent.Status{}, false
+		return spec.Status{}, false
 	}
-	s := agent.Status{
+	s := spec.Status{
 		Session: in.Session, Window: max(in.Context.Size, 0), Project: in.Workspace.Project,
 		FiveHour: in.Limits.FiveHour.limit(), SevenDay: in.Limits.SevenDay.limit(),
 	}
 	if s.Session == "" || (s.Window == 0 && s.FiveHour == nil && s.SevenDay == nil) {
-		return agent.Status{}, false
+		return spec.Status{}, false
 	}
 	return s, true
 }
