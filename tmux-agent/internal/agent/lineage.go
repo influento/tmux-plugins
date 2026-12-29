@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/files"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -79,7 +78,7 @@ func (e *Env) noteSession(a Agent, session, self string) {
 		e.logf("note %s: %v", self, err)
 		return
 	}
-	if err := files.Write(p, []byte(note)); err != nil {
+	if err := store.ReplaceFile(p, []byte(note)); err != nil {
 		e.logf("note %s: %v", self, err)
 	}
 }

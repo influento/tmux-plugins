@@ -41,38 +41,10 @@ const (
 	optWarmFor = "@agent_warm_for"
 	// optWarmEvery is how long an idle session of an agent that tells no
 	// cache's expiry waits for each ping.
-	optWarmEvery     = "@agent_warm_every"
-	defaultWarmEvery = 40 * time.Minute
-	// warmHorizon is how long the cache of an agent that tells no expiry
-	// counts as warm after its last read: agy's kept 82% of returns at
-	// 30-60 min, 42% past an hour (Dec 2026).
-	warmHorizon = time.Hour
+	optWarmEvery = "@agent_warm_every"
 	// optWarmMin is the least context worth keeping warm; a move keeps
 	// optHandoffMin.
-	optWarmMin     = "@agent_warm_min_tokens"
-	defaultWarmMin = 40_000
-	// ModeMove, the value of OptHandoff, moves a session where the
-	// agent's own ways would keep it.
-	ModeMove = "move"
-	// OptionOff turns an option off. As the value of optWarmFor it keeps no
-	// session warm, as 0 does; any other value of OptHandoff is on.
-	OptionOff = "off"
-)
-
-// What a record is of.
-const (
-	keepWarm    = "warm"
-	keepCompact = "compact"
-)
-
-// The steps of a record.
-const (
-	keepIsTyped     = "typed"     // the ping or the compaction is typed in
-	keepIsAnswered  = "answered"  // the ping's turn ended
-	keepIsRewinding = "rewinding" // the rewind is typed in
-	keepIsLeaving   = "leaving"   // the rewind was closed again: a prompt came after the ping
-	keepIsClearing  = "clearing"  // the rewind put the ping back in the input box
-	keepIsDone      = "done"      // a compaction that ended
+	optWarmMin = "@agent_warm_min_tokens"
 )
 
 // rewindLook is how often a rewind reads the screen for its next key: the
@@ -86,35 +58,6 @@ const (
 	keptCompacted store.HandoffWhat = "compacted"
 	compactFailed store.HandoffWhat = "compact-failed"
 )
-
-// keep is the record.
-type keep struct {
-	Kind     string `json:"kind"`
-	Step     string `json:"step"`
-	Typed    int64  `json:"typed"`    // unix ms
-	Deadline int64  `json:"deadline"` // unix ms
-	// The agent's process, and its start time.
-	Pid   int    `json:"pid"`
-	Start string `json:"start"`
-	// The session, and the agent's id of the ping, once its hook ran.
-	Session  string `json:"session"`
-	PromptID string `json:"prompt_id,omitempty"`
-	// ByCommand is a compaction that tmux-agent compact waits on: it moves
-	// nothing when it does not end.
-	ByCommand bool `json:"by_command,omitempty"`
-	// Kept is a ping that another prompt came after: a rewind to before
-	// it would drop that prompt too, so the ping stays.
-	Kept   bool   `json:"kept,omitempty"`
-	Before int64  `json:"before,omitempty"` // the context in tokens
-	Agent  string `json:"agent,omitempty"`
-}
-
-func readKeep(v string) (k keep, ok bool) {
-	if v == "" || json.Unmarshal([]byte(v), &k) != nil {
-		return keep{}, false
-	}
-	return k, true
-}
 
 // underWay reports whether the ping or compaction goes on at now.
 func (k keep) underWay(now time.Time) bool {

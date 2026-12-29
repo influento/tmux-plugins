@@ -95,43 +95,6 @@ type Input struct {
 	First []string
 }
 
-// HeldTasks is Live.HeldBy for a turn that background tasks or subagents
-// hold, whose end wakes the agent.
-const HeldTasks = "tasks"
-
-// The options of a pane's live record that a move writes too.
-const (
-	OptReason    = "@agent_reason"     // the state's reason
-	OptNameGiven = "@agent_name_given" // the name the agent got: at its start, or typed in last
-)
-
-// Live is what the moves need of a pane's live record.
-type Live struct {
-	Agent, Session, Transcript, Cwd string
-	NameGiven                       string // OptNameGiven
-	Context                         string // the context share, in percent
-	Usage                           string // the last reading of the account's limits
-	Flag                            attention.State
-	InTurn                          bool // the agent works on a turn, or waits in one on the user
-	Held                            bool // the turn ended, held by HeldBy
-	HeldBy                          string
-	Subagents, Nested               []string
-	PanePid                         int
-	WindowID                        string
-	InMode                          bool
-	Closing                         bool   // the window closes at the turn's end
-	Move, Moved                     string // OptMove, OptMoved
-	Armed, Rest                     bool   // OptArmed, OptRest
-	Opts                            Opts
-	PromptSent, PromptFrom          string    // of the prompt an agent sent last, until its receipt
-	TurnEnded                       time.Time // OptTurnEnded, zero for none
-	Keep, Warm                      string    // OptKeep, attention.OptWarm
-}
-
-// tasksHeld reports whether the pane's turn is held only by background
-// tasks or subagents: the agent idles at its input box meanwhile.
-func (l Live) tasksHeld() bool { return l.HeldBy == HeldTasks }
-
 // Look is one look of a watcher at its pane.
 type Look struct {
 	*WatchState

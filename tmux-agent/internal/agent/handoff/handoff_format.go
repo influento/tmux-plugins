@@ -201,6 +201,13 @@ func undoEndedJobs(moved, now []spec.Job) []string {
 	return ended
 }
 
+// held is one prompt held from a session while its pane moves.
+type held struct {
+	At     int64  `json:"at"` // unix ms
+	From   string `json:"from"`
+	Prompt string `json:"prompt"`
+}
+
 // Who a held prompt is from.
 const (
 	FromUser      = "the user"

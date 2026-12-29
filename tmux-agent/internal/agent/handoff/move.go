@@ -41,57 +41,6 @@ const (
 // move.
 const moveVersion = 1
 
-// The steps of a move.
-const (
-	moveTyped     = "typed"     // the handoff prompt is typed, its turn runs
-	movePreparing = "preparing" // the new session is made, or waits for the switch
-	moveSwitching = "switching" // the switch is typed, the pane not yet seen in the new session
-	moveMoved     = "moved"     // in the new session, until its first prompt
-	moveOver      = "over"      // in the new session
-	moveStopped   = "stopped"   // the pane stays in the old session
-	moveLost      = "lost"      // the switch was not seen: it can still come
-)
-
-// move is the record.
-type move struct {
-	Version  int    `json:"version"`
-	Step     string `json:"step"`
-	Deadline int64  `json:"deadline"` // of the step, unix ms
-	Pane     string `json:"pane"`
-	// The agent's process, and its start time.
-	Pid   int    `json:"pid"`
-	Start string `json:"start"`
-	// The old session.
-	Old           string `json:"old"`
-	OldTranscript string `json:"old_transcript"`
-	Cwd           string `json:"cwd"`
-	// The handoff prompt: its text, when it was typed (unix ms), and the
-	// agent's id of it, once its hook ran.
-	Prompt   string `json:"prompt"`
-	Typed    int64  `json:"typed"`
-	PromptID string `json:"prompt_id,omitempty"`
-	// The turn's last message, when it came (unix ms), and the session's
-	// jobs then.
-	Answer   string     `json:"answer,omitempty"`
-	Answered int64      `json:"answered,omitempty"`
-	Jobs     []spec.Job `json:"jobs,omitempty"`
-	// The new session, named before it is made, and what it holds.
-	New           string `json:"new,omitempty"`
-	NewTranscript string `json:"new_transcript,omitempty"`
-	Text          string `json:"text,omitempty"`
-	// What is known of the new session's jobs after the move.
-	NewJobs   []spec.Job `json:"new_jobs,omitempty"`
-	JobsAfter bool       `json:"jobs_after,omitempty"`
-	Why       string     `json:"why,omitempty"` // of a stop
-	// For the handoff log: the agent, what fired the move, the context in
-	// tokens then, and whether the end of the new session's first turn is
-	// logged.
-	Agent   string `json:"agent,omitempty"`
-	Trigger string `json:"trigger,omitempty"`
-	Before  int64  `json:"before,omitempty"`
-	Told    bool   `json:"told,omitempty"`
-}
-
 // handoff is what the handoff log's lines about the move have in common.
 func (m move) handoff(what store.HandoffWhat) store.Handoff {
 	return store.Handoff{What: what, Agent: m.Agent, Pane: m.Pane, Old: m.Old, New: m.New, Trigger: m.Trigger, Before: m.Before}
@@ -200,7 +149,7 @@ func (e *Env) saveMove(m move) error {
 	if err := files.PrivateDir(e.dirOf(m.Old)); err != nil {
 		return err
 	}
-	if err := files.Write(e.movePath(m), data); err != nil {
+	if err := store.ReplaceFile(e.movePath(m), data); err != nil {
 		return err
 	}
 	e.Emit(events.Event{Kind: events.MoveStep, Pane: m.Pane, Agent: m.Agent, Session: m.Old, Step: m.Step, From: m.Old, To: m.New})

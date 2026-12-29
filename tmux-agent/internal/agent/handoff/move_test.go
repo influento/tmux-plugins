@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/files"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc/proctest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 func TestJobsToMove(t *testing.T) {
@@ -131,7 +131,7 @@ func TestUnderWay(t *testing.T) {
 		tc.change(&m)
 		data, err := json.Marshal(m)
 		if err == nil {
-			err = files.Write(path, data)
+			err = store.ReplaceFile(path, data)
 		}
 		if err != nil {
 			t.Fatal(err)

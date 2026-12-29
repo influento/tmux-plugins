@@ -8,6 +8,44 @@ import (
 // This file reads what tmux prints. Each format stands beside the parser
 // that takes its fields in the same order.
 
+// Options the sidebar keeps.
+const (
+	OptClient = "@sidebar_client" // pane: the client whose panel it is
+	OptMain   = "@sidebar_main"   // window: its main area's layout
+	OptSize   = "@sidebar_size"   // window: "W H", the size the window was laid out for
+	OptMark   = "@sidebar_mark"   // window: its panes' places as the sidebar left them
+	OptLast   = "@sidebar_last"   // window: the main pane that had the focus last
+	OptOpen   = "@sidebar_open"   // global: 1 while a panel is open; the hooks run only then
+	// OptListen is the unix socket a panel's fzf takes actions on: Reload's.
+	OptListen = "@sidebar_listen"
+	// OptWent is the window (its id) a panel last took its client to, or
+	// put its cursor on the row of: a go there again is fzf's focus event
+	// fired twice for one move, and would undo a switch made since.
+	OptWent = "@sidebar_went"
+	// OptReviveSkip keeps the panel out of tmux-revive's saves.
+	OptReviveSkip = "@revive_skip"
+)
+
+// DefaultWidth is the panel's width in columns.
+const DefaultWidth = 40
+
+// RecordLast is the tmux command an after-select-pane hook runs: while a
+// panel is open, it records a selected pane that is not a panel as its
+// window's OptLast. tmux runs it without a process.
+const RecordLast = `if-shell -F "#{&&:#{` + OptOpen + `},#{?#{` + OptClient + `},0,1}}" ` +
+	`"set-option -wF ` + OptLast + ` \"#{pane_id}\""`
+
+// markFormat is where the window's panes are now, to tell the sidebar's own
+// layout from a change. No comma: in a loop over panes it would start the
+// format of the active one.
+const markFormat = "#{P:#{pane_id}:#{pane_left}.#{pane_top}.#{pane_width}.#{pane_height} }"
+
+// KeepNeeded is the tmux condition of the hooks that run Keep: a panel is in
+// the window, whose panes are not as the sidebar left them. Each move changes
+// the layouts of two windows several times, and a process for each change
+// held up the panel's own reads.
+const KeepNeeded = "#{&&:#{" + OptOpen + "},#{&&:#{P:#{" + OptClient + "}},#{!=:#{" + OptMark + "}," + markFormat + "}}}"
+
 const sep = "\x1f"
 
 // panel is one open panel.

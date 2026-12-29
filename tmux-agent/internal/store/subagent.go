@@ -43,40 +43,6 @@ type Subagent struct {
 	Updated int64 `json:"updated,omitempty"`
 }
 
-// Tokens are the tokens a subagent's model calls used, by kind.
-type Tokens struct {
-	Input      int64 `json:"input"`
-	CacheWrite int64 `json:"cache_write"`
-	CacheRead  int64 `json:"cache_read"`
-	Output     int64 `json:"output"`
-	// CacheWrite1h are the cache writes that last an hour; the others last
-	// five minutes.
-	CacheWrite1h int64 `json:"cache_write_1h,omitempty"`
-	// Long are the tokens of the calls whose context has a price of its own.
-	Long LongTokens `json:"long,omitzero"`
-}
-
-// LongTokens are Tokens' kinds without their own Long.
-type LongTokens struct {
-	Input        int64 `json:"input"`
-	CacheWrite   int64 `json:"cache_write"`
-	CacheWrite1h int64 `json:"cache_write_1h"`
-	CacheRead    int64 `json:"cache_read"`
-	Output       int64 `json:"output"`
-}
-
-// Context is all the input of one call.
-func (t Tokens) Context() int64 { return t.Input + t.CacheWrite + t.CacheRead }
-
-// AsLong counts a call's tokens as Long too.
-func (t Tokens) AsLong() Tokens {
-	t.Long = LongTokens{Input: t.Input, CacheWrite: t.CacheWrite, CacheWrite1h: t.CacheWrite1h, CacheRead: t.CacheRead, Output: t.Output}
-	return t
-}
-
-// Total is all the tokens together.
-func (t Tokens) Total() int64 { return t.Input + t.CacheWrite + t.CacheRead + t.Output }
-
 func (s *Store) subagentDir(agent, session string) (string, error) {
 	p, err := s.path(agent, session)
 	if err != nil {

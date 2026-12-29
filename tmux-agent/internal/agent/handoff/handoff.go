@@ -49,17 +49,6 @@ const (
 	optHandoffTimeout = "@agent_handoff_timeout"    // how long a move may take up to the switch
 )
 
-// The defaults of the options. A prompt that comes between the fire and
-// the cache's end costs the move (the old cache read cheaper than the new
-// one is written); defaultLead keeps that window short, and still leaves
-// a client time to leave a pane it shows.
-const (
-	defaultLead    = 3 * time.Minute
-	defaultFull    = 90
-	defaultMin     = 120_000
-	defaultTimeout = 5 * time.Minute
-)
-
 // limitFull is the use of the 5-hour limit, in percent, at which no move
 // fires: its turn would likely meet the limit, and the agent would go on
 // with it, cold, once the limit resets.
@@ -78,17 +67,10 @@ const (
 	// switchWait is how long a switch typed in has to take the agent to
 	// the new session.
 	switchWait = 30 * time.Second
-	// hookGrace is how long a hook has, once the agent's own file tells
-	// what it would: the new session's start, the handoff turn's end.
-	hookGrace = 3 * time.Second
 	// clearWait is how long the agent takes to empty its input box.
 	clearWait = 300 * time.Millisecond
 	// prepareTimeout bounds the run that prepares the new session.
 	prepareTimeout = 30 * time.Second
-	// waitLookEvery is how often what waits on the user looks again: a
-	// client that leaves the pane for another window or session, or
-	// detaches, sends no hook the watcher hears, nor does a mode's end.
-	waitLookEvery = 10 * time.Second
 )
 
 // OptsFormat reads the options of a pane, OptsFields fields for
@@ -177,13 +159,6 @@ func (w *WatchState) dropRun(m move, has bool) {
 		_ = os.Remove(w.prep.transcript) // else it stays, unused
 	}
 	w.prep = nil
-}
-
-func (p armedPlan) trigger() string {
-	if p.full {
-		return store.TriggerFull
-	}
-	return store.TriggerIdle
 }
 
 // armed fires the move at its time, or asks for a look then: lead before
@@ -722,7 +697,7 @@ func (e *Env) saveHandoff(h spec.HandoffSaver, m move, body string) (text, shown
 		move: m, pane: e.Pane, at: e.Now(), body: body, drafts: drafts,
 		path: path, hint: h.SessionHint(), textMax: h.ContextMax(),
 	})
-	return text, shown, files.Write(path, []byte(file))
+	return text, shown, store.ReplaceFile(path, []byte(file))
 }
 
 // Undo leaves the pane's session for the one its last move left,

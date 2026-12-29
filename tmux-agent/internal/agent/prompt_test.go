@@ -14,10 +14,10 @@ import (
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/handoff"
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/internal/files"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // PaneNow and AgentPanes evaluate Moving against Env.Now rather than
@@ -36,7 +36,7 @@ func TestAgentPaneMovingUsesEnvNow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := files.Write(movePath, moveBytes); err != nil {
+	if err := store.ReplaceFile(movePath, moveBytes); err != nil {
 		t.Fatal(err)
 	}
 

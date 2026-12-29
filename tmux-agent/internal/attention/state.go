@@ -256,6 +256,70 @@ func (c Colours) OfEffort(level int) string {
 	return c.Effort[level-1]
 }
 
+// The context shares from which the panel warns: in the failed colour,
+// then in the needs-you colour.
+const (
+	contextWarn     = 80
+	contextCritical = 95
+)
+
+// OfShare is the colour of a context share, in percent.
+func (c Colours) OfShare(percent int) string {
+	switch {
+	case percent >= contextCritical:
+		return c.NeedsYou
+	case percent >= contextWarn:
+		return c.Failed
+	}
+	return c.Dim
+}
+
+// PaneJob is one active background job of a pane (native or tmux-agent managed),
+// shown on an open row in the panel.
+type PaneJob struct {
+	Summary string `json:"summary,omitempty"`
+	Age     string `json:"age,omitempty"`
+	Started int64  `json:"started,omitempty"`
+}
+
+// PanelSchedule is a schedule (a prompt for an agent at a set time) as the
+// panel shows it.
+type PanelSchedule struct {
+	ID       string
+	Agent    string
+	Window   string // its agent's window, now or last
+	WindowID string // "" for an agent that is closed, or not started yet
+	Dir      string // the folder of an agent it starts; "" for a conversation
+	Due      int64  // its time, unix seconds
+	At       string // its time, as written
+	Repeats  string // how it repeats; "" for once
+	State    string // what holds it past its time; "" before it
+	Failed   string // why it did not run
+	By       string // who set it
+	Text     string
+}
+
+// BoxProc is one non-agent process running in an agent's systemd scope.
+type BoxProc struct {
+	PID     int    `json:"pid"`
+	Command string `json:"command"`
+	Cwd     string `json:"cwd,omitempty"`
+	Age     string `json:"age,omitempty"`
+	Started int64  `json:"started,omitempty"`
+}
+
+// DetachedBox is a box whose agent has exited while processes remain running.
+type DetachedBox struct {
+	Box      string    `json:"box"`
+	Commands []string  `json:"commands"`
+	Window   string    `json:"window,omitempty"`
+	WindowID string    `json:"window_id,omitempty"`
+	Cwd      string    `json:"cwd,omitempty"`
+	Age      string    `json:"age,omitempty"`
+	Started  int64     `json:"started,omitempty"`
+	Procs    []BoxProc `json:"procs"`
+}
+
 // Counts are the number of panes in each state. Done leaves out the
 // failed ones, which Failed counts.
 type Counts struct {

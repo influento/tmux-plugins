@@ -14,17 +14,6 @@ import (
 	"github.com/influento/tmux-plugins/internal/layout"
 )
 
-// markFormat is where the window's panes are now, to tell the sidebar's own
-// layout from a change. No comma: in a loop over panes it would start the
-// format of the active one.
-const markFormat = "#{P:#{pane_id}:#{pane_left}.#{pane_top}.#{pane_width}.#{pane_height} }"
-
-// KeepNeeded is the tmux condition of the hooks that run Keep: a panel is in
-// the window, whose panes are not as the sidebar left them. Each move changes
-// the layouts of two windows several times, and a process for each change
-// held up the panel's own reads.
-const KeepNeeded = "#{&&:#{" + OptOpen + "},#{&&:#{P:#{" + OptClient + "}},#{!=:#{" + OptMark + "}," + markFormat + "}}}"
-
 func (s *Sidebar) mark(ctx context.Context, w string) (string, error) {
 	return s.Tmux.Output(ctx, "display-message", "-p", "-t", w, markFormat)
 }

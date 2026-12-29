@@ -1,13 +1,187 @@
 package handoff
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
 // What the moves, pings and compactions decide, from values alone: nothing
 // here reads the agent, tmux, a file or the clock.
+
+// The defaults of the options. A prompt that comes between the fire and
+// the cache's end costs the move (the old cache read cheaper than the new
+// one is written); defaultLead keeps that window short, and still leaves
+// a client time to leave a pane it shows.
+const (
+	defaultLead    = 3 * time.Minute
+	defaultFull    = 90
+	defaultMin     = 120_000
+	defaultTimeout = 5 * time.Minute
+)
+
+const (
+	// hookGrace is how long a hook has, once the agent's own file tells
+	// what it would: the new session's start, the handoff turn's end.
+	hookGrace = 3 * time.Second
+	// waitLookEvery is how often what waits on the user looks again: a
+	// client that leaves the pane for another window or session, or
+	// detaches, sends no hook the watcher hears, nor does a mode's end.
+	waitLookEvery = 10 * time.Second
+)
+
+const (
+	defaultWarmEvery = 40 * time.Minute
+	// warmHorizon is how long the cache of an agent that tells no expiry
+	// counts as warm after its last read: agy's kept 82% of returns at
+	// 30-60 min, 42% past an hour (Dec 2026).
+	warmHorizon    = time.Hour
+	defaultWarmMin = 40_000
+	// ModeMove, the value of OptHandoff, moves a session where the
+	// agent's own ways would keep it.
+	ModeMove = "move"
+	// OptionOff turns an option off. As the value of optWarmFor it keeps no
+	// session warm, as 0 does; any other value of OptHandoff is on.
+	OptionOff = "off"
+)
+
+// What a keep record is of.
+const (
+	keepWarm    = "warm"
+	keepCompact = "compact"
+)
+
+// The steps of a keep record.
+const (
+	keepIsTyped     = "typed"     // the ping or the compaction is typed in
+	keepIsAnswered  = "answered"  // the ping's turn ended
+	keepIsRewinding = "rewinding" // the rewind is typed in
+	keepIsLeaving   = "leaving"   // the rewind was closed again: a prompt came after the ping
+	keepIsClearing  = "clearing"  // the rewind put the ping back in the input box
+	keepIsDone      = "done"      // a compaction that ended
+)
+
+// keep is the record of a ping or compaction.
+type keep struct {
+	Kind     string `json:"kind"`
+	Step     string `json:"step"`
+	Typed    int64  `json:"typed"`    // unix ms
+	Deadline int64  `json:"deadline"` // unix ms
+	// The agent's process, and its start time.
+	Pid   int    `json:"pid"`
+	Start string `json:"start"`
+	// The session, and the agent's id of the ping, once its hook ran.
+	Session  string `json:"session"`
+	PromptID string `json:"prompt_id,omitempty"`
+	// ByCommand is a compaction that tmux-agent compact waits on: it moves
+	// nothing when it does not end.
+	ByCommand bool `json:"by_command,omitempty"`
+	// Kept is a ping that another prompt came after: a rewind to before
+	// it would drop that prompt too, so the ping stays.
+	Kept   bool   `json:"kept,omitempty"`
+	Before int64  `json:"before,omitempty"` // the context in tokens
+	Agent  string `json:"agent,omitempty"`
+}
+
+func readKeep(v string) (k keep, ok bool) {
+	if v == "" || json.Unmarshal([]byte(v), &k) != nil {
+		return keep{}, false
+	}
+	return k, true
+}
+
+// The steps of a move.
+const (
+	moveTyped     = "typed"     // the handoff prompt is typed, its turn runs
+	movePreparing = "preparing" // the new session is made, or waits for the switch
+	moveSwitching = "switching" // the switch is typed, the pane not yet seen in the new session
+	moveMoved     = "moved"     // in the new session, until its first prompt
+	moveOver      = "over"      // in the new session
+	moveStopped   = "stopped"   // the pane stays in the old session
+	moveLost      = "lost"      // the switch was not seen: it can still come
+)
+
+// move is the record.
+type move struct {
+	Version  int    `json:"version"`
+	Step     string `json:"step"`
+	Deadline int64  `json:"deadline"` // of the step, unix ms
+	Pane     string `json:"pane"`
+	// The agent's process, and its start time.
+	Pid   int    `json:"pid"`
+	Start string `json:"start"`
+	// The old session.
+	Old           string `json:"old"`
+	OldTranscript string `json:"old_transcript"`
+	Cwd           string `json:"cwd"`
+	// The handoff prompt: its text, when it was typed (unix ms), and the
+	// agent's id of it, once its hook ran.
+	Prompt   string `json:"prompt"`
+	Typed    int64  `json:"typed"`
+	PromptID string `json:"prompt_id,omitempty"`
+	// The turn's last message, when it came (unix ms), and the session's
+	// jobs then.
+	Answer   string     `json:"answer,omitempty"`
+	Answered int64      `json:"answered,omitempty"`
+	Jobs     []spec.Job `json:"jobs,omitempty"`
+	// The new session, named before it is made, and what it holds.
+	New           string `json:"new,omitempty"`
+	NewTranscript string `json:"new_transcript,omitempty"`
+	Text          string `json:"text,omitempty"`
+	// What is known of the new session's jobs after the move.
+	NewJobs   []spec.Job `json:"new_jobs,omitempty"`
+	JobsAfter bool       `json:"jobs_after,omitempty"`
+	Why       string     `json:"why,omitempty"` // of a stop
+	// For the handoff log: the agent, what fired the move, the context in
+	// tokens then, and whether the end of the new session's first turn is
+	// logged.
+	Agent   string `json:"agent,omitempty"`
+	Trigger string `json:"trigger,omitempty"`
+	Before  int64  `json:"before,omitempty"`
+	Told    bool   `json:"told,omitempty"`
+}
+
+// HeldTasks is Live.HeldBy for a turn that background tasks or subagents
+// hold, whose end wakes the agent.
+const HeldTasks = "tasks"
+
+// The options of a pane's live record that a move writes too.
+const (
+	OptReason    = "@agent_reason"     // the state's reason
+	OptNameGiven = "@agent_name_given" // the name the agent got: at its start, or typed in last
+)
+
+// Live is what the moves need of a pane's live record.
+type Live struct {
+	Agent, Session, Transcript, Cwd string
+	NameGiven                       string // OptNameGiven
+	Context                         string // the context share, in percent
+	Usage                           string // the last reading of the account's limits
+	Flag                            attention.State
+	InTurn                          bool // the agent works on a turn, or waits in one on the user
+	Held                            bool // the turn ended, held by HeldBy
+	HeldBy                          string
+	Subagents, Nested               []string
+	PanePid                         int
+	WindowID                        string
+	InMode                          bool
+	Closing                         bool   // the window closes at the turn's end
+	Move, Moved                     string // OptMove, OptMoved
+	Armed, Rest                     bool   // OptArmed, OptRest
+	Opts                            Opts
+	PromptSent, PromptFrom          string    // of the prompt an agent sent last, until its receipt
+	TurnEnded                       time.Time // OptTurnEnded, zero for none
+	Keep, Warm                      string    // OptKeep, attention.OptWarm
+}
+
+// tasksHeld reports whether the pane's turn is held only by background
+// tasks or subagents: the agent idles at its input box meanwhile.
+func (l Live) tasksHeld() bool { return l.HeldBy == HeldTasks }
 
 // Opts are the user's options, for the pane.
 type Opts struct {
@@ -153,6 +327,13 @@ type armedPlan struct {
 	full  bool // the context is at or above full: at once, a move or a compaction
 	pings bool // a ping keeps the idle session's cache warm
 	keeps bool // the session stays: a ping or a compaction, no move
+}
+
+func (p armedPlan) trigger() string {
+	if p.full {
+		return store.TriggerFull
+	}
+	return store.TriggerIdle
 }
 
 // evalArmedPolicy tells what the time of the armed pane l brings.

@@ -21,13 +21,6 @@ import (
 // to the session the pane ends up in: as context of the first prompt it
 // takes (deliver), which the watcher types when there are any (wakeStep).
 
-// held is one prompt held from a session while its pane moves.
-type held struct {
-	At     int64  `json:"at"` // unix ms
-	From   string `json:"from"`
-	Prompt string `json:"prompt"`
-}
-
 // The files of held prompts in a session's handoff folder: those that
 // wait, one JSON line each; those given to the agent's hook and not yet
 // seen in its transcript; those seen; and a note too long for a hook.
@@ -159,7 +152,7 @@ func (e *Env) give(h spec.PromptHolder, ev spec.Event, dir string, d delivering)
 	d.Note = missed(d.Held)
 	if len(d.Note) > h.ContextMax() {
 		path := filepath.Join(dir, missedFile)
-		if err := files.Write(path, []byte(d.Note+"\n")); err != nil {
+		if err := store.ReplaceFile(path, []byte(d.Note+"\n")); err != nil {
 			return err
 		}
 		d.Note = missedHead + "\n\n" + fmt.Sprintf(tooLong, path)
@@ -172,7 +165,7 @@ func (e *Env) give(h spec.PromptHolder, ev spec.Event, dir string, d delivering)
 	if err != nil {
 		return err
 	}
-	if err := files.Write(filepath.Join(dir, deliveringFile), data); err != nil {
+	if err := store.ReplaceFile(filepath.Join(dir, deliveringFile), data); err != nil {
 		return err
 	}
 	if err := files.Remove(held); err != nil {
@@ -283,7 +276,7 @@ func putBack(dir string, hs []held) error {
 	if err != nil {
 		return err
 	}
-	if err := files.Write(filepath.Join(dir, heldFile), lines); err != nil {
+	if err := store.ReplaceFile(filepath.Join(dir, heldFile), lines); err != nil {
 		return err
 	}
 	return files.Remove(filepath.Join(dir, deliveringFile))

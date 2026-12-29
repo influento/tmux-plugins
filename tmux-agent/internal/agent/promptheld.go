@@ -186,7 +186,7 @@ func (e *Env) writeHeld(ctx context.Context, pane, path string, ps []heldPrompt)
 	} else if err = files.PrivateDir(filepath.Dir(path)); err == nil {
 		var b []byte
 		if b, err = json.Marshal(ps); err == nil {
-			err = files.Write(path, b)
+			err = store.ReplaceFile(path, b)
 		}
 	}
 	if err != nil {
@@ -646,7 +646,7 @@ func (e *Env) consumeTyped(ctx context.Context, path, id string) {
 		return
 	}
 	if b, err := json.Marshal(ps); err == nil {
-		_ = files.Write(path, b)
+		_ = store.ReplaceFile(path, b)
 	}
 }
 
@@ -768,7 +768,7 @@ func (e *Env) pruneHeldFiles(ctx context.Context, server int, livePanes map[stri
 			} else if b, err := json.Marshal(kept); err != nil {
 				errs = append(errs, err)
 			} else {
-				errs = append(errs, files.Write(s.path, b))
+				errs = append(errs, store.ReplaceFile(s.path, b))
 			}
 		default:
 			errs = append(errs, e.dropHeldFile(s.pane, s.path, "the pane closed"))

@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"time"
 )
 
 // The logs that analytics read: what no transcript of an agent's holds. One
@@ -19,35 +18,6 @@ const (
 	handoffLog = "handoffs.jsonl"
 	markLog    = "marks.jsonl"
 )
-
-// Reading is what an agent told of how much of its account's limits is
-// used.
-type Reading struct {
-	At    time.Time `json:"at"`
-	Agent string    `json:"agent"`
-	// Group names the limits of an agent with more than one set (agy's
-	// Gemini models, and its Claude and GPT models); "" for one set.
-	Group    string `json:"group,omitempty"`
-	Session  string `json:"session"`
-	FiveHour *Limit `json:"five_hour,omitempty"`
-	SevenDay *Limit `json:"seven_day,omitempty"`
-}
-
-// Limit is how much of a limit is used, and when it resets.
-type Limit struct {
-	Used   float64    `json:"used_percent"`
-	Resets *time.Time `json:"resets_at,omitempty"`
-}
-
-// tells reports whether l tells what o does not; nil tells nothing.
-func (l *Limit) tells(o *Limit) bool { return l != nil && (o == nil || !l.equal(o)) }
-
-func (l *Limit) equal(o *Limit) bool {
-	if l.Resets == nil || o.Resets == nil {
-		return l.Used == o.Used && l.Resets == o.Resets
-	}
-	return l.Used == o.Used && l.Resets.Equal(*o.Resets)
-}
 
 // AddReading appends r to the usage log, unless the last line of its agent
 // and group tells all it tells. The caller holds the lock.
@@ -74,47 +44,6 @@ func (s *Store) Readings() ([]Reading, error) {
 	return ReadRows[Reading](filepath.Join(s.Dir, usageLog))
 }
 
-// Handoff is a line about auto-handoff: what came of a move or a skip, or
-// what came after a move made.
-type Handoff struct {
-	At   time.Time   `json:"at"`
-	What HandoffWhat `json:"what"`
-	// Agent and Pane are where it happened.
-	Agent string `json:"agent,omitempty"`
-	Pane  string `json:"pane"`
-	// Old and New are the sessions; New is empty when none was made yet.
-	Old     string `json:"old"`
-	New     string `json:"new,omitempty"`
-	Trigger string `json:"trigger,omitempty"`
-	// Before and After are the context in tokens, when the move (or the
-	// skip) began and after the first turn of the new session.
-	Before int64  `json:"context_before,omitempty"`
-	After  int64  `json:"context_after,omitempty"`
-	From   string `json:"from,omitempty"` // who sent the first prompt
-	Why    string `json:"why,omitempty"`  // of a stop, a lost switch or a skip
-}
-
-// HandoffWhat is what a line of the handoff log is about.
-type HandoffWhat string
-
-// What a line of the handoff log is about.
-const (
-	HandoffMoved   HandoffWhat = "moved"
-	HandoffStopped HandoffWhat = "stopped"
-	HandoffLost    HandoffWhat = "lost" // a switch not seen; moved comes after it when it was late
-	HandoffUndone  HandoffWhat = "undone"
-	HandoffSkipped HandoffWhat = "skipped"
-	HandoffPrompt  HandoffWhat = "prompt" // the new session's first
-	HandoffTurn    HandoffWhat = "turn"   // the end of that prompt's turn
-)
-
-// What starts a move: the cache is about to go cold, or the context is
-// full.
-const (
-	TriggerIdle = "idle"
-	TriggerFull = "full"
-)
-
 // AddHandoff appends h to the handoff log.
 func (s *Store) AddHandoff(h Handoff) error {
 	return AppendRows(filepath.Join(s.Dir, handoffLog), h)
@@ -123,12 +52,6 @@ func (s *Store) AddHandoff(h Handoff) error {
 // Handoffs reads the handoff log, the oldest line first.
 func (s *Store) Handoffs() ([]Handoff, error) {
 	return ReadRows[Handoff](filepath.Join(s.Dir, handoffLog))
-}
-
-// Mark is the user's note that something changed at a time.
-type Mark struct {
-	At   time.Time `json:"at"`
-	Text string    `json:"text"`
 }
 
 // AddMark appends m to the marks.

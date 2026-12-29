@@ -36,13 +36,6 @@ func runsTag(r Row, p Panel) string {
 	return strings.Join(parts, " ")
 }
 
-// The context shares from which the panel warns: in the failed colour,
-// then in the needs-you colour.
-const (
-	contextWarn     = 80
-	contextCritical = 95
-)
-
 // gaugeOf is a row's context share as the panel shows it before the age,
 // and its colour: dim, then warning near the limit; "" for unknown.
 func gaugeOf(r Row, col Colours) (text, colour string) {
@@ -50,17 +43,6 @@ func gaugeOf(r Row, col Colours) (text, colour string) {
 		return "", ""
 	}
 	return strconv.Itoa(r.Context) + "%", col.OfShare(r.Context)
-}
-
-// OfShare is the colour of a context share, in percent.
-func (c Colours) OfShare(percent int) string {
-	switch {
-	case percent >= contextCritical:
-		return c.NeedsYou
-	case percent >= contextWarn:
-		return c.Failed
-	}
-	return c.Dim
 }
 
 // maxModel is the longest name the model column shows; a longer one stays
