@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -738,11 +739,11 @@ func (e *Env) endedSubagents(ctx context.Context, a Agent, l live) error {
 // nestedFor brings the pane's list of nested runs up to date, ends its
 // held turn when they all ended, and returns their pids.
 func (e *Env) nestedFor(ctx context.Context, pane string, l live) (pids []int, ended bool, err error) {
-	tree := processTree()
+	tree := proc.ProcessTree()
 	if tree == nil {
 		return nil, false, nil
 	}
-	pids, changed, ended, err := e.syncNested(ctx, pane, l.panePid, l.nested, l.heldBy, e.Registry.ProcessNames(), tree, processTree)
+	pids, changed, ended, err := e.syncNested(ctx, pane, l.panePid, l.nested, l.heldBy, e.Registry.ProcessNames(), tree, proc.ProcessTree)
 	if changed {
 		e.changed(ctx)
 	}
@@ -761,7 +762,7 @@ func (e *Env) WatchAll(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var tree map[int][]proc
+	var tree proc.Tree
 	names := e.Registry.ProcessNames()
 	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.SplitN(line, "\x1f", 4)
@@ -777,11 +778,11 @@ func (e *Env) WatchAll(ctx context.Context) error {
 			continue
 		}
 		if tree == nil {
-			if tree = processTree(); tree == nil {
+			if tree = proc.ProcessTree(); tree == nil {
 				return nil // no process table to find the agents in
 			}
 		}
-		if pid := firstAgentBelow(panePid, names, tree); pid > 0 {
+		if pid := proc.FirstAgentBelow(panePid, names, tree); pid > 0 {
 			e.Watcher(a, f[0], pid)
 		}
 	}
@@ -795,6 +796,6 @@ func startFolder(pid int) string {
 		dir, _ := os.Getwd() // unknown: the session's folder stands in
 		return dir
 	}
-	dir, _ := os.Readlink(filepath.Join(procRoot, strconv.Itoa(pid), "cwd")) // the same
+	dir, _ := os.Readlink(filepath.Join(proc.Root, strconv.Itoa(pid), "cwd")) // the same
 	return dir
 }

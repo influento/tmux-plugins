@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
@@ -116,12 +117,12 @@ func TestSyncNested(t *testing.T) {
 	}
 	names := e.Registry.ProcessNames()
 	const shellPid, agentPid, nestedPid = 100, 200, 300
-	runningTree := map[int][]proc{
-		shellPid: {{pid: agentPid, ppid: shellPid, state: 'S', comm: "fakeagent"}},
-		agentPid: {{pid: nestedPid, ppid: agentPid, state: 'S', comm: "fakeagent"}},
+	runningTree := proc.Tree{
+		shellPid: {{PID: agentPid, PPID: shellPid, State: 'S', Comm: "fakeagent"}},
+		agentPid: {{PID: nestedPid, PPID: agentPid, State: 'S', Comm: "fakeagent"}},
 	}
 
-	pids, changed, ended, err := e.syncNested(ctx, e.Pane, shellPid, nil, "", names, runningTree, func() map[int][]proc { return runningTree })
+	pids, changed, ended, err := e.syncNested(ctx, e.Pane, shellPid, nil, "", names, runningTree, func() proc.Tree { return runningTree })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestSyncNested(t *testing.T) {
 		t.Fatalf("nested = %q, want fakeagent", got)
 	}
 
-	pids, changed, ended, err = e.syncNested(ctx, e.Pane, shellPid, []string{"fakeagent"}, "", names, runningTree, func() map[int][]proc { return runningTree })
+	pids, changed, ended, err = e.syncNested(ctx, e.Pane, shellPid, []string{"fakeagent"}, "", names, runningTree, func() proc.Tree { return runningTree })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,10 +144,10 @@ func TestSyncNested(t *testing.T) {
 	if err := e.paneOpts(ctx, map[string]string{optHeld: heldRuns}); err != nil {
 		t.Fatal(err)
 	}
-	idleTree := map[int][]proc{
-		shellPid: {{pid: agentPid, ppid: shellPid, state: 'S', comm: "fakeagent"}},
+	idleTree := proc.Tree{
+		shellPid: {{PID: agentPid, PPID: shellPid, State: 'S', Comm: "fakeagent"}},
 	}
-	pids, changed, ended, err = e.syncNested(ctx, e.Pane, shellPid, []string{"fakeagent"}, heldRuns, names, idleTree, func() map[int][]proc { return idleTree })
+	pids, changed, ended, err = e.syncNested(ctx, e.Pane, shellPid, []string{"fakeagent"}, heldRuns, names, idleTree, func() proc.Tree { return idleTree })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,14 +170,14 @@ func TestSyncNestedReadsAgain(t *testing.T) {
 	e, _, _, s := subEnv(t)
 	names := []string{"fakeagent"}
 	const shellPid, agentPid, nestedPid = 100, 200, 300
-	idle := map[int][]proc{shellPid: {{pid: agentPid, ppid: shellPid, state: 'S', comm: "fakeagent"}}}
-	running := map[int][]proc{
+	idle := proc.Tree{shellPid: {{PID: agentPid, PPID: shellPid, State: 'S', Comm: "fakeagent"}}}
+	running := proc.Tree{
 		shellPid: idle[shellPid],
-		agentPid: {{pid: nestedPid, ppid: agentPid, state: 'S', comm: "fakeagent"}},
+		agentPid: {{PID: nestedPid, PPID: agentPid, State: 'S', Comm: "fakeagent"}},
 	}
 	e.LockPath = filepath.Join(s.RuntimeDir, "lock")
-	fresh := func(tree map[int][]proc) func() map[int][]proc {
-		return func() map[int][]proc {
+	fresh := func(tree proc.Tree) func() proc.Tree {
+		return func() proc.Tree {
 			// Not TryLock: see unlockedGitEnv.
 			ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 			defer cancel()
@@ -223,20 +224,20 @@ func (a answerAgent) Answers(string, int) []Answer { return []Answer{a.answer} }
 
 // runProcs returns a process tree with one run alive below the pane's agent:
 // the test's own process, under the agent's name.
-func runProcs(t *testing.T, e *Env) func() map[int][]proc {
+func runProcs(t *testing.T, e *Env) func() proc.Tree {
 	t.Helper()
 	l, err := e.readLive(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := readProc(os.Getpid())
+	run, err := proc.ReadProc(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	run.comm = "fakeagent"
+	run.Comm = "fakeagent"
 	const agentPid = -1 // in the tree alone
-	return func() map[int][]proc {
-		return map[int][]proc{l.panePid: {{pid: agentPid, comm: "fakeagent"}}, agentPid: {run}}
+	return func() proc.Tree {
+		return proc.Tree{l.panePid: {{PID: agentPid, Comm: "fakeagent"}}, agentPid: {run}}
 	}
 }
 

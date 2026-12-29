@@ -15,23 +15,23 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/agentbox"
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/ui"
 )
 
 type procsListJSON struct {
-	Version int             `json:"version"`
-	Boxes   []agent.BoxInfo `json:"boxes"`
+	Version int            `json:"version"`
+	Boxes   []proc.BoxInfo `json:"boxes"`
 }
 
 type boxGivenJSON struct {
-	Version   int                `json:"version"`
-	SourceBox string             `json:"source_box"`
-	TargetBox string             `json:"target_box"`
-	Pane      string             `json:"pane"`
-	Window    string             `json:"window"`
-	Processes []agent.BoxProcess `json:"processes"`
+	Version   int               `json:"version"`
+	SourceBox string            `json:"source_box"`
+	TargetBox string            `json:"target_box"`
+	Pane      string            `json:"pane"`
+	Window    string            `json:"window"`
+	Processes []proc.BoxProcess `json:"processes"`
 }
 
 type boxKilledJSON struct {
@@ -69,7 +69,7 @@ func (a *app) procsCommand(args []string) error {
 		return err
 	}
 	if filterBox != "" {
-		var kept []agent.BoxInfo
+		var kept []proc.BoxInfo
 		for _, b := range boxes {
 			if b.Box == filterBox {
 				kept = append(kept, b)
@@ -78,7 +78,7 @@ func (a *app) procsCommand(args []string) error {
 		boxes = kept
 	}
 	if boxes == nil {
-		boxes = []agent.BoxInfo{}
+		boxes = []proc.BoxInfo{}
 	}
 	if *asJSON {
 		return json.NewEncoder(a.stdout).Encode(procsListJSON{Version: contractVersion, Boxes: boxes})
@@ -227,7 +227,7 @@ func (a *app) boxGiveCommand(args []string) error {
 	return nil
 }
 
-func formatGivenProcesses(from string, procs []agent.BoxProcess) string {
+func formatGivenProcesses(from string, procs []proc.BoxProcess) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You now own %d process(es) moved from %s into your box:", len(procs), from)
 	for _, p := range procs {
@@ -346,7 +346,7 @@ func (a *app) panelBoxes(ctx context.Context, now int64) (live map[string][]atte
 		}
 		detached = append(detached, attention.DetachedBox{
 			Box:      b.Box,
-			Commands: agent.MainCommands(b.Processes, 3),
+			Commands: proc.MainCommands(b.Processes, 3),
 			Window:   b.Window,
 			WindowID: winID,
 			Cwd:      b.Cwd,
@@ -358,8 +358,8 @@ func (a *app) panelBoxes(ctx context.Context, now int64) (live map[string][]atte
 	return live, detached
 }
 
-func (a *app) spawnNotifyLeftover(window, box string, procs []agent.BoxProcess) {
-	cmds := strings.Join(agent.MainCommands(procs, 4), ", ")
+func (a *app) spawnNotifyLeftover(window, box string, procs []proc.BoxProcess) {
+	cmds := strings.Join(proc.MainCommands(procs, 4), ", ")
 	if cmds == "" {
 		cmds = box
 	}

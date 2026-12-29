@@ -6,6 +6,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -73,7 +74,7 @@ func (e *Env) gitLabelOf(ctx context.Context, cwd string, start func() string) a
 // agentFolder is the folder the agent process below panePid runs in; "" when
 // none runs.
 func (e *Env) agentFolder(panePid int) string {
-	if pid := firstAgentBelow(panePid, e.Registry.ProcessNames(), processTree()); pid > 0 {
+	if pid := proc.FirstAgentBelow(panePid, e.Registry.ProcessNames(), proc.ProcessTree()); pid > 0 {
 		return startFolder(pid)
 	}
 	return ""

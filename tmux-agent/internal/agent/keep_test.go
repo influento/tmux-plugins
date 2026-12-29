@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
@@ -169,13 +170,13 @@ func TestFullCompactFails(t *testing.T) {
 	s, e := keepPane(t, now)
 	a := compacter{keeper: keeper{Generic: "fakeagent", expiry: now.Add(2 * time.Hour)}}
 	l := liveNow(t, e, a, "92", now.Add(-6*time.Minute))
-	p, err := readProc(os.Getpid())
+	p, err := proc.ReadProc(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
 	k := keep{
 		Kind: keepCompact, Step: keepIsTyped, Typed: now.Add(-5 * time.Minute).UnixMilli(), Deadline: now.UnixMilli(),
-		Pid: os.Getpid(), Start: p.start, Session: "s-1", Agent: a.Name(),
+		Pid: os.Getpid(), Start: p.Start, Session: "s-1", Agent: a.Name(),
 	}
 	if err := e.keepStep(context.Background(), &watchState{a: a, process: os.Getpid()}, a, l, k); err != nil {
 		t.Fatal(err)
@@ -198,13 +199,13 @@ func TestCompactDoneSchedulesLook(t *testing.T) {
 	s, e := keepPane(t, now)
 	a := compacter{keeper: keeper{Generic: "fakeagent", expiry: now.Add(time.Hour)}, done: true}
 	l := liveNow(t, e, a, "92", now.Add(-time.Minute))
-	p, err := readProc(os.Getpid())
+	p, err := proc.ReadProc(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
 	k := keep{
 		Kind: keepCompact, Step: keepIsTyped, Typed: now.Add(-10 * time.Second).UnixMilli(), Deadline: now.Add(time.Minute).UnixMilli(),
-		Pid: os.Getpid(), Start: p.start, Session: "s-1", Agent: a.Name(),
+		Pid: os.Getpid(), Start: p.Start, Session: "s-1", Agent: a.Name(),
 	}
 	w := &watchState{a: a, process: os.Getpid()}
 	if err := e.keepStep(context.Background(), w, a, l, k); err != nil {
@@ -521,13 +522,13 @@ func TestCompactorOnlyAutoCompacts(t *testing.T) {
 		s, e := keepPane(t, now)
 		a := compacterOnly{Generic: "fakeagent"}
 		l := liveNow(t, e, a, "92", now.Add(-6*time.Minute))
-		p, err := readProc(os.Getpid())
+		p, err := proc.ReadProc(os.Getpid())
 		if err != nil {
 			t.Fatal(err)
 		}
 		k := keep{
 			Kind: keepCompact, Step: keepIsTyped, Typed: now.Add(-5 * time.Minute).UnixMilli(), Deadline: now.UnixMilli(),
-			Pid: os.Getpid(), Start: p.start, Session: "s-1", Agent: a.Name(),
+			Pid: os.Getpid(), Start: p.Start, Session: "s-1", Agent: a.Name(),
 		}
 		if err := e.keepStep(context.Background(), &watchState{a: a, process: os.Getpid()}, nil, l, k); err != nil {
 			t.Fatal(err)
@@ -729,14 +730,14 @@ func TestWarmRewindWithoutHandoffer(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	s, e := keepPane(t, now)
 	a := &rewinderOnly{Generic: "fakeagent", key: "Up"}
-	p, err := readProc(os.Getpid())
+	p, err := proc.ReadProc(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
 	l := liveNow(t, e, a, "25", now.Add(-time.Hour))
 	k := keep{
 		Kind: keepWarm, Step: keepIsAnswered, Typed: now.Add(-time.Second).UnixMilli(), Deadline: now.Add(time.Minute).UnixMilli(),
-		Pid: os.Getpid(), Start: p.start, Session: "s-1", Agent: a.Name(),
+		Pid: os.Getpid(), Start: p.Start, Session: "s-1", Agent: a.Name(),
 	}
 	w := &watchState{a: a, process: os.Getpid()}
 
@@ -882,12 +883,12 @@ func compactTestPane(t *testing.T, now *time.Time, onCheck func() bool) (*tmuxte
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := readProc(pid)
+	p, err := proc.ReadProc(pid)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := hookCompacter{
-		compacter: compacter{keeper: keeper{Generic: Generic(p.comm), expiry: now.Add(2 * time.Hour)}},
+		compacter: compacter{keeper: keeper{Generic: Generic(p.Comm), expiry: now.Add(2 * time.Hour)}},
 		onCheck:   onCheck,
 	}
 	e.Registry = NewRegistry(a)
@@ -980,7 +981,7 @@ func TestCompactTimeoutCleanup(t *testing.T) {
 func TestKeepStepScheduling(t *testing.T) {
 	t.Parallel()
 	now := time.Now().Truncate(time.Second)
-	p, err := readProc(os.Getpid())
+	p, err := proc.ReadProc(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -988,7 +989,7 @@ func TestKeepStepScheduling(t *testing.T) {
 		return keep{
 			Kind: kind, Step: step,
 			Typed: now.Add(-time.Second).UnixMilli(), Deadline: now.Add(left).UnixMilli(),
-			Pid: os.Getpid(), Start: p.start, Session: "s-1", Agent: "fakeagent",
+			Pid: os.Getpid(), Start: p.Start, Session: "s-1", Agent: "fakeagent",
 		}
 	}
 

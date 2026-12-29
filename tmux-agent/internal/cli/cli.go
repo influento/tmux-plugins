@@ -25,6 +25,7 @@ import (
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/agy"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/claude"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
@@ -464,7 +465,7 @@ func newApp(stdout, stderr io.Writer, getenv func(string) string) *app {
 	a.events = events.Log{Dir: store.StateDir(getenv), Limit: events.Limit}
 	a.debug = getenv("TMUX_AGENT_DEBUG") != ""
 	a.tmux = &tmux.Client{Timeout: 2 * time.Second}
-	a.core = &attention.Core{Tmux: a.tmux, Agents: a.reg.CommandNames(), Marks: marks(a.reg), Notify: a.spawnNotify, OwnerRuns: agent.OwnerRuns, Close: a.spawnClosing}
+	a.core = &attention.Core{Tmux: a.tmux, Agents: a.reg.CommandNames(), Marks: marks(a.reg), Notify: a.spawnNotify, OwnerRuns: proc.OwnerRuns, Close: a.spawnClosing}
 	a.env = &agent.Env{
 		Tmux: a.tmux, Core: a.core, Registry: a.reg,
 		Store:           &store.Store{Dir: store.StateDir(getenv), Log: a.logf},

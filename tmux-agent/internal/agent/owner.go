@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -80,8 +81,8 @@ func parseOwners(lines []string) (map[string]ownedPane, []ownedPane) {
 // runsAgent reports whether an agent process, stopped too, is at or below
 // the pane's first process, or the pane's launcher runs: its agent may
 // not have started yet.
-func (e *Env) runsAgent(p ownedPane, tree map[int][]proc) bool {
-	return launcherRunning(p.run) || (p.pid > 0 && hasAgentBelow(p.pid, e.Registry.ProcessNames(), tree))
+func (e *Env) runsAgent(p ownedPane, tree proc.Tree) bool {
+	return launcherRunning(p.run) || (p.pid > 0 && proc.HasAgentBelow(p.pid, e.Registry.ProcessNames(), tree))
 }
 
 // OwnerFor is what start records as the owner of the agent it opens from
@@ -96,7 +97,7 @@ func (e *Env) OwnerFor(ctx context.Context, pane string) (opts map[string]string
 		return nil, false, err
 	}
 	p, found := all[pane]
-	tree := processTree()
+	tree := proc.ProcessTree()
 	if !found || tree == nil || !e.runsAgent(p, tree) {
 		return nil, false, nil
 	}
@@ -127,7 +128,7 @@ func (e *Env) sweepOwners(ctx context.Context) error {
 	if err != nil || len(owned) == 0 {
 		return err
 	}
-	tree := processTree()
+	tree := proc.ProcessTree()
 	if tree == nil {
 		return nil // no process table to tell an ended agent by
 	}
@@ -162,7 +163,7 @@ func (e *Env) RenamedOwners(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	tree := processTree()
+	tree := proc.ProcessTree()
 	if tree == nil {
 		return nil
 	}
@@ -173,7 +174,7 @@ func (e *Env) RenamedOwners(ctx context.Context) error {
 // the agents it owns, where it changed: once the agent ends, the window
 // may take back an automatic name the owner never showed. The caller
 // holds the lock.
-func (e *Env) ownerNames(ctx context.Context, all map[string]ownedPane, owned []ownedPane, tree map[int][]proc) error {
+func (e *Env) ownerNames(ctx context.Context, all map[string]ownedPane, owned []ownedPane, tree proc.Tree) error {
 	for _, p := range owned {
 		o, found := all[p.owner]
 		if !found || o.window == p.ownerName || !e.runsAgent(o, tree) {
@@ -288,7 +289,7 @@ func (e *Env) Adopt(ctx context.Context, owner, pane string) error {
 	if err != nil {
 		return err
 	}
-	tree := processTree()
+	tree := proc.ProcessTree()
 	o, found := all[owner]
 	if !found || tree == nil || !e.runsAgent(o, tree) {
 		return ErrOwnerNoAgent

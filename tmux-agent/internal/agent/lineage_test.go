@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -121,9 +122,9 @@ func TestPruneNotes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	old := procRoot
-	procRoot = root
-	t.Cleanup(func() { procRoot = old })
+	old := proc.Root
+	proc.Root = root
+	t.Cleanup(func() { proc.Root = old })
 
 	notes := t.TempDir()
 	for _, n := range []string{"10-500", "11-599", "12-700", ".10-500.1", ".12-700.2", ".10-500", "junk"} {
@@ -169,10 +170,10 @@ func TestProcLineage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	old := procRoot
-	procRoot = root
-	t.Cleanup(func() { procRoot = old })
-	got, up := lineageFrom(self, []string{"fakeagent"}, fixtureServer)
+	old := proc.Root
+	proc.Root = root
+	t.Cleanup(func() { proc.Root = old })
+	got, up := lineageFrom(self, []string{"fakeagent"}, 1)
 	if got != "70-333" || up != "50-111" {
 		t.Errorf("lineage = %q, %q; want 70-333, 50-111", got, up)
 	}

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -365,11 +366,11 @@ func (e *Env) RunningPanes(ctx context.Context) ([]AgentPane, error) {
 	if err != nil {
 		return nil, err
 	}
-	names, tree := e.Registry.ProcessNames(), processTree()
+	names, tree := e.Registry.ProcessNames(), proc.ProcessTree()
 	if tree == nil {
-		return nil, fmt.Errorf("read process table %s", procRoot)
+		return nil, fmt.Errorf("read process table %s", proc.Root)
 	}
-	return slices.DeleteFunc(ps, func(p AgentPane) bool { return firstAgentBelow(p.Pid, names, tree) == 0 }), nil
+	return slices.DeleteFunc(ps, func(p AgentPane) bool { return proc.FirstAgentBelow(p.Pid, names, tree) == 0 }), nil
 }
 
 // RunningFor is the pane where the agent that sc goes to runs now.

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -179,8 +180,8 @@ func (e *Env) ClaimForPrompt(ctx context.Context, pane string, pr Prompt) (c Pro
 		}
 		return promptNone, "", err
 	}
-	tree := processTree()
-	if !l.isLive() || l.panePid == 0 || tree == nil || !runsAgentBelow(l.panePid, e.Registry.ProcessNames(), tree) {
+	tree := proc.ProcessTree()
+	if !l.isLive() || l.panePid == 0 || tree == nil || !proc.RunsAgentBelow(l.panePid, e.Registry.ProcessNames(), tree) {
 		return promptNone, "", ErrNoAgentRuns
 	}
 	if l.closing {

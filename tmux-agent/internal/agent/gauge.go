@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -240,7 +241,7 @@ func (e *Env) FillModels(ctx context.Context) error {
 		return err
 	}
 	filled := false
-	var tree map[int][]proc
+	var tree proc.Tree
 	names := e.Registry.ProcessNames()
 	for line := range strings.SplitSeq(out, "\n") {
 		f := strings.SplitN(line, "\x1f", 7)
@@ -252,11 +253,11 @@ func (e *Env) FillModels(ctx context.Context) error {
 			continue
 		}
 		if tree == nil {
-			if tree = processTree(); tree == nil {
+			if tree = proc.ProcessTree(); tree == nil {
 				return nil // no process table to find the agents in
 			}
 		}
-		if firstAgentBelow(panePid, names, tree) == 0 {
+		if proc.FirstAgentBelow(panePid, names, tree) == 0 {
 			continue
 		}
 		a, ok := e.Registry.Lookup(f[1])

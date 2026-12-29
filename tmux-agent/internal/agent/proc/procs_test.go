@@ -1,4 +1,4 @@
-package agent
+package proc
 
 import (
 	"fmt"
@@ -10,37 +10,23 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc/proctest"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
-// fakeProcs points procRoot at a process table of its own for one test.
-// Each process is pid: {ppid, state, comm, argv...}.
 // fixtureServer plays the tmux server in the fixtures: their panes' first
 // processes hang under pid 1.
 const fixtureServer = 1
 
+// fakeProcs points Root at a process table of its own for one test
+// (proctest.Table).
 func fakeProcs(t *testing.T, procs map[int][]string) {
 	t.Helper()
-	root := t.TempDir()
-	for pid, p := range procs {
-		dir := filepath.Join(root, strconv.Itoa(pid))
-		if err := os.Mkdir(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		stat := fmt.Sprintf("%d (%s) %s %s 1 1 0 -1", pid, p[2], p[1], p[0])
-		if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(stat), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		cmdline := strings.Join(p[3:], "\x00") + "\x00"
-		if err := os.WriteFile(filepath.Join(dir, "cmdline"), []byte(cmdline), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	old := procRoot
-	procRoot = root
+	old := Root
+	Root = proctest.Table(t, procs)
 	bootTimeRead.Store(0) // the cached one is another root's
 	t.Cleanup(func() {
-		procRoot = old
+		Root = old
 		bootTimeRead.Store(0)
 	})
 }
@@ -52,11 +38,11 @@ func TestBootTimeAfterFailedRead(t *testing.T) {
 	if got := bootTime(); got != 0 {
 		t.Fatalf("with no stat file: %d, want 0", got)
 	}
-	setStarts(t, 1700000000, nil)
+	proctest.SetStarts(t, Root, 1700000000, nil)
 	if got := bootTime(); got != 1700000000 {
 		t.Errorf("once it can be read: %d, want 1700000000", got)
 	}
-	setStarts(t, 1800000000, nil)
+	proctest.SetStarts(t, Root, 1800000000, nil)
 	if got := bootTime(); got != 1700000000 {
 		t.Errorf("after a good read: %d, want 1700000000 kept", got)
 	}
@@ -64,20 +50,20 @@ func TestBootTimeAfterFailedRead(t *testing.T) {
 
 func TestStartUnix(t *testing.T) {
 	fakeProcs(t, map[int][]string{12: {"1", "S", "node", "node"}})
-	if got := startUnix(proc{start: "250"}); got != 0 {
+	if got := StartUnix(Proc{Start: "250"}); got != 0 {
 		t.Errorf("with no boot time: %d, want 0", got)
 	}
 
 	fakeProcs(t, map[int][]string{12: {"1", "S", "node", "node"}})
-	setStarts(t, 1700000000, map[int]int64{12: 250})
-	p, err := readProc(12)
+	proctest.SetStarts(t, Root, 1700000000, map[int]int64{12: 250})
+	p, err := ReadProc(12)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := startUnix(p); got != 1700000002 {
+	if got := StartUnix(p); got != 1700000002 {
 		t.Errorf("start = %d, want 1700000002", got)
 	}
-	if got := startUnix(proc{}); got != 0 {
+	if got := StartUnix(Proc{}); got != 0 {
 		t.Errorf("with no start ticks: %d, want 0", got)
 	}
 }
@@ -86,17 +72,17 @@ func TestReadProc(t *testing.T) {
 	fakeProcs(t, map[int][]string{
 		7: {"3", "T", "a (b) c", "/opt/x/a (b) c", "--flag"},
 	})
-	p, err := readProc(7)
+	p, err := ReadProc(7)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.pid != 7 || p.ppid != 3 || p.state != 'T' || p.comm != "a (b) c" || !slices.Equal(p.argv, []string{"/opt/x/a (b) c", "--flag"}) {
+	if p.PID != 7 || p.PPID != 3 || p.State != 'T' || p.Comm != "a (b) c" || !slices.Equal(p.Argv, []string{"/opt/x/a (b) c", "--flag"}) {
 		t.Errorf("proc = %+v", p)
 	}
-	if !isStopped(7) {
+	if !IsStopped(7) {
 		t.Error("isStopped = false for state T")
 	}
-	if _, err := readProc(8); err == nil {
+	if _, err := ReadProc(8); err == nil {
 		t.Error("readProc of a missing process succeeded")
 	}
 }
@@ -105,24 +91,24 @@ func TestIsAgentProc(t *testing.T) {
 	names := []string{"claude"}
 	for _, c := range []struct {
 		name string
-		p    proc
+		p    Proc
 		want bool
 	}{
-		{"native binary", proc{comm: "claude", argv: []string{"claude"}}, true},
-		{"npm script under node", proc{comm: "node", argv: []string{"node", "/opt/bin/claude", "-p"}}, true},
-		{"a script under node, which names its main thread", proc{comm: "node-MainThread", argv: []string{"claude", "/opt/bin/claude"}}, true},
-		{"a script under a shell given the agent's name", proc{comm: "sh", argv: []string{"claude", "/opt/bin/claude"}}, true},
-		{"a script under an interpreter with another process name", proc{comm: "main", argv: []string{"/usr/bin/bun", "/opt/bin/claude"}}, true},
-		{"a script under a versioned interpreter", proc{comm: "python3.14", argv: []string{"python3.14", "/opt/bin/claude"}}, true},
-		{"an editor on a file named after the agent", proc{comm: "vim", argv: []string{"vim", "claude"}}, false},
-		{"a pager on a path named after the agent", proc{comm: "tail", argv: []string{"tail", "/srv/claude"}}, false},
-		{"the launcher, named after the agent", proc{comm: "tmux-agent", argv: []string{"claude", "run", "claude"}}, false},
-		{"a shell", proc{comm: "bash", argv: []string{"bash", "-c", "claude"}}, false},
-		{"no arguments", proc{comm: "node"}, false},
-		{"a zombie", proc{comm: "claude", state: 'Z', argv: []string{""}}, false},
+		{"native binary", Proc{Comm: "claude", Argv: []string{"claude"}}, true},
+		{"npm script under node", Proc{Comm: "node", Argv: []string{"node", "/opt/bin/claude", "-p"}}, true},
+		{"a script under node, which names its main thread", Proc{Comm: "node-MainThread", Argv: []string{"claude", "/opt/bin/claude"}}, true},
+		{"a script under a shell given the agent's name", Proc{Comm: "sh", Argv: []string{"claude", "/opt/bin/claude"}}, true},
+		{"a script under an interpreter with another process name", Proc{Comm: "main", Argv: []string{"/usr/bin/bun", "/opt/bin/claude"}}, true},
+		{"a script under a versioned interpreter", Proc{Comm: "python3.14", Argv: []string{"python3.14", "/opt/bin/claude"}}, true},
+		{"an editor on a file named after the agent", Proc{Comm: "vim", Argv: []string{"vim", "claude"}}, false},
+		{"a pager on a path named after the agent", Proc{Comm: "tail", Argv: []string{"tail", "/srv/claude"}}, false},
+		{"the launcher, named after the agent", Proc{Comm: "tmux-agent", Argv: []string{"claude", "run", "claude"}}, false},
+		{"a shell", Proc{Comm: "bash", Argv: []string{"bash", "-c", "claude"}}, false},
+		{"no arguments", Proc{Comm: "node"}, false},
+		{"a zombie", Proc{Comm: "claude", State: 'Z', Argv: []string{""}}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := isAgentProc(c.p, names); got != c.want {
+			if got := IsAgentProc(c.p, names); got != c.want {
 				t.Errorf("isAgentProc = %v, want %v", got, c.want)
 			}
 		})
@@ -143,7 +129,7 @@ func TestNestedProcs(t *testing.T) {
 		20: {"1", "S", "zsh", "zsh"},
 		21: {"20", "S", "vim", "vim"},
 	})
-	tree := processTree()
+	tree := ProcessTree()
 	for _, c := range []struct {
 		name string
 		pid  int
@@ -156,8 +142,8 @@ func TestNestedProcs(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var got []int
-			for _, p := range nestedProcs(c.pid, []string{"fakeagent"}, tree) {
-				got = append(got, p.pid)
+			for _, p := range NestedProcs(c.pid, []string{"fakeagent"}, tree) {
+				got = append(got, p.PID)
 			}
 			slices.Sort(got)
 			if !slices.Equal(got, c.want) {
@@ -226,16 +212,16 @@ func TestAgentArgsAndBelow(t *testing.T) {
 		{"npm script under node", 22, []string{"--resume", "x"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, ok := nearestAgentArgs(c.from, names, 0, fixtureServer)
+			got, ok := NearestAgentArgs(c.from, names, 0, fixtureServer)
 			if !ok || !slices.Equal(got, c.want) {
 				t.Errorf("nearestAgentArgs(%d) = %q, %v; want %q", c.from, got, ok, c.want)
 			}
 		})
 	}
-	if _, ok := nearestAgentArgs(41, names, 0, fixtureServer); ok {
+	if _, ok := NearestAgentArgs(41, names, 0, fixtureServer); ok {
 		t.Error("nearestAgentArgs found an agent above vim")
 	}
-	tree := processTree()
+	tree := ProcessTree()
 	for _, c := range []struct {
 		name string
 		pane int
@@ -246,7 +232,7 @@ func TestAgentArgsAndBelow(t *testing.T) {
 		{"no agent", 40, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := hasAgentBelow(c.pane, names, tree); got != c.want {
+			if got := HasAgentBelow(c.pane, names, tree); got != c.want {
 				t.Errorf("hasAgentBelow(%d) = %v, want %v", c.pane, got, c.want)
 			}
 		})
@@ -266,7 +252,7 @@ func TestFirstAgentBelow(t *testing.T) {
 		30: {"1", "S", "zsh", "zsh"},
 	})
 	names := []string{"fakeagent"}
-	tree := processTree()
+	tree := ProcessTree()
 	for _, c := range []struct {
 		name  string
 		pid   int
@@ -280,10 +266,10 @@ func TestFirstAgentBelow(t *testing.T) {
 		{"no agent", 30, 0, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := firstAgentBelow(c.pid, names, tree); got != c.first {
+			if got := FirstAgentBelow(c.pid, names, tree); got != c.first {
 				t.Errorf("firstAgentBelow(%d) = %d, want %d", c.pid, got, c.first)
 			}
-			if got := runsAgentBelow(c.pid, names, tree); got != c.runs {
+			if got := RunsAgentBelow(c.pid, names, tree); got != c.runs {
 				t.Errorf("runsAgentBelow(%d) = %v, want %v", c.pid, got, c.runs)
 			}
 		})
@@ -346,19 +332,9 @@ func TestProcLives(t *testing.T) {
 		{"a zombie", 8, "260", false},
 		{"gone", 9, "250", false},
 	} {
-		if got := procLives(tc.pid, tc.start); got != tc.want {
-			t.Errorf("%s: procLives(%d, %q) = %v, want %v", tc.name, tc.pid, tc.start, got, tc.want)
+		if got := Lives(tc.pid, tc.start); got != tc.want {
+			t.Errorf("%s: Lives(%d, %q) = %v, want %v", tc.name, tc.pid, tc.start, got, tc.want)
 		}
-	}
-	k := keep{Pid: 7, Start: "250"}
-	m := move{Pid: 7, Start: "250"}
-	if !k.processLives() || !m.processLives() {
-		t.Errorf("a live process: keep %v, move %v, want both true", k.processLives(), m.processLives())
-	}
-	k.Pid, m.Pid = 8, 8
-	k.Start, m.Start = "260", "260"
-	if k.processLives() || m.processLives() {
-		t.Errorf("a zombie: keep %v, move %v, want both false", k.processLives(), m.processLives())
 	}
 }
 
@@ -367,7 +343,7 @@ func TestProcLives(t *testing.T) {
 func fakeStarts(t *testing.T, starts map[int]int) {
 	t.Helper()
 	for pid, at := range starts {
-		path := filepath.Join(procRoot, strconv.Itoa(pid), "stat")
+		path := filepath.Join(Root, strconv.Itoa(pid), "stat")
 		stat, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -401,7 +377,7 @@ func TestOtherHooks(t *testing.T) {
 	t.Run("none", func(t *testing.T) {
 		fakeProcs(t, table)
 		fakeStarts(t, starts)
-		if got := otherHooks(20, names, fixtureServer); len(got) != 0 {
+		if got := OtherHooks(20, names, fixtureServer); len(got) != 0 {
 			t.Errorf("otherHooks = %v, want none", got)
 		}
 	})
@@ -414,7 +390,7 @@ func TestOtherHooks(t *testing.T) {
 		starts := maps.Clone(starts)
 		starts[21] = 5001
 		fakeStarts(t, starts)
-		if got := otherHooks(20, names, 40); len(got) != 0 { // no pane of server 40 runs them
+		if got := OtherHooks(20, names, 40); len(got) != 0 { // no pane of server 40 runs them
 			t.Errorf("otherHooks = %v, want none", got)
 		}
 	})
@@ -426,7 +402,7 @@ func TestOtherHooks(t *testing.T) {
 		starts := maps.Clone(starts)
 		starts[21], starts[30] = 5001, 5100
 		fakeStarts(t, starts)
-		if got := otherHooks(20, names, fixtureServer); !slices.Equal(got, []int{21}) {
+		if got := OtherHooks(20, names, fixtureServer); !slices.Equal(got, []int{21}) {
 			t.Errorf("otherHooks = %v, want [21]", got)
 		}
 	})
@@ -435,7 +411,7 @@ func TestOtherHooks(t *testing.T) {
 		fakeStarts(t, starts)
 		writeTaskChildren := func(tid int, kids string) {
 			t.Helper()
-			dir := filepath.Join(procRoot, "12", "task", strconv.Itoa(tid))
+			dir := filepath.Join(Root, "12", "task", strconv.Itoa(tid))
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -446,18 +422,18 @@ func TestOtherHooks(t *testing.T) {
 		writeTaskChildren(12, "20 22 23 ")
 
 		// Prefetch before the sibling Stop hook starts.
-		snap := processTree()
-		if slices.ContainsFunc(snap[12], func(p proc) bool { return p.pid == 21 }) {
+		snap := ProcessTree()
+		if slices.ContainsFunc(snap[12], func(p Proc) bool { return p.PID == 21 }) {
 			t.Fatal("prefetch unexpectedly contains sibling 21 before it started")
 		}
 
 		// Add processes after the prefetch:
 		// 21: new sibling hook, 24: exited (no /proc/24), 25: zombie,
 		// 26: PID reused under another parent, 27: unlisted in task/*/children
-		// (proving otherHooks reads task/*/children instead of scanning /proc).
+		// (proving OtherHooks reads task/*/children instead of scanning /proc).
 		addProc := func(pid, ppid int, state string, start int) {
 			t.Helper()
-			dir := filepath.Join(procRoot, strconv.Itoa(pid))
+			dir := filepath.Join(Root, strconv.Itoa(pid))
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -473,11 +449,11 @@ func TestOtherHooks(t *testing.T) {
 		addProc(27, 12, "S", 5001)
 		writeTaskChildren(100, "21 24 25 26 ")
 
-		if got := otherHooks(20, names, fixtureServer); !slices.Equal(got, []int{21}) {
+		if got := OtherHooks(20, names, fixtureServer); !slices.Equal(got, []int{21}) {
 			t.Errorf("otherHooks = %v, want [21]", got)
 		}
 	})
-	t.Run("falls back to processTree when task children unavailable", func(t *testing.T) {
+	t.Run("falls back to ProcessTree when task children unavailable", func(t *testing.T) {
 		table := maps.Clone(table)
 		table[21] = []string{"12", "S", "bash", "bash", ".claude/hooks/review"}
 		fakeProcs(t, table)
@@ -485,10 +461,10 @@ func TestOtherHooks(t *testing.T) {
 		starts[21] = 5001
 		fakeStarts(t, starts)
 		// task/<tid> exists without a children file (no CONFIG_PROC_CHILDREN).
-		if err := os.MkdirAll(filepath.Join(procRoot, "12", "task", "12"), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Join(Root, "12", "task", "12"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if got := otherHooks(20, names, fixtureServer); !slices.Equal(got, []int{21}) {
+		if got := OtherHooks(20, names, fixtureServer); !slices.Equal(got, []int{21}) {
 			t.Errorf("otherHooks = %v, want [21]", got)
 		}
 	})
@@ -520,18 +496,18 @@ func TestHookOutsideItsPane(t *testing.T) {
 		}
 	})
 	t.Run("arguments", func(t *testing.T) {
-		if got, ok := nearestAgentArgs(12, names, 0, server); !ok || !slices.Equal(got, []string{"--agent", "role-w"}) {
+		if got, ok := NearestAgentArgs(12, names, 0, server); !ok || !slices.Equal(got, []string{"--agent", "role-w"}) {
 			t.Errorf("the pane's agent's arguments = %q, %v; want [--agent role-w]", got, ok)
 		}
-		if got, ok := nearestAgentArgs(64, names, 0, server); ok {
+		if got, ok := NearestAgentArgs(64, names, 0, server); ok {
 			t.Errorf("a hook outside the pane has an agent with arguments %q", got)
 		}
 	})
 	t.Run("pid", func(t *testing.T) {
-		if got := nearestAgentPid(12, names, server); got != 11 {
+		if got := NearestAgentPid(12, names, server); got != 11 {
 			t.Errorf("the pane's agent = %d, want 11", got)
 		}
-		if got := nearestAgentPid(64, names, server); got != 0 {
+		if got := NearestAgentPid(64, names, server); got != 0 {
 			t.Errorf("a hook outside the pane has agent %d, want none", got)
 		}
 	})
@@ -547,7 +523,7 @@ func TestInAgentBox(t *testing.T) {
 	if err := st.SaveBox(store.BoxMeta{Box: "agent-200.scope", Agent: "claude", Window: "proj-b"}); err != nil {
 		t.Fatal(err)
 	}
-	e := &Env{Store: st}
+	e := &BoxEnv{Store: st}
 	const slice = "/user.slice/user-1000.slice/user@1000.service/agents.slice/"
 	for _, tc := range []struct {
 		path string

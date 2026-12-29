@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -14,30 +15,30 @@ import (
 
 // An agent can start other agents outside its own subagents: a script of
 // claude -p runs from a shell in the background, say. Their hooks are
-// dropped (NestedHook), so the pane learns of them from the process tree.
+// dropped (proc.NestedHook), so the pane learns of them from the process tree.
 // A pane lists them in attention.OptNested, and a turn that ends while
 // they run leaves the pane working and held (optHeld): the agent waits on
 // them, not on the user. When the last one ends, the turn is done.
 
 // nestedRuns are the agent processes that run below the agent of the pane
 // whose shell is pid; none when the process table cannot be read.
-func (e *Env) nestedRuns(pid int) []proc {
-	return e.nestedRunsIn(pid, processTree)
+func (e *Env) nestedRuns(pid int) []proc.Proc {
+	return e.nestedRunsIn(pid, proc.ProcessTree)
 }
 
 // nestedRunsAt is nestedRuns for a hook that can have read the tree ahead:
 // a run that ended while the hook waited for the lock is none.
-func (e *Env) nestedRunsAt(pid int, procs func() map[int][]proc) []proc {
+func (e *Env) nestedRunsAt(pid int, procs func() proc.Tree) []proc.Proc {
 	if procs == nil {
 		return e.nestedRuns(pid)
 	}
-	return slices.DeleteFunc(e.nestedRunsIn(pid, procs), func(r proc) bool {
-		now, err := readProc(r.pid)
-		return err != nil || now.start != r.start || now.state == 'Z'
+	return slices.DeleteFunc(e.nestedRunsIn(pid, procs), func(r proc.Proc) bool {
+		now, err := proc.ReadProc(r.PID)
+		return err != nil || now.Start != r.Start || now.State == 'Z'
 	})
 }
 
-func (e *Env) nestedRunsIn(pid int, tree func() map[int][]proc) []proc {
+func (e *Env) nestedRunsIn(pid int, tree func() proc.Tree) []proc.Proc {
 	if pid <= 0 {
 		return nil
 	}
@@ -45,11 +46,11 @@ func (e *Env) nestedRunsIn(pid int, tree func() map[int][]proc) []proc {
 	if procs == nil {
 		return nil
 	}
-	return nestedProcs(pid, e.Registry.ProcessNames(), procs)
+	return proc.NestedProcs(pid, e.Registry.ProcessNames(), procs)
 }
 
 // holdFor marks the pane's ended turn as held by runs, and lists them.
-func (e *Env) holdFor(ctx context.Context, pane string, l live, runs []proc) error {
+func (e *Env) holdFor(ctx context.Context, pane string, l live, runs []proc.Proc) error {
 	opts := map[string]string{optHeld: heldRuns}
 	names, roles := e.runsOf(runs)
 	listed := slices.Equal(l.nested, names)
@@ -78,8 +79,8 @@ func (e *Env) changed(ctx context.Context) {
 // written comes from the pane and from fresh, a new read of the processes,
 // under the lock. It returns the running nested processes' pids, whether the
 // pane's listed runs changed, and whether a held turn was ended.
-func (e *Env) syncNested(ctx context.Context, pane string, panePid int, listed []string, heldBy string, names []string, tree map[int][]proc, fresh func() map[int][]proc) (pids []int, changed, ended bool, err error) {
-	procs := nestedProcs(panePid, names, tree)
+func (e *Env) syncNested(ctx context.Context, pane string, panePid int, listed []string, heldBy string, names []string, tree proc.Tree, fresh func() proc.Tree) (pids []int, changed, ended bool, err error) {
+	procs := proc.NestedProcs(panePid, names, tree)
 	runs, _ := e.runsOf(procs)
 	if slices.Equal(runs, listed) && (heldBy != heldRuns || len(runs) > 0) {
 		return pidsOf(procs), false, false, nil
@@ -92,7 +93,7 @@ func (e *Env) syncNested(ctx context.Context, pane string, panePid int, listed [
 	if tree = fresh(); tree == nil {
 		return nil, false, false, nil
 	}
-	procs = nestedProcs(panePid, names, tree)
+	procs = proc.NestedProcs(panePid, names, tree)
 	runs, roles := e.runsOf(procs)
 	if !slices.Equal(runs, l.nested) {
 		if err := e.optsOf(ctx, pane, map[string]string{attention.OptNested: strings.Join(runs, " "), attention.OptNestedRoles: roles}); err != nil {
@@ -111,10 +112,10 @@ func (e *Env) syncNested(ctx context.Context, pane string, panePid int, listed [
 	return pidsOf(procs), changed, ended, nil
 }
 
-func pidsOf(procs []proc) []int {
+func pidsOf(procs []proc.Proc) []int {
 	var pids []int
 	for _, p := range procs {
-		pids = append(pids, p.pid)
+		pids = append(pids, p.PID)
 	}
 	return pids
 }
@@ -145,14 +146,14 @@ func (e *Env) SweepNested(ctx context.Context) error {
 	if len(panes) == 0 {
 		return nil
 	}
-	tree := processTree()
+	tree := proc.ProcessTree()
 	if tree == nil {
 		return nil
 	}
 	names := e.Registry.ProcessNames()
 	listed := false
 	for _, p := range panes {
-		_, ch, _, err := e.syncNested(ctx, p.id, p.pid, p.nested, p.heldBy, names, tree, processTree)
+		_, ch, _, err := e.syncNested(ctx, p.id, p.pid, p.nested, p.heldBy, names, tree, proc.ProcessTree)
 		if ch {
 			listed = true
 		}
@@ -162,7 +163,7 @@ func (e *Env) SweepNested(ctx context.Context) error {
 		if p.heldBy == heldHooks {
 			// A watcher ends it when the agent goes idle; this is for a
 			// pane whose watcher is gone.
-			if err := e.endHooksHeldIdle(ctx, p.id, firstAgentBelow(p.pid, names, tree)); err != nil && !isGone(err) {
+			if err := e.endHooksHeldIdle(ctx, p.id, proc.FirstAgentBelow(p.pid, names, tree)); err != nil && !isGone(err) {
 				return err
 			}
 		}

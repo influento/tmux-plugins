@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -474,13 +475,13 @@ func (e *Env) skip(ctx context.Context, l live, m move, why, cold string) error 
 // fire starts the move m: its record is there before the prompt is, so that
 // the hook holds what comes from then on. why is why none started.
 func (e *Env) fire(ctx context.Context, w *watchState, h spec.HandoffTurner, l live, o handoffOpts, m move) (why string, err error) {
-	p, err := readProc(w.process)
+	p, err := proc.ReadProc(w.process)
 	if err != nil {
 		return "the agent is gone", nil
 	}
 	now := e.now()
 	m.Step, m.Deadline = moveTyped, now.Add(o.timeout).UnixMilli()
-	m.Pid, m.Start = w.process, p.start
+	m.Pid, m.Start = w.process, p.Start
 	m.OldTranscript, m.Cwd = l.transcript, l.cwd
 	m.Prompt, m.Typed = cmp.Or(o.prompt, h.HandoffPrompt()), now.UnixMilli()
 	path := e.movePath(m)
@@ -816,11 +817,11 @@ func (e *Env) switchingStep(ctx context.Context, w *watchState, h spec.SessionTe
 func (e *Env) asAgent(pid int) *Env {
 	we := *e
 	we.AgentArgs = func(names []string, _ int) ([]string, bool) {
-		p, err := readProc(pid)
+		p, err := proc.ReadProc(pid)
 		if err != nil {
 			return nil, false
 		}
-		return agentArgs(p, names), true
+		return proc.AgentArgs(p, names), true
 	}
 	return &we
 }
@@ -1017,7 +1018,7 @@ func (e *Env) HandoffUndo(ctx context.Context, a Agent) error {
 	case e.moving(l):
 		return errors.New("the pane is moving to a new session")
 	}
-	pid := firstAgentBelow(l.panePid, e.Registry.ProcessNames(), processTree())
+	pid := proc.FirstAgentBelow(l.panePid, e.Registry.ProcessNames(), proc.ProcessTree())
 	if pid <= 0 {
 		return ErrNoAgentRuns
 	}

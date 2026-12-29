@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -98,11 +99,11 @@ func ProcStart(pid int) string {
 	if pid <= 0 {
 		return ""
 	}
-	p, err := readProc(pid)
+	p, err := proc.ReadProc(pid)
 	if err != nil {
 		return ""
 	}
-	return p.start
+	return p.Start
 }
 
 // JobProcessAlive reports whether a managed job's runner process is still alive.
@@ -111,11 +112,11 @@ func JobProcessAlive(pid int, startTicks string) bool {
 	if pid <= 0 {
 		return false
 	}
-	p, err := readProc(pid)
-	if err != nil || p.state == 'Z' || p.state == 'X' {
+	p, err := proc.ReadProc(pid)
+	if err != nil || p.State == 'Z' || p.State == 'X' {
 		return false
 	}
-	return startTicks == "" || p.start == startTicks
+	return startTicks == "" || p.Start == startTicks
 }
 
 // liveManagedJobs returns the live managed jobs in the store, pruning any

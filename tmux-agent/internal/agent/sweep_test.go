@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
@@ -51,7 +52,7 @@ func TestSweepLabelsDirectAgent(t *testing.T) {
 	}
 	var agentPid int
 	tmuxtest.WaitFor(t, 5*time.Second, "the agent", func() bool {
-		agentPid = firstAgentBelow(panePid, []string{"fakeagent"}, processTree())
+		agentPid = proc.FirstAgentBelow(panePid, []string{"fakeagent"}, proc.ProcessTree())
 		return agentPid > 0 && show(pane, "#{pane_current_command}") == "fakeagent"
 	})
 

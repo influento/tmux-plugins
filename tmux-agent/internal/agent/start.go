@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
@@ -133,8 +134,8 @@ func (e *Env) AgentDir(ctx context.Context, pane string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if tree := processTree(); tree != nil {
-			pid = firstAgentBelow(atoi(strings.TrimSpace(out)), e.Registry.ProcessNames(), tree)
+		if tree := proc.ProcessTree(); tree != nil {
+			pid = proc.FirstAgentBelow(atoi(strings.TrimSpace(out)), e.Registry.ProcessNames(), tree)
 		}
 	}
 	return startFolder(pid), nil

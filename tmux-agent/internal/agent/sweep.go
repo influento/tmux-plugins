@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -208,13 +209,13 @@ func (e *Env) sweepLocked(ctx context.Context, maybe, direct []sweepPane) (adopt
 	// The processes are read under the lock: an agent that starts in the
 	// pane now is there before its first hook can write.
 	defer e.lock(ctx)()
-	tree := processTree()
+	tree := proc.ProcessTree()
 	if tree == nil {
 		return nil, nil // no process table to tell a gone agent by
 	}
 	names := e.Registry.ProcessNames()
 	for _, p := range direct {
-		p.dir, err = e.adoptDirect(ctx, p.id, p.agent, firstAgentBelow(p.pid, names, tree))
+		p.dir, err = e.adoptDirect(ctx, p.id, p.agent, proc.FirstAgentBelow(p.pid, names, tree))
 		if err != nil && !isGone(err) {
 			return adopted, err
 		}
@@ -223,7 +224,7 @@ func (e *Env) sweepLocked(ctx context.Context, maybe, direct []sweepPane) (adopt
 		}
 	}
 	for _, p := range maybe {
-		if p.pid > 0 && hasAgentBelow(p.pid, names, tree) || e.wasKilled(p.agent, p.session) {
+		if p.pid > 0 && proc.HasAgentBelow(p.pid, names, tree) || e.wasKilled(p.agent, p.session) {
 			continue
 		}
 		l, err := e.liveOf(ctx, p.id)
@@ -318,8 +319,8 @@ func launcherRunning(run string) bool {
 	if err != nil || pid <= 0 {
 		return false
 	}
-	l, err := readProc(pid)
-	return err == nil && l.comm == launcherName && l.state != 'Z'
+	l, err := proc.ReadProc(pid)
+	return err == nil && l.Comm == proc.LauncherName && l.State != 'Z'
 }
 
 // wasKilled reports whether the session's record says its run was killed,

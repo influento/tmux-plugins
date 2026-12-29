@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
@@ -244,7 +245,7 @@ func TestGitRunsWithoutTheLock(t *testing.T) {
 				t.Fatal(err)
 			}
 			tmuxtest.WaitFor(t, 5*time.Second, "the agent", func() bool {
-				return firstAgentBelow(pid, a.ProcessNames(), processTree()) > 0 &&
+				return proc.FirstAgentBelow(pid, a.ProcessNames(), proc.ProcessTree()) > 0 &&
 					s.Display(t, pane, "#{pane_current_command}") == "fakeagent"
 			})
 			e, reads := unlockedGitEnv(t, s, a, "", func() {

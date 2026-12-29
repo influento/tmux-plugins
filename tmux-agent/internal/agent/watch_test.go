@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
@@ -140,10 +141,10 @@ func TestWatch(t *testing.T) {
 	names := []string{"fakeagent"}
 	var agentPid, runPid int
 	tmuxtest.WaitFor(t, 5*time.Second, "the agent and its run", func() bool {
-		tree := processTree()
-		agentPid = firstAgentBelow(panePid, names, tree)
-		if runs := nestedProcs(panePid, names, tree); len(runs) == 1 {
-			runPid = runs[0].pid
+		tree := proc.ProcessTree()
+		agentPid = proc.FirstAgentBelow(panePid, names, tree)
+		if runs := proc.NestedProcs(panePid, names, tree); len(runs) == 1 {
+			runPid = runs[0].PID
 		}
 		return agentPid > 0 && runPid > 0
 	})
@@ -387,7 +388,7 @@ func TestWatchAll(t *testing.T) {
 			t.Fatal(err)
 		}
 		tmuxtest.WaitFor(t, 5*time.Second, "the agent", func() bool {
-			return firstAgentBelow(pid, []string{"fakeagent"}, processTree()) == pid
+			return proc.FirstAgentBelow(pid, []string{"fakeagent"}, proc.ProcessTree()) == pid
 		})
 		return pane, pid
 	}
@@ -1291,15 +1292,15 @@ func TestWatchAgentExitNotDropped(t *testing.T) {
 	var agentPid int
 	var runPids []int
 	tmuxtest.WaitFor(t, 5*time.Second, "the agent and its nested runs", func() bool {
-		tree := processTree()
-		agentPid = firstAgentBelow(panePid, names, tree)
-		runs := nestedProcs(panePid, names, tree)
+		tree := proc.ProcessTree()
+		agentPid = proc.FirstAgentBelow(panePid, names, tree)
+		runs := proc.NestedProcs(panePid, names, tree)
 		if agentPid <= 0 || len(runs) != runCount {
 			return false
 		}
 		runPids = make([]int, len(runs))
 		for i, r := range runs {
-			runPids[i] = r.pid
+			runPids[i] = r.PID
 		}
 		return true
 	})

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
@@ -600,9 +601,9 @@ func TestHookTurnEndJoinsProcScan(t *testing.T) {
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	old := procRoot
-	procRoot = root
-	t.Cleanup(func() { procRoot = old })
+	old := proc.Root
+	proc.Root = root
+	t.Cleanup(func() { proc.Root = old })
 
 	opened := make(chan *os.File, 1)
 	go func() {

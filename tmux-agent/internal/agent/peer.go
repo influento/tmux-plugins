@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/internal/shell"
@@ -55,7 +56,7 @@ func (e *Env) peerWindow(ctx context.Context, to string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var tree map[int][]proc
+	var tree proc.Tree
 	for _, p := range ps {
 		a := e.Registry.Get(p.Agent)
 		peer, isPeer := a.(spec.Peer)
@@ -64,11 +65,11 @@ func (e *Env) peerWindow(ctx context.Context, to string) (string, error) {
 			continue
 		}
 		if tree == nil {
-			if tree = processTree(); tree == nil {
+			if tree = proc.ProcessTree(); tree == nil {
 				return "", nil
 			}
 		}
-		pid := firstAgentBelow(p.Pid, names.ProcessNames(), tree)
+		pid := proc.FirstAgentBelow(p.Pid, names.ProcessNames(), tree)
 		if pid != 0 && slices.Contains(peer.PeerAddresses(pid, p.Session, e.getenv), to) {
 			return p.WindowName, nil
 		}

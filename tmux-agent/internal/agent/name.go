@@ -220,7 +220,7 @@ func (e *Env) Renamed(ctx context.Context, window string) error {
 					return err
 				}
 			}
-			e.updateBoxWindow(ctx, window, name)
+			e.boxEnv().RenameWindow(ctx, window, name)
 			if !r.holds {
 				opts[optHolds] = "1"
 			}

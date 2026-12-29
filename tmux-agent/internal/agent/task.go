@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -30,7 +31,7 @@ func (e *Env) roleOf(a Agent) string {
 	args := e.AgentArgs
 	if args == nil {
 		args = func(names []string, run int) ([]string, bool) {
-			return nearestAgentArgs(os.Getppid(), names, run, e.server())
+			return proc.NearestAgentArgs(os.Getppid(), names, run, e.server())
 		}
 	}
 	got, ok := args(e.Registry.ProcessNames(), e.Run)
@@ -109,19 +110,19 @@ func (e *Env) UnbindTask(ctx context.Context, key string, panes []string) error 
 
 // runsOf is what a pane shows of its nested runs: their names, sorted, and
 // the roles of those that run as one (attention.OptNestedRoles).
-func (e *Env) runsOf(procs []proc) (names []string, roles string) {
+func (e *Env) runsOf(procs []proc.Proc) (names []string, roles string) {
 	pnames := e.Registry.ProcessNames()
 	var rs []string
 	for _, p := range procs {
-		name := agentName(p, pnames)
+		name := proc.AgentName(p, pnames)
 		names = append(names, name)
 		a, ok := e.Registry.ByProcess(name)
 		if !ok {
 			continue
 		}
 		if r, ok := a.(spec.Roler); ok {
-			if role := r.Role(agentArgs(p, pnames)); role != "" {
-				rs = append(rs, role+"@"+strconv.FormatInt(startUnix(p), 10))
+			if role := r.Role(proc.AgentArgs(p, pnames)); role != "" {
+				rs = append(rs, role+"@"+strconv.FormatInt(proc.StartUnix(p), 10))
 			}
 		}
 	}

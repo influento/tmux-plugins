@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
@@ -22,7 +23,7 @@ import (
 // wall-clock time, matching Env.busy.
 func TestAgentPaneMovingUsesEnvNow(t *testing.T) {
 	t.Parallel()
-	self, err := readProc(os.Getpid())
+	self, err := proc.ReadProc(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +36,7 @@ func TestAgentPaneMovingUsesEnvNow(t *testing.T) {
 		Step:     moveTyped,
 		Deadline: deadline,
 		Pid:      os.Getpid(),
-		Start:    self.start,
+		Start:    self.Start,
 		Old:      "s-1",
 	})
 	if err != nil {
@@ -50,7 +51,7 @@ func TestAgentPaneMovingUsesEnvNow(t *testing.T) {
 		Step:     keepIsTyped,
 		Deadline: deadline,
 		Pid:      os.Getpid(),
-		Start:    self.start,
+		Start:    self.Start,
 		Session:  "s-1",
 	})
 	if err != nil {

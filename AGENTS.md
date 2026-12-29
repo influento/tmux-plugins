@@ -214,6 +214,9 @@ Packages in `tmux-agent/internal/`:
 - `agent/spec`: the leaf adapter SPI (interfaces, neutral events, session
   and job types, registry, transcript line reader). Imports only the
   standard library, `store` and `tally`.
+- `agent/proc`: the process table (the agent processes of a pane and of a
+  hook, nested runs) and the operations on agents' boxes (`BoxEnv`). Never
+  imports `agent`. `proc/proctest`: process tables for tests.
 - `agent/claude`: the Claude Code adapter: hook mapping, one-shot and resume
   arguments, a move's adapter side (cache time, hold, prepare, jobs,
   `/resume ID`), the session's name (`--name`, `/rename`, its input box), the

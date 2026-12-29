@@ -16,6 +16,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/internal/agentbox"
@@ -44,7 +45,7 @@ func (e *Env) Launch(a Agent, args, self []string, stderr io.Writer) int {
 		_ = os.Unsetenv(StartEnv) // the shell's agents are no start's
 		if e.runBox != "" {
 			ctx, cancel := context.WithTimeout(context.Background(), boxTimeout)
-			if err := agentbox.Leave(ctx, procRoot, agentbox.CgroupRoot, e.runFrom, os.Getpid()); err != nil {
+			if err := agentbox.Leave(ctx, proc.Root, agentbox.CgroupRoot, e.runFrom, os.Getpid()); err != nil {
 				e.logf("leave %s: %v", e.runBox, err)
 			}
 			cancel()
@@ -64,7 +65,7 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 		e.signalStartNow()
 		return 127, false
 	}
-	if e.Pane == "" || InsideAgent(e.Registry.ProcessNames()) {
+	if e.Pane == "" || proc.InsideAgent(e.Registry.ProcessNames()) {
 		argv := append([]string{a.Command()}, args...)
 		err := syscall.Exec(path, argv, os.Environ())
 		fmt.Fprintf(stderr, "tmux-agent: %s: %v\n", path, err)
@@ -122,7 +123,7 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 	sigs := make(chan os.Signal, 8)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
 	agentRuns.Store(true)
-	proc, err := os.StartProcess(path, argv, &os.ProcAttr{
+	child, err := os.StartProcess(path, argv, &os.ProcAttr{
 		Env:   runEnv(os.Getpid()),
 		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
 	})
@@ -135,9 +136,9 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 		e.finish(a, oneShot, false, 126, "exit 126")
 		return 126, false
 	}
-	pid := proc.Pid
+	pid := child.Pid
 	started <- pid
-	fwd := startSigForward(sigs, proc.Signal)
+	fwd := startSigForward(sigs, child.Signal)
 
 	ws, err := waitAgent(pid)
 	agentRuns.Store(false)
@@ -158,7 +159,7 @@ func (e *Env) launch(a Agent, args, self []string, stderr io.Writer) (code int, 
 	signal.Stop(sigs)
 	close(sigs)
 	late := fwd.wait()
-	_ = proc.Release()
+	_ = child.Release()
 	if late != 0 {
 		dieBy(late)
 	}
@@ -204,7 +205,7 @@ func (f *sigForward) run(sigs <-chan os.Signal) {
 			f.late.Store(int64(sig))
 			continue
 		}
-		// proc.Signal uses the child's pidfd on Linux, so a signal arriving
+		// child.Signal uses the child's pidfd on Linux, so a signal arriving
 		// in the window after waitAgent reaps the child fails with
 		// ErrProcessDone instead of reaching a recycled PID.
 		if err := f.signal(sig); err != nil {
@@ -251,7 +252,7 @@ func waitAgent(pid int) (syscall.WaitStatus, error) {
 		// A Ctrl-Z the terminal turns into a signal stops the launcher too,
 		// and fg continues both; a stop read just before the launcher's own
 		// is over by the time it runs again.
-		if !isStopped(pid) {
+		if !proc.IsStopped(pid) {
 			continue
 		}
 		stopSelf(ws.StopSignal())
@@ -423,7 +424,7 @@ func (e *Env) register(a Agent, args []string, oneShot bool) (name string) {
 		return ""
 	}
 	if e.runBox != "" {
-		e.recordBox(ctx, e.runBox, a.Name(), resume, e.Pane, cwd)
+		e.boxEnv().Record(ctx, e.runBox, a.Name(), resume, e.Pane, cwd)
 	}
 	if !oneShot && cwd != "" {
 		if err := e.Core.Report(ctx, e.Pane, label); err != nil {
@@ -620,7 +621,7 @@ const boxTimeout = 2 * time.Second
 func (e *Env) box() (name, from string) {
 	ctx, cancel := context.WithTimeout(context.Background(), boxTimeout)
 	defer cancel()
-	name, from, err := agentbox.Create(ctx, procRoot, os.Getpid())
+	name, from, err := agentbox.Create(ctx, proc.Root, os.Getpid())
 	if err != nil {
 		e.logf("box: %v", err)
 		return "", ""

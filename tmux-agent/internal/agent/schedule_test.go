@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
@@ -226,9 +227,9 @@ func TestRunningPanesProcError(t *testing.T) {
 		Registry: NewRegistry(roleAgent{}),
 	}
 
-	old := procRoot
-	procRoot = filepath.Join(t.TempDir(), "missing")
-	t.Cleanup(func() { procRoot = old })
+	old := proc.Root
+	proc.Root = filepath.Join(t.TempDir(), "missing")
+	t.Cleanup(func() { proc.Root = old })
 
 	if ps, err := e.RunningPanes(ctx); err == nil || ps != nil {
 		t.Errorf("RunningPanes = %+v, %v; want nil, non-nil error", ps, err)

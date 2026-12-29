@@ -10,16 +10,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 )
 
 // The pane options that make up a pane's live record. They go with the
 // server; the store keeps a copy per session for after a restart.
 const (
-	optAgent      = "@agent"            // the agent running in the pane
-	optSession    = "@agent_session"    // its session id
+	optAgent      = proc.OptAgent       // the agent running in the pane
+	optSession    = proc.OptSession     // its session id
 	optTranscript = "@agent_transcript" // its transcript
-	optCwd        = "@agent_cwd"        // its folder
+	optCwd        = proc.OptCwd         // its folder
 	optState      = attention.OptAgentState
 	optReason     = "@agent_reason"      // the state's reason
 	optWait       = "@agent_wait"        // the tool a needs-you waits on

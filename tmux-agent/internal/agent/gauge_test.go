@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
@@ -289,7 +290,7 @@ func TestFillModels(t *testing.T) {
 		t.Fatal(err)
 	}
 	tmuxtest.WaitFor(t, 5*time.Second, "the agent", func() bool {
-		return firstAgentBelow(pid, []string{"fakeagent"}, processTree()) == pid
+		return proc.FirstAgentBelow(pid, []string{"fakeagent"}, proc.ProcessTree()) == pid
 	})
 	for range 4 {
 		s.MustTmux(t, "split-window", "-d", "-t", idle)

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/store"
 )
 
@@ -28,17 +29,17 @@ func procLineage(names []string, server int) (self, parent string) {
 
 // lineageFrom is procLineage from process pid up.
 func lineageFrom(pid int, names []string, server int) (self, parent string) {
-	pid = nearestAgentPid(pid, names, server)
+	pid = proc.NearestAgentPid(pid, names, server)
 	if pid <= 0 {
 		return "", ""
 	}
-	p, err := readProc(pid)
+	p, err := proc.ReadProc(pid)
 	if err != nil {
 		return "", ""
 	}
 	self = procKey(p)
-	if up := nearestAgentPid(p.ppid, names, server); up > 0 {
-		if q, err := readProc(up); err == nil {
+	if up := proc.NearestAgentPid(p.PPID, names, server); up > 0 {
+		if q, err := proc.ReadProc(up); err == nil {
 			parent = procKey(q)
 		}
 	}
@@ -46,11 +47,11 @@ func lineageFrom(pid int, names []string, server int) (self, parent string) {
 }
 
 // procKey names a process for its note.
-func procKey(p proc) string {
-	if p.start == "" {
+func procKey(p proc.Proc) string {
+	if p.Start == "" {
 		return ""
 	}
-	return strconv.Itoa(p.pid) + "-" + p.start
+	return strconv.Itoa(p.PID) + "-" + p.Start
 }
 
 func (e *Env) lineage(names []string) (self, parent string) {
@@ -137,7 +138,7 @@ func PruneNotes(dir string) error {
 		}
 		pid, start, _ := strings.Cut(key, "-")
 		if n, err := strconv.Atoi(pid); err == nil {
-			if p, err := readProc(n); err == nil && p.start == start {
+			if p, err := proc.ReadProc(n); err == nil && p.Start == start {
 				continue // it runs: its note, or a write in flight
 			}
 		}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
@@ -76,10 +77,10 @@ func (e *Env) startClear(ctx context.Context) (a Agent, oldSession string, alrea
 	if err != nil {
 		return nil, "", false, err
 	}
-	tree := processTree()
+	tree := proc.ProcessTree()
 	pid := 0
 	if l.isLive() && tree != nil {
-		pid = firstAgentBelow(l.panePid, e.Registry.ProcessNames(), tree)
+		pid = proc.FirstAgentBelow(l.panePid, e.Registry.ProcessNames(), tree)
 	}
 	if pid <= 0 {
 		return nil, "", false, ErrNoAgentRuns

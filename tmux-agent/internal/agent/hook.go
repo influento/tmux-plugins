@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/internal/lockfile"
@@ -39,7 +40,7 @@ type Env struct {
 	BoxSlice string
 	// NotifyLeftover is called when a session ends with non-agent processes
 	// still running in its box; none when nil.
-	NotifyLeftover func(window, box string, procs []BoxProcess)
+	NotifyLeftover func(window, box string, procs []proc.BoxProcess)
 	// NotifySchedules is called when an agent ends whose conversation has
 	// schedules, the one due first first.
 	NotifySchedules func(scs []store.Schedule)
@@ -49,14 +50,14 @@ type Env struct {
 	// unlocked: a late event is worse than a rare race.
 	LockWait time.Duration
 	// Nested reports whether the calling hook belongs to an agent started
-	// inside another one. NestedHook when nil.
+	// inside another one. proc.NestedHook when nil.
 	Nested func(names []string, run int) bool
 	// AgentArgs reads the arguments of the calling hook's agent process;
 	// the nearest agent process above the hook when nil.
 	AgentArgs func(names []string, run int) ([]string, bool)
 	// OtherHooks reports whether hooks the agent started with the calling
 	// one, for the same event, still run, in the hook's pane of server.
-	// otherHooks when nil.
+	// proc.OtherHooks when nil.
 	OtherHooks func(names []string, server int) bool
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
@@ -120,7 +121,7 @@ func (e *Env) now() time.Time {
 // or "" for none: a one-turn run never runs again.
 func (e *Env) revive(a Agent, session string) string {
 	cmd, ok := ReviveCommand(a, session)
-	if !ok || OneShotHook(a, e.Registry.ProcessNames(), e.Run, e.server()) {
+	if !ok || proc.OneShotHook(a, e.Registry.ProcessNames(), e.Run, e.server()) {
 		return ""
 	}
 	return cmd
@@ -168,7 +169,7 @@ func (e *Env) nested(names []string) bool {
 	if e.Nested != nil {
 		return e.Nested(names, e.Run)
 	}
-	return NestedHook(names, e.Run, e.server())
+	return proc.NestedHook(names, e.Run, e.server())
 }
 
 // ownRun reports whether the pane's run is the launcher this hook runs
@@ -266,9 +267,9 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 		head = e.readAhead(ctx, ev.Cwd)
 		defer func() { _, _ = head() }() // no git runs on after the hook
 	}
-	var procs func() map[int][]proc
+	var procs func() proc.Tree
 	if ev.Kind == spec.TurnEnd && !ev.Canceled {
-		procs = sync.OnceValue(processTree)
+		procs = sync.OnceValue(proc.ProcessTree)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
@@ -285,7 +286,7 @@ func (e *Env) Hook(ctx context.Context, a Agent, payload []byte) error {
 }
 
 // applyLocked applies ev under the lock; peer is what readPeer read for it.
-func (e *Env) applyLocked(ctx context.Context, a Agent, ev spec.Event, peer string, head func() (git.Head, error), procs func() map[int][]proc) error {
+func (e *Env) applyLocked(ctx context.Context, a Agent, ev spec.Event, peer string, head func() (git.Head, error), procs func() proc.Tree) error {
 	defer e.lock(ctx)()
 	// Before the event: its receipt clears what send typed.
 	h, err := e.readHook(ctx, a, ev)
@@ -348,10 +349,10 @@ func (e *Env) keepWatched(a Agent, ev spec.Event) {
 		return
 	}
 	names := e.Registry.ProcessNames()
-	if OneShotHook(a, names, e.Run, e.server()) {
+	if proc.OneShotHook(a, names, e.Run, e.server()) {
 		return
 	}
-	if pid := nearestAgentPid(os.Getppid(), names, e.server()); pid > 0 {
+	if pid := proc.NearestAgentPid(os.Getppid(), names, e.server()); pid > 0 {
 		e.Watcher(a, e.Pane, pid)
 	}
 }
@@ -365,7 +366,7 @@ type hookRead struct {
 	around  around
 	owners  map[string]ownedPane // nil when not read
 	head    func() (git.Head, error)
-	procs   func() map[int][]proc
+	procs   func() proc.Tree
 }
 
 // The kinds of hookRead's lines, their first field.

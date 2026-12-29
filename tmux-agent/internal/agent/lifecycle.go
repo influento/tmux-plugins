@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -110,11 +111,11 @@ func (e *Env) start(ctx context.Context, a Agent, ev spec.Event, l live, owners 
 		if s.Started == 0 {
 			s.Started = now
 		}
-		s.Title, s.OneShot = l.named, OneShotHook(a, e.Registry.ProcessNames(), e.Run, e.server())
+		s.Title, s.OneShot = l.named, proc.OneShotHook(a, e.Registry.ProcessNames(), e.Run, e.server())
 		s.End, s.Ended, s.Exit = "", 0, ""
 	})
 	if l.box != "" {
-		e.recordBox(ctx, l.box, a.Name(), ev.SessionID, e.Pane, or(ev.Cwd, l.cwd))
+		e.boxEnv().Record(ctx, l.box, a.Name(), ev.SessionID, e.Pane, or(ev.Cwd, l.cwd))
 	}
 	e.ownedFollow(all, ev.SessionID, ownerSession)
 	if l.jobs != "" {
@@ -300,7 +301,7 @@ func (e *Env) needsInput(ctx context.Context, a Agent, ev spec.Event, session st
 
 // turnEnd flags done, or needs-you for the turn's asks. The pending decision
 // of a subagent that still runs stays.
-func (e *Env) turnEnd(ctx context.Context, a Agent, ev spec.Event, l live, session string, procs func() map[int][]proc) error {
+func (e *Env) turnEnd(ctx context.Context, a Agent, ev spec.Event, l live, session string, procs func() proc.Tree) error {
 	if err := e.syncSubagents(ctx, a, ev, l, session); err != nil {
 		return err
 	}
@@ -389,7 +390,7 @@ func (e *Env) otherHooks(a Agent) bool {
 	if e.OtherHooks != nil {
 		return e.OtherHooks(e.Registry.ProcessNames(), e.server())
 	}
-	return len(otherHooks(os.Getppid(), e.Registry.ProcessNames(), e.server())) > 0
+	return len(proc.OtherHooks(os.Getppid(), e.Registry.ProcessNames(), e.server())) > 0
 }
 
 // dropKeptAsks drops a needs-you that waits for the turn's end, unless it
@@ -404,11 +405,11 @@ func (e *Env) dropKeptAsks(ctx context.Context) (dropped bool, err error) {
 }
 
 // markTurnEnd sets the flag a turn end leaves.
-func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev spec.Event, l live, session string, procs func() map[int][]proc) error {
+func (e *Env) markTurnEnd(ctx context.Context, a Agent, ev spec.Event, l live, session string, procs func() proc.Tree) error {
 	if l.subagentWaits(ev) {
 		return e.paneOpts(ctx, map[string]string{optHeld: heldTasks})
 	}
-	var runs []proc
+	var runs []proc.Proc
 	if !ev.Canceled {
 		runs = e.nestedRunsAt(l.panePid, procs)
 	}

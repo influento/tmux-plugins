@@ -9,6 +9,7 @@ import (
 	"os"
 	"regexp"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/internal/shell"
@@ -40,7 +41,7 @@ func (e *Env) Revive(a Agent, session string, self []string, stderr io.Writer) i
 		fmt.Fprintf(stderr, "tmux-agent: %s cannot resume session %q\n", a.Name(), session)
 		return 2
 	}
-	if e.Pane != "" && !InsideAgent(e.Registry.ProcessNames()) {
+	if e.Pane != "" && !proc.InsideAgent(e.Registry.ProcessNames()) {
 		gone, err := e.prepareRevive(a, session)
 		if err != nil {
 			e.logf("revive %s: %v", session, err)

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -735,7 +736,7 @@ func (e *Env) pruneHeldFiles(ctx context.Context, server int, livePanes map[stri
 				todo = append(todo, stale{path: path, pane: pane, pruneTyped: true})
 			}
 		case srv != server:
-			if _, err := readProc(srv); errors.Is(err, os.ErrNotExist) {
+			if _, err := proc.ReadProc(srv); errors.Is(err, os.ErrNotExist) {
 				todo = append(todo, stale{path: path, pane: pane, deadServer: true})
 			}
 		}

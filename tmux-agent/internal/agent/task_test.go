@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/internal/tmux/tmuxtest"
@@ -137,7 +138,7 @@ func TestRunsOf(t *testing.T) {
 		15: {"12", "S", "fakeagent", "fakeagent", "-p", "hi"},
 	})
 	e := &Env{Registry: NewRegistry(roleAgent{})}
-	names, roles := e.runsOf(nestedProcs(12, []string{"fakeagent"}, processTree()))
+	names, roles := e.runsOf(proc.NestedProcs(12, []string{"fakeagent"}, proc.ProcessTree()))
 	if strings.Join(names, " ") != "fakeagent fakeagent" {
 		t.Errorf("names = %q", names)
 	}

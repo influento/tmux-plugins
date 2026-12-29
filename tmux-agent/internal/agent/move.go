@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -164,7 +165,7 @@ func (m move) underWay(now time.Time) bool {
 
 // processLives reports whether the move's agent process runs.
 func (m move) processLives() bool {
-	return procLives(m.Pid, m.Start)
+	return proc.Lives(m.Pid, m.Start)
 }
 
 // movingAt reports whether the record at path is of a move under way.

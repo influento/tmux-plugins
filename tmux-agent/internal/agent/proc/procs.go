@@ -1,4 +1,6 @@
-package agent
+// Package proc reads the process table: the agent processes of a pane and of
+// a hook, and what runs in an agent's box, its systemd scope.
+package proc
 
 import (
 	"os"
@@ -8,33 +10,34 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
-
-	"github.com/influento/tmux-plugins/internal/agentbox"
 	"github.com/influento/tmux-plugins/internal/foreground"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/parallel"
 )
 
-// proc is one process as /proc shows it.
-type proc struct {
-	pid, ppid int
-	state     byte // R, S, T (stopped) and so on
-	comm      string
-	argv      []string
-	start     string // when it started, in clock ticks after boot
+// Proc is one process as /proc shows it.
+type Proc struct {
+	PID, PPID int
+	State     byte // R, S, T (stopped) and so on
+	Comm      string
+	Argv      []string
+	Start     string // when it started, in clock ticks after boot
 }
 
-// procRoot is where process information lives; tests point it elsewhere.
-var procRoot = "/proc"
+// Tree maps a pid to its children.
+type Tree map[int][]Proc
 
-func readProc(pid int) (proc, error) {
-	st, err := foreground.ReadStat(procRoot, pid)
+// Root is where process information lives; tests point it elsewhere.
+var Root = "/proc"
+
+func ReadProc(pid int) (Proc, error) {
+	st, err := foreground.ReadStat(Root, pid)
 	if err != nil {
-		return proc{}, err
+		return Proc{}, err
 	}
-	p := proc{pid: st.PID, ppid: st.PPID, state: st.State, comm: st.Comm, start: st.Start}
-	if cmdline, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "cmdline")); err == nil {
-		p.argv = strings.Split(strings.TrimSuffix(string(cmdline), "\x00"), "\x00")
+	p := Proc{PID: st.PID, PPID: st.PPID, State: st.State, Comm: st.Comm, Start: st.Start}
+	if cmdline, err := os.ReadFile(filepath.Join(Root, strconv.Itoa(pid), "cmdline")); err == nil {
+		p.Argv = strings.Split(strings.TrimSuffix(string(cmdline), "\x00"), "\x00")
 	}
 	return p, nil
 }
@@ -57,7 +60,7 @@ func bootTime() int64 {
 
 // readBootTime is when the machine started, in unix seconds; 0 when unknown.
 func readBootTime() int64 {
-	data, err := os.ReadFile(filepath.Join(procRoot, "stat"))
+	data, err := os.ReadFile(filepath.Join(Root, "stat"))
 	if err != nil {
 		return 0
 	}
@@ -70,9 +73,9 @@ func readBootTime() int64 {
 	return 0
 }
 
-// startUnix is when process p started, in unix seconds; 0 when unknown.
-func startUnix(p proc) int64 {
-	ticks, err := strconv.ParseInt(p.start, 10, 64)
+// StartUnix is when process p started, in unix seconds; 0 when unknown.
+func StartUnix(p Proc) int64 {
+	ticks, err := strconv.ParseInt(p.Start, 10, 64)
 	if err != nil {
 		return 0
 	}
@@ -83,36 +86,36 @@ func startUnix(p proc) int64 {
 	return boot + ticks/foreground.ClockTicks
 }
 
-// isStopped reports whether process pid is stopped by a signal now.
-func isStopped(pid int) bool {
-	p, err := readProc(pid)
-	return err == nil && p.state == 'T'
+// IsStopped reports whether process pid is stopped by a signal now.
+func IsStopped(pid int) bool {
+	p, err := ReadProc(pid)
+	return err == nil && p.State == 'T'
 }
 
-// procLives reports whether process pid, started at start (clock ticks
+// Lives reports whether process pid, started at start (clock ticks
 // after boot), runs: a pid with another start is another process by now,
 // and a zombie has ended.
-func procLives(pid int, start string) bool {
-	p, err := readProc(pid)
-	return err == nil && p.start == start && p.state != 'Z'
+func Lives(pid int, start string) bool {
+	p, err := ReadProc(pid)
+	return err == nil && p.Start == start && p.State != 'Z'
 }
 
-// launcherName is tmux-agent's own process name. The launcher puts the
+// LauncherName is tmux-agent's own process name. The launcher puts the
 // agent's name in its argv[0], so it is told apart by this.
-const launcherName = "tmux-agent"
+const LauncherName = "tmux-agent"
 
-// isAgentProc reports whether p is an agent's process: its name is one of
+// IsAgentProc reports whether p is an agent's process: its name is one of
 // names, or, for a script run by an interpreter (an npm-installed claude
 // runs as node), the program in its first argument is. A zombie, one that
 // exited and waits for its parent to read its end, is none.
-func isAgentProc(p proc, names []string) bool {
-	if p.comm == launcherName || p.state == 'Z' {
+func IsAgentProc(p Proc, names []string) bool {
+	if p.Comm == LauncherName || p.State == 'Z' {
 		return false
 	}
-	if slices.Contains(names, p.comm) {
+	if slices.Contains(names, p.Comm) {
 		return true
 	}
-	return len(p.argv) > 1 && isInterpreter(p) && slices.Contains(names, filepath.Base(p.argv[1]))
+	return len(p.Argv) > 1 && isInterpreter(p) && slices.Contains(names, filepath.Base(p.Argv[1]))
 }
 
 // interpreters are the process names of programs that can run an agent's
@@ -123,20 +126,20 @@ var interpreters = []string{"node", "node-MainThread", "nodejs", "bun", "deno", 
 // interpreter's process. Either name tells: a program can rename its main
 // thread, whose name is the process's, and whoever starts it can put
 // another name in argv[0].
-func isInterpreter(p proc) bool {
-	return slices.ContainsFunc([]string{p.comm, filepath.Base(p.argv[0])}, func(name string) bool {
+func isInterpreter(p Proc) bool {
+	return slices.ContainsFunc([]string{p.Comm, filepath.Base(p.Argv[0])}, func(name string) bool {
 		return slices.Contains(interpreters, strings.TrimRight(name, "0123456789."))
 	})
 }
 
-// agentArgs returns the arguments the agent process p was started with:
+// AgentArgs returns the arguments the agent process p was started with:
 // what follows the agent's program in its command line.
-func agentArgs(p proc, names []string) []string {
-	if len(p.argv) > 1 && !slices.Contains(names, filepath.Base(p.argv[0])) && slices.Contains(names, filepath.Base(p.argv[1])) {
-		return p.argv[2:] // a script and its interpreter
+func AgentArgs(p Proc, names []string) []string {
+	if len(p.Argv) > 1 && !slices.Contains(names, filepath.Base(p.Argv[0])) && slices.Contains(names, filepath.Base(p.Argv[1])) {
+		return p.Argv[2:] // a script and its interpreter
 	}
-	if len(p.argv) > 0 {
-		return p.argv[1:]
+	if len(p.Argv) > 0 {
+		return p.Argv[1:]
 	}
 	return nil
 }
@@ -146,146 +149,145 @@ func agentArgs(p proc, names []string) []string {
 // server, or the walk cannot read a process. Only these are a hook's: one
 // run outside every pane (a test's, under the agent that runs the test)
 // must not take an agent above it for its own.
-func inPane(pid, server int) []proc {
-	var chain []proc
+func inPane(pid, server int) []Proc {
+	var chain []Proc
 	for pid > 1 && server > 0 {
-		p, err := readProc(pid)
+		p, err := ReadProc(pid)
 		if err != nil {
 			return nil
 		}
 		chain = append(chain, p)
-		if p.ppid == server {
+		if p.PPID == server {
 			return chain
 		}
-		pid = p.ppid
+		pid = p.PPID
 	}
 	return nil
 }
 
-// nearestAgentArgs returns the arguments of the nearest agent process from
+// NearestAgentArgs returns the arguments of the nearest agent process from
 // pid up to, not including, stop (0 for none), in pid's pane of server. ok
 // is false when there is none.
-func nearestAgentArgs(pid int, names []string, stop, server int) (args []string, ok bool) {
+func NearestAgentArgs(pid int, names []string, stop, server int) (args []string, ok bool) {
 	for _, p := range inPane(pid, server) {
-		if p.pid == stop {
+		if p.PID == stop {
 			break
 		}
-		if isAgentProc(p, names) {
-			return agentArgs(p, names), true
+		if IsAgentProc(p, names) {
+			return AgentArgs(p, names), true
 		}
 	}
 	return nil, false
 }
 
-// hasAgentBelow reports whether pid, or a process below it, is an agent
-// process. A stopped one counts: it can go on. tree maps a pid to its
-// children.
-func hasAgentBelow(pid int, names []string, tree map[int][]proc) bool {
-	return firstAgentBelow(pid, names, tree) != 0
+// HasAgentBelow reports whether pid, or a process below it, is an agent
+// process. A stopped one counts: it can go on.
+func HasAgentBelow(pid int, names []string, tree Tree) bool {
+	return FirstAgentBelow(pid, names, tree) != 0
 }
 
-// runsAgentBelow reports whether an agent process at or below pid runs,
+// RunsAgentBelow reports whether an agent process at or below pid runs,
 // not stopped: only then does an agent, not a shell, read the terminal.
-func runsAgentBelow(pid int, names []string, tree map[int][]proc) bool {
-	return firstBelow(pid, tree, func(p proc) bool { return isAgentProc(p, names) && p.state != 'T' }) != 0
+func RunsAgentBelow(pid int, names []string, tree Tree) bool {
+	return firstBelow(pid, tree, func(p Proc) bool { return IsAgentProc(p, names) && p.State != 'T' }) != 0
 }
 
 // OwnerRuns reports whether a process named owner, an agent's command,
 // runs at or below pid, not stopped. It is the core's Core.OwnerRuns.
 func OwnerRuns(pid int, owner string) bool {
-	tree := processTree()
-	return tree != nil && runsAgentBelow(pid, []string{owner}, tree)
+	tree := ProcessTree()
+	return tree != nil && RunsAgentBelow(pid, []string{owner}, tree)
 }
 
 // firstBelow is the pid of the first process at or below pid, breadth
 // first, that ok accepts; 0 for none.
-func firstBelow(pid int, tree map[int][]proc, ok func(proc) bool) int {
-	if p, err := readProc(pid); err == nil && ok(p) {
+func firstBelow(pid int, tree Tree, ok func(Proc) bool) int {
+	if p, err := ReadProc(pid); err == nil && ok(p) {
 		return pid
 	}
 	for queue := []int{pid}; len(queue) > 0; queue = queue[1:] {
 		for _, c := range tree[queue[0]] {
 			if ok(c) {
-				return c.pid
+				return c.PID
 			}
-			queue = append(queue, c.pid)
+			queue = append(queue, c.PID)
 		}
 	}
 	return 0
 }
 
-// agentName is the name of the agent process p: its process name, or for
+// AgentName is the name of the agent process p: its process name, or for
 // a script run by an interpreter, its program's.
-func agentName(p proc, names []string) string {
-	if slices.Contains(names, p.comm) || len(p.argv) < 2 {
-		return p.comm
+func AgentName(p Proc, names []string) string {
+	if slices.Contains(names, p.Comm) || len(p.Argv) < 2 {
+		return p.Comm
 	}
-	return filepath.Base(p.argv[1])
+	return filepath.Base(p.Argv[1])
 }
 
-// nestedProcs returns, in no order, the agent processes below the pane's
+// NestedProcs returns, in no order, the agent processes below the pane's
 // agent: the first agent process at or below pid. Only those with no
 // other agent process between them and it count; what runs inside one of
 // them is its own.
-func nestedProcs(pid int, names []string, tree map[int][]proc) []proc {
-	top := firstAgentBelow(pid, names, tree)
+func NestedProcs(pid int, names []string, tree Tree) []Proc {
+	top := FirstAgentBelow(pid, names, tree)
 	if top == 0 {
 		return nil
 	}
-	var runs []proc
+	var runs []Proc
 	for queue := []int{top}; len(queue) > 0; queue = queue[1:] {
 		for _, c := range tree[queue[0]] {
-			if isAgentProc(c, names) {
+			if IsAgentProc(c, names) {
 				runs = append(runs, c)
 				continue
 			}
-			queue = append(queue, c.pid)
+			queue = append(queue, c.PID)
 		}
 	}
 	return runs
 }
 
-// firstAgentBelow is the pid of the first agent process at or below pid,
+// FirstAgentBelow is the pid of the first agent process at or below pid,
 // breadth first; 0 for none.
-func firstAgentBelow(pid int, names []string, tree map[int][]proc) int {
-	return firstBelow(pid, tree, func(p proc) bool { return isAgentProc(p, names) })
+func FirstAgentBelow(pid int, names []string, tree Tree) int {
+	return firstBelow(pid, tree, func(p Proc) bool { return IsAgentProc(p, names) })
 }
 
-// nearestAgentPid is the pid of the nearest agent process from pid up, in
+// NearestAgentPid is the pid of the nearest agent process from pid up, in
 // pid's pane of server; 0 for none.
-func nearestAgentPid(pid int, names []string, server int) int {
+func NearestAgentPid(pid int, names []string, server int) int {
 	for _, p := range inPane(pid, server) {
-		if isAgentProc(p, names) {
-			return p.pid
+		if IsAgentProc(p, names) {
+			return p.PID
 		}
 	}
 	return 0
 }
 
-// processTree reads every process and maps each pid to its children; nil
+// ProcessTree reads every process and maps each pid to its children; nil
 // when the process table cannot be read.
-func processTree() map[int][]proc {
-	des, err := os.ReadDir(procRoot)
+func ProcessTree() Tree {
+	des, err := os.ReadDir(Root)
 	if err != nil {
 		return nil
 	}
 	// One after the other took 18 ms for 600 processes, at the end of each
 	// turn, under tmux-agent's lock.
-	procs := parallel.Map(des, func(de os.DirEntry) proc { // pid 0: none read
+	procs := parallel.Map(des, func(de os.DirEntry) Proc { // pid 0: none read
 		pid, err := strconv.Atoi(de.Name())
 		if err != nil {
-			return proc{}
+			return Proc{}
 		}
-		p, err := readProc(pid)
+		p, err := ReadProc(pid)
 		if err != nil {
-			return proc{}
+			return Proc{}
 		}
 		return p
 	})
-	tree := map[int][]proc{}
+	tree := Tree{}
 	for _, p := range procs {
-		if p.pid != 0 {
-			tree[p.ppid] = append(tree[p.ppid], p)
+		if p.PID != 0 {
+			tree[p.PPID] = append(tree[p.PPID], p)
 		}
 	}
 	return tree
@@ -296,14 +298,14 @@ func processTree() map[int][]proc {
 func agentAncestors(pid int, names []string, stop, limit int) int {
 	n := 0
 	for pid > 1 && pid != stop && n < limit {
-		p, err := readProc(pid)
+		p, err := ReadProc(pid)
 		if err != nil {
 			break
 		}
-		if isAgentProc(p, names) {
+		if IsAgentProc(p, names) {
 			n++
 		}
-		pid = p.ppid
+		pid = p.PPID
 	}
 	return n
 }
@@ -329,28 +331,28 @@ func NestedHook(names []string, run, server int) bool {
 const hookSpread = foreground.ClockTicks
 
 // childrenOf returns the current direct children of pid. It reads
-// /proc/<pid>/task/*/children and readProc on each listed pid to avoid a
-// full /proc scan, falling back to processTree when task/*/children is
+// /proc/<pid>/task/*/children and ReadProc on each listed pid to avoid a
+// full /proc scan, falling back to ProcessTree when task/*/children is
 // unavailable (kernels without CONFIG_PROC_CHILDREN or synthetic test trees).
-func childrenOf(pid int) []proc {
+func childrenOf(pid int) []Proc {
 	if kids, ok := procChildren(pid); ok {
 		return kids
 	}
-	return processTree()[pid]
+	return ProcessTree()[pid]
 }
 
 // procChildren reads pid's direct children from /proc/<pid>/task/*/children.
 // ok is false when task/*/children cannot be read, so the caller falls back
-// to processTree.
-func procChildren(pid int) ([]proc, bool) {
-	cpids, ok := foreground.ChildPIDs(procRoot, pid)
+// to ProcessTree.
+func procChildren(pid int) ([]Proc, bool) {
+	cpids, ok := foreground.ChildPIDs(Root, pid)
 	if !ok {
 		return nil, false
 	}
-	var out []proc
+	var out []Proc
 	for _, cpid := range cpids {
-		p, err := readProc(cpid)
-		if err != nil || p.ppid != pid {
+		p, err := ReadProc(cpid)
+		if err != nil || p.PPID != pid {
 			continue
 		}
 		out = append(out, p)
@@ -358,7 +360,7 @@ func procChildren(pid int) ([]proc, bool) {
 	return out, true
 }
 
-// otherHooks reports the pids of hooks the agent started with the calling
+// OtherHooks reports the pids of hooks the agent started with the calling
 // hook (whose parent is pid), for the same event, that still run: other
 // children of the agent process that started within hookSpread of the
 // calling hook's own. Claude Code ends a turn only after its last Stop
@@ -367,26 +369,26 @@ func procChildren(pid int) ([]proc, bool) {
 // done. Only an agent in the hook's pane of server has them: a hook run
 // below some other agent (a test's, under that agent's Stop hook) is not
 // one of its hooks.
-func otherHooks(pid int, names []string, server int) []int {
-	var own proc // the child of the agent the calling hook runs in
+func OtherHooks(pid int, names []string, server int) []int {
+	var own Proc // the child of the agent the calling hook runs in
 	chain := inPane(pid, server)
 	for i := 0; i+1 < len(chain); i++ {
-		if isAgentProc(chain[i+1], names) {
+		if IsAgentProc(chain[i+1], names) {
 			own = chain[i]
 			break
 		}
 	}
-	started, err := strconv.ParseInt(own.start, 10, 64)
-	if own.pid == 0 || err != nil {
+	started, err := strconv.ParseInt(own.Start, 10, 64)
+	if own.PID == 0 || err != nil {
 		return nil
 	}
 	var out []int
-	for _, c := range childrenOf(own.ppid) {
-		at, err := strconv.ParseInt(c.start, 10, 64)
-		if c.pid == own.pid || c.state == 'Z' || err != nil || at < started-hookSpread || at > started+hookSpread {
+	for _, c := range childrenOf(own.PPID) {
+		at, err := strconv.ParseInt(c.Start, 10, 64)
+		if c.PID == own.PID || c.State == 'Z' || err != nil || at < started-hookSpread || at > started+hookSpread {
 			continue
 		}
-		out = append(out, c.pid)
+		out = append(out, c.PID)
 	}
 	return out
 }
@@ -395,10 +397,10 @@ func otherHooks(pid int, names []string, server int) []int {
 func nestedFrom(pid int, names []string, run, server int) bool {
 	n := 0
 	for _, p := range inPane(pid, server) {
-		if p.pid == run {
+		if p.PID == run {
 			return n >= 2
 		}
-		if isAgentProc(p, names) {
+		if IsAgentProc(p, names) {
 			n++
 		}
 	}
@@ -407,55 +409,24 @@ func nestedFrom(pid int, names []string, run, server int) bool {
 
 // OneShotHook reports whether the hook process runs under a one-turn run
 // of agent a, such as claude -p started without the launcher.
-func OneShotHook(a Agent, names []string, run, server int) bool {
+func OneShotHook(a spec.Agent, names []string, run, server int) bool {
 	o, ok := a.(spec.OneShotter)
 	if !ok || len(names) == 0 {
 		return false
 	}
-	args, ok := nearestAgentArgs(os.Getppid(), names, run, server)
+	args, ok := NearestAgentArgs(os.Getppid(), names, run, server)
 	return ok && o.OneShot(args)
 }
 
 // CallerInAgent reports whether the calling process runs below an agent
-// process of the pane whose first process is panePid: a tool call of
-// that pane's agent.
-func (e *Env) CallerInAgent(panePid int) bool {
-	chain := inPane(os.Getppid(), e.server())
-	if len(chain) == 0 || chain[len(chain)-1].pid != panePid {
+// process, one of names, of the pane of server whose first process is
+// panePid: a tool call of that pane's agent.
+func CallerInAgent(panePid int, names []string, server int) bool {
+	chain := inPane(os.Getppid(), server)
+	if len(chain) == 0 || chain[len(chain)-1].PID != panePid {
 		return false
 	}
-	names := e.Registry.ProcessNames()
-	return slices.ContainsFunc(chain, func(p proc) bool { return isAgentProc(p, names) })
-}
-
-// ByAgent reports whether an agent runs the calling process, whose pane's
-// first process is panePid (0 outside tmux): it is below an agent process,
-// or in the box of one of tmux-agent's, where a background job stays once
-// its parent is gone. Any other caller is the user.
-func (e *Env) ByAgent(panePid int) bool {
-	if panePid == 0 && InsideAgent(e.Registry.ProcessNames()) || panePid != 0 && e.CallerInAgent(panePid) {
-		return true
-	}
-	path, err := agentbox.CgroupOf(procRoot, "self")
-	if err != nil {
-		e.logf("caller: %v", err) // the process tree alone, then
-		return false
-	}
-	return e.inAgentBox(path)
-}
-
-// inAgentBox reports whether the cgroup path is in the box of an agent
-// tmux-agent started, or below it.
-func (e *Env) inAgentBox(path string) bool {
-	box := agentbox.InCgroup(path)
-	if box == "" {
-		return false
-	}
-	_, ok, err := e.Store.LoadBox(box)
-	if err != nil {
-		e.logf("caller: %v", err)
-	}
-	return ok
+	return slices.ContainsFunc(chain, func(p Proc) bool { return IsAgentProc(p, names) })
 }
 
 // InsideAgent reports whether the calling process runs under an agent

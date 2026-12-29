@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
@@ -124,7 +125,7 @@ func (k keep) underWay(now time.Time) bool {
 
 // processLives reports whether the record's agent process runs.
 func (k keep) processLives() bool {
-	return procLives(k.Pid, k.Start)
+	return proc.Lives(k.Pid, k.Start)
 }
 
 // keepingAt reports whether the record v is of a ping or compaction under
@@ -304,13 +305,13 @@ func coldOf(why string) string {
 
 // startKeep types text in for k, its record set first, and returns the saved record.
 func (e *Env) startKeep(ctx context.Context, w *watchState, l live, k keep, text string) (saved keep, why string, err error) {
-	p, err := readProc(w.process)
+	p, err := proc.ReadProc(w.process)
 	if err != nil {
 		return keep{}, "the agent is gone", nil
 	}
 	now := e.now()
 	k.Step, k.Typed, k.Deadline = keepIsTyped, now.UnixMilli(), now.Add(l.handoff.timeout).UnixMilli()
-	k.Pid, k.Start, k.Session, k.Agent = w.process, p.start, l.session, w.a.Name()
+	k.Pid, k.Start, k.Session, k.Agent = w.process, p.Start, l.session, w.a.Name()
 	args, err := e.keepArgs(k)
 	if err != nil {
 		return keep{}, "", err
@@ -725,10 +726,10 @@ func (e *Env) startCompact(ctx context.Context, timeout time.Duration) (k keep, 
 	if err != nil {
 		return keep{}, nil, "", err
 	}
-	tree := processTree()
+	tree := proc.ProcessTree()
 	pid := 0
 	if l.session != "" && tree != nil {
-		pid = firstAgentBelow(l.panePid, e.Registry.ProcessNames(), tree)
+		pid = proc.FirstAgentBelow(l.panePid, e.Registry.ProcessNames(), tree)
 	}
 	if pid <= 0 {
 		return keep{}, nil, "", ErrNoAgentRuns

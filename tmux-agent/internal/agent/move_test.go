@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 )
 
@@ -98,12 +99,12 @@ func TestJobDueMalformed(t *testing.T) {
 // A move of another version, one past its time, and one whose process is
 // gone or another by now hold nothing.
 func TestUnderWay(t *testing.T) {
-	self, err := readProc(os.Getpid())
+	self, err := proc.ReadProc(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	good := move{Version: moveVersion, Step: moveTyped, Deadline: now.Add(time.Minute).UnixMilli(), Pid: os.Getpid(), Start: self.start, Old: "s"}
+	good := move{Version: moveVersion, Step: moveTyped, Deadline: now.Add(time.Minute).UnixMilli(), Pid: os.Getpid(), Start: self.Start, Old: "s"}
 	path := filepath.Join(t.TempDir(), moveFile)
 	for _, tc := range []struct {
 		name   string

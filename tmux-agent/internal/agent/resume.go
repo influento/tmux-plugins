@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/spec"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/git"
@@ -156,10 +157,10 @@ func (e *Env) runningSessions(ctx context.Context) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	names, tree := e.Registry.ProcessNames(), processTree()
+	names, tree := e.Registry.ProcessNames(), proc.ProcessTree()
 	out := map[string]bool{}
 	for _, p := range panes {
-		if p.Session != "" && firstAgentBelow(p.Pid, names, tree) != 0 {
+		if p.Session != "" && proc.FirstAgentBelow(p.Pid, names, tree) != 0 {
 			out[p.Session] = true
 		}
 	}

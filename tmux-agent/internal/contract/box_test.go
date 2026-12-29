@@ -14,6 +14,7 @@ import (
 
 	"github.com/influento/tmux-plugins/internal/tmux"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/agent"
+	"github.com/influento/tmux-plugins/tmux-agent/internal/agent/proc"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/attention"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/cli"
 	"github.com/influento/tmux-plugins/tmux-agent/internal/events"
@@ -130,8 +131,8 @@ func TestEndWithLeftoverProcesses(t *testing.T) {
 		Store:    &store.Store{Dir: stateDir},
 		BoxSlice: slice,
 		Emit:     evLog.Append,
-		NotifyLeftover: func(window, boxName string, procs []agent.BoxProcess) {
-			cmds := strings.Join(agent.MainCommands(procs, 4), ", ")
+		NotifyLeftover: func(window, boxName string, procs []proc.BoxProcess) {
+			cmds := strings.Join(proc.MainCommands(procs, 4), ", ")
 			go func() {
 				defer close(doneNotify)
 				_, _, _ = e.tmuxAgent(t, "box", "_notify", window, strconv.Itoa(len(procs)), cmds)
