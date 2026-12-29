@@ -38,6 +38,12 @@ section the entry to take first is first.
   `tmux-agent/internal/contract`, by its dump `TestRunNamesTheAgent`, that
   failed after its rename to `notes`; 20 runs of it alone passed.
 
+## Tooling
+
+- Remove temporary `temp` and `prep` entries from `workshop.leaks_allow` in
+  `.workshop/workshop.conf` (cleanup): added as a workaround for false-positive
+  word matches in `workshop leaks` on generic Go identifiers/comments.
+
 ## Cross-machine
 
 The shared agent list waits for the second workstation to run the new setup
