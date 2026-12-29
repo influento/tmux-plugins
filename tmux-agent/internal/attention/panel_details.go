@@ -44,7 +44,7 @@ func shownLineTwo(r Row, p Panel) (left, right []LabelText) {
 	if len(gitLabels) > 0 {
 		left = append(left, gitLabels...)
 	} else if r.IsAgent && r.Cwd != "" {
-		if dir := shortPath(r.Cwd, p.home); dir != "" {
+		if dir := shortPath(r.Cwd, p.Home); dir != "" {
 			left = append(left, LabelText{Text: dir, Colour: ansiFg(col.Branch)})
 		}
 	}
@@ -172,7 +172,7 @@ func procDetailLines(procs []BoxProc, room int, p Panel) []string {
 		if pr.Age != "" {
 			meta = append(meta, pr.Age)
 		}
-		if dir := shortPath(pr.Cwd, p.home); dir != "" {
+		if dir := shortPath(pr.Cwd, p.Home); dir != "" {
 			meta = append(meta, dir)
 		}
 		suffix := strings.Join(meta, " ")

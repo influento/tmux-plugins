@@ -1,10 +1,8 @@
 package attention
 
 import (
-	"cmp"
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/influento/tmux-plugins/tmux-agent/internal/sidebar"
@@ -50,47 +48,6 @@ func (c *Core) KillSession(ctx context.Context, name string) error {
 	return err
 }
 
-// killTarget is a parsed target for Kill: a session ("=name:" or "$id:"),
-// a window ("@id", "$sid:@id", "=name:@id" or "=name:index") or a pane
-// ("%id", "$sid:@id.%id", "=name:@id.%id" or "=name:index.pane").
-type killTarget struct {
-	session    string
-	isSession  bool
-	isPane     bool
-	wantWindow string
-	wantPane   string
-}
-
-func parseKillTarget(target string) (killTarget, bool) {
-	if target == "" {
-		return killTarget{}, false
-	}
-	if strings.HasPrefix(target, "%") {
-		return killTarget{isPane: true, wantPane: target}, len(target) > 1
-	}
-	if strings.HasPrefix(target, "@") {
-		return killTarget{wantWindow: target}, len(target) > 1
-	}
-	session, rest, ok := strings.Cut(strings.TrimPrefix(target, "="), ":")
-	if !ok || session == "" {
-		return killTarget{}, false
-	}
-	if rest == "" {
-		return killTarget{session: session, isSession: true}, true
-	}
-	win, pane, hasDot := strings.Cut(rest, ".")
-	kt := killTarget{isPane: hasDot || strings.HasPrefix(rest, "%")}
-	if strings.HasPrefix(win, "@") {
-		kt.wantWindow = win
-	}
-	if hasDot && strings.HasPrefix(pane, "%") {
-		kt.wantPane = pane
-	} else if !hasDot && strings.HasPrefix(rest, "%") {
-		kt.wantPane = rest
-	}
-	return kt, true
-}
-
 // Kill kills what a picker row names: a session ("=name:"), a window
 // ("@id", "$sid:@id", "=name:@id" or "=name:index") or a pane ("%id",
 // "$sid:@id.%id" or "=name:index.pane"). Killing a window's last pane
@@ -116,22 +73,19 @@ func (c *Core) Kill(ctx context.Context, target string) error {
 		return c.KillSession(ctx, session)
 	}
 	out, err := c.Tmux.Output(ctx, "display-message", "-p", "-t", target,
-		"#{session_name}"+sep+"#{window_id}"+sep+"#{pane_id}"+sep+"#{session_windows}"+sep+"#{window_panes}")
+		strings.Join(killFormats[:], sep))
 	if err != nil {
 		return err
 	}
-	f := split(out, 5)
-	session, wid, pid := f[0], f[1], f[2]
-	if (kt.wantWindow != "" && wid != kt.wantWindow) || (kt.wantPane != "" && pid != kt.wantPane) {
+	act, session := decideKill(kt, out)
+	switch act {
+	case killNothing:
 		return nil
-	}
-	lastWindow, lastPane := f[3] == "1", f[4] == "1"
-	switch {
-	case lastWindow && (lastPane || !kt.isPane):
+	case killSession:
 		return c.KillSession(ctx, session)
-	case kt.isPane && !lastPane:
+	case killPane:
 		_, err = c.Tmux.Run(ctx, "kill-pane", "-t", target)
-	default:
+	case killWindow:
 		_, err = c.Tmux.Run(ctx, "kill-window", "-t", target)
 	}
 	return err
@@ -145,19 +99,10 @@ func (c *Core) Jump(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var ids []string
-	for _, r := range rows {
-		if r.Rank <= Done.Rank() {
-			ids = append(ids, r.Pane)
-		}
-	}
-	if len(ids) == 0 {
+	next := nextJumpTarget(rows, here)
+	if next == "" {
 		_, err := c.Tmux.Run(ctx, "display-message", "nothing needs you")
 		return err
-	}
-	next := ids[0]
-	if i := slices.Index(ids, here); i >= 0 {
-		next = ids[(i+1)%len(ids)]
 	}
 	return c.GoTo(ctx, next)
 }
@@ -214,10 +159,6 @@ func (c *Core) Borders(ctx context.Context, window string) error {
 	return c.Status(ctx)
 }
 
-// onScreen is #{window_active}#{pane_active} of the pane its session
-// shows.
-const onScreen = "11"
-
 // Visible reports whether the pane is on screen in a focused client: the
 // active pane of its window, the active window of its session, and a client
 // of that session has focus.
@@ -242,14 +183,7 @@ func (c *Core) focusedSessions(ctx context.Context) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	focused := map[string]bool{}
-	for _, l := range lines(out) {
-		f := split(l, 2)
-		if slices.Contains(strings.Split(f[1], ","), "focused") {
-			focused[f[0]] = true
-		}
-	}
-	return focused, nil
+	return parseFocusedSessions(out), nil
 }
 
 // Notification is what to tell the desktop about a flag, after the moment
@@ -269,14 +203,6 @@ func (c *Core) Notification(ctx context.Context, pane string, s State) (title, b
 		return "", "", false, err
 	}
 	f := split(out, 2)
-	name, failed := f[0], f[1] == "1"
-	switch {
-	case s == NeedsYou:
-		return name + " needs you", cmp.Or(reason, "waiting for a decision"), true, nil
-	case s == Done && failed:
-		return name + " failed", cmp.Or(strings.TrimPrefix(reason, FailedPrefix), "no reason given"), true, nil
-	case s == Done:
-		return name + " is done", cmp.Or(reason, "turn ended"), true, nil
-	}
-	return "", "", false, nil
+	title, body, ok = formatNotification(f[0], s, f[1] == "1", reason)
+	return title, body, ok, nil
 }

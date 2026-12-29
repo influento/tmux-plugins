@@ -2,7 +2,10 @@ package attention
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -121,9 +124,8 @@ func TestPanelProcesses(t *testing.T) {
 }
 
 // Every group of the panel shows a folder below the home folder from ~.
-// It runs alone: it sets HOME for the whole process.
 func TestPanelShortensHome(t *testing.T) {
-	t.Setenv("HOME", "/home/user")
+	t.Parallel()
 	rows := []Row{{
 		Rank: 2, Pane: "%1", Window: "alpha", WindowID: "@1",
 		Session: "proj-a", SessionID: "$0", Target: "proj-a:0.0",
@@ -134,7 +136,7 @@ func TestPanelShortensHome(t *testing.T) {
 	for _, view := range Views {
 		t.Run(string(view), func(t *testing.T) {
 			got := RenderPickRows(rows, []string{"proj-a"}, Panel{
-				View: view, Width: 39,
+				View: view, Width: 39, Home: "/home/user",
 				Detached: []DetachedBox{{
 					Box: "agent-200.scope", Commands: []string{"serve"}, Window: "beta",
 					Procs: []BoxProc{{PID: 201, Command: "serve", Cwd: "/home/user/detached"}},
@@ -152,6 +154,26 @@ func TestPanelShortensHome(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// PickRowsNext gives the rows the user's home folder.
+func TestPickRowsNextShortensHome(t *testing.T) {
+	t.Parallel()
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home folder:", err)
+	}
+	s := tmuxtest.Start(t, tmuxtest.Options{Session: "proj-a"})
+	cmd := s.Display(t, "proj-a:0", "#{pane_current_command}")
+	s.MustTmux(t, "set-option", "-p", "-t", "proj-a:0", "@agent", cmd)
+	s.MustTmux(t, "set-option", "-p", "-t", "proj-a:0", "@agent_cwd", filepath.Join(home, "proj-cwd"))
+	rows, _, err := (&Core{Tmux: s.Client}).PickRowsNext(context.Background(), Panel{View: TreeView, Width: 39})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(rows, func(r PickRow) bool { return strings.Contains(stripANSI(r.Display()), "~/proj-cwd") }) {
+		t.Errorf("no row shows ~/proj-cwd: %+v", rows)
 	}
 }
 
